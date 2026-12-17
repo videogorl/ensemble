@@ -15,8 +15,7 @@ struct LockScreenAnimatedArtworkSpec: Sendable {
     let visualizerStyle: VisualizerStyle
     let artistName: String
     let cover: CGImage
-    let artistPhoto: CGImage?
-    let tileImages: [CGImage]
+    let artistPhotos: [LockScreenArtistSlideshow.Photo]
     let userAccent: AppAccentColor
 }
 
@@ -52,7 +51,7 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
     static let ambientDurationSeconds = 24
 
     private enum RenderError: Error {
-        case tileSheet, blurredArtwork, overlay, preview, writer, frame
+        case blurredArtwork, overlay, preview, writer, frame
     }
 
     struct RGB: Sendable {
@@ -62,7 +61,6 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
 
         var uiColor: UIColor { UIColor(red: r, green: g, blue: b, alpha: 1) }
         var simd4: SIMD4<Float> { SIMD4(Float(r), Float(g), Float(b), 1) }
-        var luminance: CGFloat { 0.2126 * r + 0.7152 * g + 0.0722 * b }
 
         func ciColor(alpha: CGFloat) -> CIColor {
             CIColor(red: r, green: g, blue: b, alpha: alpha)
@@ -84,17 +82,15 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
 
     struct MorphPalette: Sendable {
         let albumPrimary: RGB
-        let artistPrimary: RGB
+        let glowSecondary: RGB
         let userAccent: RGB
         let shadowTint: RGB
         let deepBackground: RGB
-        let tileAccentDark: RGB
-        let tileAccentBright: RGB
         let albumPalette: [ArtworkPalette.RGB]
     }
 
     enum SceneContent: @unchecked Sendable {
-        case artistTileWall(sheet: CIImage)
+        case artistSlideshow([LockScreenAnimatedArtworkVariant: LockScreenArtistSlideshow])
         case blurredArtwork(blurredCover: CIImage)
         case colorMesh
         case visualizer(style: VisualizerStyle)
@@ -113,12 +109,6 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
         let pool: CVPixelBufferPool
     }
 
-    private static let tileSide: CGFloat = 210
-    private static let tileGap: CGFloat = 18
-    private static let tilePitch: CGFloat = tileSide + tileGap
-    private static let gridCells = 4
-    private static let sheetSide: CGFloat = tilePitch * CGFloat(gridCells)
-    private static let tiltRadians: CGFloat = -8 * .pi / 180
     private static let visualizerWarmupFrames = 72
     private static let sRGBSpace = CGColorSpace(name: CGColorSpace.sRGB)!
 
@@ -151,11 +141,23 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
 
         switch spec.mode {
         case .artist:
-            if spec.tileImages.isEmpty && spec.artistPhoto == nil {
-                content = .blurredArtwork(blurredCover: try makeBlurredCover(spec.cover))
-            } else {
-                content = .artistTileWall(sheet: try makeTileSheet(spec: spec, palette: palette))
+            if !spec.artistPhotos.isEmpty {
+                let accent = NowPlayingAccentContrast.resolve(palette.albumPalette, dark: true)
+                let slideshows = try Dictionary(
+                    uniqueKeysWithValues: variants.map { variant in
+                        let size = CGSize(width: variant.width, height: variant.height)
+                        let slideshow = try LockScreenArtistSlideshow(
+                            photos: spec.artistPhotos,
+                            name: spec.artistName,
+                            accent: accent,
+                            size: size,
+                            colorSpace: Self.sRGBSpace
+                        )
+                        return (variant, slideshow)
+                    })
+                return PreparedScene(content: .artistSlideshow(slideshows), palette: palette, overlays: [:])
             }
+            content = .blurredArtwork(blurredCover: try makeBlurredCover(spec.cover))
         case .color:
             if metalBackdrop != nil {
                 content = .colorMesh
@@ -197,7 +199,9 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
             switch content {
             case .visualizer:
                 Self(fps: visualizerFPS, durationSeconds: visualizerDurationSeconds)
-            case .artistTileWall, .blurredArtwork, .colorMesh:
+            case .artistSlideshow:
+                Self(fps: ambientFPS, durationSeconds: LockScreenArtistSlideshow.duration)
+            case .blurredArtwork, .colorMesh:
                 Self(fps: ambientFPS, durationSeconds: ambientDurationSeconds)
             }
         }
@@ -285,18 +289,23 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
             }
 
         let writer = try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
-        let input = AVAssetWriterInput(
-            mediaType: .video,
-            outputSettings: [
-                AVVideoCodecKey: AVVideoCodecType.hevc,
-                AVVideoWidthKey: variant.width,
-                AVVideoHeightKey: variant.height,
-                AVVideoCompressionPropertiesKey: [
-                    AVVideoAverageBitRateKey: bitRate,
-                    AVVideoExpectedSourceFrameRateKey: timing.fps
-                ],
+        var settings: [String: Any] = [
+            AVVideoCodecKey: AVVideoCodecType.hevc,
+            AVVideoWidthKey: variant.width,
+            AVVideoHeightKey: variant.height,
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: bitRate,
+                AVVideoExpectedSourceFrameRateKey: timing.fps,
+            ],
+        ]
+        if #available(iOS 18, *), case .artistSlideshow = scene.content {
+            settings[AVVideoColorPropertiesKey] = [
+                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+                AVVideoTransferFunctionKey: AVVideoTransferFunction_IEC_sRGB,
+                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2
             ]
-        )
+        }
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(
             assetWriterInput: input,
             sourcePixelBufferAttributes: [
@@ -355,7 +364,7 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
         warmUpVisualizer: Bool
     ) throws -> FrameSession {
         switch scene.content {
-        case .artistTileWall, .blurredArtwork:
+        case .artistSlideshow, .blurredArtwork:
             return .none
         case .colorMesh:
             guard let metalBackdrop,
@@ -478,25 +487,16 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
     ) throws -> CIImage {
         let bounds = CGRect(x: 0, y: 0, width: variant.width, height: variant.height)
         let progress = CGFloat(frame) / CGFloat(max(1, frameCount))
-        let phase = progress * 2 * .pi
-        let morph = (1 - cos(phase)) * 0.5
-        let morphedAccent = scene.palette.albumPrimary.blended(with: scene.palette.artistPrimary, weight: morph)
-
         let background: CIImage
         switch (scene.content, session) {
-        case (.artistTileWall(let sheet), _):
-            let tile = CIFilter.affineTile()
-            tile.inputImage = sheet
-            let driftX = -progress * Self.sheetSide
-            tile.transform = CGAffineTransform(translationX: bounds.midX, y: bounds.midY)
-                .rotated(by: Self.tiltRadians)
-                .translatedBy(x: driftX, y: 0)
-            let tiled = (tile.outputImage ?? sheet).cropped(to: bounds)
-            let washColor = morphedAccent.blended(with: scene.palette.userAccent, weight: 0.25).scaled(by: 0.48)
-            let wash = CIImage(color: washColor.ciColor(alpha: 0.36)).cropped(to: bounds)
-            background = wash.composited(over: tiled).cropped(to: bounds)
+        case (.artistSlideshow(let slideshows), _):
+            guard let slideshow = slideshows[variant] else { throw RenderError.frame }
+            return slideshow.frame(frame, frameCount: frameCount)
 
         case (.blurredArtwork(let blurredCover), _):
+            let phase = progress * 2 * .pi
+            let morph = (1 - cos(phase)) * 0.5
+            let morphedAccent = scene.palette.albumPrimary.blended(with: scene.palette.glowSecondary, weight: morph)
             let sourceExtent = blurredCover.extent
             let baseScale = max(bounds.width / sourceExtent.width, bounds.height / sourceExtent.height)
             let scale = baseScale * (1.18 + 0.045 * sin(phase))
@@ -551,165 +551,6 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
 
         guard let output = blur.outputImage?.cropped(to: extent) else { throw RenderError.blurredArtwork }
         return output
-    }
-
-    private func makeTileSheet(spec: LockScreenAnimatedArtworkSpec, palette: MorphPalette) throws -> CIImage {
-        let size = CGSize(width: Self.sheetSide, height: Self.sheetSide)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        let renderer = UIGraphicsImageRenderer(size: size, format: format)
-
-        let images = spec.tileImages.isEmpty ? [spec.cover] : spec.tileImages
-        let trimmedArtist = spec.artistName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let textSlots: Set<Int> = trimmedArtist.isEmpty ? [] : [0 * 4 + 1, 1 * 4 + 3, 2 * 4 + 0, 3 * 4 + 2]
-
-        let rendered = renderer.image { rendererContext in
-            let cg = rendererContext.cgContext
-            palette.deepBackground.uiColor.setFill()
-            cg.fill(CGRect(origin: .zero, size: size))
-
-            let imageGrid = Self.assignPhotoGrid(imageCount: images.count, textSlots: textSlots)
-            for row in 0..<Self.gridCells {
-                for col in 0..<Self.gridCells {
-                    let origin = CGPoint(
-                        x: CGFloat(col) * Self.tilePitch + Self.tileGap / 2,
-                        y: CGFloat(row) * Self.tilePitch + Self.tileGap / 2
-                    )
-                    let rect = CGRect(origin: origin, size: CGSize(width: Self.tileSide, height: Self.tileSide))
-                    let slot = row * Self.gridCells + col
-                    if let imageIndex = imageGrid[slot] {
-                        drawPhotoTile(images[imageIndex], in: rect, context: cg)
-                    } else {
-                        drawBandNameTile(trimmedArtist, in: rect, palette: palette, context: cg)
-                    }
-                }
-            }
-
-            UIColor.black.withAlphaComponent(0.22).setFill()
-            cg.fill(CGRect(origin: .zero, size: size))
-        }
-
-        guard let cgImage = rendered.cgImage else { throw RenderError.tileSheet }
-        let base = CIImage(cgImage: cgImage)
-        let extent = base.extent
-        let blur = CIFilter.gaussianBlur()
-        blur.inputImage = base.clampedToExtent()
-        blur.radius = 1.0
-        guard let blurred = blur.outputImage?.cropped(to: extent) else { return base }
-        return blurred
-    }
-
-    private static func assignPhotoGrid(imageCount: Int, textSlots: Set<Int>) -> [Int?] {
-        let count = max(1, imageCount)
-        let n = Self.gridCells
-        var grid = [Int?](repeating: nil, count: n * n)
-        var usage = [Int](repeating: 0, count: count)
-
-        for row in 0..<n {
-            for col in 0..<n {
-                let slot = row * n + col
-                guard !textSlots.contains(slot) else { continue }
-                let neighbors = [
-                    grid[row * n + ((col + n - 1) % n)],
-                    grid[row * n + ((col + 1) % n)],
-                    grid[((row + n - 1) % n) * n + col],
-                    grid[((row + 1) % n) * n + col],
-                ].compactMap { $0 }
-                let forbidden = Set(neighbors)
-                let candidates = (0..<count).sorted { lhs, rhs in
-                    if usage[lhs] != usage[rhs] { return usage[lhs] < usage[rhs] }
-                    return ((lhs + row * 2 + col) % count) < ((rhs + row * 2 + col) % count)
-                }
-                let chosen = candidates.first(where: { !forbidden.contains($0) }) ?? candidates[0]
-                grid[slot] = chosen
-                usage[chosen] += 1
-            }
-        }
-        return grid
-    }
-
-    private func drawPhotoTile(_ image: CGImage, in rect: CGRect, context: CGContext) {
-        let path = UIBezierPath(roundedRect: rect, cornerRadius: 16)
-        context.saveGState()
-        context.addPath(path.cgPath)
-        context.clip()
-
-        let scale = max(rect.width / CGFloat(image.width), rect.height / CGFloat(image.height))
-        let drawSize = CGSize(width: CGFloat(image.width) * scale, height: CGFloat(image.height) * scale)
-        let drawRect = CGRect(
-            x: rect.midX - drawSize.width / 2,
-            y: rect.midY - drawSize.height / 2,
-            width: drawSize.width,
-            height: drawSize.height
-        )
-        UIImage(cgImage: image).draw(in: drawRect)
-        context.restoreGState()
-
-        UIColor.white.withAlphaComponent(0.12).setStroke()
-        path.lineWidth = 1.5
-        path.stroke()
-    }
-
-    private func drawBandNameTile(_ name: String, in rect: CGRect, palette: MorphPalette, context: CGContext) {
-        let path = UIBezierPath(roundedRect: rect, cornerRadius: 16)
-        context.saveGState()
-        context.addPath(path.cgPath)
-        context.clip()
-
-        let colors =
-            [
-                palette.tileAccentBright.uiColor.cgColor,
-                palette.tileAccentDark.uiColor.cgColor,
-            ] as CFArray
-        if let gradient = CGGradient(colorsSpace: Self.sRGBSpace, colors: colors, locations: [0, 1]) {
-            context.drawLinearGradient(
-                gradient,
-                start: CGPoint(x: rect.minX, y: rect.minY),
-                end: CGPoint(x: rect.maxX, y: rect.maxY),
-                options: []
-            )
-        } else {
-            palette.tileAccentDark.uiColor.setFill()
-            context.fill(rect)
-        }
-
-        let inset = rect.insetBy(dx: 16, dy: 16)
-        let uppercase = name.uppercased()
-        let baseFontSize: CGFloat = uppercase.count <= 10 ? 28 : uppercase.count <= 18 ? 23 : 19
-        let descriptor =
-            UIFont.systemFont(ofSize: baseFontSize, weight: .heavy).fontDescriptor
-            .withDesign(.rounded) ?? UIFont.systemFont(ofSize: baseFontSize, weight: .heavy).fontDescriptor
-        let font = UIFont(descriptor: descriptor, size: baseFontSize)
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = .center
-        paragraph.lineBreakMode = .byWordWrapping
-        paragraph.lineSpacing = 1
-
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: UIColor.white.withAlphaComponent(0.92),
-            .paragraphStyle: paragraph,
-            .kern: 0.8,
-        ]
-        let attributed = NSAttributedString(string: uppercase, attributes: attributes)
-        let measured = attributed.boundingRect(
-            with: CGSize(width: inset.width, height: inset.height),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            context: nil
-        )
-        let textRect = CGRect(
-            x: inset.minX,
-            y: inset.midY - min(measured.height, inset.height) / 2,
-            width: inset.width,
-            height: min(measured.height + 2, inset.height)
-        )
-        attributed.draw(with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
-        context.restoreGState()
-
-        UIColor.white.withAlphaComponent(0.20).setStroke()
-        path.lineWidth = 1.5
-        path.stroke()
     }
 
     private func makeOverlay(
@@ -806,24 +647,9 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
             from: UIImage(cgImage: spec.cover),
             key: "ls-album-\(spec.artworkID)"
         ).colors
-        let artistSwatches: [ArtworkPalette.RGB]
-        if let artistPhoto = spec.artistPhoto {
-            artistSwatches =
-                ArtworkPalette.resolve(
-                    from: UIImage(cgImage: artistPhoto),
-                    key: "ls-artist-\(spec.artworkID)"
-                ).colors
-        } else {
-            artistSwatches = []
-        }
-
         let albumPrimary = Self.vividPrimary(from: albumSwatches, fallback: userRGB, userBlend: 0.22)
-        let artistPrimary = Self.vividPrimary(
-            from: artistSwatches,
-            fallback: albumPrimary.blended(with: userRGB, weight: 0.60),
-            userBlend: 0.22
-        )
-        let midpoint = albumPrimary.blended(with: artistPrimary, weight: 0.5)
+        let glowSecondary = albumPrimary.blended(with: userRGB, weight: 0.60)
+        let midpoint = albumPrimary.blended(with: glowSecondary, weight: 0.5)
 
         let shadowTint =
             albumSwatches.first.map { RGB(r: $0.red, g: $0.green, b: $0.blue) }
@@ -831,12 +657,10 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
 
         return MorphPalette(
             albumPrimary: albumPrimary,
-            artistPrimary: artistPrimary,
+            glowSecondary: glowSecondary,
             userAccent: userRGB,
             shadowTint: shadowTint,
             deepBackground: midpoint.scaled(by: 0.22),
-            tileAccentDark: albumPrimary.scaled(by: 0.42),
-            tileAccentBright: artistPrimary.blended(with: userRGB, weight: 0.35).scaled(by: 0.78),
             albumPalette: albumSwatches
         )
     }

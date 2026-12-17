@@ -50,6 +50,15 @@ verified until they run there.
   static album artwork while no valid video exists, and returning to the app foreground retries and serves
   the animated Visualizer cover on the next lock.
 
+- Lock Screen Artist, at `82751bb05` or later, needs a physical iPhone on iOS 26 or later and a signed-in Plex
+  library. Confirm the system displays the square and 3:4 variants where it requests them. On a two-photo
+  artist, check that the preview matches frame 0, the face framing and tinted drifting name resemble Now
+  Playing, the lower scrim stays legible, and the album cover is absent from the centre. Watch the full 48 s
+  to catch a cut or truncation at 24 s or at the wrap. Repeat with a one-photo artist to check uninterrupted
+  drift and with a photo-less artist to check the blurred album cover fallback. After upgrading a cached artist,
+  check that the slideshow replaces the tile wall. On a new uncached track, check that locking mid-encode
+  defers the video until foreground retry, and that Low Power or serious thermal state suppresses encoding.
+
 ### App accent source, `feat(settings): add local app accent source`
 
 - In Settings > Appearance, check that App color follows… is above the swatches and Now Playing is just below

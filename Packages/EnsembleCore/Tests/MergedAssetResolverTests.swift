@@ -471,7 +471,7 @@ final class MergedAssetResolverTests: XCTestCase {
         XCTAssertEqual(backdrop?.requests.first?.path, "/library/metadata/99/art/1")
     }
 
-    func testLockScreenArtworkCandidatesCascadeAndSkipHiddenAlbums() async {
+    func testArtistSlideshowRequestsCascadeAcrossPreferredSources() async {
         let plexKey = "plex:acct:srv:lib"
         let secondaryKey = "plex:acct:srv:lib2"
         let h = makeHarness(plexKey: plexKey, secondaryKey: secondaryKey, includeAccountManager: true)
@@ -497,25 +497,11 @@ final class MergedAssetResolverTests: XCTestCase {
                 thumbPath: "/sec/m83.jpg"
             ),
         ]
-        h.repository.albumsByArtistSource["\(plexKey)||42"] = [
-            makeCDAlbum(
-                in: h.stack, ratingKey: "alb-visible", title: "Hurry Up", artistName: "M83", sourceKey: plexKey,
-                thumbPath: "/alb-visible"),
-            makeCDAlbum(
-                in: h.stack, ratingKey: "alb-hidden", title: "Hidden Album", artistName: "M83", sourceKey: plexKey,
-                thumbPath: "/alb-hidden"),
-        ]
-        h.hiddenMediaStore.setHidden(
-            true,
-            identity: HiddenMediaIdentity(kind: .album, itemID: "alb-hidden", sourceCompositeKey: plexKey)
-        )
-
-        let requests = await h.resolver.resolveLockScreenArtworkCandidates(
+        let requests = await h.resolver.resolveArtistSlideshowRequests(
             artistID: "sec-m83",
             artistName: "M83",
             sourceKey: secondaryKey,
-            excludingAlbumId: nil,
-            limit: 8
+            existingRequests: []
         )
 
         XCTAssertEqual(
@@ -523,7 +509,6 @@ final class MergedAssetResolverTests: XCTestCase {
             [
                 "\(plexKey)|/library/metadata/42/art/1",
                 "\(secondaryKey)|/sec/m83.jpg",
-                "\(plexKey)|/alb-visible",
             ]
         )
     }
@@ -742,28 +727,26 @@ final class MergedAssetResolverTests: XCTestCase {
         )
         XCTAssertNil(hiddenLibraryBackdrop)
 
-        let hiddenLibraryLockScreen = await h.resolver.resolveLockScreenArtworkCandidates(
+        let hiddenLibrarySlideshow = await h.resolver.resolveArtistSlideshowRequests(
             artistID: "42",
             artistName: "M83",
             sourceKey: plexKey,
-            excludingAlbumId: nil,
-            limit: 8
+            existingRequests: []
         )
-        XCTAssertTrue(hiddenLibraryLockScreen.isEmpty)
+        XCTAssertTrue(hiddenLibrarySlideshow.isEmpty)
 
         h.visibilityStore.setHiddenSourceCompositeKeys([], inProfile: profile.id)
         h.hiddenMediaStore.setHidden(
             true,
             identity: HiddenMediaIdentity(kind: .artist, itemID: "42", sourceCompositeKey: plexKey)
         )
-        let hiddenArtistLockScreen = await h.resolver.resolveLockScreenArtworkCandidates(
+        let hiddenArtistSlideshow = await h.resolver.resolveArtistSlideshowRequests(
             artistID: "42",
             artistName: "M83",
             sourceKey: plexKey,
-            excludingAlbumId: nil,
-            limit: 8
+            existingRequests: []
         )
-        XCTAssertTrue(hiddenArtistLockScreen.isEmpty)
+        XCTAssertTrue(hiddenArtistSlideshow.isEmpty)
     }
 
     func testArtistDetailRanksHigherPriorityVisiblePeerAboveSingleArtistAndClearsWhenHidden() async {
