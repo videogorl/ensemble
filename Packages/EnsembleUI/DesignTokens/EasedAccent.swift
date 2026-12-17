@@ -79,9 +79,7 @@ private struct EasedAccentTint: ViewModifier {
         let tinted =
             content
             .accentColor(color)
-            #if !os(iOS)
-        .tint(color)
-            #endif
+            .tint(color)
         if let environmentKey {
             tinted.environment(environmentKey, color)
         } else {

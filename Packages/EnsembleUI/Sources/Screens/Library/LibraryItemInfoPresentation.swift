@@ -27,6 +27,9 @@ private struct LibraryItemInfoPresentationModifier: ViewModifier {
             .sheet(item: $request) { request in
                 LibraryItemInfoSourcePicker(request: request)
                     .nativeSheetNavigationContainer()
+                    #if !os(tvOS)
+                .modifier(AppAccent())
+                    #endif
             }
         #endif
     }
