@@ -6,21 +6,11 @@ struct HiddenMediaView: View {
     let nowPlayingVM: NowPlayingViewModel
     @State private var viewModel: HiddenMediaViewModel
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
+    @Environment(DependencyContainer.self) private var deps
     @State private var expandedSections = Set<HiddenMediaKind>()
     @State private var isEditingOrder = false
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
     @State private var libraryItemInfoRequest: LibraryItemInfoRequest?
-
-    private let columns = [
-        GridItem(
-            .adaptive(
-                minimum: EnsembleScaffold.MediaCard.hubArtworkDimension,
-                maximum: EnsembleScaffold.MediaCard.hubArtworkDimension
-            ),
-            spacing: EnsembleScaffold.MediaCard.gridSpacing,
-            alignment: .top
-        )
-    ]
 
     init(nowPlayingVM: NowPlayingViewModel, viewModel: HiddenMediaViewModel) {
         self.nowPlayingVM = nowPlayingVM
@@ -47,11 +37,10 @@ struct HiddenMediaView: View {
                             }
                         }
                     }
-                    .padding()
+                    .padding(.top)
                 }
             }
         }
-        .miniPlayerBottomSpacing()
         .navigationTitle("Hidden")
         .toolbar {
             ToolbarItem(placement: .primaryActionIfAvailable) {
@@ -95,16 +84,20 @@ struct HiddenMediaView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .padding(.horizontal, EnsembleScaffold.MediaCard.pageMargin)
 
-            LazyVGrid(columns: columns, spacing: EnsembleScaffold.MediaCard.rowSpacing) {
+            MediaGrid {
                 ForEach(displayed) { item in
                     if case .playlist(let playlist) = item, let id = playlist.cloudPlaylistID {
                         navigationCoordinator.routeLink(to: .cloudPlaylist(id: id)) {
-                            PlaylistCard(playlist: playlist, nowPlayingVM: nowPlayingVM, allowsDragExport: false)
+                            MediaCard(
+                                playlist: playlist, status: deps.cloudPlaylistService.joinedStatusText(for: playlist)
+                            )
+                            .sharedPlaylistMenu(playlist, nowPlayingVM: nowPlayingVM)
                         }
                         .buttonStyle(.plain)
                     } else {
-                        HubItemCard(
+                        HubItemLink(
                             displayItem: DisplayHubItem(items: [item.hubItem]),
                             nowPlayingVM: nowPlayingVM,
                             navigationCoordinator: navigationCoordinator,
@@ -176,29 +169,19 @@ private struct HiddenSectionOrderView: View {
 
     var body: some View {
         NavigationStack {
-            orderedList
+            ReorderList(store.sectionOrder, onMove: store.moveSections) { kind in
+                ReorderRow(iconSystemName: icon(for: kind), title: kind.title)
+            }
             .navigationTitle("Edit Hidden")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
             }
         }
-    }
-
-    @ViewBuilder
-    private var orderedList: some View {
-        let list = List {
-            ForEach(store.sectionOrder) { kind in
-                Label(kind.title, systemImage: icon(for: kind))
-            }
-            .onMove(perform: store.moveSections)
-        }
-        #if os(iOS)
-        list.environment(\.editMode, .constant(.active))
-        #else
-        list
-        #endif
     }
 
     private func icon(for kind: HiddenMediaKind) -> String {

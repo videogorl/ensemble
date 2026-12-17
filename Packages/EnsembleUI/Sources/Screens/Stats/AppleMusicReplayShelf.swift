@@ -142,7 +142,7 @@ struct AppleMusicReplayPage: View {
             tracks: replay.tracks,
             configuration: NativeTrackListConfiguration(
                 showTrackNumbers: true,
-                bottomContentInset: TrackListLayoutMetrics.miniPlayerBottomSpacing,
+                usesDynamicTableHeaderHeight: true,
                 supplementalMetadataWidth: trackListSupplementalMetadataWidth,
                 rowAnnotations: rowAnnotations,
                 currentTrackId: currentTrackId,
@@ -168,10 +168,7 @@ struct AppleMusicReplayPage: View {
         .measuredWidth(onChange: { width in
             if abs(trackListSupplementalMetadataWidth - width) > 1 { trackListSupplementalMetadataWidth = width }
         })
-        .navigationTitle("Apple Music Replay")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .collapsingTrackListTitle("Apple Music Replay")
         .nowPlayingTrackListObservation(
             nowPlayingVM: nowPlayingVM,
             currentTrackId: $currentTrackId,
@@ -184,7 +181,7 @@ struct AppleMusicReplayPage: View {
     }
 
     private var header: some View {
-        MediaDetailSurface<EmptyView>.VirtualCollectionHeader(
+        MediaDetailSurface<EmptyView>.PlaybackHeader(
             title: "Apple Music Replay",
             subtitle: replay.year.map(String.init) ?? "Latest year",
             tertiary: "\(replay.tracks.count) songs",
@@ -192,8 +189,7 @@ struct AppleMusicReplayPage: View {
             artwork: {
                 MediaDetailSurface<EmptyView>.SymbolArtwork(
                     systemImage: EnsembleDesign.Icon.stats,
-                    foregroundColor: EnsembleDesign.Color.accent,
-                    backgroundColor: EnsembleDesign.Color.accent.opacity(0.16)
+                    foregroundColor: EnsembleDesign.Color.accent
                 )
             },
             play: { nowPlayingVM.play(tracks: replay.tracks) },

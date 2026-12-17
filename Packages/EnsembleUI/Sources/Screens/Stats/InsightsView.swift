@@ -71,10 +71,9 @@ struct InsightsView: View {
                         .accessibilityIdentifier(StatsIdentifiers.insightsThin)
                 }
             }
-            .padding()
+            .padding([.horizontal, .top])
         }
         .statsPeriodBar(viewModel, indicatesSourceFilter: true)
-        .miniPlayerBottomSpacing()
         .navigationTitle("Insights")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -319,10 +318,9 @@ struct InsightDetailView: View {
                     }
                 }
             }
-            .padding()
+            .padding([.horizontal, .top])
         }
         .statsPeriodBar(viewModel, indicatesSourceFilter: true)
-        .miniPlayerBottomSpacing()
         .navigationTitle(kind.label)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -962,7 +960,6 @@ private struct BarSelection: ViewModifier {
 
 // MARK: - Editing
 
-/// Reorder and hide the Insights cards; the choice is saved on this device.
 private struct InsightsEditSheet: View {
     @Environment(DependencyContainer.self) private var deps
     @Environment(\.dismiss) private var dismiss
@@ -971,21 +968,19 @@ private struct InsightsEditSheet: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                ForEach(layout.fullOrder) { kind in
+            ReorderList(layout.fullOrder, onMove: moveCards) { kind in
+                ReorderRow(title: kind.label) {
                     Toggle(kind.label, isOn: visibility(kind))
+                        .labelsHidden()
+                        #if os(macOS)
+                    .toggleStyle(.switch)
+                        #endif
                         .accessibilityIdentifier(StatsIdentifiers.insightVisibility(kind))
-                }
-                .onMove { source, destination in
-                    var order = layout.fullOrder
-                    order.move(fromOffsets: source, toOffset: destination)
-                    deps.settingsManager.insightsLayout.order = order
                 }
             }
             .navigationTitle("Edit Cards")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            .environment(\.editMode, .constant(.active))
             #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -996,6 +991,12 @@ private struct InsightsEditSheet: View {
         #if os(macOS)
         .frame(minWidth: 360, minHeight: 480)
         #endif
+    }
+
+    private func moveCards(from source: IndexSet, to destination: Int) {
+        var order = layout.fullOrder
+        order.move(fromOffsets: source, toOffset: destination)
+        deps.settingsManager.insightsLayout.order = order
     }
 
     private func visibility(_ kind: InsightKind) -> Binding<Bool> {

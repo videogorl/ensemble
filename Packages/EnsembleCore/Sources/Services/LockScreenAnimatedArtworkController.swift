@@ -2,6 +2,7 @@ import EnsembleSupport
 import Foundation
 
 #if os(iOS)
+import CoreImage
 import CryptoKit
 import EnsembleDomain
 import MediaPlayer
@@ -298,7 +299,13 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
         let accent = userAccent
         let mode = backdropMode
         let style = visualizerStyle
-        let artistKey = track.artistRatingKey ?? track.albumArtistName ?? track.artistName ?? ""
+        let artistKey =
+            if mode == .artist {
+                [track.artistRatingKey ?? "", track.artistName ?? "", track.albumArtistName ?? ""].joined(
+                    separator: "\u{1F}")
+            } else {
+                track.artistRatingKey ?? track.albumArtistName ?? track.artistName ?? ""
+            }
         let albumKey = track.albumRatingKey ?? track.albumName ?? track.id
         let currentPoolFingerprint = mode == .artist ? assetPoolFingerprint : ""
         let artworkID = Self.makeArtworkID(
@@ -338,39 +345,12 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
         renderGate.withLock { $0.canContinue = true }
         activeArtworkID = artworkID
 
-        let artistName = track.albumArtistName ?? track.artistName ?? ""
-        let artistRatingKey = track.artistRatingKey
-        let albumRatingKey = track.albumRatingKey
         let renderer = self.renderer
         let cache = self.cache
-        let artworkLoader = self.artworkLoader
-        let mergedAssetResolver = self.mergedAssetResolver
         let renderGate = self.renderGate
 
         prepareTask = Task { @MainActor [weak self] in
-            var artistPhoto: CGImage?
-            var tileImages: [CGImage] = []
-
-            if mode == .artist, let mergedAssetResolver {
-                let candidateRequests = await mergedAssetResolver.resolveLockScreenArtworkCandidates(
-                    artistID: artistRatingKey,
-                    artistName: artistName,
-                    sourceKey: source,
-                    excludingAlbumId: albumRatingKey,
-                    limit: 8
-                )
-                for request in candidateRequests where tileImages.count < 6 {
-                    guard !Task.isCancelled else { return }
-                    if case .resolved(let result) = await artworkLoader.resolve(request, policy: .transient),
-                        let cgImage = result.image.cgImage
-                    {
-                        if artistPhoto == nil {
-                            artistPhoto = cgImage
-                        }
-                        tileImages.append(cgImage)
-                    }
-                }
-            }
+            let artist = mode == .artist ? await self?.loadArtistSlideshow(for: track, source: source) : nil
             guard !Task.isCancelled, let self, self.activeArtworkID == artworkID else { return }
             guard self.isForegroundActive else {
                 self.prepareTask = nil
@@ -383,10 +363,9 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
                 artworkID: artworkID,
                 mode: mode,
                 visualizerStyle: style,
-                artistName: artistName,
+                artistName: artist?.name ?? "",
                 cover: coverImage,
-                artistPhoto: artistPhoto,
-                tileImages: tileImages,
+                artistPhotos: artist?.photos ?? [],
                 userAccent: accent
             )
 
@@ -460,7 +439,7 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
                 self.activeAttachments = attachments
                 let styleTag = mode == .visualizer ? " style=\(style.rawValue)" : ""
                 EnsembleLogger.info(
-                    "[LockScreenArtwork] Ready artworkID=\(artworkID) mode=\(mode.rawValue)\(styleTag) artistPhoto=\(artistPhoto != nil) tiles=\(tileImages.count) variants=\(variants.map(\.rawValue)) accent=\(accent.rawValue)"
+                    "[LockScreenArtwork] Ready artworkID=\(artworkID) mode=\(mode.rawValue)\(styleTag) artistPhotos=\(spec.artistPhotos.count) variants=\(variants.map(\.rawValue)) accent=\(accent.rawValue)"
                 )
                 didUpdate()
             } catch {
@@ -473,6 +452,66 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
                 EnsembleLogger.error("[LockScreenArtwork] Preparation failed artworkID=\(artworkID): \(error)")
             }
         }
+    }
+
+    @MainActor
+    private func loadArtistSlideshow(
+        for track: Track,
+        source: String
+    ) async -> (name: String, photos: [LockScreenArtistSlideshow.Photo])? {
+        guard let mergedAssetResolver,
+            let backdrop = await mergedAssetResolver.resolveArtistBackdrop(
+                artistID: track.artistRatingKey ?? "",
+                artistName: track.artistName,
+                albumArtistName: track.albumArtistName,
+                sourceKey: source
+            )
+        else { return nil }
+
+        func load(
+            _ request: ArtworkRequest,
+            requiresMinimumSize: Bool
+        ) async -> (photo: LockScreenArtistSlideshow.Photo, fingerprint: Data?)? {
+            guard !Task.isCancelled, let path = request.path,
+                case let .resolved(result) = await artworkLoader.resolve(request, policy: .transient),
+                !requiresMinimumSize || ArtistPhotoFocus.isUsablePhoto(result.image),
+                let (pixels, orientation) = ArtistPhotoFocus.cgImageAndOrientation(for: result.image)
+            else { return nil }
+            let key = "\(request.sourceKey ?? "")|\(path)"
+            let analysis = await ArtistPhotoFocus.resolveAnalysis(result.image, key: key)
+            guard !Task.isCancelled else { return nil }
+            let image = CIImage(cgImage: pixels).oriented(orientation)
+            return (LockScreenArtistSlideshow.Photo(image: image, faces: analysis.faces), analysis.fingerprint)
+        }
+
+        for request in backdrop.requests {
+            guard let first = await load(request, requiresMinimumSize: backdrop.requests.count > 1) else { continue }
+            let candidates = await mergedAssetResolver.resolveArtistSlideshowRequests(
+                artistID: track.artistRatingKey ?? "",
+                artistName: track.artistName,
+                albumArtistName: track.albumArtistName,
+                sourceKey: source,
+                existingRequests: backdrop.requests
+            )
+            let firstIndex = candidates.firstIndex { $0.sourceKey == request.sourceKey && $0.path == request.path }
+            let nextRequests =
+                if let firstIndex {
+                    Array(candidates.dropFirst(firstIndex + 1)) + candidates.prefix(firstIndex)
+                } else {
+                    candidates
+                }
+            for nextRequest in nextRequests {
+                guard let second = await load(nextRequest, requiresMinimumSize: true) else { continue }
+                if let lhs = first.fingerprint, let rhs = second.fingerprint,
+                    ArtistPhotoFocus.isDuplicateFingerprint(lhs, rhs)
+                {
+                    continue
+                }
+                return (backdrop.name, [first.photo, second.photo])
+            }
+            return (backdrop.name, [first.photo])
+        }
+        return nil
     }
 
     @MainActor

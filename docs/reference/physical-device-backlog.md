@@ -20,6 +20,25 @@ These items were deferred on 2026-11-02 and written for the iPhone 16 Pro. On
 2026-11-09 Felicity moved them to the iPhone SE. They are not passed and not
 verified until they run there.
 
+### Shared UI pieces and the Lock Screen backdrop, `refactor/ui-consistency-audit` at `2e54be72f` or later
+
+- Play a song by an artist with at least two photos and lock the phone. The Lock Screen should loop the moving
+  artist photos and large artist name for 48 seconds with no cover in the middle and no jump where it restarts.
+  Deferred by Felicity on 2026-12-17.
+- On the iPhone SE, open an album, an artist and Home and scroll each to the end. The header should sit below the
+  bar and the last item should end about 24 pt above the mini player. Device MCP could not drive the SE simulator.
+- Open a merged playlist whose servers have different covers. The cover should come from the preferred library.
+- Rotate to landscape on Albums and Songs and back. StageFlow should open and the page should return unchanged.
+- Open Hidden with items in it. The cards should match the ones in Albums and Artists.
+
+### Media detail headers, `refactor/shared-detail-header` at `15a7a1dba` or later
+
+- Open an existing downloaded album or playlist from Downloads > Items and a library with downloaded tracks.
+  Check the header title during scrolling and the available playback, status, progress, and error details.
+  The signed-in simulator had no offline items and could only show an empty library detail.
+- Open an Apple Music Replay playlist and scroll past its artwork. Check that the title moves from the
+  header to the toolbar. This needs signed-in Apple Music with an available Replay collection.
+
 ### Now Playing layout and controls, `feature/now-playing-motion` at `afe2ddd3` or later
 
 - iPhone: Open a track with album metadata and synced lyrics in both appearances. Check the album, title and
@@ -49,6 +68,15 @@ verified until they run there.
   in flight). Confirm no purple or frozen Lock Screen cover is shown or cached, the Lock Screen keeps normal
   static album artwork while no valid video exists, and returning to the app foreground retries and serves
   the animated Visualizer cover on the next lock.
+
+- Lock Screen Artist, at `82751bb05` or later, needs a physical iPhone on iOS 26 or later and a signed-in Plex
+  library. Confirm the system displays the square and 3:4 variants where it requests them. On a two-photo
+  artist, check that the preview matches frame 0, the face framing and tinted drifting name resemble Now
+  Playing, the lower scrim stays legible, and the album cover is absent from the centre. Watch the full 48 s
+  to catch a cut or truncation at 24 s or at the wrap. Repeat with a one-photo artist to check uninterrupted
+  drift and with a photo-less artist to check the blurred album cover fallback. After upgrading a cached artist,
+  check that the slideshow replaces the tile wall. On a new uncached track, check that locking mid-encode
+  defers the video until foreground retry, and that Low Power or serious thermal state suppresses encoding.
 
 ### App accent source, `feat(settings): add local app accent source`
 

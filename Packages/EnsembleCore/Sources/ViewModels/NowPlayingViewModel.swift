@@ -1523,14 +1523,27 @@ public final class NowPlayingViewModel {
         return !playbackService.queue.contains { $0.id == id }
     }
 
-    public func playlistRemoval(for origin: PlaylistQueueOrigin?, track: Track) -> (() -> Void)? {
+    public typealias PlaylistRemoval = (origin: PlaylistQueueOrigin, remove: () -> Void)
+
+    public func playlistRemoval(for origin: PlaylistQueueOrigin?, track: Track) -> PlaylistRemoval? {
         guard let origin else { return nil }
-        var generation: Int?
-        if case let .shared(id, _) = origin.target {
+        let generation: Int?
+        let title: String
+        switch origin.target {
+        case let .source(playlistID, sourceKey):
+            generation = nil
+            title = syncCoordinator.cachedPlaylistTitle(id: playlistID, sourceCompositeKey: sourceKey) ?? origin.title
+        case let .shared(id, _):
             guard let target = cloudPlaylistService?.editTarget(id: id) else { return nil }
             generation = target.generation
+            title = target.title
         }
-        return { [weak self] in self?.removeFromPlaylist(origin, track: track, generation: generation) }
+        return (
+            PlaylistQueueOrigin(origin.target, title: title),
+            { [weak self] in
+                self?.removeFromPlaylist(origin, track: track, generation: generation)
+            }
+        )
     }
 
     /// Removes the song from the playlist it was queued from, leaving the queue, its order, playback and
@@ -1577,13 +1590,11 @@ public final class NowPlayingViewModel {
 
     /// The playlist the displayed song was queued from, and that queue item's track, read together. Taken from
     /// the item at the current index and only while it is the displayed song; mid-transition it is nil.
-    public var currentPlaylistRemoval: (origin: PlaylistQueueOrigin, remove: () -> Void)? {
+    public var currentPlaylistRemoval: PlaylistRemoval? {
         guard let item = queueProjection.currentQueueItem,
-              let origin = item.playlistOrigin,
-            item.track.playbackIdentity == playbackProjection.currentTrack?.playbackIdentity,
-            let remove = playlistRemoval(for: origin, track: item.track)
+            item.track.playbackIdentity == playbackProjection.currentTrack?.playbackIdentity
         else { return nil }
-        return (origin, remove)
+        return playlistRemoval(for: item.playlistOrigin, track: item.track)
     }
 
     /// Clears the upcoming items; the current track keeps playing (G20).

@@ -5,6 +5,44 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: the Mac app crashes when Now Playing closes in full screen (2026-12-16)
+
+- Evidence: open Now Playing from the mini player, choose View > Enter Full Screen, then Close Now Playing. The app
+  freezes, grows to several GB and dies with SIGSEGV within about 12 seconds. It happened 1 of 1 on develop at
+  0d62a8b20 and 2 of 2 on both c7f81e225 and 0c3f42156. Entering full screen and leaving Now Playing open is fine.
+  The main thread is in SwiftUI's `OutlineListCoordinator.applyContext`, reading `ScrollEnvironmentStorage`.
+- Impact: anyone who uses Now Playing in full screen on the Mac loses the app when they close it.
+- Next step: the sidebar list seems to update without end when it comes back. Try it with the sidebar hidden, then
+  look at how `isViewportNowPlayingActive` hides the split view and the window toolbar in `RootSceneLayerHost`.
+
+## Suspected: three small playback and playlist slips seen during UI checks (2026-12-16)
+
+- Evidence, all on `refactor/ui-consistency-audit` at c7f81e225 or ff39414e4, not compared with develop:
+  - iPad: tapping "Taron Egerton & Sebastian Rich" in Now Playing opens "Various Artists", the album artist.
+  - Mac: after deleting a playlist that is open in the third pane, its title and songs stay there.
+  - iPhone: the Now Playing scrubber reports "nan" as its VoiceOver value while paused before any play.
+- Impact: a link to the wrong artist, a page for something that no longer exists, and a meaningless spoken position.
+- Next step: check `Track.artistRatingKey` against the track artist, clear the Playlists selection when its row goes,
+  and guard the scrubber's value when the duration is zero.
+
+## Confirmed: four Now Playing sizing tests fail on the Mac (2026-12-16)
+
+- Evidence: `swift test --package-path Packages/EnsembleUI --filter testNowPlaying` fails the same 11 assertions on
+  develop at 0d62a8b20 and on `refactor/ui-consistency-audit` at ff39414e4. For example, the roomy column is 374
+  where the test expects 520. The last change to `NowPlayingMetrics.swift` is 5c29f192b, which resized the macOS controls;
+  that it caused the failures is suspected, not checked.
+- Impact: the EnsembleUI suite is always red on the Mac, so a new failure is easy to miss.
+- Next step: run the tests at the parent of 5c29f192b. If they pass there, update the expected macOS sizes.
+
+## Confirmed: on the Mac, Delete Playlist for a merged playlist shows an empty sheet (2026-12-16)
+
+- Evidence: debug build from `fix/mac-navigation-and-pin`. ZZ Test nav (Minibar + Hiigel-Server) → More → Delete Playlist
+  opened a 113 pt sheet with only the title and Cancel. The accessibility tree lists both source rows, but their
+  frames sit below the sheet's bottom edge (sheet y 493–606, rows at y 550 and 599, 24 pt tall), and pressing them
+  is refused as outside the window. A real click where the first row should be did nothing.
+- Impact: a playlist that exists on more than one server can't be deleted from the Mac app.
+- Next step: give the source list in the delete sheet a size it can't collapse below (or a fitted height), then
+  delete a disposable "ZZ Test…" playlist that exists on two servers.
 ## Confirmed: Shared Playlist cards in Shared with You arrive 2–3 s after launch and shift the row (2026-12-16)
 
 - Evidence: on Felicity's iPhone 16 Pro (build `202612160922.3985`, `c3d98579d`) the saved song cards showed first

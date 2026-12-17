@@ -451,7 +451,7 @@ public struct AlbumDetailView: View {
                 hiddenIdentity: activeDisplay.isMerged ? nil : HiddenMediaIdentity(activeAlbum),
                 includesHidden: includesHidden,
                 menuInfo: .albums(activeDisplay.albums, deps: deps),
-                footerContent: AnyView(albumMetadataFooter),
+                footerContent: hasMetadataFooter ? AnyView(albumMetadataFooter) : nil,
                 footerRevision: albumMetadataFooterRevision,
                 supplementalLoad: {
                     await viewModel.loadAlbumDetail()
@@ -634,54 +634,52 @@ public struct AlbumDetailView: View {
         ].joined(separator: "|")
     }
 
-    @ViewBuilder
+    private var hasMetadataFooter: Bool {
+        let hasDetail = viewModel.albumDetail.map { hasAlbumFacts($0) || $0.summary?.isEmpty == false } ?? false
+        return hasDetail || !viewModel.relatedAlbums.isEmpty || !viewModel.similarAlbums.isEmpty
+    }
+
     private var albumMetadataFooter: some View {
-        let hasDetail = viewModel.albumDetail != nil
-        let hasRelated = !viewModel.relatedAlbums.isEmpty
-        let hasSimilar = !viewModel.similarAlbums.isEmpty
-
-        if hasDetail || hasRelated || hasSimilar {
-            VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xxl) {
-                // Album facts (genre, style, label, year)
-                if let detail = viewModel.albumDetail, hasAlbumFacts(detail) {
-                    albumFactsSection(detail)
-                }
-
-                // Description (collapsible)
-                if let summary = viewModel.albumDetail?.summary, !summary.isEmpty {
-                    LibraryDescriptionSection(summary: summary, isExpanded: $isBioExpanded)
-                }
-
-                // Wikipedia link — only show when album has a description
-                if let detail = viewModel.albumDetail,
-                   let url = detail.wikipediaURL,
-                   let summary = detail.summary, !summary.isEmpty {
-                    Button {
-                        openURL(url)
-                    } label: {
-                        HStack(spacing: EnsembleScaffold.UtilityRow.inlineSpacing) {
-                            Image(systemName: EnsembleDesign.Icon.externalLink)
-                            Text("Wikipedia")
-                        }
-                        .font(EnsembleDesign.Typography.stateMessage.weight(.medium))
-                        .foregroundColor(EnsembleDesign.Color.accent)
-                    }
-                }
-
-                // More albums by the same artist
-                if hasRelated {
-                    moreByArtistSection
-                }
-
-                // Similar/related albums from Plex recommendations
-                if hasSimilar {
-                    similarAlbumsSection
-                }
+        VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xxl) {
+            // Album facts (genre, style, label, year)
+            if let detail = viewModel.albumDetail, hasAlbumFacts(detail) {
+                albumFactsSection(detail)
+                    .padding(.horizontal, EnsembleScaffold.MediaCard.pageMargin)
             }
-            .padding(.horizontal, EnsembleDesign.Spacing.lg)
-            .padding(.top, EnsembleDesign.Spacing.xxl)
-            .padding(.bottom, EnsembleDesign.Spacing.lg)
+
+            // Description (collapsible)
+            if let summary = viewModel.albumDetail?.summary, !summary.isEmpty {
+                LibraryDescriptionSection(summary: summary, isExpanded: $isBioExpanded)
+                    .padding(.horizontal, EnsembleScaffold.MediaCard.pageMargin)
+            }
+
+            // Wikipedia link — only show when album has a description
+            if let detail = viewModel.albumDetail,
+                let url = detail.wikipediaURL,
+                let summary = detail.summary, !summary.isEmpty
+            {
+                Button {
+                    openURL(url)
+                } label: {
+                    HStack(spacing: EnsembleScaffold.UtilityRow.inlineSpacing) {
+                        Image(systemName: EnsembleDesign.Icon.externalLink)
+                        Text("Wikipedia")
+                    }
+                    .font(EnsembleDesign.Typography.stateMessage.weight(.medium))
+                    .foregroundColor(EnsembleDesign.Color.accent)
+                }
+                .padding(.horizontal, EnsembleScaffold.MediaCard.pageMargin)
+            }
+
+            if !viewModel.relatedAlbums.isEmpty {
+                relatedAlbums("More by \(album.artistName ?? "Artist")", albums: viewModel.relatedAlbums)
+            }
+
+            if !viewModel.similarAlbums.isEmpty {
+                relatedAlbums("Related Albums", albums: viewModel.similarAlbums)
+            }
         }
+        .padding(.top, EnsembleDesign.Spacing.xxl)
     }
 
     private func hasAlbumFacts(_ detail: AlbumDetail) -> Bool {
@@ -723,61 +721,35 @@ public struct AlbumDetailView: View {
 
     // MARK: - More by Artist / Similar Albums
 
-    /// Related album cards in the album-detail footer.
-    ///
-    /// iOS keeps the horizontal shelf because the UIKit table footer needs a
-    /// deterministic height. macOS uses an adaptive grid so AppKit's native
-    /// detail table remains the only scroll view in the footer path.
     @ViewBuilder
-    private func albumCardCollection(albums: [Album]) -> some View {
+    private func relatedAlbums(_ title: String, albums: [Album]) -> some View {
         let displayAlbums = DisplayAlbum.group(albums, preferences: deps.settingsManager.mergingPreferences)
         #if os(macOS)
-        LazyVGrid(
-            columns: AlbumCardLayoutMetrics.shelf.gridColumns,
-            alignment: .leading,
-            spacing: AlbumCardLayoutMetrics.shelf.rowSpacing
-        ) {
-            ForEach(displayAlbums) { displayAlbum in
-                albumCardLink(for: displayAlbum)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        #else
-        ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(spacing: AlbumCardLayoutMetrics.shelf.gridSpacing) {
+        VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.subsectionSpacing) {
+            EnsembleContentSectionHeader(title)
+                .padding(.horizontal, EnsembleScaffold.MediaCard.pageMargin)
+            MediaGrid {
                 ForEach(displayAlbums) { displayAlbum in
                     albumCardLink(for: displayAlbum)
                 }
             }
         }
-        // Fixed height keeps horizontal album shelves from collapsing under the larger card size.
-        .frame(height: AlbumCardLayoutMetrics.shelf.horizontalScrollHeight)
+        #else
+        MediaShelf(title) {
+            ForEach(displayAlbums) { displayAlbum in
+                albumCardLink(for: displayAlbum)
+            }
+        }
         #endif
     }
 
-    @ViewBuilder
     private func albumCardLink(for scrollAlbum: DisplayAlbum) -> some View {
         navigationCoordinator.routeLink(
             to: .albumDetail(scrollAlbum, includesHidden: includesHidden)
         ) {
-            AlbumCard(displayAlbum: scrollAlbum, layout: .shelf)
+            MediaCard(album: scrollAlbum)
+                .albumDragExport(scrollAlbum.primaryAlbum)
         }
         .buttonStyle(.plain)
-    }
-
-    private var moreByArtistSection: some View {
-        VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.md) {
-            EnsembleContentSectionHeader("More by \(album.artistName ?? "Artist")")
-
-            albumCardCollection(albums: viewModel.relatedAlbums)
-        }
-    }
-
-    private var similarAlbumsSection: some View {
-        VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.md) {
-            EnsembleContentSectionHeader("Related Albums")
-
-            albumCardCollection(albums: viewModel.similarAlbums)
-        }
     }
 }

@@ -12,8 +12,6 @@ struct QueueCard: View {
     private let queueProjection: NowPlayingQueueProjection
     @Environment(DependencyContainer.self) private var deps
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
-    @Environment(\.dismissViewportNowPlaying) private var dismissNowPlaying
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.nowPlayingDismissDrawer) private var dismissDrawer
     private let contentInset: CGFloat
 
@@ -103,7 +101,7 @@ struct QueueCard: View {
                     onRemoveFromQueue: viewModel.removeUpcomingQueueItem,
                     swipeLayout: deps.settingsManager.trackSwipeLayout,
                     onDrawerDismiss: dismissDrawer,
-                    playlistRemoval: { viewModel.playlistRemoval(for: $0, track: $1) },
+                    playlistRemoval: viewModel.playlistRemoval,
                         onMoveItem: { itemId, sourceIndex, destinationIndex, destinationSource in
                             let offset = capturedCurrentIndex + 1
                             viewModel.moveQueueItem(
@@ -407,7 +405,7 @@ struct QueueCard: View {
                     libraryItemInfoRequest = .track(item.track)
                 },
                 onRemoveFromQueue: onRemoveFromQueue,
-                playlistOrigin: item.playlistOrigin
+            playlistRemoval: viewModel.playlistRemoval(for: item.playlistOrigin, track: item.track)
             )
         }
     #endif
@@ -460,10 +458,5 @@ struct QueueCard: View {
 
     private func navigateFromNowPlaying(to destination: NavigationCoordinator.Destination) {
         navigationCoordinator.navigateFromNowPlaying(to: destination)
-        if let dismissNowPlaying {
-            dismissNowPlaying()
-        } else {
-            dismiss()
-        }
     }
 }

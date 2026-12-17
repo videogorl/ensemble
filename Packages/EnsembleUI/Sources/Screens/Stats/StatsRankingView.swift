@@ -144,7 +144,6 @@ private struct StatsEntryList: View {
         }
         .listStyle(.plain)
         .animation(.default, value: metric)
-        .miniPlayerBottomSpacing()
     }
 
     @ViewBuilder
@@ -222,7 +221,6 @@ private struct StatsSongsList: View {
         }
         .listStyle(.plain)
         .animation(.default, value: metric)
-        .miniPlayerBottomSpacing()
         .toolbar {
             EnsembleBrowseToolbar {
                 Button {

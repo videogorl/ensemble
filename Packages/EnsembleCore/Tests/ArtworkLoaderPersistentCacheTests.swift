@@ -230,6 +230,30 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
         }
     }
 
+    private actor PlaylistArtworkProvider: MusicSourceConnector {
+        let sourceIdentifier = MusicSourceIdentifier(
+            type: .plex, accountId: "account-1", serverId: "server-1", libraryId: "library-1"
+        )
+        let coverURL: URL
+        private(set) var artworkPaths: [String] = []
+
+        init(coverURL: URL) {
+            self.coverURL = coverURL
+        }
+
+        func fetchLibrary(plan: LibrarySyncPlan) async throws -> LibraryBatch { LibraryBatch(queryStartedAt: Date()) }
+        func fetchPlaylistHeaders() async throws -> PlaylistHeaderList {
+            PlaylistHeaderList(headers: [], inventory: nil, queryStartedAt: Date())
+        }
+        func fetchPlaylistBodies(for headers: [PlaylistUpsertInput]) async throws -> [PlaylistEntry] { [] }
+
+        func getArtworkURL(path: String?, size: Int) async throws -> URL? {
+            guard let path else { return nil }
+            artworkPaths.append(path)
+            return coverURL
+        }
+    }
+
     private final class DelayedArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unchecked Sendable {
         private let gate: DelayedArtworkWriteGate
         private let writeStarted: XCTestExpectation
@@ -410,6 +434,71 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
             artworkManager.deletedRequests.isEmpty,
             "Invalidation must not remove the persistent artwork file needed for offline fallback."
         )
+    }
+
+    func testMergedPlaylistPrefersAvailableCoverOverCachedSecondary() async throws {
+        let preferredCover = try makeTemporaryJPEG(width: 320, height: 320)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let artworkManager = ArtworkDownloadManager(storageDirectory: directory)
+        defer {
+            try? FileManager.default.removeItem(at: preferredCover)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let provider = PlaylistArtworkProvider(coverURL: preferredCover)
+        let preferredSource = "plex:account-1:server-1"
+        let secondarySource = "plex:account-1:server-2"
+        let playlistID = "p1"
+        let path = "/library/metadata/p1/thumb"
+        let request = ArtworkRequest(
+            path: path, sourceKey: preferredSource, ratingKey: playlistID,
+            fallbackPath: path, fallbackRatingKey: playlistID, fallbackSourceKey: secondarySource,
+            identity: .init(ratingKey: playlistID, kind: .playlist, sourcePath: path, dateModifiedSeconds: 2),
+            fallbackIdentity: .init(ratingKey: playlistID, kind: .playlist, sourcePath: path, dateModifiedSeconds: 1),
+            tier: .standard, priority: .normal
+        )
+        let secondaryCover = directory.appendingPathComponent(
+            ArtworkDownloadManager.cacheFilename(
+                ratingKey: playlistID, type: .playlist, sourceCompositeKey: secondarySource
+            ))
+        let secondaryJPEG = try makeTemporaryJPEG(width: 512, height: 512, red: 0.8)
+        defer { try? FileManager.default.removeItem(at: secondaryJPEG) }
+        try FileManager.default.copyItem(at: secondaryJPEG, to: secondaryCover)
+        try JSONEncoder().encode(
+            ArtworkIdentity(
+                ratingKey: playlistID, type: .playlist, sourcePath: path, dateModifiedSeconds: 1,
+                sourceCompositeKey: secondarySource
+            )
+        ).write(to: secondaryCover.deletingPathExtension().appendingPathExtension("identity.json"))
+
+        let syncCoordinator = await makeOfflineSyncCoordinator(
+            artworkManager: artworkManager, accountManager: AccountManager(keychain: TestKeychain())
+        )
+        syncCoordinator.setSyncProvidersForTesting([provider.sourceIdentifier.compositeKey: provider])
+        let loader = ArtworkLoader(syncCoordinator: syncCoordinator, artworkDownloadManager: artworkManager)
+
+        let cached = await loader.cachedImage(for: request)
+        XCTAssertEqual(cached?.url, secondaryCover)
+
+        syncCoordinator.networkMonitor.injectNetworkStateForTesting(.online(.wifi), debounced: false)
+        await syncCoordinator.handleAppWillEnterForeground()
+        syncCoordinator.serverHealthChecker.setServerStateForTesting(
+            .offline, accountId: "account-1", serverId: "server-1")
+        let offline = await loader.resolvedImage(for: request)
+        XCTAssertEqual(offline?.url, secondaryCover)
+        let offlinePaths = await provider.artworkPaths
+        XCTAssertEqual(offlinePaths, [])
+
+        syncCoordinator.serverHealthChecker.setServerStateForTesting(
+            .connected(url: "https://example.com"), accountId: "account-1", serverId: "server-1"
+        )
+        let resolved = await loader.resolvedImage(for: request)
+        XCTAssertEqual(resolved?.identityKey, request.stableIdentityKey)
+        XCTAssertEqual(resolved?.url, preferredCover)
+        XCTAssertEqual(resolved.flatMap { pixelWidth(of: $0.image) }, 320)
+        let repeated = await loader.resolvedImage(for: request)
+        XCTAssertEqual(repeated?.url, preferredCover)
+        let onlinePaths = await provider.artworkPaths
+        XCTAssertEqual(onlinePaths, [path])
     }
 
     func testCustomTrackCoverWinsOfflineWithAndWithoutAlbumFallback() async throws {

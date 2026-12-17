@@ -9,8 +9,6 @@ struct InfoCard: View {
     private var settingsManager: SettingsManager { deps.settingsManager }
     @Environment(DependencyContainer.self) private var deps
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
-    @Environment(\.dismissViewportNowPlaying) private var dismissNowPlaying
-    @Environment(\.dismiss) private var dismiss
     // Metadata fetched asynchronously when the card becomes renderable.
     @State private var fetchedAlbum: Album?
     @State private var audioFileInfo: AudioFileInfo?
@@ -515,32 +513,19 @@ struct InfoCard: View {
         }
     }
 
-    /// Navigate to artist detail — store intent, then dismiss.
-    /// RootView executes the push from the Now Playing presenter dismissal.
     private func handleArtistTap(track: Track) {
         if let artistId = track.artistRatingKey {
             navigationCoordinator.navigateFromNowPlaying(
                 to: .artist(id: artistId, sourceKey: track.sourceCompositeKey)
             )
-            closeNowPlaying()
         }
     }
 
-    /// Navigate to album detail — store intent, then dismiss.
     private func handleAlbumTap(track: Track) {
         if let albumId = track.albumRatingKey {
             navigationCoordinator.navigateFromNowPlaying(
                 to: .album(id: albumId, sourceKey: track.sourceCompositeKey)
             )
-            closeNowPlaying()
-        }
-    }
-
-    private func closeNowPlaying() {
-        if let dismissNowPlaying {
-            dismissNowPlaying()
-        } else {
-            dismiss()
         }
     }
 

@@ -26,55 +26,41 @@ public struct MoodTracksView: View {
     }
 
     public var body: some View {
-        ZStack(alignment: .top) {
-            // Full-bleed background gradient
-            backgroundGradient
-                .ignoresSafeArea()
-
-            // UIKit or AppKit table; the mood header scrolls with the rows.
-            TrackListHost(
-                tracks: moodTracks,
-                configuration: NativeTrackListConfiguration(
-                    bottomContentInset: TrackListLayoutMetrics.miniPlayerBottomSpacing,
-                    supplementalMetadataWidth: trackListSupplementalMetadataWidth,
-                    currentTrackId: currentTrackId,
-                    availabilityGeneration: availabilityGeneration,
-                    activeDownloadTrackIdentities: activeDownloadTrackIdentities,
-                    interactionModel: trackInteractionModel
-                ),
-                tableHeaderContent: AnyView(moodHeader),
-                tableFooterContent: AnyView(moodFooter)
-            ) { _, index in
-                if !nowPlayingVM.isAutoplayEnabled {
-                    nowPlayingVM.toggleAutoplay()
-                }
-                nowPlayingVM.play(tracks: moodTracks, startingAt: index)
+        TrackListHost(
+            tracks: moodTracks,
+            configuration: NativeTrackListConfiguration(
+                usesDynamicTableHeaderHeight: true,
+                supplementalMetadataWidth: trackListSupplementalMetadataWidth,
+                currentTrackId: currentTrackId,
+                availabilityGeneration: availabilityGeneration,
+                activeDownloadTrackIdentities: activeDownloadTrackIdentities,
+                interactionModel: trackInteractionModel
+            ),
+            tableHeaderContent: AnyView(headerView),
+            tableFooterContent: hasLoadedTracks ? nil : AnyView(moodFooter)
+        ) { _, index in
+            if !nowPlayingVM.isAutoplayEnabled {
+                nowPlayingVM.toggleAutoplay()
             }
-            .measuredWidth(onChange: updateTrackListSupplementalMetadataWidth)
+            nowPlayingVM.play(tracks: moodTracks, startingAt: index)
         }
-        .navigationTitle(mood.title)
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-        #endif
-            .task {
-                await loadTracks()
-            }
-            .nowPlayingTrackListObservation(
-                nowPlayingVM: nowPlayingVM,
-                currentTrackId: $currentTrackId,
-                recentPlaylistTitle: $nvmRecentPlaylistTitle
-            )
-            .playlistActionPresentation(request: $playlistActionRequest, nowPlayingVM: nowPlayingVM)
-            .libraryItemInfoPresentation(request: $libraryItemInfoRequest)
-    }
-
-    // MARK: - Table Header (scrolls with tracks)
-
-    private var moodHeader: some View {
-        headerView
+        .measuredWidth(onChange: updateTrackListSupplementalMetadataWidth)
+        .collapsingTrackListTitle(mood.title)
+        .task {
+            await loadTracks()
+        }
+        .nowPlayingTrackListObservation(
+            nowPlayingVM: nowPlayingVM,
+            currentTrackId: $currentTrackId,
+            recentPlaylistTitle: $nvmRecentPlaylistTitle
+        )
+        .playlistActionPresentation(request: $playlistActionRequest, nowPlayingVM: nowPlayingVM)
+        .libraryItemInfoPresentation(request: $libraryItemInfoRequest)
     }
 
     // MARK: - Table Footer (loading/error/empty states)
+
+    private var hasLoadedTracks: Bool { !isLoading && error == nil && !moodTracks.isEmpty }
 
     @ViewBuilder
     private var moodFooter: some View {
@@ -108,27 +94,6 @@ public struct MoodTracksView: View {
         }
     }
 
-    // MARK: - Header Views
-
-    private var backgroundGradient: some View {
-        LinearGradient(
-            colors: [
-                moodColor.opacity(EnsembleScaffold.MoodDetail.backgroundStrongOpacity),
-                moodColor.opacity(EnsembleScaffold.MoodDetail.backgroundSoftOpacity),
-            ],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
-        .mask(
-            LinearGradient(
-                colors: [.white, .clear],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        )
-        .frame(height: EnsembleScaffold.MoodDetail.backgroundHeight)
-    }
-
     private func updateTrackListSupplementalMetadataWidth(_ newWidth: CGFloat) {
         if abs(trackListSupplementalMetadataWidth - newWidth) > 1 {
             trackListSupplementalMetadataWidth = newWidth
@@ -153,16 +118,13 @@ public struct MoodTracksView: View {
     }
 
     private var headerView: some View {
-        MediaDetailSurface<EmptyView>.VirtualCollectionHeader(
+        MediaDetailSurface<EmptyView>.PlaybackHeader(
             title: mood.title,
             isDisabled: moodTracks.isEmpty,
             artwork: {
                 MediaDetailSurface<EmptyView>.SymbolArtwork(
                     systemImage: EnsembleDesign.Icon.playlist,
-                    foregroundColor: moodColor,
-                    backgroundColor: moodColor.opacity(EnsembleScaffold.MoodDetail.symbolBackgroundOpacity),
-                    dimension: EnsembleScaffold.MoodDetail.heroArtworkDimension,
-                    iconSize: EnsembleScaffold.MoodDetail.heroIconSize
+                    foregroundColor: moodColor
                 )
             },
             play: {
@@ -190,12 +152,7 @@ public struct MoodTracksView: View {
 
     /// Generate a deterministic color based on mood name
     private var moodColor: Color {
-        let colors: [Color] = [
-            .blue, .purple, .pink, .red, .orange, .yellow, .green, .teal, .indigo,
-        ]
-
-        let hash = mood.title.utf8.reduce(0) { ($0 &* EnsembleScaffold.MediaCard.genreHashMultiplier) &+ Int($1) }
-        return colors[abs(hash) % colors.count]
+        EnsembleScaffold.MediaCard.genreColor(for: mood.title)
     }
 
     private func loadTracks() async {

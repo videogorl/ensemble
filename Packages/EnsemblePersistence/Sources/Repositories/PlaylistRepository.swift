@@ -213,6 +213,7 @@ public protocol PlaylistRepositoryProtocol: Sendable {
     func fetchPlaylists(sourceCompositeKey: String?) async throws -> [CDPlaylist]
     func fetchPlaylists(sourceCompositeKeys: Set<String>) async throws -> [CDPlaylist]
     func countPlaylists(sourceCompositeKeys: Set<String>?) async throws -> Int
+    @MainActor func fetchPlaylistTitle(ratingKey: String, sourceCompositeKey: String) throws -> String?
     /// Fetches one source-scoped playlist with memberships for detail and body operations.
     func fetchPlaylist(ratingKey: String, sourceCompositeKey: String?) async throws -> CDPlaylist?
     /// Fetches one playlist's metadata without loading track memberships.
@@ -264,6 +265,8 @@ public protocol PlaylistRepositoryProtocol: Sendable {
 }
 
 public extension PlaylistRepositoryProtocol {
+    @MainActor func fetchPlaylistTitle(ratingKey: String, sourceCompositeKey: String) throws -> String? { nil }
+
     func fetchPlaylists(sourceCompositeKeys: Set<String>) async throws -> [CDPlaylist] {
         guard !sourceCompositeKeys.isEmpty else { return [] }
         return try await fetchPlaylists().filter {
@@ -714,6 +717,17 @@ public final class PlaylistRepository: PlaylistRepositoryProtocol, @unchecked Se
                 }
             }
         }
+    }
+
+    @MainActor
+    public func fetchPlaylistTitle(ratingKey: String, sourceCompositeKey: String) throws -> String? {
+        let request = NSFetchRequest<NSDictionary>(entityName: "CDPlaylist")
+        request.resultType = .dictionaryResultType
+        request.predicate = RepositoryPredicates.ratingKey(ratingKey, sourceCompositeKey: sourceCompositeKey)
+        request.propertiesToFetch = ["title"]
+        request.includesPendingChanges = false
+        request.fetchLimit = 1
+        return try coreDataStack.viewContext.fetch(request).first?["title"] as? String
     }
 
     public func fetchPlaylistHeader(ratingKey: String, sourceCompositeKey: String?) async throws -> CDPlaylist? {

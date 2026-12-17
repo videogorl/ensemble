@@ -85,11 +85,23 @@ struct YourStatsSection: View {
         for range in ranges {
             guard let model = models[range] else { continue }
             if force { await model.reload() } else { await model.reloadIfNeeded() }
+            await recordSummary(from: model, for: range)
         }
         if !hasLoadedBefore, models.values.allSatisfy({ $0.phase == .loaded }) {
             YourStatsCardCache.save(Array(summaries.values))
             hasLoadedBefore = true
         }
+    }
+
+    private func recordSummary(from model: StatsViewModel, for range: StatsRange) async {
+        let revision = model.revision
+        guard revision > 0 else { return }
+        guard let snapshot = model.snapshot, !snapshot.isEmpty else { return record(nil, for: range) }
+        let artists = Array(model.ranked(.artist, by: .minutes).prefix(20))
+        let resolved = await model.libraryItems(for: artists, key: "")
+        guard !Task.isCancelled, model.revision == revision else { return }
+        record(
+            YourStatsCardSummary(snapshot: snapshot, topArtist: resolved.visible(artists).first?.title), for: range)
     }
 
     private func record(_ summary: YourStatsCardSummary?, for range: StatsRange) {
@@ -98,36 +110,25 @@ struct YourStatsSection: View {
     }
 
     private var section: some View {
-        VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.subsectionSpacing) {
-            EnsembleContentSectionHeader("Your Stats")
-                .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: EnsembleScaffold.Discovery.gridSpacing) {
-                    ForEach(ranges) { range in
-                        YourStatsCard(
-                            range: range,
-                            model: models[range],
-                            saved: summaries[range],
-                            savedSourcesStillCount: deps.statsSourcesAreCurrent(summaries[range]?.sources ?? []),
-                            stats: stats,
-                            report: { record($0, for: range) }
-                        )
-                        .containerRelativeFrame(.horizontal) { width, _ in cardWidth(in: width) }
-                    }
-                }
-                // Every card as tall as the tallest, whichever lines each one has.
-                .fixedSize(horizontal: false, vertical: true)
-                .scrollTargetLayout()
+        MediaShelf("Your Stats") {
+            ForEach(ranges) { range in
+                YourStatsCard(
+                    range: range,
+                    model: models[range],
+                    saved: summaries[range],
+                    savedSourcesStillCount: deps.statsSourcesAreCurrent(summaries[range]?.sources ?? []),
+                    stats: stats
+                )
+                .containerRelativeFrame(.horizontal) { width, _ in cardWidth(in: width) }
             }
-            .contentMargins(.horizontal, EnsembleDesign.Spacing.lg, for: .scrollContent)
-            .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         }
+        .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
     }
 
     /// All three side by side when they fit; otherwise as many as fit, leaving the next card's edge in view.
     private func cardWidth(in width: CGFloat) -> CGFloat {
-        let spacing = EnsembleScaffold.Discovery.gridSpacing
+        let spacing = EnsembleScaffold.MediaCard.gridSpacing
         let count = ranges.count
         let fitting = min(count, max(1, Int((width + spacing) / (minimumCardWidth + spacing))))
         guard fitting < count else { return (width - spacing * CGFloat(count - 1)) / CGFloat(count) }
@@ -141,7 +142,6 @@ private struct YourStatsCard: View {
     let saved: YourStatsCardSummary?
     let savedSourcesStillCount: Bool
     let stats: StatsViewModel?
-    let report: (YourStatsCardSummary?) -> Void
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
 
     var body: some View {
@@ -149,27 +149,23 @@ private struct YourStatsCard: View {
             Task { await stats?.show(StatsPeriod(range: range)) }
             navigationCoordinator.route(to: .view(.stats))
         } label: {
-            content
-                .padding(EnsembleDesign.Spacing.lg)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .background(
-                    EnsembleDesign.Color.statsCardSurface,
-                    in: RoundedRectangle(cornerRadius: EnsembleDesign.Radius.card, style: .continuous)
-                )
-                .contentShape(Rectangle())
+            ZStack(alignment: .topLeading) {
+                card(.placeholder(for: range), isPlaceholder: true)
+                    .hidden()
+                content
+            }
+            .padding(EnsembleDesign.Spacing.lg)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .background(
+                EnsembleDesign.Color.statsCardSurface,
+                in: RoundedRectangle(cornerRadius: EnsembleDesign.Radius.card, style: .continuous)
+            )
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(StatsIdentifiers.yourStatsCard(range))
         .animation(.easeInOut(duration: 0.3), value: saved)
-        .task(id: model?.revision) {
-            guard let model, model.revision > 0 else { return }
-            guard let snapshot = model.snapshot, !snapshot.isEmpty else { return report(nil) }
-            let artists = Array(model.ranked(.artist, by: .minutes).prefix(20))
-            let resolved = await model.libraryItems(for: artists, key: "")
-            guard !Task.isCancelled else { return }
-            report(YourStatsCardSummary(snapshot: snapshot, topArtist: resolved.visible(artists).first?.title))
-        }
     }
 
     @ViewBuilder

@@ -262,7 +262,7 @@ public struct QueueTableView: UIViewRepresentable {
     let onRemoveFromQueue: (String) -> Bool
     let swipeLayout: TrackSwipeLayout
     let onDrawerDismiss: (() -> Void)?
-    let playlistRemoval: (PlaylistQueueOrigin, Track) -> (() -> Void)?
+    let playlistRemoval: (PlaylistQueueOrigin?, Track) -> NowPlayingViewModel.PlaylistRemoval?
     let onMoveItem: (String, Int, Int, QueueItemSource?) -> Void
 
     @Environment(DependencyContainer.self) private var dependencies
@@ -281,7 +281,7 @@ public struct QueueTableView: UIViewRepresentable {
         swipeLayout: TrackSwipeLayout,
         onDrawerDismiss: (() -> Void)?,
 
-        playlistRemoval: @escaping (PlaylistQueueOrigin, Track) -> (() -> Void)?,
+        playlistRemoval: @escaping (PlaylistQueueOrigin?, Track) -> NowPlayingViewModel.PlaylistRemoval?,
         onMoveItem: @escaping (String, Int, Int, QueueItemSource?) -> Void
     ) {
         self.queueItems = queueItems
@@ -429,7 +429,7 @@ public struct QueueTableView: UIViewRepresentable {
         var onDrawerDismiss: (() -> Void)?
         let toastCenter: ToastCenter
         private var drawerPanStartedAtTop = false
-        var playlistRemoval: (PlaylistQueueOrigin, Track) -> (() -> Void)?
+        var playlistRemoval: (PlaylistQueueOrigin?, Track) -> NowPlayingViewModel.PlaylistRemoval?
         var onMoveItem: (String, Int, Int, QueueItemSource?) -> Void
         var artworkLoader: ArtworkLoaderProtocol
         var shareService: ShareService
@@ -492,7 +492,7 @@ public struct QueueTableView: UIViewRepresentable {
             swipeLayout: TrackSwipeLayout,
             onDrawerDismiss: (() -> Void)?,
             toastCenter: ToastCenter,
-            playlistRemoval: @escaping (PlaylistQueueOrigin, Track) -> (() -> Void)?,
+            playlistRemoval: @escaping (PlaylistQueueOrigin?, Track) -> NowPlayingViewModel.PlaylistRemoval?,
             onMoveItem: @escaping (String, Int, Int, QueueItemSource?) -> Void,
             artworkLoader: ArtworkLoaderProtocol,
             shareService: ShareService
@@ -827,15 +827,15 @@ public struct QueueTableView: UIViewRepresentable {
             guard let queueItem = sections.lazy.flatMap(\.items).first(where: { $0.id == itemId }) else { return nil }
             let track = queueItem.track
             let resolvedActions = interactionModel.resolve(for: track)
-            let removal = queueItem.playlistOrigin.flatMap { playlistRemoval($0, track) }
+            let removal = playlistRemoval(queueItem.playlistOrigin, track)
 
             return NativeMediaTableActionBuilder.contextMenu(
                 for: track,
                 resolvedActions: resolvedActions,
                 context: queueIndex == nil ? .history : .queue(canRemove: true),
                 interaction: interaction,
-                onRemoveFromPlaylist: removal,
-                removeFromPlaylistTitle: removal == nil ? nil : queueItem.playlistOrigin?.title,
+                onRemoveFromPlaylist: removal?.remove,
+                removeFromPlaylistTitle: removal?.origin.title,
                 onRemoveFromQueue: queueIndex.map { _ in
                     { [weak self] in _ = self?.onRemoveFromQueue(itemId) }
                 }

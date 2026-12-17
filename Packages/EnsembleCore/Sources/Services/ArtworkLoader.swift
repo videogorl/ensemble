@@ -147,7 +147,9 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
             guard !task.isCancelled else { return .unavailable(.noArtworkURL) }
             guard tasks[key] == task else { return outcome }
             tasks[key] = nil
-            if policy != .transient, case .resolved(let image) = outcome {
+            if policy != .transient, case .resolved(let image) = outcome,
+                !request.prefersPrimaryPlaylistArtwork || image.identityKey == request.stableIdentityKey
+            {
                 loader.resolvedImageCache.setObject(
                     ResolvedImageCacheEntry(image), forKey: key.identity as NSString,
                     cost: ArtworkBlurRenderer.memoryCost(of: image.image)
@@ -338,8 +340,10 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
             }
             return .resolved(resolved)
         }
-        var pending: [(ArtworkRequest, URL?)] = []
-        for candidate in request.candidates {
+        let tryPreferredCoverFirst = policy == .allowRemote && request.prefersPrimaryPlaylistArtwork
+        var pending: [(candidate: ArtworkRequest, fallback: URL?)] = []
+        var failure = ArtworkImageResolutionUnavailableReason.noArtworkURL
+        for (index, candidate) in request.candidates.enumerated() {
             guard !Task.isCancelled else { return .unavailable(.noArtworkURL) }
             let local = await localMatch(for: candidate)
             if let local, local.satisfiesRequest,
@@ -347,59 +351,61 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
             {
                 return .resolved(resolved)
             }
+            if tryPreferredCoverFirst, index == 0 {
+                switch await resolveRemoteArtwork(for: candidate) {
+                case .resolved(let image): return .resolved(image)
+                case .unavailable(let reason): failure = reason
+                }
+            }
             pending.append((candidate, local?.url))
         }
         guard policy == .allowRemote else { return .unavailable(.noArtworkURL) }
 
-        var failedURL: URL?
-        for (candidate, fallback) in pending {
+        for (index, entry) in pending.enumerated() {
             guard !Task.isCancelled else { return .unavailable(.noArtworkURL) }
-            let persistentIdentity = candidate.identity?
-                .scoped(to: candidate.sourceKey)
-                .persistentIdentity(requestedPixelDimension: candidate.tier.rawValue)
-            if let persistentIdentity,
-                case .deferred = await artworkDownloadManager.remoteArtworkRequestDecision(for: persistentIdentity)
-            {
-                if let fallback, let resolved = await image(at: fallback, for: candidate) {
-                    return .resolved(resolved)
-                }
-                continue
-            }
-
-            let url = await artworkURLAsync(
-                for: candidate.path,
-                sourceKey: candidate.sourceKey,
-                ratingKey: candidate.ratingKey,
-                fallbackPath: nil,
-                fallbackRatingKey: nil,
-                size: candidate.tier.rawValue, usesPersistentCache: false
-            )
-
-            if let url {
-                let cacheResult = await cacheRemoteArtwork(
-                    from: url,
-                    identity: candidate.identity?.scoped(to: candidate.sourceKey),
-                    minimumPixelDimension: candidate.tier.rawValue, checkedLocalCache: true
-                )
-                if case .cached(let localURL) = cacheResult,
-                   let resolved = await image(at: localURL, for: candidate) {
-                    return .resolved(resolved)
-                }
-                if case .unavailable = cacheResult {
-                    failedURL = url
-                } else if let resolved = await image(at: url, for: candidate) {
-                    return .resolved(resolved)
-                } else {
-                    failedURL = url
+            if !tryPreferredCoverFirst || index > 0 {
+                switch await resolveRemoteArtwork(for: entry.candidate) {
+                case .resolved(let image): return .resolved(image)
+                case .unavailable(.noArtworkURL): break
+                case .unavailable(let reason): failure = reason
                 }
             }
-
-            if let fallback, let resolved = await image(at: fallback, for: candidate) {
+            if let fallback = entry.fallback, let resolved = await image(at: fallback, for: entry.candidate) {
                 return .resolved(resolved)
             }
         }
 
-        return failedURL.map { .unavailable(.imageLoadFailed($0)) } ?? .unavailable(.noArtworkURL)
+        return .unavailable(failure)
+    }
+
+    private func resolveRemoteArtwork(for candidate: ArtworkRequest) async -> ArtworkImageResolutionOutcome {
+        let identity = candidate.identity?.scoped(to: candidate.sourceKey)
+        let dimension = candidate.tier.rawValue
+        if let persistentIdentity = identity?.persistentIdentity(requestedPixelDimension: dimension),
+            case .deferred = await artworkDownloadManager.remoteArtworkRequestDecision(for: persistentIdentity)
+        {
+            return .unavailable(.noArtworkURL)
+        }
+        guard
+            let url = await artworkURLAsync(
+                for: candidate.path, sourceKey: candidate.sourceKey, ratingKey: candidate.ratingKey,
+                size: dimension, usesPersistentCache: false
+            )
+        else { return .unavailable(.noArtworkURL) }
+
+        let cacheResult = await cacheRemoteArtwork(
+            from: url, identity: identity, minimumPixelDimension: dimension, checkedLocalCache: true
+        )
+        switch cacheResult {
+        case .cached(let localURL):
+            if let resolved = await image(at: localURL, for: candidate) { return .resolved(resolved) }
+        case .unavailable:
+            return .unavailable(.imageLoadFailed(url))
+        case .notAttempted:
+            break
+        }
+        if let resolved = await image(at: url, for: candidate) { return .resolved(resolved) }
+        return .unavailable(.imageLoadFailed(url))
     }
 
     @MainActor

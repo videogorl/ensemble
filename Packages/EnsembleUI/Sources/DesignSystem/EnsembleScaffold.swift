@@ -21,37 +21,24 @@ public enum EnsembleScaffold {
     }
 
     public enum MediaCard {
+        public static let pageMargin = TrackListLayoutMetrics.rowHorizontalPadding
+        public static let shelfCardWidth: CGFloat = 140
+        public static let largeColumnWidth: ClosedRange<CGFloat> = 136...172
+        public static let compactColumnWidth: ClosedRange<CGFloat> = 100...140
         public static let textSpacing = EnsembleDesign.Spacing.cardTextGap
         public static let contentSpacing = EnsembleDesign.Spacing.sm
         public static let gridSpacing = EnsembleDesign.Spacing.cardGridGap
         public static let rowSpacing = EnsembleDesign.Spacing.cardRowGap
-        public static let albumGridRowSpacing = rowSpacing
-        public static let albumShelfSpacing = rowSpacing
-        public static let hubArtworkDimension: CGFloat = 140
-        public static let horizontalScrollMetadataHeight: CGFloat = 78
-        public static let metadataTextHeight: CGFloat = 66
-        public static let compactColumnMinimum: CGFloat = 100
-        public static let compactColumnMaximum: CGFloat = 140
-        public static let shelfColumnMinimum: CGFloat = 140
-        public static let shelfColumnMaximum: CGFloat = 180
-        public static let prominentColumnMinimum: CGFloat = 136
-        public static let prominentColumnMaximum: CGFloat = 172
-        public static let personColumnMaximum: CGFloat = 120
         public static let genreGradientTopOpacity = 0.8
         public static let genreGradientBottomOpacity = 0.4
-        public static let genreHashMultiplier = 31
-        public static let genrePalette: [Color] = [
+        private static let genreHashMultiplier = 31
+        private static let genrePalette: [Color] = [
             .blue, .purple, .pink, .red, .orange, .yellow, .green, .teal, .indigo
         ]
 
-        public static var personGridColumns: [GridItem] {
-            [
-                GridItem(
-                    .adaptive(minimum: compactColumnMinimum, maximum: personColumnMaximum),
-                    spacing: gridSpacing,
-                    alignment: .top
-                )
-            ]
+        public static func genreColor(for name: String) -> Color {
+            let hash = name.utf8.reduce(0) { ($0 &* genreHashMultiplier) &+ Int($1) }
+            return genrePalette[abs(hash) % genrePalette.count]
         }
     }
 
@@ -125,37 +112,10 @@ public enum EnsembleScaffold {
         public static let fillColor = EnsembleDesign.Material.Role.selection.fallbackBackgroundColor
     }
 
-    public enum VirtualDetailHeader {
-        public static let heroIconSize: CGFloat = 80
-        public static let heroArtworkDimension: CGFloat = 140
-        public static let symbolBackgroundOpacity = 0.16
-    }
-
-    public enum Favorites {
-        public static let heroIconSize = EnsembleScaffold.VirtualDetailHeader.heroIconSize
-        public static let heroArtworkDimension = EnsembleScaffold.VirtualDetailHeader.heroArtworkDimension
-        public static let headerBottomPadding = EnsembleDesign.Spacing.xl
-        public static let metadataSpacing = EnsembleDesign.Spacing.xs
-    }
-
-    public enum MoodDetail {
-        public static let heroIconSize = EnsembleScaffold.VirtualDetailHeader.heroIconSize
-        public static let heroArtworkDimension = EnsembleScaffold.VirtualDetailHeader.heroArtworkDimension
-        public static let backgroundHeight: CGFloat = 400
-        public static let backgroundStrongOpacity = 0.6
-        public static let backgroundSoftOpacity = 0.3
-        public static let symbolBackgroundOpacity = EnsembleScaffold.VirtualDetailHeader.symbolBackgroundOpacity
-    }
-
-    public enum Genres {
-        public static let detailHeaderSpacing = EnsembleDesign.Spacing.xs
-    }
-
     public enum Discovery {
         public static let sectionSpacing = EnsembleDesign.Spacing.xxl
         public static let exploreSectionSpacing = EnsembleDesign.Spacing.xxxl
         public static let subsectionSpacing = EnsembleDesign.Spacing.md
-        public static let gridSpacing = EnsembleDesign.Spacing.lg
         public static let loadingPlaceholderHeight: CGFloat = 200
         public static let loadingVerticalPadding = EnsembleDesign.Spacing.xl
         public static let recentSearchRowHeight = EnsembleScaffold.UtilityRow.artworkDimension
@@ -284,7 +244,6 @@ public enum EnsembleScaffold {
 
     public enum TabEditor {
         public static let maximumTabBarItems = 4
-        public static let rowIconWidth = EnsembleScaffold.UtilityRow.statusIconWidth
         public static let addRemoveAnimationDuration = EnsembleDesign.Animation.quickDuration
     }
 
@@ -304,6 +263,9 @@ public enum EnsembleScaffold {
     }
 
     public enum DetailSurface {
+        public static let symbolIconSize: CGFloat = 80
+        public static let symbolArtworkDimension: CGFloat = 140
+        public static let symbolBackgroundOpacity = 0.16
         public static let wideHeaderThreshold = EnsembleDesign.Breakpoint.detailWideHeader
         public static let compactHeaderSpacing = EnsembleDesign.Spacing.lg
         public static let wideHeaderSpacing = EnsembleDesign.Spacing.xxl
@@ -333,15 +295,9 @@ public enum EnsembleScaffold {
     }
 
     public enum DownloadDetail {
-        public static let headerSpacing = EnsembleDesign.Spacing.lg
-        public static let metadataSpacing = EnsembleDesign.Spacing.sm
         public static let progressSpacing = EnsembleDesign.Spacing.xs
         public static let bannerSpacing = EnsembleDesign.Spacing.sm
-        public static let headerIconDimension: CGFloat = 120
-        public static let headerIconSize = EnsembleDesign.Typography.emptyStateIcon
-        public static let backgroundHeight: CGFloat = 400
         public static let progressMaxWidth: CGFloat = 280
-        public static let backgroundAccentOpacity = 0.3
     }
 
     public enum NowPlaying {
@@ -668,13 +624,11 @@ public struct LibraryBrowseCountFooter: View {
     private let count: Int
     private let singular: String
     private let plural: String
-    private let bottomClearance: CGFloat
 
-    public init(count: Int, singular: String, plural: String, bottomClearance: CGFloat = EnsembleDesign.Spacing.none) {
+    public init(count: Int, singular: String, plural: String) {
         self.count = count
         self.singular = singular
         self.plural = plural
-        self.bottomClearance = bottomClearance
     }
 
     public var body: some View {
@@ -684,7 +638,6 @@ public struct LibraryBrowseCountFooter: View {
             .frame(maxWidth: .infinity)
             .padding(.horizontal, EnsembleDesign.Spacing.lg)
             .padding(.top, EnsembleDesign.Spacing.lg)
-            .padding(.bottom, EnsembleDesign.Spacing.xxl + bottomClearance)
             .accessibilityLabel(label)
     }
 

@@ -498,15 +498,11 @@ public struct SidebarView: View {
     /// The name the sidebar shows for the selected single-pane section.
     private var singlePaneTitle: String {
         switch selection {
+        case .library(.favorites), .playlist, .mergedPlaylist, .cloudPlaylist: return ""
         case .library(let tab): return tab.rawValue
-        case .playlist(let id, let sourceKey):
-            return (cachedSmartPlaylists + cachedRegularPlaylists)
-                .first { $0.playlistID == id && $0.sourceKey == sourceKey }?.title ?? ""
-        case .mergedPlaylist(let title, _): return title
-        case .cloudPlaylist(let id):
-            return (cachedSmartPlaylists + cachedRegularPlaylists).first { $0.cloudPlaylistID == id }?.title ?? ""
-        case .pin(let id, let sourceKey, let type):
-            return resolvedPin(id: id, sourceKey: sourceKey, type: type)?.pinnedItem.title ?? ""
+        case .pin(let id, let sourceKey, .artist):
+            return resolvedPin(id: id, sourceKey: sourceKey, type: .artist)?.pinnedItem.title ?? ""
+        case .pin: return ""
         case .hidden: return "Hidden"
         case nil: return ""
         }
@@ -732,7 +728,6 @@ public struct SidebarView: View {
             }
         }
         .environment(\.mediaNavigationTransitionNamespace, mediaNavigationNamespace)
-        .auroraBackgroundSupport()
     }
 
     private var detailRootIdentity: SidebarSelection {
@@ -891,6 +886,7 @@ public struct SidebarView: View {
     ) -> some View {
         content()
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .rootPage()
     }
 
     @ViewBuilder

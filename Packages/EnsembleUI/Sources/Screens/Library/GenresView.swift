@@ -121,7 +121,6 @@ public struct GenresView: View {
         }
         .listStyle(.plain)
         .foregroundScrollActivity()
-        .miniPlayerBottomSpacing()
     }
 
     private func openGenrePage(_ genre: DisplayGenre) {
@@ -144,17 +143,11 @@ public struct GenresView: View {
 }
 
 struct GenreDetailContentView: View {
-    enum PresentationStyle {
-        case navigationPage
-        case splitPane
-    }
-
     @Bindable var libraryVM: LibraryViewModel
     @Environment(DependencyContainer.self) private var dependencies
     private var settingsManager: SettingsManager { dependencies.settingsManager }
     let genre: DisplayGenre
     let nowPlayingVM: NowPlayingViewModel
-    let presentationStyle: PresentationStyle
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
     @State private var showFilterSheet = false
     @State private var shuffleRequested: Bool?
@@ -162,13 +155,11 @@ struct GenreDetailContentView: View {
     init(
         libraryVM: LibraryViewModel,
         genre: DisplayGenre,
-        nowPlayingVM: NowPlayingViewModel,
-        presentationStyle: PresentationStyle = .splitPane
+        nowPlayingVM: NowPlayingViewModel
     ) {
         self.libraryVM = libraryVM
         self.genre = genre
         self.nowPlayingVM = nowPlayingVM
-        self.presentationStyle = presentationStyle
     }
 
     var body: some View {
@@ -177,16 +168,11 @@ struct GenreDetailContentView: View {
         let displayAlbums = DisplayAlbum.group(albums, preferences: settingsManager.mergingPreferences)
         let sections = albumSections(from: displayAlbums)
 
-        VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.none) {
-            if genreAlbums.isEmpty {
-                LargeScreenPlaceholderView(systemImage: EnsembleDesign.Icon.album, title: "No Albums")
-            } else {
-                genreAlbumList(
-                    albums: displayAlbums,
-                    sections: sections
-                )
-            }
-        }
+        genreAlbumList(
+            albums: displayAlbums,
+            sections: sections,
+            emptyTitle: genreAlbums.isEmpty ? "No Albums" : "No Matching Albums"
+        )
         .task(id: shuffleRequested) {
             guard let shuffle = shuffleRequested else { return }
             let tracks = await libraryVM.playbackTracks(for: displayAlbums)
@@ -200,7 +186,7 @@ struct GenreDetailContentView: View {
             }
         }
         .onDisappear { shuffleRequested = nil }
-        .genreDetailNavigationTitle(genre.title, presentationStyle: presentationStyle)
+        .collapsingDetailHeaderTitle(genre.title)
         .genreAlbumSearchable(text: $libraryVM.genreDetailAlbumFilterOptions.searchText)
         .toolbar {
             EnsembleBrowseToolbar(isVisible: !genreAlbums.isEmpty) {
@@ -220,52 +206,34 @@ struct GenreDetailContentView: View {
     }
 
     private func genreHeader(albums: [DisplayAlbum]) -> some View {
-        VStack(alignment: .leading, spacing: EnsembleScaffold.Genres.detailHeaderSpacing) {
-            Text(genre.title)
-                .font(EnsembleDesign.Typography.stateTitle)
-                .fontWeight(.semibold)
-            Text("\(albums.count) album\(albums.count == 1 ? "" : "s")")
-                .font(EnsembleDesign.Typography.stateMessage)
-                .foregroundColor(EnsembleDesign.Color.secondaryText)
-        }
-        .padding(EnsembleDesign.Spacing.lg)
-    }
-
-    private func genreControls(albums: [DisplayAlbum]) -> some View {
-        playbackActionButtons(albums: albums)
-        .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
-        .padding(.top, presentationStyle == .splitPane ? EnsembleDesign.Spacing.none : EnsembleDesign.Spacing.md)
-        .padding(.bottom, EnsembleDesign.Spacing.md)
-    }
-
-    private func playbackActionButtons(albums: [DisplayAlbum]) -> some View {
-        MediaDetailSurface<EmptyView>.PlaybackActionRow(
-            horizontalPadding: EnsembleDesign.Spacing.none,
-            bottomPadding: EnsembleDesign.Spacing.none,
+        MediaDetailSurface<EmptyView>.PlaybackHeader(
+            title: genre.title,
+            subtitle: "\(albums.count) album\(albums.count == 1 ? "" : "s")",
             isDisabled: shuffleRequested != nil || !libraryVM.hasPlaybackTracks(for: albums),
+            artwork: {
+                MediaDetailSurface<EmptyView>.SymbolArtwork(
+                    systemImage: EnsembleDesign.Icon.genre,
+                    foregroundColor: EnsembleDesign.Color.accent
+                )
+            },
             play: { shuffleRequested = false },
             shuffle: { shuffleRequested = true }
-        ) {
-            EmptyView()
-        }
+        )
     }
 
     private func genreAlbumList(
         albums: [DisplayAlbum],
-        sections: [LibraryViewModel.AlbumSection]
+        sections: [LibraryViewModel.AlbumSection],
+        emptyTitle: String
     ) -> some View {
         ScrollViewReader { proxy in
             GeometryReader { geometry in
                 ScrollView {
                     VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.none) {
-                        if presentationStyle == .splitPane {
-                            genreHeader(albums: albums)
-                        }
-
-                        genreControls(albums: albums)
+                        genreHeader(albums: albums)
 
                         if albums.isEmpty {
-                            LargeScreenPlaceholderView(systemImage: EnsembleDesign.Icon.album, title: "No Matching Albums")
+                            LargeScreenPlaceholderView(systemImage: EnsembleDesign.Icon.album, title: emptyTitle)
                         } else {
                             AlbumGrid(
                                 albums: albums,
@@ -275,9 +243,7 @@ struct GenreDetailContentView: View {
                             )
                         }
                     }
-                    .padding(.vertical)
                 }
-                .miniPlayerBottomSpacing()
                 .libraryScrollIndexOverlay(.centered) {
                     if isSortIndexed && !sections.isEmpty && ScrollIndex.isVisible(forContainerWidth: geometry.size.width) {
                         ScrollIndex(
@@ -432,28 +398,7 @@ private struct GenreAlbumSearchModifier: ViewModifier {
     }
 }
 
-private struct GenreDetailNavigationTitleModifier: ViewModifier {
-    let title: String
-    let presentationStyle: GenreDetailContentView.PresentationStyle
-
-    func body(content: Content) -> some View {
-        switch presentationStyle {
-        case .navigationPage:
-            content.navigationTitle(title)
-        case .splitPane:
-            content
-        }
-    }
-}
-
 private extension View {
-    func genreDetailNavigationTitle(
-        _ title: String,
-        presentationStyle: GenreDetailContentView.PresentationStyle
-    ) -> some View {
-        modifier(GenreDetailNavigationTitleModifier(title: title, presentationStyle: presentationStyle))
-    }
-
     func genreAlbumSearchable(text: Binding<String>) -> some View {
         modifier(GenreAlbumSearchModifier(text: text))
     }

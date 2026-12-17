@@ -17,6 +17,7 @@ struct MacNativeTrackTableView: NSViewRepresentable {
     let onTrackTap: (Track, Int, String?) -> Void
 
     @Environment(DependencyContainer.self) private var dependencies
+    @Environment(\.collapsingToolbarScrollState) private var collapsingToolbarScrollState
     @Environment(\.trackListDisplayRatingsRevision) private var displayRatingsRevision
 
     static var deterministicWideHeaderHeight: CGFloat {
@@ -76,6 +77,15 @@ struct MacNativeTrackTableView: NSViewRepresentable {
         scrollView.autohidesScrollers = true
         scrollView.documentView = tableView
         context.coordinator.tableView = tableView
+        if collapsingToolbarScrollState != nil {
+            scrollView.contentView.postsBoundsChangedNotifications = true
+            NotificationCenter.default.addObserver(
+                context.coordinator,
+                selector: #selector(Coordinator.scrollBoundsDidChange(_:)),
+                name: NSView.boundsDidChangeNotification,
+                object: scrollView.contentView
+            )
+        }
         return scrollView
     }
 
@@ -87,6 +97,7 @@ struct MacNativeTrackTableView: NSViewRepresentable {
         if change != .none {
             EnsembleLogger.debug("Track table \(change) (\(newState.rows.sections.count) sections)")
         }
+        coordinator.collapsingToolbarScrollState = collapsingToolbarScrollState
         coordinator.state = newState
         coordinator.configuration = configuration
         // Hosted cells are separate SwiftUI roots and do not inherit the environment.
@@ -132,6 +143,16 @@ struct MacNativeTrackTableView: NSViewRepresentable {
             tableView.scrollRowToVisible(targetRow)
             context.coordinator.consumedSelectedTrackId = selectedTrackId
         }
+        coordinator.updateToolbarTitle()
+    }
+
+    static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
+        NotificationCenter.default.removeObserver(
+            coordinator,
+            name: NSView.boundsDidChangeNotification,
+            object: scrollView.contentView
+        )
+        coordinator.collapsingToolbarScrollState?.isTitleVisible = false
     }
 
     private func makeState() -> TrackListChange.State {
@@ -197,6 +218,7 @@ struct MacNativeTrackTableView: NSViewRepresentable {
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         var state: TrackListChange.State
         var configuration: NativeTrackListConfiguration
+        var collapsingToolbarScrollState: CollapsingToolbarScrollState?
         var playingTint: PlayingTint?
         var tableHeaderContent: AnyView?
         var tableFooterContent: AnyView?
@@ -243,6 +265,19 @@ struct MacNativeTrackTableView: NSViewRepresentable {
             self.onTrackTap = onTrackTap
             super.init()
             rebuildRows()
+        }
+
+        @objc func scrollBoundsDidChange(_ notification: Notification) {
+            updateToolbarTitle()
+        }
+
+        func updateToolbarTitle() {
+            guard let collapsingToolbarScrollState, let tableView, state.hasHeader,
+                tableView.numberOfRows > 0
+            else { return }
+            let header = tableView.rect(ofRow: 0)
+            let visibleTop = tableView.visibleRect.minY + (tableView.enclosingScrollView?.contentInsets.top ?? 0)
+            collapsingToolbarScrollState.update(header: header, visibleTop: visibleTop)
         }
 
         func rebuildRows() {

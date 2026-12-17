@@ -339,10 +339,10 @@ public struct MainTabView: View {
             isSelectedRoot: selectedRootTab == tab
         )
         .rootProfileToolbar(isVisible: shouldShowProfileButton(for: tab, isMoreRoot: isMoreRoot))
-        .auroraBackgroundSupport()
+        .rootPage()
         .navigationDestination(for: NavigationCoordinator.Destination.self) { destination in
             destinationView(for: destination)
-                .auroraBackgroundSupport()
+                .rootPage()
         }
     }
 

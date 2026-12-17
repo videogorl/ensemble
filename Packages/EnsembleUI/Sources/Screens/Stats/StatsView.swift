@@ -144,12 +144,11 @@ public struct StatsView: View {
                     InsightsTeaser(viewModel: viewModel, nowPlayingVM: nowPlayingVM)
                 }
             }
-            .padding(.vertical)
+            .padding(.top)
         }
         // The Sources menu is an icon, so the bar names a chosen source here too.
         .statsPeriodBar(viewModel, indicatesSourceFilter: true)
         .foregroundScrollActivity()
-        .miniPlayerBottomSpacing()
     }
 
     // MARK: - Hero
@@ -229,16 +228,21 @@ public struct StatsView: View {
         .padding(.horizontal)
     }
 
+    private func shelf<Content: View>(_ kind: StatsRankingKind, @ViewBuilder content: () -> Content) -> some View {
+        MediaShelf(
+            kind.title,
+            seeAll: .stats(.ranking(kind.entryKind)),
+            seeAllIdentifier: StatsIdentifiers.seeAll(kind),
+            content: content
+        )
+    }
+
     private var artistsSection: some View {
         VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.subsectionSpacing) {
-            sectionHeader(.artists)
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: EnsembleScaffold.Discovery.gridSpacing) {
-                    ForEach(Array(topArtists.enumerated()), id: \.element.id) { index, entry in
-                        artistCard(rank: index + 1, entry: entry)
-                    }
+            shelf(.artists) {
+                ForEach(Array(topArtists.enumerated()), id: \.element.id) { index, entry in
+                    artistCard(rank: index + 1, entry: entry)
                 }
-                .padding(.horizontal)
             }
             // Once, under the first ranked section, to say what the marks beside the ranks mean.
             RankMovementFootnote(viewModel: viewModel, kind: .artist)
@@ -248,25 +252,13 @@ public struct StatsView: View {
 
     @ViewBuilder
     private func artistCard(rank: Int, entry: StatsEntry) -> some View {
-        let card = VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.sm) {
-            StatsEntryArtwork(kind: .artists, entry: entry, items: currentItems, size: .card, dimension: 124)
-                .overlay(alignment: .topLeading) {
-                    RankBadge(rank: rank, movement: movement(entry, rank), period: viewModel.period)
-                }
-            Text(entry.title)
-                .font(EnsembleDesign.Typography.cardTitle)
-                .foregroundColor(EnsembleDesign.Color.primaryText)
-                .lineLimit(1)
-            Text(StatsFormat.minutes(entry.seconds))
-                .font(EnsembleDesign.Typography.cardSubtitle)
-                .foregroundColor(EnsembleDesign.Color.secondaryText)
+        let card = MediaCard(title: entry.title, subtitle: StatsFormat.minutes(entry.seconds), shape: .circle) { size in
+            StatsEntryArtwork(kind: .artists, entry: entry, items: currentItems, size: size)
         }
-        .padding(EnsembleDesign.Spacing.md)
-        .frame(width: 148, alignment: .leading)
-        .background(
-            EnsembleDesign.Color.statsCardSurface,
-            in: RoundedRectangle(cornerRadius: EnsembleDesign.Radius.card, style: .continuous)
-        )
+        .overlay(alignment: .topLeading) {
+            RankBadge(rank: rank, movement: movement(entry, rank), period: viewModel.period)
+                .accessibilitySortPriority(1)
+        }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(StatsIdentifiers.row(.artists, rank: rank))
 
@@ -314,42 +306,26 @@ public struct StatsView: View {
     }
 
     private var albumsSection: some View {
-        VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.subsectionSpacing) {
-            sectionHeader(.albums)
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: EnsembleScaffold.Discovery.gridSpacing) {
-                    ForEach(Array(topAlbums.enumerated()), id: \.element.id) { index, entry in
-                        albumTile(rank: index + 1, entry: entry)
-                    }
-                }
-                .padding(.horizontal)
+        shelf(.albums) {
+            ForEach(Array(topAlbums.enumerated()), id: \.element.id) { index, entry in
+                albumTile(rank: index + 1, entry: entry)
             }
         }
     }
 
     @ViewBuilder
     private func albumTile(rank: Int, entry: StatsEntry) -> some View {
-        let tile = VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xs) {
-            StatsEntryArtwork(
-                kind: .albums, entry: entry, items: currentItems, size: .card,
-                dimension: EnsembleScaffold.MediaCard.hubArtworkDimension
-            )
-            .overlay(alignment: .topLeading) {
-                RankBadge(rank: rank, movement: movement(entry, rank), period: viewModel.period)
-            }
-            Text(entry.title)
-                .font(EnsembleDesign.Typography.cardTitle)
-                .foregroundColor(EnsembleDesign.Color.primaryText)
-                .lineLimit(1)
-            Text(entry.subtitle ?? StatsService.unknownArtistName)
-                .font(EnsembleDesign.Typography.cardSubtitle)
-                .foregroundColor(EnsembleDesign.Color.secondaryText)
-                .lineLimit(1)
-            Text(StatsFormat.minutes(entry.seconds))
-                .font(EnsembleDesign.Typography.cardMetadata)
-                .foregroundColor(EnsembleDesign.Color.secondaryText)
+        let tile = MediaCard(
+            title: entry.title,
+            subtitle: entry.subtitle ?? StatsService.unknownArtistName,
+            metadata: StatsFormat.minutes(entry.seconds)
+        ) { size in
+            StatsEntryArtwork(kind: .albums, entry: entry, items: currentItems, size: size)
         }
-        .frame(width: EnsembleScaffold.MediaCard.hubArtworkDimension, alignment: .leading)
+        .overlay(alignment: .topLeading) {
+            RankBadge(rank: rank, movement: movement(entry, rank), period: viewModel.period)
+                .accessibilitySortPriority(1)
+        }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(StatsIdentifiers.row(.albums, rank: rank))
 

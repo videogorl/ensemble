@@ -194,7 +194,6 @@ public struct SongsView: View {
                     sections: trackSections,
                     configuration: songsTrackListConfiguration(
                         width: width,
-                        bottomContentInset: TrackListLayoutMetrics.compactMiniPlayerBottomSpacing,
                         showsSectionIndex: ScrollIndex.isVisible(forContainerWidth: width)
                     ),
                     tableHeaderContent: songsTableHeaderContent,
@@ -207,10 +206,7 @@ public struct SongsView: View {
             } else {
                 TrackListHost(
                     sections: trackSections,
-                    configuration: songsTrackListConfiguration(
-                        width: width,
-                        bottomContentInset: TrackListLayoutMetrics.compactMiniPlayerBottomSpacing
-                    ),
+                    configuration: songsTrackListConfiguration(width: width),
                     tableHeaderContent: songsTableHeaderContent,
                     tableFooterContent: songsCountFooterContent,
                     onRefresh: refreshLibrary
@@ -301,7 +297,6 @@ public struct SongsView: View {
             sections: trackSections,
             configuration: songsTrackListConfiguration(
                 width: width,
-                bottomContentInset: largeScreenSongListBottomInset,
                 showsSectionIndex: ScrollIndex.isVisible(forContainerWidth: width),
                 usesDynamicTableHeaderHeight: tableHeaderContent != nil
             ),
@@ -318,7 +313,6 @@ public struct SongsView: View {
             sections: trackSections,
             configuration: songsTrackListConfiguration(
                 width: width,
-                bottomContentInset: largeScreenSongListBottomInset,
                 usesDynamicTableHeaderHeight: tableHeaderContent != nil
             ),
             tableHeaderContent: tableHeaderContent,
@@ -331,13 +325,11 @@ public struct SongsView: View {
 
     private func songsTrackListConfiguration(
         width: CGFloat,
-        bottomContentInset: CGFloat,
         showsSectionIndex: Bool = false,
         usesDynamicTableHeaderHeight: Bool = false
     ) -> NativeTrackListConfiguration {
         NativeTrackListConfiguration(
             showsSectionIndex: showsSectionIndex,
-            bottomContentInset: bottomContentInset,
             usesDynamicTableHeaderHeight: usesDynamicTableHeaderHeight,
             supplementalMetadataWidth: width,
             currentTrackId: currentTrackId,
@@ -346,14 +338,6 @@ public struct SongsView: View {
             activeDownloadTrackIdentities: activeDownloadTrackIdentities,
             interactionModel: largeScreenTrackInteractionModel
         )
-    }
-
-    private var largeScreenSongListBottomInset: CGFloat {
-        #if os(macOS)
-            return TrackListLayoutMetrics.compactMiniPlayerBottomSpacing
-        #else
-            return TrackListLayoutMetrics.miniPlayerBottomSpacing
-        #endif
     }
 
     private var trackSections: [NativeTrackListSection] {

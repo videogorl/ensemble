@@ -21,48 +21,43 @@ struct SharedWithYouSection: View {
         }
     }
 
-    private var section: some View {
-        VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.subsectionSpacing) {
-            EnsembleContentSectionHeader(title)
-                .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
+    private var tallestCard: some View {
+        MediaCard(title: "", subtitle: "", metadata: "") { _ in Color.clear }
+    }
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: EnsembleScaffold.Discovery.gridSpacing) {
-                    ForEach(entries) { entry in
-                        VStack(alignment: .leading, spacing: EnsembleScaffold.MediaCard.contentSpacing) {
-                            switch entry.content {
-                            case let .library(displayItem):
-                                HubItemCard(
-                                    displayItem: displayItem,
-                                    nowPlayingVM: nowPlayingVM,
-                                    navigationCoordinator: navigationCoordinator,
-                                    includesHidden: false,
-                                    playlistActionRequest: $playlistActionRequest,
-                                    libraryItemInfoRequest: $libraryItemInfoRequest,
-                                    reservesMetadataHeight: true
-                                )
-                            case let .sharedPlaylist(invitation):
-                                SharedPlaylistInvitationCard(invitation: invitation)
-                            }
-                            #if canImport(SharedWithYou)
-                            if let highlight = entry.highlight {
-                                SharedWithYouAttribution(highlight: highlight)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .frame(width: EnsembleScaffold.MediaCard.hubArtworkDimension, alignment: .leading)
-                            }
-                            #endif
+    private var section: some View {
+        MediaShelf(title) {
+            ForEach(entries) { entry in
+                VStack(alignment: .leading, spacing: EnsembleScaffold.MediaCard.contentSpacing) {
+                    ZStack(alignment: .topLeading) {
+                        tallestCard.hidden()
+                        switch entry.content {
+                        case let .library(displayItem):
+                            HubItemLink(
+                                displayItem: displayItem,
+                                nowPlayingVM: nowPlayingVM,
+                                navigationCoordinator: navigationCoordinator,
+                                includesHidden: false,
+                                playlistActionRequest: $playlistActionRequest,
+                                libraryItemInfoRequest: $libraryItemInfoRequest
+                            )
+                        case let .sharedPlaylist(invitation):
+                            SharedPlaylistInvitationLink(invitation: invitation)
                         }
-                        .frame(maxHeight: .infinity, alignment: .top)
                     }
+                    #if canImport(SharedWithYou)
+                    if let highlight = entry.highlight {
+                        SharedWithYouAttribution(highlight: highlight)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    #endif
                 }
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal)
             }
         }
     }
 }
 
-private struct SharedPlaylistInvitationCard: View {
+private struct SharedPlaylistInvitationLink: View {
     let invitation: SharedPlaylistInvitation
     @State private var isJoining = false
     @Environment(DependencyContainer.self) private var deps
@@ -98,26 +93,9 @@ private struct SharedPlaylistInvitationCard: View {
     }
 
     private func content(subtitle: String?) -> some View {
-        VStack(alignment: .leading, spacing: EnsembleScaffold.MediaCard.contentSpacing) {
-            SharedPlaylistArtwork(id: invitation.playlistID, size: .card, isResponsive: true)
-                .frame(
-                    width: EnsembleScaffold.MediaCard.hubArtworkDimension,
-                    height: EnsembleScaffold.MediaCard.hubArtworkDimension
-                )
-            VStack(alignment: .leading, spacing: EnsembleScaffold.MediaCard.textSpacing) {
-                Text(invitation.title ?? "Shared Playlist")
-                    .font(EnsembleDesign.Typography.cardTitle)
-                    .lineLimit(2)
-                    .foregroundColor(EnsembleDesign.Color.primaryText)
-                Text(subtitle ?? " ")
-                    .font(EnsembleDesign.Typography.cardSubtitle)
-                    .foregroundColor(EnsembleDesign.Color.secondaryText)
-                    .lineLimit(1)
-            }
-            .frame(height: EnsembleScaffold.MediaCard.metadataTextHeight, alignment: .topLeading)
+        MediaCard(title: invitation.title ?? "Shared Playlist", subtitle: subtitle ?? "") { size in
+            SharedPlaylistArtwork(id: invitation.playlistID, size: size, isResponsive: true)
         }
-        .frame(width: EnsembleScaffold.MediaCard.hubArtworkDimension, alignment: .leading)
-        .contentShape(Rectangle())
     }
 }
 
@@ -139,7 +117,7 @@ private struct SharedWithYouAttribution: UIViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView view: SWAttributionView, context: Context) -> CGSize? {
-        let width = proposal.width ?? EnsembleScaffold.MediaCard.hubArtworkDimension
+        let width = proposal.width ?? EnsembleScaffold.MediaCard.shelfCardWidth
         view.preferredMaxLayoutWidth = width
         let height = view.systemLayoutSizeFitting(
             CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
@@ -167,7 +145,7 @@ private struct SharedWithYouAttribution: NSViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView view: SWAttributionView, context: Context) -> CGSize? {
-        let width = proposal.width ?? EnsembleScaffold.MediaCard.hubArtworkDimension
+        let width = proposal.width ?? EnsembleScaffold.MediaCard.shelfCardWidth
         view.preferredMaxLayoutWidth = width
         return CGSize(width: width, height: view.fittingSize.height)
     }

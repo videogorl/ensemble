@@ -29,6 +29,7 @@ public struct TrackListHost: View {
     /// Used instead of `onTrackTap` when set; also gets the tapped row's ID.
     private let onRowTap: ((Track, Int, String?) -> Void)?
 
+    @Environment(\.miniPlayerReserve) private var miniPlayerReserve
     @State private var sectionScrollRequestID = 0
     @State private var sectionScrollRequest: TrackSectionScrollRequest?
     #if os(macOS)
@@ -103,7 +104,7 @@ public struct TrackListHost: View {
         #elseif os(macOS)
         nativeTable
             .background { MacNativeTrackTableView.PlayingTintReader(playingTint: playingTint) }
-            .ignoresSafeArea(.container, edges: .top)
+            .ignoresSafeArea(.container, edges: [.top, .bottom])
             .libraryScrollIndexOverlay(.centered) { sectionIndex }
         #else
         EmptyView() // tvOS: the SwiftUI list arrives with the TV browse steps
@@ -123,6 +124,12 @@ public struct TrackListHost: View {
         return sections
     }
 
+    private var tableConfiguration: NativeTrackListConfiguration {
+        var tableConfiguration = configuration
+        tableConfiguration.bottomContentInset = configuration.managesOwnScrolling ? miniPlayerReserve : 0
+        return tableConfiguration
+    }
+
     private var tableTap: (Track, Int, String?) -> Void {
         { track, index, rowID in
             if let onRowTap { onRowTap(track, index, rowID) } else { onTrackTap(track, index) }
@@ -133,7 +140,7 @@ public struct TrackListHost: View {
     private var nativeTable: MediaTrackList {
         MediaTrackList(
             sections: tableSections,
-            configuration: configuration,
+            configuration: tableConfiguration,
             tableHeaderContent: tableHeaderContent,
             tableHeaderRevision: tableHeaderRevision,
             tableFooterContent: tableFooterContent,
@@ -148,7 +155,7 @@ public struct TrackListHost: View {
     private var nativeTable: MacNativeTrackTableView {
         MacNativeTrackTableView(
             sections: tableSections,
-            configuration: configuration,
+            configuration: tableConfiguration,
             tableHeaderContent: tableHeaderContent,
             tableFooterContent: tableFooterContent,
             onRemoveFromPlaylist: onRemoveFromPlaylist,

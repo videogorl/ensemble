@@ -407,7 +407,7 @@ struct StatsEntryArtwork: View {
     let entry: StatsEntry
     let items: StatsLibraryItems
     let size: ArtworkSize
-    let dimension: CGFloat
+    var dimension: CGFloat?
 
     var body: some View {
         content
@@ -421,7 +421,8 @@ struct StatsEntryArtwork: View {
             if let track = items.tracks[entry.id] {
                 ArtworkView(track: track, size: size, isResponsive: true)
             } else {
-                placeholder(systemImage: EnsembleDesign.Icon.musicNote, radius: ArtworkCornerRadius.square(for: dimension))
+                placeholder(
+                    systemImage: EnsembleDesign.Icon.musicNote, radius: ArtworkCornerRadius.square(for: dimension ?? 0))
             }
         case .albums:
             if let album = items.albums[entry.id] {
@@ -429,10 +430,11 @@ struct StatsEntryArtwork: View {
             } else if let track = items.tracks[entry.id] {
                 ArtworkView(track: track, size: size, isResponsive: true)
             } else {
-                placeholder(systemImage: EnsembleDesign.Icon.album, radius: ArtworkCornerRadius.square(for: dimension))
+                placeholder(
+                    systemImage: EnsembleDesign.Icon.album, radius: ArtworkCornerRadius.square(for: dimension ?? 0))
             }
         case .artists:
-            let radius = ArtworkCornerRadius.circle(for: dimension)
+            let radius = ArtworkCornerRadius.circle(for: dimension ?? 0)
             if let artist = items.artists[entry.id] {
                 ArtworkView(artist: artist, size: size, cornerRadius: radius, isResponsive: true)
             } else {

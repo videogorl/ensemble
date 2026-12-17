@@ -28,23 +28,13 @@ struct LibraryDownloadDetailView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .top) {
-            // Gradient background using accent color instead of artwork
-            backgroundGradient
-                .ignoresSafeArea()
-
-            ScrollView {
-                VStack(spacing: EnsembleDesign.Spacing.none) {
-                    headerView
-                    actionButtons
-                    trackListSection
-                }
+        ScrollView {
+            VStack(spacing: EnsembleDesign.Spacing.none) {
+                detailHeader
+                trackListSection
             }
         }
-        .navigationTitle(viewModel.title)
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .collapsingDetailHeaderTitle(viewModel.title)
         .toolbar {
             #if os(iOS)
             ToolbarItem(placement: .navigationBarTrailing) {
@@ -69,76 +59,28 @@ struct LibraryDownloadDetailView: View {
         }
     }
 
-    // MARK: - Background
-
-    private var backgroundGradient: some View {
-        LinearGradient(
-            colors: [EnsembleDesign.Color.accent.opacity(EnsembleScaffold.DownloadDetail.backgroundAccentOpacity), Color.clear],
-            startPoint: .top,
-            endPoint: .bottom
-        )
-        .frame(height: EnsembleScaffold.DownloadDetail.backgroundHeight)
-    }
-
-    // MARK: - Header
-
-    private var headerView: some View {
-        VStack(spacing: EnsembleScaffold.DownloadDetail.headerSpacing) {
-            // Generic library icon
-            Image(systemName: EnsembleDesign.Icon.libraryBuilding)
-                .font(EnsembleScaffold.DownloadDetail.headerIconSize)
-                .foregroundColor(EnsembleDesign.Color.accent)
-                .frame(
-                    width: EnsembleScaffold.DownloadDetail.headerIconDimension,
-                    height: EnsembleScaffold.DownloadDetail.headerIconDimension
-                )
-                .background(EnsembleDesign.Color.groupedSurface)
-                .clipShape(RoundedRectangle(cornerRadius: EnsembleDesign.Radius.card, style: .continuous))
-                .elevation(.resting)
-
-            VStack(spacing: EnsembleScaffold.DownloadDetail.metadataSpacing) {
-                Text(viewModel.title)
-                    .font(EnsembleDesign.Typography.stateTitle)
-                    .multilineTextAlignment(.center)
-
-                Text(headerSubtitle)
-                    .font(EnsembleDesign.Typography.stateMessage)
-                    .foregroundColor(EnsembleDesign.Color.secondaryText)
-                    .multilineTextAlignment(.center)
-
-                // Progress bar while downloading
-                if viewModel.liveStatus != .completed && viewModel.liveTotalCount > 0 {
-                    VStack(spacing: EnsembleScaffold.DownloadDetail.progressSpacing) {
-                        ProgressView(value: Double(viewModel.liveProgress))
-                            .progressViewStyle(.linear)
-                            .frame(maxWidth: EnsembleScaffold.DownloadDetail.progressMaxWidth)
-
-                        Text("\(viewModel.liveCompletedCount) of \(viewModel.liveTotalCount) tracks \u{2022} \(viewModel.liveStatus.downloadStatusLabel)")
-                            .font(EnsembleDesign.Typography.rowSecondary)
-                            .foregroundColor(viewModel.liveStatus.downloadStatusColor)
-                    }
-                }
-            }
-        }
-        .padding(EnsembleDesign.Spacing.lg)
-    }
-
-    // MARK: - Action Buttons
-
-    private var actionButtons: some View {
-        MediaDetailSurface<EmptyView>.PlaybackActionRow(
-            horizontalPadding: TrackListLayoutMetrics.rowHorizontalPadding,
-            bottomPadding: EnsembleDesign.Spacing.lg,
+    private var detailHeader: some View {
+        MediaDetailSurface<EmptyView>.PlaybackHeader(
+            title: viewModel.title,
+            subtitle: headerSubtitle,
             isDisabled: viewModel.playableTracks.isEmpty,
-            play: {
-                nowPlayingVM.play(tracks: viewModel.playableTracks)
+            artwork: {
+                MediaDetailSurface<EmptyView>.SymbolArtwork(
+                    systemImage: EnsembleDesign.Icon.libraryBuilding,
+                    foregroundColor: EnsembleDesign.Color.accent
+                )
             },
-            shuffle: {
-                nowPlayingVM.shufflePlay(tracks: viewModel.playableTracks)
+            play: { nowPlayingVM.play(tracks: viewModel.playableTracks) },
+            shuffle: { nowPlayingVM.shufflePlay(tracks: viewModel.playableTracks) },
+            extraContent: {
+                DownloadDetailProgress(
+                    completedCount: viewModel.liveCompletedCount,
+                    totalCount: viewModel.liveTotalCount,
+                    progress: viewModel.liveProgress,
+                    status: viewModel.liveStatus
+                )
             }
-        ) {
-            EmptyView()
-        }
+        )
     }
 
     // MARK: - Track List
@@ -164,19 +106,17 @@ struct LibraryDownloadDetailView: View {
                 queueStatusReason: viewModel.queueStatusReason
             )
 
-            DownloadTrackRowsList(
-                rows: viewModel.tracks,
-                playableTracks: viewModel.playableTracks,
-                currentQuality: downloadQuality,
-                retryDownload: { row in await viewModel.retryDownload(row: row) },
-                playTracks: { tracks, index in
-                    nowPlayingVM.play(tracks: tracks, startingAt: index)
-                }
-            )
-            .background(EnsembleDesign.Color.groupedSurface)
-            .cornerRadius(EnsembleDesign.Radius.card)
-            .padding(.horizontal)
-            .padding(.bottom, TrackListLayoutMetrics.miniPlayerBottomSpacing)
+            MediaDetailSurface<EmptyView>.ListCard {
+                DownloadTrackRowsList(
+                    rows: viewModel.tracks,
+                    playableTracks: viewModel.playableTracks,
+                    currentQuality: downloadQuality,
+                    retryDownload: { row in await viewModel.retryDownload(row: row) },
+                    playTracks: { tracks, index in
+                        nowPlayingVM.play(tracks: tracks, startingAt: index)
+                    }
+                )
+            }
         }
     }
 

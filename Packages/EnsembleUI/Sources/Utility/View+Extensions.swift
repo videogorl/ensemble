@@ -8,20 +8,6 @@ private struct ViewportNowPlayingPresentedKey: EnvironmentKey {
     static let defaultValue = false
 }
 
-private struct DismissViewportNowPlayingKey: EnvironmentKey {
-    static let defaultValue: ViewportNowPlayingDismissal? = nil
-}
-
-public struct ViewportNowPlayingDismissal: Equatable {
-    let action: () -> Void
-
-    func callAsFunction() {
-        action()
-    }
-
-    public static func == (lhs: Self, rhs: Self) -> Bool { true }
-}
-
 private struct StageFlowActiveKey: EnvironmentKey {
     static let defaultValue = false
 }
@@ -41,11 +27,6 @@ public extension EnvironmentValues {
     var isViewportNowPlayingPresented: Bool {
         get { self[ViewportNowPlayingPresentedKey.self] }
         set { self[ViewportNowPlayingPresentedKey.self] = newValue }
-    }
-
-    var dismissViewportNowPlaying: ViewportNowPlayingDismissal? {
-        get { self[DismissViewportNowPlayingKey.self] }
-        set { self[DismissViewportNowPlayingKey.self] = newValue }
     }
 
     var isStageFlowActive: Bool {
@@ -76,15 +57,28 @@ extension View {
     func mediaNavigationTransitionSource(id: String?) -> some View {
         modifier(MediaNavigationTransitionSourceModifier(id: id))
     }
+
+    @ViewBuilder
+    func albumDragExport(_ album: Album) -> some View {
+        #if os(tvOS)
+        self
+        #else
+        onDrag { MediaDragExportPolicy.itemProvider(for: MediaDragPayload.album(album)) }
+        #endif
+    }
 }
 
-/// Applies aurora background transparency in dark mode only.
-/// In light mode the system grouped background is preserved so list row
-/// backgrounds remain visible against the near-white aurora backdrop.
-private struct AuroraBackgroundSupportModifier: ViewModifier {
+private struct RootPageModifier: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.miniPlayerTop) private var miniPlayerTop
+    @Environment(\.isStageFlowActive) private var isStageFlowActive
+    @State private var pageBottom: CGFloat = 0
 
     func body(content: Content) -> some View {
+        let reserve = TrackListLayoutMetrics.miniPlayerReserve(
+            pageBottom: pageBottom,
+            miniPlayerTop: isStageFlowActive ? nil : miniPlayerTop
+        )
         #if os(tvOS)
         content
             .background(Color.clear)
@@ -92,6 +86,14 @@ private struct AuroraBackgroundSupportModifier: ViewModifier {
         content
             .scrollContentBackground(colorScheme == .dark ? .hidden : .visible)
             .background(Color.clear)
+            .safeAreaPadding(.bottom, reserve)
+            .environment(\.miniPlayerReserve, reserve)
+            .frame(minHeight: 0, maxHeight: .infinity)
+            .onGeometryChange(for: CGFloat.self) {
+                $0.frame(in: .global).maxY
+            } action: {
+                pageBottom = $0
+            }
         #endif
     }
 }
@@ -128,13 +130,6 @@ public extension View {
         #endif
     }
 
-    /// Adds bottom spacing for the mini player/tab bar area so content can
-    /// scroll clear of the floating player overlay. Windows without a mini
-    /// player skip it: on macOS the empty inset swallows clicks.
-    func miniPlayerBottomSpacing(_ height: CGFloat = TrackListLayoutMetrics.miniPlayerBottomSpacing) -> some View {
-        modifier(MiniPlayerBottomSpacing(height: height))
-    }
-
     /// Measures the native tab bar's window-bottom clearance.
     @ViewBuilder
     func tabBarBottomClearanceProbe(_ tabBarBottomClearance: Binding<CGFloat>) -> some View {
@@ -147,12 +142,8 @@ public extension View {
         #endif
     }
 
-    /// Makes the view's background transparent so the aurora visualization shows through.
-    /// In dark mode, hides the scroll content background so list rows are visible against
-    /// the dark aurora. In light mode, keeps the system background — the aurora backdrop
-    /// is near-white and hiding it would make list row backgrounds invisible.
-    func auroraBackgroundSupport() -> some View {
-        self.modifier(AuroraBackgroundSupportModifier())
+    func rootPage() -> some View {
+        modifier(RootPageModifier())
     }
 
     /// Removes default macOS button bezel chrome when the control already draws
@@ -318,17 +309,6 @@ extension View {
 }
 
 extension EnvironmentValues {
-    /// False in windows that never show the floating mini player.
-    @Entry var hasMiniPlayer = true
-}
-
-private struct MiniPlayerBottomSpacing: ViewModifier {
-    let height: CGFloat
-    @Environment(\.hasMiniPlayer) private var hasMiniPlayer
-
-    func body(content: Content) -> some View {
-        content.safeAreaInset(edge: .bottom) {
-            Color.clear.frame(height: hasMiniPlayer ? height : 0)
-        }
-    }
+    @Entry var miniPlayerTop: CGFloat?
+    @Entry var miniPlayerReserve: CGFloat = 0
 }

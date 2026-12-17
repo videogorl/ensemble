@@ -91,6 +91,7 @@ struct ArtworkDetailBackground: View {
         )
         .frame(height: height)
         .artworkBackgroundExtensionEffect()
+        .frame(minHeight: 0, maxHeight: height, alignment: .top)
         .task(id: artworkStateIdentity) {
             updateContinuityImage()
         }

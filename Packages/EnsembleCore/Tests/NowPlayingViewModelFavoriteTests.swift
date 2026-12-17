@@ -665,6 +665,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         initialTrack: Track? = nil,
         artworkLoader: ArtworkLoaderProtocol = TestArtworkLoader(),
         isForegroundActive: Bool = true,
+        playlistRepository: PlaylistRepositoryProtocol = MockPlaylistRepository(),
         configureLibraryRepository: ((MockLibraryRepository) -> Void)? = nil
     ) -> (
         viewModel: NowPlayingViewModel,
@@ -674,7 +675,6 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
     ) {
         let libraryRepository = MockLibraryRepository()
         configureLibraryRepository?(libraryRepository)
-        let playlistRepository = MockPlaylistRepository()
         let accountManager = AccountManager(keychain: TestKeychain())
         let playbackService = MockPlaybackService(initialTrack: initialTrack)
         let networkMonitor = NetworkMonitor(defaults: .isolated())
@@ -1421,6 +1421,36 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
             await waitForProjectionPropagation()
             XCTAssertEqual(viewModel.currentPlaylistRemoval?.origin.playlistID, testCase.expected, testCase.name)
         }
+    }
+
+    func testPlaylistRemovalUsesCurrentTitleOfExactSourcePlaylist() async throws {
+        let repository = PlaylistRepository(coreDataStack: .inMemory())
+        let source = "plex:account-1:server-1"
+        let otherSource = "plex:account-1:server-2"
+        let playlistID = "playlist-1"
+        for (sourceKey, title) in [(source, "Before"), (otherSource, "Other Server")] {
+            _ = try await repository.upsertPlaylist(
+                ratingKey: playlistID, key: "/playlists/playlist-1/items", title: title,
+                summary: nil, compositePath: nil, isSmart: false, duration: nil,
+                trackCount: 1, dateAdded: nil, dateModified: nil, lastPlayed: nil,
+                sourceCompositeKey: sourceKey
+            )
+        }
+        let track = Track(id: "1", key: "/library/metadata/1", title: "Song")
+        let savedOrigin = PlaylistQueueOrigin(playlistID: playlistID, sourceCompositeKey: source, title: "Before")
+        let item = QueueItem(id: "queued-song", track: track, playlistOrigin: savedOrigin)
+        let (viewModel, playback, _, _) = makeViewModel(initialTrack: track, playlistRepository: repository)
+        playback.setQueue([item], currentIndex: 0)
+        await waitForProjectionPropagation()
+        XCTAssertEqual(viewModel.currentPlaylistRemoval?.origin.title, "Before")
+
+        try await repository.updatePlaylistTitle(ratingKey: playlistID, sourceCompositeKey: source, title: "After")
+        XCTAssertEqual(viewModel.currentPlaylistRemoval?.origin.title, "After")
+        XCTAssertEqual(viewModel.currentPlaylistRemoval?.origin.target, savedOrigin.target)
+        XCTAssertEqual(playback.queue, [item])
+
+        _ = try await repository.deletePlaylist(ratingKey: playlistID, sourceCompositeKey: source)
+        XCTAssertEqual(viewModel.currentPlaylistRemoval?.origin.title, "Before")
     }
 
     func testQueueProjectionTracksSmartMixControlState() async {

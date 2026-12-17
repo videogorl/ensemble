@@ -30,7 +30,6 @@ public struct MusicSourceAccountDetailView: View {
         } regularContent: {
             accountCardSections
         }
-        .miniPlayerBottomSpacing()
         .alert("Remove Source", isPresented: $showingRemoveSourceAlert) {
             Button("Cancel", role: .cancel) {}
             Button("Remove", role: .destructive) {

@@ -28,9 +28,6 @@ public final class HomeViewModel {
     public private(set) var isFeedCacheStale = false
     public private(set) var lastFeedCacheRefreshDate: Date?
     
-    // Edit mode state
-    public var isEditingOrder = false
-    public var editableHubs: [Hub] = []
     public private(set) var currentSourceName: String = ""
     
     private let accountManager: AccountManager
@@ -568,7 +565,6 @@ public final class HomeViewModel {
 
         EnsembleLogger.debug("🏠 Applying hub snapshot source=\(source) count=\(visibleSnapshot.count)")
         hubs = withSharedWithYou(withLocalSections(visibleSnapshot))
-        // Don't overwrite editableHubs — user may be actively reordering
     }
 
     private func applyVisibilityToPublishedHubs() {
@@ -584,7 +580,6 @@ public final class HomeViewModel {
         )
 
         hubs = withSharedWithYou(withLocalSections(visibleHubs))
-        // Don't overwrite editableHubs — user may be actively reordering
     }
 
     /// Adds Home's local sections (Your Stats) to the visible server hubs, ordered with them.
@@ -909,13 +904,6 @@ public final class HomeViewModel {
         }
     }
 
-    // MARK: - Edit Mode
-
-    /// Use one ordering scope for the combined Feed shown by the editor.
-    private func updateCurrentSource() {
-        currentSourceName = "Editing Music"
-    }
-
     private func updateSourceAvailability(
         _ configuration: SourceConfigurationSnapshot? = nil
     ) {
@@ -978,8 +966,6 @@ public final class HomeViewModel {
         lastAutomaticHubRefreshAttemptTime = nil
         unfilteredHubs = []
         hubs = []
-        editableHubs = []
-        isEditingOrder = false
     }
 
     private func handleLibraryDataCleared() {
@@ -1045,44 +1031,19 @@ public final class HomeViewModel {
         return nil
     }
 
-    /// Enter edit mode - prepare the hub list for reordering
-    public func enterEditMode() {
-        updateCurrentSource()
-        editableHubs = hubs
+    public func moveHubs(fromOffsets source: IndexSet, toOffset destination: Int) {
+        guard !hubs.isEmpty else { return }
+        var reordered = hubs
+        reordered.move(fromOffsets: source, toOffset: destination)
+        hubOrderManager.saveOrder(reordered.map(\.id), for: HomeHubLoader.feedOrderKey)
+        unfilteredHubs = hubOrderManager.applyOrder(to: unfilteredHubs, for: HomeHubLoader.feedOrderKey)
+        hubs = reordered
     }
-    
-    /// Exit edit mode - either save the reordered hubs or discard changes
-    public func exitEditMode(save: Bool) {
-        guard save, !editableHubs.isEmpty else {
-            editableHubs = []
-            isEditingOrder = false
-            return
-        }
-        
-        // Save the new order and apply it to the displayed hubs
-        Task {
-            await saveHubOrder(editableHubs)
-            // Reorder the live hubs: content may have changed while the editor was open.
-            hubs = withSharedWithYou(
-                hubOrderManager.applyOrder(to: hubs, for: HomeHubLoader.feedOrderKey)
-            )
-            editableHubs = []
-            isEditingOrder = false
-        }
-    }
-    
-    /// Save the order of the combined Feed.
-    private func saveHubOrder(_ orderedHubs: [Hub]) async {
-        hubOrderManager.saveOrder(orderedHubs.map(\.id), for: HomeHubLoader.feedOrderKey)
-    }
-    
-    /// Reset the combined Feed to Plex's default order.
+
     public func resetOrder() {
-        updateCurrentSource()
         EnsembleLogger.debug("[HubOrder] Reset requested for sourceKey=\(HomeHubLoader.feedOrderKey)")
         hubOrderManager.resetOrder(for: HomeHubLoader.feedOrderKey)
 
-        // Apply cached default order immediately
         EnsembleLogger.debug("[HubOrder] Applying default order to \(unfilteredHubs.count) Feed hubs")
         let orderedSnapshot = hubOrderManager.applyDefaultOrder(
             to: unfilteredHubs,
@@ -1097,16 +1058,12 @@ public final class HomeViewModel {
             )
         }
 
-        // Clear debounce and reload hubs to show the reset order
         lastLoadTime = nil
-        
-        // Reload hubs to get fresh data from server
+
         EnsembleLogger.debug("[HubOrder] Triggering background refresh from server")
         Task {
             await loadHubs(applySavedOrder: false)
-            if isEditingOrder {
-                editableHubs = hubs
-            }
+            hubs = hubOrderManager.applyOrder(to: hubs, for: HomeHubLoader.feedOrderKey)
         }
     }
     

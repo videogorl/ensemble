@@ -150,8 +150,7 @@ public struct ArtistsView: View {
             }
             LibraryBrowseCountFooter(
                 count: artistSnapshot.displayArtists.count,
-                singular: "artist", plural: "artists",
-                bottomClearance: TrackListLayoutMetrics.miniPlayerBottomSpacing
+                singular: "artist", plural: "artists"
             )
         }
         .accessibilityIdentifier("browse.artists")
@@ -184,11 +183,7 @@ public struct ArtistsView: View {
         ) {
             if isSectioned {
                 ForEach(artistSnapshot.sections) { section in
-                    VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.none) {
-                        EnsembleBrowseSectionHeader(section.letter)
-                        DisplayArtistGrid(artists: section.artists, nowPlayingVM: nowPlayingVM)
-                    }
-                    .id(section.letter)
+                    DisplayArtistGrid(artists: section.artists, header: section.letter, nowPlayingVM: nowPlayingVM)
                 }
             } else {
                 DisplayArtistGrid(artists: artistSnapshot.displayArtists, nowPlayingVM: nowPlayingVM)
@@ -233,27 +228,25 @@ private struct DisplayArtistRow: View {
 
 private struct DisplayArtistGrid: View {
     let artists: [DisplayArtist]
+    var header: String?
     let nowPlayingVM: NowPlayingViewModel
     @Environment(DependencyContainer.self) private var deps
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
     @State private var metadataEditorRequest: ContextMenuMetadataEditorRequest?
 
-    private let columns = EnsembleScaffold.MediaCard.personGridColumns
-
     var body: some View {
-        LazyVGrid(columns: columns, spacing: EnsembleScaffold.MediaCard.rowSpacing) {
+        MediaGrid(.compact, header: header) {
             ForEach(artists) { displayArtist in
                 artistCardLink(displayArtist)
             }
         }
-        .padding(.horizontal)
         .metadataEditorSheet(request: $metadataEditorRequest)
     }
 
     @ViewBuilder
     private func artistCardLink(_ displayArtist: DisplayArtist) -> some View {
         navigationCoordinator.routeLink(to: .displayArtist(id: displayArtist.id)) {
-            artistCardContent(displayArtist)
+            MediaCard(artist: displayArtist)
         }
         .buttonStyle(.plain)
         .contextMenu {
@@ -274,25 +267,6 @@ private struct DisplayArtistGrid: View {
         } else {
             MergedArtistHiddenContextMenu(displayArtist: displayArtist)
         }
-    }
-
-    private func artistCardContent(_ displayArtist: DisplayArtist) -> some View {
-        VStack(spacing: EnsembleScaffold.MediaCard.contentSpacing) {
-            ArtworkView(
-                artist: displayArtist.artworkArtist,
-                size: .thumbnail,
-                cornerRadius: ArtworkCornerRadius.circle(for: ArtworkSize.thumbnail.cgSize.width)
-            )
-
-            VStack(spacing: EnsembleDesign.Spacing.xs) {
-                Text(displayArtist.name)
-                    .font(EnsembleDesign.Typography.cardTitle)
-                    .lineLimit(1)
-                    .multilineTextAlignment(.center)
-                    .foregroundColor(EnsembleDesign.Color.primaryText)
-            }
-        }
-        .frame(width: ArtworkSize.thumbnail.cgSize.width)
     }
 
     private func presentArtistMetadataEditor(_ artist: Artist) {

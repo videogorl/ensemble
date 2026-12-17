@@ -505,19 +505,11 @@ struct MediaTrackList: UIViewRepresentable {
     let onTrackTap: (Track, Int, String?) -> Void
     @Environment(DependencyContainer.self) private var dependencies
     @Environment(\.trackListDisplayRatingsRevision) private var displayRatingsRevision
-    @Environment(\.collapsingToolbarScrollState) private var toolbarState
-
-    private var collapsingToolbarScrollState: CollapsingToolbarScrollState? {
-        UIDevice.current.userInterfaceIdiom == .phone ? toolbarState : nil
-    }
+    @Environment(\.collapsingToolbarScrollState) private var collapsingToolbarScrollState
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var hostedHeader: AnyView? {
-        tableHeaderContent.map {
-            AnyView(
-                $0.environment(dependencies)
-                    .environment(\.collapsingToolbarScrollState, collapsingToolbarScrollState)
-            )
-        }
+        tableHeaderContent.map { AnyView($0.environment(dependencies)) }
     }
 
     init(
@@ -595,7 +587,7 @@ struct MediaTrackList: UIViewRepresentable {
         tableView.sectionHeaderTopPadding = 0
 
         // Lets content scroll behind the mini player/tab bar with blur effect.
-        if managesOwnScrolling && configuration.bottomContentInset > 0 {
+        if managesOwnScrolling {
             tableView.contentInset.bottom = configuration.bottomContentInset
         }
 
@@ -625,7 +617,7 @@ struct MediaTrackList: UIViewRepresentable {
         if managesOwnScrolling && tableView.contentInset.top != 0 {
             tableView.contentInset.top = 0
         }
-        if managesOwnScrolling && bottomContentInset > 0 && tableView.contentInset.bottom != bottomContentInset {
+        if managesOwnScrolling && tableView.contentInset.bottom != bottomContentInset {
             EnsembleLogger.debug("MediaTrackList re-applying bottomContentInset: was \(tableView.contentInset.bottom), setting to \(bottomContentInset)")
             tableView.contentInset.bottom = bottomContentInset
         }
@@ -716,7 +708,7 @@ struct MediaTrackList: UIViewRepresentable {
     }
 
     public static func dismantleUIView(_ tableView: UITableView, coordinator: Coordinator) {
-        coordinator.collapsingToolbarScrollState?.titleBottom = nil
+        coordinator.collapsingToolbarScrollState?.isTitleVisible = false
         coordinator.unregisterContentScrollView(tableView)
     }
 
@@ -745,9 +737,9 @@ struct MediaTrackList: UIViewRepresentable {
             rows: TrackListRows(sections: sections),
             contentRevision: configuration.contentRevision,
             hasHeader: tableHeaderContent != nil,
-            headerRevision: tableHeaderRevision,
+            headerRevision: tableHeaderRevision.map { "\($0)|\(dynamicTypeSize)" },
             hasFooter: tableFooterContent != nil,
-            footerRevision: tableFooterRevision,
+            footerRevision: tableFooterRevision.map { "\($0)|\(dynamicTypeSize)" },
             // Network state is read, not observed: the parent drives updates.
             rowState: TrackListChange.RowState(
                 configuration: configuration,
@@ -1057,9 +1049,13 @@ struct MediaTrackList: UIViewRepresentable {
         }
 
         fileprivate func updateToolbarTitle() {
-            guard let collapsingToolbarScrollState, let tableView, tableHeaderContent != nil else { return }
-            collapsingToolbarScrollState.updateVisibleTop(
-                tableView.contentOffset.y + tableView.adjustedContentInset.top)
+            guard let collapsingToolbarScrollState, let tableView,
+                tableHeaderContent != nil, tableView.numberOfSections > 0,
+                tableView.numberOfRows(inSection: 0) > 0
+            else { return }
+            let header = tableView.rectForRow(at: IndexPath(row: 0, section: 0))
+            let visibleTop = tableView.contentOffset.y + tableView.adjustedContentInset.top
+            collapsingToolbarScrollState.update(header: header, visibleTop: visibleTop)
         }
 
         public func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {

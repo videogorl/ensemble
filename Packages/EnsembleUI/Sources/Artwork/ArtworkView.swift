@@ -230,8 +230,12 @@ public struct ArtworkView: View {
             artworkURL = resolved.url
         }
 
-        previousImage = resolvedImage ?? previousImage
-        resolvedImage = resolved.image
+        if currentRequest.prefersPrimaryPlaylistArtwork, resolved.identityKey != currentRequest.stableIdentityKey {
+            previousImage = resolved.image
+        } else {
+            previousImage = resolvedImage ?? previousImage
+            resolvedImage = resolved.image
+        }
     }
 
     @MainActor
