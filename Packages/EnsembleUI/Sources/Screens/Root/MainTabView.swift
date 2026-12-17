@@ -297,7 +297,12 @@ public struct MainTabView: View {
             NavigationStack(path: navigationCoordinator.pathBinding(for: tab, isActive: {
                 !isAdaptivePhoneRoot || navigationCoordinator.routesHiddenTabsThroughMore
             })) {
-                tabContentView(for: tab, isMoreRoot: isMoreRoot)
+                tabContentView(
+                    for: tab,
+                    isMoreRoot: isMoreRoot,
+                    rootChromeSuppressed: rootChromeSuppressed,
+                    isStageFlowActive: isStageFlowActive
+                )
             }
         }
         .adaptiveTabChrome(
@@ -329,7 +334,12 @@ public struct MainTabView: View {
 
     /// Tab content with navigation destinations registered for path-based push.
     @ViewBuilder
-    private func tabContentView(for tab: TabItem, isMoreRoot: Bool = false) -> some View {
+    private func tabContentView(
+        for tab: TabItem,
+        isMoreRoot: Bool = false,
+        rootChromeSuppressed: Bool,
+        isStageFlowActive: Bool
+    ) -> some View {
         NavigationDestinationFactory.tabContent(
             for: tab,
             nowPlayingVM: nowPlayingVM,
@@ -342,6 +352,8 @@ public struct MainTabView: View {
         .rootPage()
         .navigationDestination(for: NavigationCoordinator.Destination.self) { destination in
             destinationView(for: destination)
+                .environment(\.isStageFlowActive, isStageFlowActive)
+                .tabBarVisibility(isHidden: rootChromeSuppressed)
                 .rootPage()
         }
     }
