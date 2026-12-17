@@ -23,7 +23,6 @@ public struct MainTabView: View {
     @Environment(\.isNowPlayingCoverRequested) private var isNowPlayingCoverRequested
     @Environment(\.isSoftwareKeyboardVisible) private var isSoftwareKeyboardVisible
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @Environment(\.appAccentColor) private var appAccentColor
     @State private var didSetInitialTab = false
     // Settings fields copied out of the one `AppSettings` value, so an unrelated
     // settings change does not re-render the root.
@@ -315,12 +314,14 @@ public struct MainTabView: View {
                 !isShowingNowPlaying && !isNowPlayingCoverRequested &&
                 !rootChromeSuppressed &&
                 navigationCoordinator.activeAuxiliaryPresentation == nil {
-                AuroraVisualizationView(
-                    playbackService: deps.playbackService,
-                    consumer: .phoneOverlay,
-                    accentColor: appAccentColor ?? .accentColor,
-                    isLowPowerMode: powerStateMonitor.isLowPowerMode
-                )
+                AppAccented { accentColor in
+                    AuroraVisualizationView(
+                        playbackService: deps.playbackService,
+                        consumer: .phoneOverlay,
+                        accentColor: accentColor,
+                        isLowPowerMode: powerStateMonitor.isLowPowerMode
+                    )
+                }
                 .ignoresSafeArea(.all)
                 .allowsHitTesting(false)
             }

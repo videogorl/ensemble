@@ -61,6 +61,15 @@ extension View {
     }
 }
 
+struct AppAccented<Content: View>: View {
+    @Environment(\.appAccentColor) private var accentColor
+    @ViewBuilder let content: (Color) -> Content
+
+    var body: some View {
+        content(accentColor ?? .accentColor)
+    }
+}
+
 struct AppAccent: ViewModifier {
     @Environment(DependencyContainer.self) private var dependencies
     @Environment(NowPlayingAccentState.self) private var sharedAccent: NowPlayingAccentState?
