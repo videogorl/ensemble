@@ -332,7 +332,6 @@ extension MediaDetailSurface {
         let horizontalPadding: CGFloat
         let bottomPadding: CGFloat
         let isDisabled: Bool
-        let stacksAtAccessibilitySizes: Bool
         let play: () -> Void
         let shuffle: () -> Void
         @ViewBuilder private let extraActions: () -> ExtraActions
@@ -341,7 +340,6 @@ extension MediaDetailSurface {
             horizontalPadding: CGFloat = EnsembleDesign.Spacing.none,
             bottomPadding: CGFloat = EnsembleDesign.Spacing.none,
             isDisabled: Bool = false,
-            stacksAtAccessibilitySizes: Bool = false,
             play: @escaping () -> Void,
             shuffle: @escaping () -> Void,
             @ViewBuilder extraActions: @escaping () -> ExtraActions
@@ -349,7 +347,6 @@ extension MediaDetailSurface {
             self.horizontalPadding = horizontalPadding
             self.bottomPadding = bottomPadding
             self.isDisabled = isDisabled
-            self.stacksAtAccessibilitySizes = stacksAtAccessibilitySizes
             self.play = play
             self.shuffle = shuffle
             self.extraActions = extraActions
@@ -360,7 +357,7 @@ extension MediaDetailSurface {
                 horizontalPadding: horizontalPadding,
                 bottomPadding: bottomPadding,
                 isDisabled: isDisabled,
-                stacksVertically: stacksAtAccessibilitySizes && dynamicTypeSize.isAccessibilitySize
+                stacksVertically: dynamicTypeSize.isAccessibilitySize
             ) {
                 Button(action: play) {
                     ActionLabel(
@@ -610,7 +607,6 @@ extension MediaDetailSurface {
                     horizontalPadding: TrackListLayoutMetrics.rowHorizontalPadding,
                     bottomPadding: EnsembleDesign.Spacing.lg,
                     isDisabled: isDisabled,
-                    stacksAtAccessibilitySizes: true,
                     play: play,
                     shuffle: shuffle
                 ) {
@@ -646,9 +642,11 @@ extension MediaDetailSurface {
                     .foregroundStyle(EnsembleDesign.Color.accent)
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(.isHeader)
             } else {
                 Text(title)
                     .font(EnsembleDesign.Typography.sectionTitle)
+                    .accessibilityAddTraits(.isHeader)
             }
         }
 

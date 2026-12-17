@@ -1055,10 +1055,7 @@ struct MediaTrackList: UIViewRepresentable {
             else { return }
             let header = tableView.rectForRow(at: IndexPath(row: 0, section: 0))
             let visibleTop = tableView.contentOffset.y + tableView.adjustedContentInset.top
-            let isVisible = header.height > 0 && header.maxY <= visibleTop
-            if collapsingToolbarScrollState.isTitleVisible != isVisible {
-                collapsingToolbarScrollState.isTitleVisible = isVisible
-            }
+            collapsingToolbarScrollState.update(header: header, visibleTop: visibleTop)
         }
 
         public func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {

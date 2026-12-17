@@ -1697,30 +1697,28 @@ final class EnsembleUITests: XCTestCase {
     }
 
     @MainActor
-    func testNativeTrackListToolbarTracksTitleLayoutAndOnlyPublishesVisibilityChanges() {
+    func testNativeTrackListToolbarTracksHeaderLayoutAndOnlyPublishesVisibilityChanges() {
         let state = CollapsingToolbarScrollState()
-        state.updateVisibleTop(300)
-        XCTAssertFalse(state.isTitleVisible)
-        state.titleBottom = 300.5
-        XCTAssertFalse(state.isTitleVisible)
-        state.updateVisibleTop(300.5)
-        XCTAssertTrue(state.isTitleVisible)
+        func update(headerBottom: CGFloat, visibleTop: CGFloat) {
+            state.update(header: CGRect(x: 0, y: 0, width: 400, height: headerBottom), visibleTop: visibleTop)
+        }
 
-        state.titleBottom = 345
+        update(headerBottom: 0, visibleTop: 300)
         XCTAssertFalse(state.isTitleVisible)
-        state.titleBottom = 140
+        update(headerBottom: 300.5, visibleTop: 300)
+        XCTAssertFalse(state.isTitleVisible)
+        update(headerBottom: 300.5, visibleTop: 300.5)
         XCTAssertTrue(state.isTitleVisible)
-        state.updateVisibleTop(139)
+        update(headerBottom: 345, visibleTop: 300.5)
         XCTAssertFalse(state.isTitleVisible)
 
         withObservationTracking {
             _ = state.isTitleVisible
         } onChange: {
-            XCTFail("Scrolling and remeasuring on the same side of the title must not publish a change")
+            XCTFail("Scrolling and remeasuring on the same side of the header must not publish a change")
         }
-        state.updateVisibleTop(120)
-        state.titleBottom = 165
-        state.updateVisibleTop(164.5)
+        update(headerBottom: 345, visibleTop: 120)
+        update(headerBottom: 165, visibleTop: 164.5)
     }
 
     func testTrackListChangeReloadsOnStructureAndRedrawsOnDetailsOrRowState() {

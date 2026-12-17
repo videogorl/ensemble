@@ -276,10 +276,8 @@ struct MacNativeTrackTableView: NSViewRepresentable {
                 tableView.numberOfRows > 0
             else { return }
             let header = tableView.rect(ofRow: 0)
-            let isVisible = header.height > 0 && header.maxY <= tableView.visibleRect.minY
-            if collapsingToolbarScrollState.isTitleVisible != isVisible {
-                collapsingToolbarScrollState.isTitleVisible = isVisible
-            }
+            let visibleTop = tableView.visibleRect.minY + (tableView.enclosingScrollView?.contentInsets.top ?? 0)
+            collapsingToolbarScrollState.update(header: header, visibleTop: visibleTop)
         }
 
         func rebuildRows() {

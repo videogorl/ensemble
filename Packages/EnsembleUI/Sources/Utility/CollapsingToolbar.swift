@@ -8,6 +8,11 @@ import UIKit
 @Observable
 final class CollapsingToolbarScrollState {
     var isTitleVisible = false
+
+    func update(header: CGRect, visibleTop: CGFloat) {
+        let isVisible = header.height > 0 && header.maxY <= visibleTop
+        if isTitleVisible != isVisible { isTitleVisible = isVisible }
+    }
 }
 
 private struct CollapsingToolbarScrollStateKey: EnvironmentKey {
@@ -94,9 +99,11 @@ private struct CollapsingToolbarChromeModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .navigationTitle("")
             #if os(iOS)
+        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
+            #else
+        .navigationTitle("")
             #endif
             .toolbar {
                 ToolbarItem(placement: .principal) {

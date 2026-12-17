@@ -37,7 +37,7 @@ public struct MoodTracksView: View {
                 interactionModel: trackInteractionModel
             ),
             tableHeaderContent: AnyView(headerView),
-            tableFooterContent: AnyView(moodFooter)
+            tableFooterContent: hasLoadedTracks ? nil : AnyView(moodFooter)
         ) { _, index in
             if !nowPlayingVM.isAutoplayEnabled {
                 nowPlayingVM.toggleAutoplay()
@@ -59,6 +59,8 @@ public struct MoodTracksView: View {
     }
 
     // MARK: - Table Footer (loading/error/empty states)
+
+    private var hasLoadedTracks: Bool { !isLoading && error == nil && !moodTracks.isEmpty }
 
     @ViewBuilder
     private var moodFooter: some View {

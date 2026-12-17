@@ -451,7 +451,7 @@ public struct AlbumDetailView: View {
                 hiddenIdentity: activeDisplay.isMerged ? nil : HiddenMediaIdentity(activeAlbum),
                 includesHidden: includesHidden,
                 menuInfo: .albums(activeDisplay.albums, deps: deps),
-                footerContent: AnyView(albumMetadataFooter),
+                footerContent: hasMetadataFooter ? AnyView(albumMetadataFooter) : nil,
                 footerRevision: albumMetadataFooterRevision,
                 supplementalLoad: {
                     await viewModel.loadAlbumDetail()
@@ -634,53 +634,52 @@ public struct AlbumDetailView: View {
         ].joined(separator: "|")
     }
 
-    @ViewBuilder
+    private var hasMetadataFooter: Bool {
+        let hasDetail = viewModel.albumDetail.map { hasAlbumFacts($0) || $0.summary?.isEmpty == false } ?? false
+        return hasDetail || !viewModel.relatedAlbums.isEmpty || !viewModel.similarAlbums.isEmpty
+    }
+
     private var albumMetadataFooter: some View {
-        let hasDetail = viewModel.albumDetail != nil
-        let hasRelated = !viewModel.relatedAlbums.isEmpty
-        let hasSimilar = !viewModel.similarAlbums.isEmpty
-
-        if hasDetail || hasRelated || hasSimilar {
-            VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xxl) {
-                // Album facts (genre, style, label, year)
-                if let detail = viewModel.albumDetail, hasAlbumFacts(detail) {
-                    albumFactsSection(detail)
-                        .padding(.horizontal, EnsembleScaffold.MediaCard.pageMargin)
-                }
-
-                // Description (collapsible)
-                if let summary = viewModel.albumDetail?.summary, !summary.isEmpty {
-                    LibraryDescriptionSection(summary: summary, isExpanded: $isBioExpanded)
-                        .padding(.horizontal, EnsembleScaffold.MediaCard.pageMargin)
-                }
-
-                // Wikipedia link — only show when album has a description
-                if let detail = viewModel.albumDetail,
-                   let url = detail.wikipediaURL,
-                   let summary = detail.summary, !summary.isEmpty {
-                    Button {
-                        openURL(url)
-                    } label: {
-                        HStack(spacing: EnsembleScaffold.UtilityRow.inlineSpacing) {
-                            Image(systemName: EnsembleDesign.Icon.externalLink)
-                            Text("Wikipedia")
-                        }
-                        .font(EnsembleDesign.Typography.stateMessage.weight(.medium))
-                        .foregroundColor(EnsembleDesign.Color.accent)
-                    }
+        VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xxl) {
+            // Album facts (genre, style, label, year)
+            if let detail = viewModel.albumDetail, hasAlbumFacts(detail) {
+                albumFactsSection(detail)
                     .padding(.horizontal, EnsembleScaffold.MediaCard.pageMargin)
-                }
-
-                if hasRelated {
-                    relatedAlbums("More by \(album.artistName ?? "Artist")", albums: viewModel.relatedAlbums)
-                }
-
-                if hasSimilar {
-                    relatedAlbums("Related Albums", albums: viewModel.similarAlbums)
-                }
             }
-            .padding(.top, EnsembleDesign.Spacing.xxl)
+
+            // Description (collapsible)
+            if let summary = viewModel.albumDetail?.summary, !summary.isEmpty {
+                LibraryDescriptionSection(summary: summary, isExpanded: $isBioExpanded)
+                    .padding(.horizontal, EnsembleScaffold.MediaCard.pageMargin)
+            }
+
+            // Wikipedia link — only show when album has a description
+            if let detail = viewModel.albumDetail,
+                let url = detail.wikipediaURL,
+                let summary = detail.summary, !summary.isEmpty
+            {
+                Button {
+                    openURL(url)
+                } label: {
+                    HStack(spacing: EnsembleScaffold.UtilityRow.inlineSpacing) {
+                        Image(systemName: EnsembleDesign.Icon.externalLink)
+                        Text("Wikipedia")
+                    }
+                    .font(EnsembleDesign.Typography.stateMessage.weight(.medium))
+                    .foregroundColor(EnsembleDesign.Color.accent)
+                }
+                .padding(.horizontal, EnsembleScaffold.MediaCard.pageMargin)
+            }
+
+            if !viewModel.relatedAlbums.isEmpty {
+                relatedAlbums("More by \(album.artistName ?? "Artist")", albums: viewModel.relatedAlbums)
+            }
+
+            if !viewModel.similarAlbums.isEmpty {
+                relatedAlbums("Related Albums", albums: viewModel.similarAlbums)
+            }
         }
+        .padding(.top, EnsembleDesign.Spacing.xxl)
     }
 
     private func hasAlbumFacts(_ detail: AlbumDetail) -> Bool {
