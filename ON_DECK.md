@@ -5,6 +5,15 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: four Now Playing sizing tests fail on the Mac (2026-12-16)
+
+- Evidence: `swift test --package-path Packages/EnsembleUI --filter testNowPlaying` fails the same 11 assertions on
+  develop at 0d62a8b20 and on `refactor/ui-consistency-audit` at ff39414e4. For example, the roomy column is 374
+  where the test expects 520. The last change to `NowPlayingMetrics.swift` is 5c29f192b, which resized the macOS controls;
+  that it caused the failures is suspected, not checked.
+- Impact: the EnsembleUI suite is always red on the Mac, so a new failure is easy to miss.
+- Next step: run the tests at the parent of 5c29f192b. If they pass there, update the expected macOS sizes.
+
 ## Confirmed: on the Mac, Delete Playlist for a merged playlist shows an empty sheet (2026-12-16)
 
 - Evidence: debug build from `fix/mac-navigation-and-pin`. ZZ Test nav (Minibar + Hiigel-Server) → More → Delete Playlist
