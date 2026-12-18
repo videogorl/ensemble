@@ -31,6 +31,12 @@ public struct MergedArtistSourceSection: Identifiable, Equatable, Sendable {
 @MainActor
 @Observable
 public final class MergedArtistDetailViewModel {
+    private enum Supplement {
+        case albums(sectionID: String, [Album])
+        case tracks(sectionID: String, [Track])
+        case failed(Error)
+    }
+
     public private(set) var displayArtist: DisplayArtist
     public private(set) var sourceSections: [MergedArtistSourceSection] = [] {
         didSet { rebuildDisplaySnapshots() }
@@ -54,6 +60,8 @@ public final class MergedArtistDetailViewModel {
     private let includesHidden: Bool
     private var cancellables = Set<AnyCancellable>()
     private var peerRefreshGeneration: UInt64 = 0
+    private var loadGeneration: UInt64 = 0
+    @ObservationIgnored private var remoteContent: [String: (albums: [Album], tracks: [Track])] = [:]
     @ObservationIgnored private var peerRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
     @ObservationIgnored private var isStarted = false
@@ -117,6 +125,7 @@ public final class MergedArtistDetailViewModel {
     }
 
     private func refreshVisiblePeers(generation: UInt64) async {
+        let startLoadGeneration = loadGeneration
         let normalizedTarget = DisplayArtist.normalizedName(displayArtist.name)
         guard !normalizedTarget.isEmpty else { return }
         guard let visibleArtists = try? await visibleCatalogPool.fetchVisibleArtists(includesHidden: includesHidden)
@@ -133,15 +142,9 @@ public final class MergedArtistDetailViewModel {
         let missingPeers = matchingPeers.filter { !loadedIDs.contains($0.sourceScopedID) }
         guard !missingPeers.isEmpty else { return }
 
-        var fetchedSections: [MergedArtistSourceSection] = []
-        for peer in missingPeers {
-            guard !Task.isCancelled, generation == peerRefreshGeneration else { return }
-            let (section, _) = await loadSection(for: peer)
-            guard !Task.isCancelled, generation == peerRefreshGeneration else { return }
-            fetchedSections.append(section)
+        await loadSections(for: missingPeers) {
+            generation == self.peerRefreshGeneration && startLoadGeneration == self.loadGeneration
         }
-        guard !Task.isCancelled, generation == peerRefreshGeneration else { return }
-        mergeSections(fetchedSections)
     }
 
     private func observeReloadTriggers() {
@@ -151,8 +154,13 @@ public final class MergedArtistDetailViewModel {
     }
 
     public func load() async {
-        isLoading = true
+        loadGeneration &+= 1
+        let generation = loadGeneration
+        isLoading = !hasContent
         error = nil
+        defer {
+            if generation == loadGeneration { isLoading = false }
+        }
         let startPeerGeneration = peerRefreshGeneration
 
         var targetArtists = displayArtist.artists
@@ -168,45 +176,114 @@ public final class MergedArtistDetailViewModel {
             }
         }
 
-        var sections: [MergedArtistSourceSection] = []
-        sections.reserveCapacity(targetArtists.count)
-        var lastError: Error?
-
-        for artist in targetArtists {
-            let (section, sectionError) = await loadSection(for: artist)
-            sections.append(section)
-            if let sectionError {
-                lastError = sectionError
-            }
+        await loadSections(for: targetArtists, reportsErrors: true) {
+            generation == self.loadGeneration
         }
-
-        mergeSections(sections)
-        if sourceSections.allSatisfy({ $0.albums.isEmpty && $0.tracks.isEmpty }), let lastError {
-            self.error = lastError.localizedDescription
-        }
-
-        isLoading = false
+        guard !Task.isCancelled, generation == loadGeneration else { return }
         if peerRefreshGeneration != startPeerGeneration {
             scheduleVisiblePeerRefresh()
         }
     }
 
-    private func loadSection(for artist: Artist) async -> (MergedArtistSourceSection, Error?) {
+    private var hasContent: Bool {
+        sourceSections.contains { !$0.albums.isEmpty || !$0.tracks.isEmpty }
+    }
+
+    private func loadSections(
+        for artists: [Artist],
+        reportsErrors: Bool = false,
+        isCurrent: () -> Bool
+    ) async {
+        var localSections: [MergedArtistSourceSection] = []
+        var lastError: Error?
+        for artist in artists {
+            guard !Task.isCancelled, isCurrent() else { return }
+            let (section, sectionError) = await loadLocalSection(for: artist)
+            if let sectionError { lastError = sectionError }
+            localSections.append(section)
+        }
+        guard !Task.isCancelled, isCurrent() else { return }
+        mergeSections(localSections.map(withRemoteContent))
+        if hasContent { isLoading = false }
+
+        await withTaskGroup(of: Supplement.self) { group in
+            for section in localSections {
+                let artist = section.artist
+                guard !syncCoordinator.isOffline, let sourceKey = artist.sourceCompositeKey,
+                    let sourceType = MediaSourceIdentity.sourceType(from: sourceKey)
+                else { continue }
+                if section.albums.isEmpty || sourceType.capabilities.supportsRemoteArtistAlbumSupplement {
+                    group.addTask { [syncCoordinator] in
+                        do {
+                            return .albums(
+                                sectionID: section.id,
+                                try await syncCoordinator.getArtistAlbums(
+                                    artistId: artist.id, sourceKey: sourceKey
+                                ))
+                        } catch {
+                            return .failed(error)
+                        }
+                    }
+                }
+                if section.tracks.isEmpty {
+                    group.addTask { [syncCoordinator] in
+                        do {
+                            return .tracks(
+                                sectionID: section.id,
+                                try await syncCoordinator.getArtistTracks(
+                                    artistId: artist.id, sourceKey: sourceKey
+                                ))
+                        } catch {
+                            return .failed(error)
+                        }
+                    }
+                }
+            }
+            let sections = Dictionary(localSections.map { ($0.id, $0) }, uniquingKeysWith: { _, newest in newest })
+            for await supplement in group {
+                guard !Task.isCancelled, isCurrent() else {
+                    group.cancelAll()
+                    return
+                }
+                switch supplement {
+                case .albums(let sectionID, let albums):
+                    remoteContent[sectionID, default: ([], [])].albums = albums
+                    if let section = sections[sectionID] { mergeSections([withRemoteContent(section)]) }
+                case .tracks(let sectionID, let tracks):
+                    remoteContent[sectionID, default: ([], [])].tracks = tracks
+                    if let section = sections[sectionID] { mergeSections([withRemoteContent(section)]) }
+                case .failed(let failure):
+                    lastError = failure
+                    EnsembleLogger.debug(
+                        "MergedArtistDetailViewModel: Artist supplement failed: \(failure.localizedDescription)")
+                }
+                if hasContent { isLoading = false }
+            }
+        }
+        if reportsErrors, !Task.isCancelled, isCurrent(), !hasContent {
+            error = lastError?.localizedDescription
+        }
+    }
+
+    private func loadLocalSection(for artist: Artist) async -> (MergedArtistSourceSection, Error?) {
         var loadedAlbums: [Album] = []
         var loadedTracks: [Track] = []
         var sectionError: Error?
 
-        do {
-            loadedAlbums = try await albums(for: artist)
-        } catch {
-            sectionError = error
-        }
-
-        do {
-            loadedTracks = try await tracks(for: artist)
-        } catch {
-            if sectionError == nil {
+        if let sourceKey = artist.sourceCompositeKey, MediaSourceIdentity.parse(sourceKey) != nil {
+            do {
+                let cached = try await libraryRepository.fetchAlbums(
+                    forArtist: artist.id, sourceCompositeKey: sourceKey)
+                loadedAlbums = ArtistDetailAlbumCollections.sorted(cached.map { Album(from: $0) })
+            } catch {
                 sectionError = error
+            }
+            do {
+                let cached = try await libraryRepository.fetchTracks(
+                    forArtist: artist.id, sourceCompositeKey: sourceKey)
+                loadedTracks = cached.map { Track(from: $0) }
+            } catch {
+                sectionError = sectionError ?? error
             }
         }
 
@@ -219,6 +296,15 @@ public final class MergedArtistDetailViewModel {
             tracks: loadedTracks
         )
         return (section, loadedAlbums.isEmpty && loadedTracks.isEmpty ? sectionError : nil)
+    }
+
+    private func withRemoteContent(_ section: MergedArtistSourceSection) -> MergedArtistSourceSection {
+        guard let remote = remoteContent[section.id] else { return section }
+        return MergedArtistSourceSection(
+            artist: section.artist, sourceTitle: section.sourceTitle, sourceSubtitle: section.sourceSubtitle,
+            albums: ArtistDetailAlbumCollections.merged(local: section.albums, remote: remote.albums),
+            tracks: section.tracks.isEmpty ? remote.tracks : section.tracks
+        )
     }
 
     private func mergeSections(_ incoming: [MergedArtistSourceSection]) {
@@ -306,42 +392,6 @@ public final class MergedArtistDetailViewModel {
         if displaySnapshot != nextDisplay {
             displaySnapshot = nextDisplay
         }
-    }
-
-    private func albums(for artist: Artist) async throws -> [Album] {
-        guard let sourceKey = artist.sourceCompositeKey,
-              MediaSourceIdentity.parse(sourceKey) != nil else { return [] }
-        let cached = try await libraryRepository.fetchAlbums(forArtist: artist.id, sourceCompositeKey: sourceKey)
-        let localAlbums = ArtistDetailAlbumCollections.sorted(cached.map { Album(from: $0) })
-        if !cached.isEmpty {
-            if MediaSourceIdentity.sourceType(from: sourceKey)?.capabilities.supportsRemoteArtistAlbumSupplement
-                == false
-            {
-                return localAlbums
-            }
-            if syncCoordinator.isOffline {
-                return localAlbums
-            }
-
-            do {
-                let remoteAlbums = try await syncCoordinator.getArtistAlbums(artistId: artist.id, sourceKey: sourceKey)
-                return ArtistDetailAlbumCollections.merged(local: localAlbums, remote: remoteAlbums)
-            } catch {
-                EnsembleLogger.debug("MergedArtistDetailViewModel: Artist album supplement failed for \(artist.sourceScopedID): \(error.localizedDescription)")
-                return localAlbums
-            }
-        }
-        return ArtistDetailAlbumCollections.sorted(try await syncCoordinator.getArtistAlbums(artistId: artist.id, sourceKey: sourceKey))
-    }
-
-    private func tracks(for artist: Artist) async throws -> [Track] {
-        guard let sourceKey = artist.sourceCompositeKey,
-              MediaSourceIdentity.parse(sourceKey) != nil else { return [] }
-        let cached = try await libraryRepository.fetchTracks(forArtist: artist.id, sourceCompositeKey: sourceKey)
-        if !cached.isEmpty {
-            return cached.map { Track(from: $0) }
-        }
-        return try await syncCoordinator.getArtistTracks(artistId: artist.id, sourceKey: sourceKey)
     }
 
     private func sourceDisplay(for artist: Artist) -> (title: String, subtitle: String) {

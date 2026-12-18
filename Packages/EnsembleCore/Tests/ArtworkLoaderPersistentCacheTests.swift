@@ -648,6 +648,40 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
         }
     }
 
+    func testTransientArtistArtworkUsesPersistedFileWhileOffline() async throws {
+        let manager = ArtworkDownloadManager()
+        let artistID = UUID().uuidString
+        let source = "plex:account-1:server-1:1"
+        let path = "/library/metadata/\(artistID)/thumb"
+        let cacheURL = ArtworkDownloadManager.artworkDirectory.appendingPathComponent(
+            ArtworkDownloadManager.cacheFilename(ratingKey: artistID, type: .artist, sourceCompositeKey: source)
+        )
+        let metadata = cacheURL.deletingPathExtension().appendingPathExtension("identity.json")
+        let jpeg = try makeTemporaryJPEG(width: 1_000, height: 1_000)
+        defer {
+            for url in [cacheURL, metadata, jpeg] { try? FileManager.default.removeItem(at: url) }
+        }
+        try FileManager.default.copyItem(at: jpeg, to: cacheURL)
+        try JSONEncoder().encode(
+            ArtworkIdentity(
+                ratingKey: artistID, type: .artist, sourcePath: path, dateModifiedSeconds: nil,
+                sourceCompositeKey: source
+            )
+        ).write(to: metadata)
+        let sync = await makeOfflineSyncCoordinator(artworkManager: manager)
+        let loader = ArtworkLoader(syncCoordinator: sync, artworkDownloadManager: manager)
+        let request = ArtworkRequest(
+            path: path, sourceKey: source, ratingKey: artistID, fallbackPath: nil, fallbackRatingKey: nil,
+            identity: nil, fallbackIdentity: nil, tier: .hero, priority: .normal
+        )
+
+        guard case .resolved(let result) = await loader.resolve(request, policy: .transient) else {
+            return XCTFail("Expected the persisted artist photo while Plex was unreachable")
+        }
+        XCTAssertEqual(result.url, cacheURL)
+        XCTAssertNil(loader.synchronouslyCachedImage(for: request))
+    }
+
     func testResolvedArtworkRemainsSynchronouslyAvailableUntilTransientCacheReset() async throws {
         let localURL = try makeTemporaryJPEG(width: 1_000, height: 1_000)
         defer { try? FileManager.default.removeItem(at: localURL) }

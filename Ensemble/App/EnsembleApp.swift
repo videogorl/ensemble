@@ -390,6 +390,8 @@ struct EnsembleApp: App {
                     // Resume network monitoring and WebSocket connections
                     AppRoot.container.networkMonitor.startMonitoring()
                     AppRoot.container.webSocketCoordinator.start()
+                await AppRoot.container.syncCoordinator.handleAppWillEnterForeground()
+                guard !Task.isCancelled else { return }
                 }
 
                 // Polling is foreground lifecycle work, independent of whether

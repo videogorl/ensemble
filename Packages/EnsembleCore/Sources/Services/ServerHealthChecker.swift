@@ -49,6 +49,7 @@ public final class ServerHealthChecker {
         broadcast.send(current)
     }
     var onConnectionsChanged: (() async -> Void)?
+    var onServerBecameAvailable: (() -> Void)?
     private let accountManager: AccountManager
     private let cacheTTL: TimeInterval
     private let unavailableCacheTTL: TimeInterval
@@ -221,6 +222,7 @@ public final class ServerHealthChecker {
         case .available: state = snapshot.endpoint.map { .connected(url: $0.url) } ?? .unknown
         case .unavailable, .retired: state = .offline
         }
+        let becameAvailable = state.isAvailable && serverStates[key]?.isAvailable != true
         if serverStates[key] != state { serverStates[key] = state }
         let failure = state == .offline ? failureReason(snapshot, key: key) : nil
         if serverFailureReasons[key] != failure {
@@ -228,6 +230,9 @@ public final class ServerHealthChecker {
         }
         if let previous, previous.revision != snapshot.revision || previous.endpoint != snapshot.endpoint {
             await onConnectionsChanged?()
+        }
+        if becameAvailable, serverStates[key]?.isAvailable == true {
+            onServerBecameAvailable?()
         }
     }
 

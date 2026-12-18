@@ -101,6 +101,8 @@ public final class ArtistDetailViewModel {
     private let exactSource: Bool
     private var cancellables = Set<AnyCancellable>()
     private var detailLoadGeneration: UInt64 = 0
+    private var albumLoadGeneration: UInt64 = 0
+    @ObservationIgnored private var remoteAlbumSupplement: (artistID: String, albums: [Album])?
     private var hasRequestedDetail = false
     @ObservationIgnored private var detailRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
@@ -190,13 +192,22 @@ public final class ArtistDetailViewModel {
     }
 
     public func loadAlbums() async {
-        isLoading = true
+        albumLoadGeneration &+= 1
+        let generation = albumLoadGeneration
+        isLoading = albums.isEmpty && tracks.isEmpty
         error = nil
+        defer {
+            if generation == albumLoadGeneration { isLoading = false }
+        }
 
+        let artist = self.artist
+        func canPublish() -> Bool {
+            !Task.isCancelled && generation == albumLoadGeneration
+                && self.artist.sourceScopedID == artist.sourceScopedID
+        }
         guard let sourceKey = artist.sourceCompositeKey,
               MediaSourceIdentity.parse(sourceKey) != nil else {
             if !albums.isEmpty { albums = [] }
-            isLoading = false
             return
         }
 
@@ -205,20 +216,29 @@ public final class ArtistDetailViewModel {
                 forArtist: artist.id,
                 sourceCompositeKey: sourceKey
             )
-            if !cachedAlbums.isEmpty {
-                let nextAlbums = ArtistDetailAlbumCollections.sorted(cachedAlbums.map { Album(from: $0) })
-                if albums != nextAlbums { albums = nextAlbums }
+            guard canPublish() else { return }
+            let local = cachedAlbums.map { Album(from: $0) }
+            let previousRemote =
+                remoteAlbumSupplement?.artistID == artist.sourceScopedID
+                ? remoteAlbumSupplement?.albums ?? [] : []
+            let availableAlbums = ArtistDetailAlbumCollections.merged(local: local, remote: previousRemote)
+            if albums != availableAlbums { albums = availableAlbums }
+            if !availableAlbums.isEmpty {
+                isLoading = false
             }
 
             if !syncCoordinator.isOffline {
                 EnsembleLogger.debug("ArtistDetailViewModel: Refreshing artist albums from API for source: \(sourceKey)")
                 do {
                     let apiAlbums = try await syncCoordinator.getArtistAlbums(artistId: artist.id, sourceKey: sourceKey)
-                    let mergedAlbums = ArtistDetailAlbumCollections.merged(local: albums, remote: apiAlbums)
+                    guard canPublish() else { return }
+                    remoteAlbumSupplement = (artist.sourceScopedID, apiAlbums)
+                    let mergedAlbums = ArtistDetailAlbumCollections.merged(local: local, remote: apiAlbums)
                     if mergedAlbums != albums {
                         albums = mergedAlbums
                     }
                 } catch {
+                    guard canPublish() else { return }
                     if albums.isEmpty {
                         throw error
                     }
@@ -226,11 +246,10 @@ public final class ArtistDetailViewModel {
                 }
             }
         } catch {
+            guard canPublish() else { return }
             EnsembleLogger.debug("ArtistDetailViewModel.loadAlbums error: \(error.localizedDescription)")
             self.error = error.localizedDescription
         }
-
-        isLoading = false
     }
 
     public func loadTracks() async {
