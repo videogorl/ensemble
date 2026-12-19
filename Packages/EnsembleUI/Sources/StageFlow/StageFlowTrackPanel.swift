@@ -15,18 +15,25 @@ struct StageFlowTrackLoader {
     let libraryRepository: LibraryRepositoryProtocol
     let playlistRepository: PlaylistRepositoryProtocol
     let mergingPreferences: EnsembleMergingPreferences
+    var visibleCatalogPool: VisibleCatalogPool? = nil
+    var canPlay: (@Sendable (Track) -> Bool)? = nil
 
-    func loadTracks(for contentType: StageFlowContentType) async throws -> [Track] {
+    /// The tracks, and for a playlist the entries behind them, so playing from the panel can offer to remove one.
+    @MainActor
+    func loadPlayback(for contentType: StageFlowContentType) async throws -> (
+        tracks: [Track], sourceTracks: [Track], origins: PlaylistQueueOrigins
+    ) {
         switch contentType {
         case .album(let id, let sourceCompositeKey):
             guard let sourceCompositeKey,
-                  MediaSourceIdentity.parse(sourceCompositeKey) != nil else { return [] }
+                MediaSourceIdentity.parse(sourceCompositeKey) != nil
+            else { return ([], [], PlaylistQueueOrigins()) }
             let tracks = try await libraryRepository.fetchTracks(
                 forAlbum: id,
                 sourceCompositeKey: sourceCompositeKey
             )
 
-            return tracks
+            let sorted = tracks
                 .map { Track(from: $0) }
                 .sorted { lhs, rhs in
                     if lhs.discNumber != rhs.discNumber {
@@ -37,29 +44,46 @@ struct StageFlowTrackLoader {
                     }
                     return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
                 }
+            let visible = visibleCatalogPool?.filterTracks(sorted) ?? sorted
+            return (visible, visible, PlaylistQueueOrigins())
 
         case .albumGroup(let albums):
-            guard let first = albums.first else { return [] }
-            return try await DisplayAlbum(id: first.sourceScopedID, albums: albums).resolvedTracks(
-                using: libraryRepository,
-                preferences: mergingPreferences
-            )
+            guard let first = albums.first else { return ([], [], PlaylistQueueOrigins()) }
+            let candidateAlbums = visibleCatalogPool?.filterAlbums(albums) ?? albums
+            var rawTracks: [Track] = []
+            var lastError: Error?
+            for album in candidateAlbums {
+                do {
+                    rawTracks.append(contentsOf: try await album.resolvedTracks(using: libraryRepository))
+                } catch {
+                    lastError = error
+                }
+            }
+            if rawTracks.isEmpty, let lastError { throw lastError }
+            let visible = visibleCatalogPool?.filterTracks(rawTracks) ?? rawTracks
+            let projected = MergingProjection.albumTracks(visible, preferences: mergingPreferences, canPlay: canPlay)
+            return (projected, visible, PlaylistQueueOrigins())
 
         case .playlist(let id, let sourceCompositeKey):
             guard let playlist = try await playlistRepository.fetchPlaylist(
                 ratingKey: id,
                 sourceCompositeKey: sourceCompositeKey
             ) else {
-                return []
+                return ([], [], PlaylistQueueOrigins())
             }
 
-            return playlist.tracksArray.map { Track(from: $0) }
+            let resolved = DisplayPlaylist.resolvedTracksWithOrigins(from: [playlist], title: playlist.title)
+            let visible = visibleCatalogPool?.filterPlaylistTracks(resolved.tracks) ?? resolved.tracks
+            return (visible, visible, resolved.origins)
 
         case .mergedPlaylist(let playlists):
-            return try await DisplayPlaylist.resolvedTracks(
+            let resolved = try await DisplayPlaylist.resolvedTracksWithOrigins(
                 for: playlists,
+                title: playlists.first?.title ?? "",
                 using: playlistRepository
             )
+            let visible = visibleCatalogPool?.filterPlaylistTracks(resolved.tracks) ?? resolved.tracks
+            return (visible, visible, resolved.origins)
         }
     }
 }
@@ -69,15 +93,22 @@ struct StageFlowTrackPanel: View {
     let contentType: StageFlowContentType
     let nowPlayingVM: NowPlayingViewModel
 
-    @Environment(\.dependencies) private var deps
+    @Environment(DependencyContainer.self) private var deps
+
+    private struct LoadIdentity: Equatable {
+        let contentType: StageFlowContentType
+        let availabilityGeneration: UInt64
+    }
 
     @State private var tracks: [Track] = []
+    @State private var sourceTracks: [Track] = []
+    @State private var playlistOrigins = PlaylistQueueOrigins()
     @State private var isLoading = true
     @State private var error: Error?
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
     @State private var libraryItemInfoRequest: LibraryItemInfoRequest?
-    @State private var activeDownloadTrackIdentities: Set<String> = DependencyContainer.shared.offlineDownloadService.activeDownloadTrackIdentities
-    @State private var availabilityGeneration: UInt64 = DependencyContainer.shared.trackAvailabilityResolver.availabilityGeneration
+    private var activeDownloadTrackIdentities: Set<String> { deps.offlineDownloadService.activeDownloadTrackIdentities }
+    private var availabilityGeneration: UInt64 { deps.trackAvailabilityResolver.availabilityGeneration }
     @State private var currentTrackId: String?
     @State private var recentPlaylistTitle: String?
 
@@ -90,57 +121,33 @@ struct StageFlowTrackPanel: View {
             } else if tracks.isEmpty {
                 emptyState
             } else {
-                #if os(iOS)
-                MediaTrackList(
-                    tracks: tracks,
-                    showArtwork: true,
-                    showTrackNumbers: true,
-                    showAlbumName: false,
-                    groupByDisc: false,
-                    currentTrackId: currentTrackId,
-                    availabilityGeneration: availabilityGeneration,
-                    activeDownloadTrackIdentities: activeDownloadTrackIdentities,
-                    managesOwnScrolling: true,
-                    bottomContentInset: 4,
-                    rowHeight: 58,
-                    interactionModel: trackInteractionModel
-                ) { _, index in
-                    nowPlayingVM.play(tracks: tracks, startingAt: index)
-                }
-                #else
-                SongsTrackListHost(
+                TrackListHost(
                     tracks: tracks,
                     configuration: NativeTrackListConfiguration(
                         showArtwork: true,
                         showTrackNumbers: true,
                         showAlbumName: false,
                         rowHeight: 58,
-                        bottomContentInset: 4,
                         currentTrackId: currentTrackId,
                         availabilityGeneration: availabilityGeneration,
                         activeDownloadTrackIdentities: activeDownloadTrackIdentities,
                         interactionModel: trackInteractionModel
                     )
                 ) { _, index in
-                    nowPlayingVM.play(tracks: tracks, startingAt: index)
+                    nowPlayingVM.play(tracks: tracks, startingAt: index, context: PlaybackStartContext(playlistOrigins: playlistOrigins))
                 }
-                #endif
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.leading, EnsembleDesign.Spacing.md)
         .padding(.trailing, EnsembleDesign.Spacing.md)
         .padding(.vertical, EnsembleDesign.Spacing.sm)
-        .trackListRuntimeObservation(
-            activeDownloadTrackIdentities: $activeDownloadTrackIdentities,
-            availabilityGeneration: $availabilityGeneration
-        )
         .nowPlayingTrackListObservation(
             nowPlayingVM: nowPlayingVM,
             currentTrackId: $currentTrackId,
             recentPlaylistTitle: $recentPlaylistTitle
         )
-        .task(id: contentType) {
+        .task(id: loadIdentity) {
             await loadTracks()
         }
         .playlistActionPresentation(request: $playlistActionRequest, nowPlayingVM: nowPlayingVM)
@@ -164,19 +171,37 @@ struct StageFlowTrackPanel: View {
         )
     }
 
+    private var loadIdentity: LoadIdentity {
+        let generation: UInt64
+        if case .albumGroup = contentType {
+            generation = availabilityGeneration
+        } else {
+            generation = 0
+        }
+        return LoadIdentity(contentType: contentType, availabilityGeneration: generation)
+    }
+
     private func loadTracks() async {
         isLoading = true
         error = nil
 
         do {
+            let playability = deps.trackAvailabilityResolver.makePlayabilitySnapshot()
             let loader = StageFlowTrackLoader(
                 libraryRepository: deps.libraryRepository,
                 playlistRepository: deps.playlistRepository,
-                mergingPreferences: deps.settingsManager.mergingPreferences
+                mergingPreferences: deps.settingsManager.mergingPreferences,
+                visibleCatalogPool: deps.visibleCatalogPool,
+                canPlay: playability.canPlay
             )
-            tracks = try await loader.loadTracks(for: contentType)
+            let result = try await loader.loadPlayback(for: contentType)
+            guard !Task.isCancelled else { return }
+            tracks = result.tracks
+            sourceTracks = result.sourceTracks
+            playlistOrigins = result.origins
             isLoading = false
         } catch {
+            guard !Task.isCancelled else { return }
             self.error = error
             isLoading = false
         }
@@ -192,7 +217,16 @@ struct StageFlowTrackPanel: View {
             deps: deps,
             includeAlbumNavigation: false,
             includeArtistNavigation: false,
-            recentPlaylistTitle: recentPlaylistTitle
+            recentPlaylistTitle: recentPlaylistTitle,
+            playlistOrigins: playlistOrigins,
+            mutationCandidates: { track in
+                guard case .albumGroup = contentType else { return [track] }
+                return MergingProjection.mutationCandidates(
+                    for: track,
+                    in: sourceTracks,
+                    preferences: deps.settingsManager.mergingPreferences
+                )
+            }
         ) { tracks in
             presentPlaylistPicker(with: tracks)
         } onGetInfo: { track in

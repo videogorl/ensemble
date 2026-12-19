@@ -8,9 +8,10 @@ public enum FavoriteFilter: String, Codable, Sendable {
     case disliked = "unfavorited"
 
     func includes(rating: Int, isFavorite: Bool? = nil) -> Bool {
+        let mediaRating = MediaRating(rating: rating, isFavorite: isFavorite)
         switch self {
-        case .favorites: return isFavorite ?? (rating >= 8)
-        case .disliked: return !(isFavorite ?? (rating >= 8)) && rating > 0
+        case .favorites: return mediaRating == .favorite
+        case .disliked: return mediaRating == .disliked
         }
     }
 }
@@ -46,8 +47,35 @@ public struct FilterOptions: Codable, Equatable, Sendable {
 
     // Hide single-track albums (Albums view only)
     public var hideSingles: Bool = false
-    
+
+    // Shared Playlists only (Playlists view only)
+    public var showsSharedPlaylistsOnly: Bool = false
+
+    public var groupBy: PlaylistGrouping = .none
+
     public init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case searchText, sortBy, sortDirection, selectedGenres, excludedGenres, favoriteFilter, selectedArtists
+        case yearRange, showDownloadedOnly, hideSingles, showsSharedPlaylistsOnly, groupBy
+    }
+
+    /// Saved filters from before a field existed still load, with that field at its default.
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        searchText = try values.decodeIfPresent(String.self, forKey: .searchText) ?? ""
+        sortBy = try values.decodeIfPresent(String.self, forKey: .sortBy) ?? "default"
+        sortDirection = try values.decodeIfPresent(SortDirection.self, forKey: .sortDirection) ?? .ascending
+        selectedGenres = try values.decodeIfPresent(Set<String>.self, forKey: .selectedGenres) ?? []
+        excludedGenres = try values.decodeIfPresent(Set<String>.self, forKey: .excludedGenres) ?? []
+        favoriteFilter = try values.decodeIfPresent(FavoriteFilter.self, forKey: .favoriteFilter)
+        selectedArtists = try values.decodeIfPresent(Set<String>.self, forKey: .selectedArtists) ?? []
+        yearRange = try values.decodeIfPresent(ClosedRange<Int>.self, forKey: .yearRange)
+        showDownloadedOnly = try values.decodeIfPresent(Bool.self, forKey: .showDownloadedOnly) ?? false
+        hideSingles = try values.decodeIfPresent(Bool.self, forKey: .hideSingles) ?? false
+        showsSharedPlaylistsOnly = try values.decodeIfPresent(Bool.self, forKey: .showsSharedPlaylistsOnly) ?? false
+        groupBy = try values.decodeIfPresent(PlaylistGrouping.self, forKey: .groupBy) ?? .none
+    }
     
     /// Check if any filters are active (excluding search text)
     public var hasActiveFilters: Bool {
@@ -57,7 +85,8 @@ public struct FilterOptions: Codable, Equatable, Sendable {
         !selectedArtists.isEmpty ||
         yearRange != nil ||
         showDownloadedOnly ||
-        hideSingles
+        hideSingles ||
+        showsSharedPlaylistsOnly
     }
     
     /// Clear all filters but keep search text
@@ -69,6 +98,7 @@ public struct FilterOptions: Codable, Equatable, Sendable {
         yearRange = nil
         showDownloadedOnly = false
         hideSingles = false
+        showsSharedPlaylistsOnly = false
     }
     
     /// Reset to default state
@@ -76,6 +106,7 @@ public struct FilterOptions: Codable, Equatable, Sendable {
         searchText = ""
         sortBy = "default"
         sortDirection = .ascending
+        groupBy = .none
         clearFilters()
     }
 }
@@ -108,17 +139,5 @@ public final class FilterPersistence {
     public static func clear(for viewType: String) {
         let key = keyPrefix + viewType
         UserDefaults.standard.removeObject(forKey: key)
-    }
-    
-    /// Clear all saved filters (including per-playlist keys)
-    public static func clearAll() {
-        let viewTypes = ["Albums", "Artists", "Songs", "Playlists", "Genres", "AlbumDetail", "ArtistDetail", "PlaylistDetail", "Favorites"]
-        viewTypes.forEach { clear(for: $0) }
-
-        // Also clear any per-playlist filter keys (PlaylistDetail-<id>)
-        let defaults = UserDefaults.standard
-        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(keyPrefix + "PlaylistDetail-") {
-            defaults.removeObject(forKey: key)
-        }
     }
 }

@@ -1,13 +1,15 @@
+import EnsembleCloud
 import EnsembleSiriShared
 import SwiftUI
 import Combine
 
 /// Centralized navigation coordinator for handling deep links and cross-tab navigation
 @MainActor
-public final class NavigationCoordinator: ObservableObject {
+@Observable
+public final class NavigationCoordinator {
     private static weak var activeAuxiliaryCommandCoordinator: NavigationCoordinator?
     private static weak var activeSceneCoordinator: NavigationCoordinator?
-    private static var pendingExternalSearchDestination: Destination?
+    private static var pendingExternalSearch: (destination: Destination, isCurrent: () -> Bool)?
 
     public enum AuxiliaryPresentation: String, Identifiable {
         case profile
@@ -48,13 +50,25 @@ public final class NavigationCoordinator: ObservableObject {
         case playlistDetail(Playlist, includesHidden: Bool = false)
         case hidden
         case mergedPlaylist(title: String, isSmart: Bool)
+        /// A Shared Playlist, owned or joined.
+        case cloudPlaylist(id: CloudPlaylistID)
         case moodTracks(mood: Mood)
         case searchResults(section: SearchSection)
         case view(TabItem) // For pushing library views from the More menu
+        /// A page under Stats. A route, so the stack's path owns it like any other page.
+        case stats(StatsPage)
 
         public static func album(for track: Track) -> Destination? {
             guard let albumID = track.albumRatingKey else { return nil }
             return .album(id: albumID, sourceKey: track.sourceCompositeKey, selectedTrackId: track.playbackIdentity)
+        }
+
+        /// Merged playlists open by title; a single playlist opens its concrete model.
+        public static func playlist(for displayPlaylist: DisplayPlaylist) -> Destination {
+            if let id = displayPlaylist.primaryPlaylist.cloudPlaylistID { return .cloudPlaylist(id: id) }
+            return displayPlaylist.isMerged
+                ? .mergedPlaylist(title: displayPlaylist.title, isSmart: displayPlaylist.isSmart)
+                : .playlistDetail(displayPlaylist.primaryPlaylist)
         }
 
         var journeyLogDescription: String {
@@ -67,6 +81,8 @@ public final class NavigationCoordinator: ObservableObject {
                 return "album"
             case .playlist, .playlistDetail:
                 return "playlist"
+            case .cloudPlaylist:
+                return "cloudPlaylist"
             case .mergedPlaylist(_, let isSmart):
                 return isSmart ? "smartPlaylist" : "playlist"
             case .moodTracks:
@@ -77,12 +93,22 @@ public final class NavigationCoordinator: ObservableObject {
                 return "searchResults(\(section.rawValue))"
             case .view(let tab):
                 return "view(\(tab.rawValue))"
+            case .stats:
+                return "stats"
             }
         }
     }
+
+    /// The pages Stats opens: a ranked list, the insight cards, one card at full size, or Apple Music Replay.
+    public enum StatsPage: Hashable {
+        case ranking(StatsEntry.Kind)
+        case insights
+        case insight(InsightKind)
+        case appleMusicReplay(AppleMusicReplay)
+    }
     
     /// The currently selected tab
-    @Published public var selectedTab: TabItem = .home {
+    public var selectedTab: TabItem = .home {
         didSet {
             guard oldValue != selectedTab else { return }
             logJourney(
@@ -99,24 +125,25 @@ public final class NavigationCoordinator: ObservableObject {
     public var routesHiddenTabsThroughMore = false
 
     // Per-tab navigation paths (strictly typed as [Destination] for iOS 15+ compatibility)
-    @Published public var homePath: [Destination] = []
-    @Published public var songsPath: [Destination] = []
-    @Published public var artistsPath: [Destination] = []
-    @Published public var albumsPath: [Destination] = []
-    @Published public var genresPath: [Destination] = []
-    @Published public var playlistsPath: [Destination] = []
-    @Published public var favoritesPath: [Destination] = []
-    @Published public var searchPath: [Destination] = []
-    @Published public var downloadsPath: [Destination] = []
-    @Published public var settingsPath: [Destination] = []
+    public var homePath: [Destination] = []
+    public var songsPath: [Destination] = []
+    public var artistsPath: [Destination] = []
+    public var albumsPath: [Destination] = []
+    public var genresPath: [Destination] = []
+    public var playlistsPath: [Destination] = []
+    public var favoritesPath: [Destination] = []
+    public var searchPath: [Destination] = []
+    public var downloadsPath: [Destination] = []
+    public var statsPath: [Destination] = []
+    public var settingsPath: [Destination] = []
     
     /// Drives the "Add Plex Account" sheet from a stable root-level view
     /// (MainTabView / SidebarView) so it survives TabView content recreation.
-    @Published public var showingAddAccount = false
-    @Published public var activeAuxiliaryPresentation: AuxiliaryPresentation?
-    @Published public var auxiliaryWindowRequest: AuxiliaryWindowRequest?
-    @Published public private(set) var routeTransitionTabs: Set<TabItem> = []
-    @Published public private(set) var externalRouteSequence: UInt64 = 0
+    public var showingAddAccount = false
+    public var activeAuxiliaryPresentation: AuxiliaryPresentation?
+    public var auxiliaryWindowRequest: AuxiliaryWindowRequest?
+    public private(set) var routeTransitionTabs: Set<TabItem> = []
+    public private(set) var externalRouteSequence: UInt64 = 0
 
     /// For NowPlaying flow: pending navigation to execute after sheet dismissal
     public struct PendingNavigation {
@@ -129,7 +156,19 @@ public final class NavigationCoordinator: ObservableObject {
         }
     }
     
-    @Published public var pendingNavigation: PendingNavigation?
+    public var pendingNavigation: PendingNavigation?
+    /// Set by the `debug/now-playing` route; the root view applies and clears it.
+    public var pendingNowPlayingRequest: NowPlayingAutomationRequest?
+    /// Set by the `debug/play` and `debug/transport` routes; the root view applies and clears it.
+    public var pendingPlaybackRequest: PlaybackAutomationRequest?
+    /// Set by the `debug/sync` route; the root view applies and clears it.
+    public var pendingSyncMode: SyncAutomationMode?
+    /// Set by the `debug/background-refresh` route; the app applies and clears it right after
+    /// handling the link. Static because the link may be handled by any scene's coordinator.
+    public static var pendingBackgroundRefreshRequest: BackgroundRefreshAutomationRequest?
+    /// Set by the `debug/open` route; the root view applies and clears it, since
+    /// the layout's aliases and browse selections live there.
+    public var pendingAutomationSurface: AutomationSurface?
 
     private weak var foregroundWorkScheduler: ForegroundWorkScheduling?
     private var navigationInteractionGeneration = 0
@@ -153,7 +192,7 @@ public final class NavigationCoordinator: ObservableObject {
             return .artists
         case .album, .albumDetail, .song:
             return .albums
-        case .playlist, .playlistDetail, .mergedPlaylist:
+        case .playlist, .playlistDetail, .mergedPlaylist, .cloudPlaylist:
             return .playlists
         case .moodTracks:
             return .home
@@ -163,6 +202,8 @@ public final class NavigationCoordinator: ObservableObject {
             return .search
         case .view(let tab):
             return tab
+        case .stats:
+            return .stats
         }
     }
 
@@ -197,9 +238,10 @@ public final class NavigationCoordinator: ObservableObject {
     public static func setActiveSceneCoordinator(_ coordinator: NavigationCoordinator) {
         activeSceneCoordinator = coordinator
 
-        guard let destination = pendingExternalSearchDestination else { return }
-        pendingExternalSearchDestination = nil
-        coordinator.navigateFromExternalSearch(to: destination)
+        guard let pending = pendingExternalSearch else { return }
+        pendingExternalSearch = nil
+        guard pending.isCurrent() else { return }
+        coordinator.navigateFromExternalSearch(to: pending.destination)
         EnsembleLogger.info("SPOTLIGHT_APP: Applied pending Spotlight route to active scene")
     }
 
@@ -223,9 +265,12 @@ public final class NavigationCoordinator: ObservableObject {
     }
 
     @discardableResult
-    public static func routeExternalSearchInActiveScene(to destination: Destination) -> Bool {
+    public static func routeExternalSearchInActiveScene(
+        to destination: Destination, ifCurrent isCurrent: @escaping () -> Bool = { true }
+    ) -> Bool {
+        guard isCurrent() else { return false }
         guard let coordinator = activeSceneCoordinator ?? activeAuxiliaryCommandCoordinator else {
-            pendingExternalSearchDestination = destination
+            pendingExternalSearch = (destination, isCurrent)
             return false
         }
 
@@ -251,6 +296,7 @@ public final class NavigationCoordinator: ObservableObject {
         case .favorites: favoritesPath.append(destination)
         case .search: searchPath.append(destination)
         case .downloads: downloadsPath.append(destination)
+        case .stats: statsPath.append(destination)
         case .settings: settingsPath.append(destination)
         }
         logJourney(
@@ -293,6 +339,7 @@ public final class NavigationCoordinator: ObservableObject {
         case .favorites: favoritesPath = path
         case .search: searchPath = path
         case .downloads: downloadsPath = path
+        case .stats: statsPath = path
         case .settings: settingsPath = path
         }
         logJourney(
@@ -305,6 +352,18 @@ public final class NavigationCoordinator: ObservableObject {
         )
     }
     
+    /// Drops Shared Playlist pages whose playlist is gone: deleted elsewhere, or its account was left.
+    public func removeCloudPlaylistRoutes(except available: Set<CloudPlaylistID>) {
+        for tab in TabItem.allCases {
+            let path = path(for: tab)
+            let kept = path.filter {
+                if case .cloudPlaylist(let id) = $0 { return available.contains(id) }
+                return true
+            }
+            setPath(kept, for: tab)
+        }
+    }
+
     /// Pop to root for a specific tab
     public func popToRoot(tab: TabItem) {
         let previousDepth = path(for: tab).count
@@ -320,6 +379,7 @@ public final class NavigationCoordinator: ObservableObject {
         case .favorites: favoritesPath.removeAll()
         case .search: searchPath.removeAll()
         case .downloads: downloadsPath.removeAll()
+        case .stats: statsPath.removeAll()
         case .settings: settingsPath.removeAll()
         }
         logJourney(
@@ -368,7 +428,6 @@ public final class NavigationCoordinator: ObservableObject {
         }
     }
     
-    /// Request navigation from NowPlaying sheet (handles dismiss-then-navigate)
     /// Uses current tab (or first visible if currently in Search)
     public func navigateFromNowPlaying(to destination: Destination) {
         let targetTab = activeNavigationTab()
@@ -414,6 +473,9 @@ public final class NavigationCoordinator: ObservableObject {
         return true
     }
 
+    /// Set by `surface=profile-storage`; Settings pushes Privacy & Storage and clears it.
+    public var pendingSettingsStorageRoute = false
+
     /// Open the profile sheet/window.
     public func openProfile() {
         requestAuxiliaryPresentation(.profile)
@@ -435,7 +497,11 @@ public final class NavigationCoordinator: ObservableObject {
         case .addSource:
             showingAddAccount = true
             return true
-        case .profile, .profileStorage:
+        case .profile:
+            openProfile()
+            return true
+        case .profileStorage:
+            pendingSettingsStorageRoute = true
             openProfile()
             return true
         case .downloads:
@@ -524,6 +590,81 @@ public final class NavigationCoordinator: ObservableObject {
             return true
         }
 
+        if routeComponents.dropFirst().first == "now-playing" {
+            let queryItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            guard let request = NowPlayingAutomationRequest(queryItems: queryItems) else {
+                UserJourneyLogger.log(
+                    context: "automation",
+                    event: "deepLinkRejected",
+                    details: ["route": Self.routeLogDescription(from: url), "reason": "unsupportedNowPlayingValue"]
+                )
+                return true
+            }
+            UserJourneyLogger.log(
+                context: "automation",
+                event: "deepLinkAccepted",
+                details: request.logDetails.merging(["route": Self.routeLogDescription(from: url)]) { $1 }
+            )
+            pendingNowPlayingRequest = request
+            return true
+        }
+
+        if routeComponents.dropFirst().first == "sync" {
+            guard let mode = Self.queryValue("mode", from: url).flatMap(SyncAutomationMode.init(rawValue:)) else {
+                UserJourneyLogger.log(
+                    context: "automation",
+                    event: "deepLinkRejected",
+                    details: ["route": Self.routeLogDescription(from: url), "reason": "unsupportedSyncMode"]
+                )
+                return true
+            }
+            UserJourneyLogger.log(
+                context: "automation",
+                event: "deepLinkAccepted",
+                details: ["route": Self.routeLogDescription(from: url), "mode": mode.rawValue]
+            )
+            pendingSyncMode = mode
+            return true
+        }
+
+        if routeComponents.dropFirst().first == "background-refresh" {
+            let queryItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            guard let request = BackgroundRefreshAutomationRequest(queryItems: queryItems) else {
+                UserJourneyLogger.log(
+                    context: "automation",
+                    event: "deepLinkRejected",
+                    details: ["route": Self.routeLogDescription(from: url), "reason": "unsupportedBackgroundRefreshValue"]
+                )
+                return true
+            }
+            UserJourneyLogger.log(
+                context: "automation",
+                event: "deepLinkAccepted",
+                details: request.logDetails.merging(["route": Self.routeLogDescription(from: url)]) { $1 }
+            )
+            Self.pendingBackgroundRefreshRequest = request
+            return true
+        }
+
+        if let route = routeComponents.dropFirst().first, route == "play" || route == "transport" {
+            let queryItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            guard let request = PlaybackAutomationRequest(route: route, queryItems: queryItems) else {
+                UserJourneyLogger.log(
+                    context: "automation",
+                    event: "deepLinkRejected",
+                    details: ["route": Self.routeLogDescription(from: url), "reason": "unsupportedPlaybackValue"]
+                )
+                return true
+            }
+            UserJourneyLogger.log(
+                context: "automation",
+                event: "deepLinkAccepted",
+                details: request.logDetails.merging(["route": Self.routeLogDescription(from: url)]) { $1 }
+            )
+            pendingPlaybackRequest = request
+            return true
+        }
+
         guard routeComponents.dropFirst().first == "open",
               let surfaceValue = Self.queryValue("surface", from: url),
               let surface = AutomationSurface(rawValue: surfaceValue)
@@ -547,7 +688,8 @@ public final class NavigationCoordinator: ObservableObject {
                 "surface": surface.rawValue
             ]
         )
-        return routeAutomationSurface(surface, source: "deepLink")
+        pendingAutomationSurface = surface
+        return true
     }
 
     private func shouldRouteExternalSearchThroughMore(targetTab: TabItem) -> Bool {
@@ -580,6 +722,7 @@ public final class NavigationCoordinator: ObservableObject {
         case .favorites: return favoritesPath
         case .search: return searchPath
         case .downloads: return downloadsPath
+        case .stats: return statsPath
         case .settings: return settingsPath
         }
     }

@@ -98,7 +98,10 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
             return cachedSnapshot
         }
 
-        func loadSnapshot(applySavedOrder: Bool, hubCount: String) async -> HomeHubSnapshot? {
+        func loadSnapshot(
+            applySavedOrder: Bool, hubCount: String, cachedHubs: [Hub],
+            onPartial: (@MainActor ([Hub]) async -> Void)?
+        ) async -> HomeHubSnapshot? {
             if let loadSnapshotHandler {
                 return await loadSnapshotHandler(applySavedOrder, hubCount)
             }
@@ -134,13 +137,13 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
         case unimplemented
     }
 
-    private struct MockSyncProvider: MusicSourceSyncProvider, @unchecked Sendable {
+    private struct MockSyncProvider: MusicSourceConnector, @unchecked Sendable {
         let sourceIdentifier: MusicSourceIdentifier
-        var libraryResult: Result<LibrarySyncResult, Error> = .success(LibrarySyncResult())
-        var playlistResult: Result<PlaylistSyncResult, Error> = .success(PlaylistSyncResult())
+        var playlistResult: Result<PlaylistHeaderList, Error> = .success(.writing())
         var homeHubs: [Hub] = []
         var homeFetchFails = false
         var failedHomeHubKinds: Set<HubSemanticKind> = []
+        var onLibraryFetch: (@Sendable () -> Void)?
         var homeHubsHandler: (@Sendable () async throws -> [Hub])?
 
         func getHomeHubs(limit: Int) async throws -> [Hub] {
@@ -156,39 +159,13 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
             )
         }
 
-        func syncLibrary(
-            to repository: LibraryRepositoryProtocol,
-            progressHandler: @Sendable (Double) -> Void
-        ) async throws -> LibrarySyncResult {
-            progressHandler(1.0)
-            return try libraryResult.get()
+        func fetchLibrary(plan: LibrarySyncPlan) async throws -> LibraryBatch {
+            onLibraryFetch?()
+            return LibraryBatch(queryStartedAt: Date())
         }
 
-        func syncLibraryIncremental(
-            since timestamp: TimeInterval,
-            to repository: LibraryRepositoryProtocol,
-            progressHandler: @Sendable (Double) -> Void
-        ) async throws -> LibrarySyncResult {
-            progressHandler(1.0)
-            return try libraryResult.get()
-        }
-
-        func syncPlaylists(
-            to repository: PlaylistRepositoryProtocol,
-            progressHandler: @Sendable (Double) -> Void
-        ) async throws -> PlaylistSyncResult {
-            progressHandler(1.0)
-            return try playlistResult.get()
-        }
-
-        func syncPlaylistsIncremental(
-            to repository: PlaylistRepositoryProtocol,
-            forceOrphanCheck: Bool,
-            progressHandler: @Sendable (Double) -> Void
-        ) async throws -> PlaylistSyncResult {
-            progressHandler(1.0)
-            return try playlistResult.get()
-        }
+        func fetchPlaylistHeaders() async throws -> PlaylistHeaderList { try playlistResult.get() }
+        func fetchPlaylistBodies(for headers: [PlaylistUpsertInput]) async throws -> [PlaylistEntry] { [] }
 
         func getStreamURL(
             for trackRatingKey: String,
@@ -219,18 +196,20 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
     private func makeHarness(
         accounts: [PlexAccountConfig] = [],
         cachedHubs: [Hub] = [],
-        credentialReadUnavailable: Bool = false
+        credentialReadUnavailable: Bool = false,
+        session: URLSession? = nil
     ) -> Harness {
         let keychain = TestKeychain()
         if credentialReadUnavailable {
             keychain.localReadFailure = .unavailable
         }
-        let accountManager = AccountManager(keychain: keychain)
+        let accountManager = AccountManager(keychain: keychain, urlSession: session)
         accountManager.loadAccounts()
         for account in accounts {
             accountManager.addPlexAccount(account)
         }
         let networkMonitor = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 1_000,
             monitorQueue: DispatchQueue(label: "test.home.network"),
             monitorFactory: { SystemNetworkPathMonitor() }
@@ -238,7 +217,7 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
         let serverHealthChecker = ServerHealthChecker(accountManager: accountManager, networkMonitor: networkMonitor)
         let coordinator = SyncCoordinator(
             accountManager: accountManager,
-            libraryRepository: EmptyLibraryRepository(),
+            libraryRepository: LibraryRepository(coreDataStack: .inMemory()),
             playlistRepository: EmptyPlaylistRepository(),
             artworkDownloadManager: EmptyArtworkDownloadManager(),
             networkMonitor: networkMonitor,
@@ -261,6 +240,8 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
             libraryRepository: libraryRepository,
             playlistRepository: playlistRepository
         )
+
+        viewModel.start()
 
         return Harness(
             viewModel: viewModel,
@@ -296,7 +277,8 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
     }
 
     private func makeViewModel(
-        hubLoader: HomeHubLoaderProtocol
+        hubLoader: HomeHubLoaderProtocol,
+        libraryChanges: LibraryChanges? = nil
     ) -> (viewModel: HomeViewModel, coordinator: SyncCoordinator, accountManager: AccountManager) {
         let enabledAccount = PlexAccountConfig(
             id: "account-enabled",
@@ -321,6 +303,7 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
         let accountManager = AccountManager(keychain: TestKeychain())
         accountManager.addPlexAccount(enabledAccount)
         let networkMonitor = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 1_000,
             monitorQueue: DispatchQueue(label: "test.home.network.custom"),
             monitorFactory: { SystemNetworkPathMonitor() }
@@ -328,7 +311,7 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
         let serverHealthChecker = ServerHealthChecker(accountManager: accountManager, networkMonitor: networkMonitor)
         let coordinator = SyncCoordinator(
             accountManager: accountManager,
-            libraryRepository: EmptyLibraryRepository(),
+            libraryRepository: LibraryRepository(coreDataStack: .inMemory()),
             playlistRepository: EmptyPlaylistRepository(),
             artworkDownloadManager: EmptyArtworkDownloadManager(),
             networkMonitor: networkMonitor,
@@ -339,8 +322,10 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
             syncCoordinator: coordinator,
             hubLoader: hubLoader,
             libraryRepository: EmptyLibraryRepository(),
-            playlistRepository: EmptyPlaylistRepository()
+            playlistRepository: EmptyPlaylistRepository(),
+            libraryChanges: libraryChanges
         )
+        viewModel.start()
         return (viewModel, coordinator, accountManager)
     }
 
@@ -723,6 +708,42 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
         ])
     }
 
+    func testFeedPublishesAppleMusicWithCachedPlexWhilePlexIsPending() async {
+        let harness = makeHarness()
+        let gate = AsyncGate()
+        let partial = expectation(description: "Apple Music ready before Plex")
+        let apple = MusicSourceIdentifier.appleMusic
+        let plex = MusicSourceIdentifier(type: .plex, accountId: "account", serverId: "server", libraryId: "library")
+        func hub(_ source: MusicSourceIdentifier) -> Hub {
+            Hub(
+                id: source.compositeKey, title: "Recently Added", type: "album",
+                items: [hubNormalizationItem(sourceKey: source.compositeKey)], semanticKind: .recentlyAdded)
+        }
+        let plexHub = hub(plex)
+        harness.coordinator.setSyncProvidersForTesting([
+            apple.compositeKey: MockSyncProvider(sourceIdentifier: apple, homeHubs: [hub(apple)]),
+            plex.compositeKey: MockSyncProvider(
+                sourceIdentifier: plex,
+                homeHubsHandler: {
+                    await gate.enterAndWait()
+                    return [plexHub]
+                }),
+        ])
+        let task = Task {
+            await harness.hubLoader.loadSnapshot(applySavedOrder: true, hubCount: "12", cachedHubs: [plexHub]) { hubs in
+                XCTAssertEqual(
+                    Set(hubs.flatMap(\.items).map(\.sourceCompositeKey)), [apple.compositeKey, plex.compositeKey])
+                partial.fulfill()
+            }
+        }
+        await gate.waitUntilEntered()
+        await fulfillment(of: [partial], timeout: 2)
+        XCTAssertNil(harness.hubRepository.cachedSnapshot)
+        await gate.release()
+        let snapshot = await task.value
+        XCTAssertEqual(snapshot?.metadata.freshnessState, .fresh)
+    }
+
     func testFeedLoaderDoesNotSaveDelayedOldProviderResultAfterSameKeyRemoveAndReadd() async {
         let sources = [
             MusicSourceIdentifier.appleMusic,
@@ -798,6 +819,31 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
         ])
         let recovered = await harness.hubLoader.loadSnapshot(applySavedOrder: false, hubCount: "12")
         XCTAssertTrue(recovered?.failedHubKeys.isEmpty == true)
+    }
+
+    func testEmptyProviderRetainsFeedWithoutRefreshingLastGoodSnapshot() async {
+        let harness = makeHarness()
+        let source = MusicSourceIdentifier(
+            type: .plex, accountId: "account-enabled", serverId: "server-enabled", libraryId: "lib-enabled")
+        let cached = HomeFeedCachedSnapshot(
+            sourceScopeKey: nil, sourceName: "Music", fetchedAt: Date(timeIntervalSince1970: 1_000),
+            refreshReason: "network", freshnessState: .fresh, isLastGood: true, hubs: [makeHub()]
+        )
+        harness.hubRepository.cachedSnapshot = cached
+        harness.coordinator.setSyncProvidersForTesting([
+            source.compositeKey: MockSyncProvider(sourceIdentifier: source),
+            MusicSourceIdentifier.appleMusic.compositeKey: MockSyncProvider(sourceIdentifier: .appleMusic),
+        ])
+
+        let snapshot = await harness.hubLoader.loadSnapshot(applySavedOrder: false, hubCount: "12")
+
+        XCTAssertEqual(snapshot?.orderedHubs.first?.items.map(\.id), ["track-1"])
+        XCTAssertEqual(snapshot?.failedHubKeys, [source.compositeKey])
+        XCTAssertEqual(snapshot?.metadata.freshnessState, .stale)
+        XCTAssertEqual(snapshot?.metadata.refreshReason, "partial-network")
+        XCTAssertNil(snapshot?.metadata.networkFetchCompletedAt)
+        XCTAssertEqual(snapshot?.metadata.cacheFetchedAt, cached.fetchedAt)
+        XCTAssertEqual(harness.hubRepository.cachedSnapshot, cached)
     }
 
     func testFeedLoaderRetainsLastGoodItemsForFailedProvider() async throws {
@@ -1003,14 +1049,33 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
         XCTAssertTrue(ordered.allSatisfy { $0.id.hasPrefix("plex:feed:global:merged:") })
     }
 
-    private func makeSourceIdentifier() -> MusicSourceIdentifier {
-        MusicSourceIdentifier(
-            type: .plex,
-            accountId: "account-enabled",
-            serverId: "server-enabled",
-            libraryId: "lib-enabled"
-        )
+    #if os(iOS) || os(macOS)
+    func testYourStatsSectionDefaultsToTopAndFollowsSavedOrder() {
+        let suiteName = "HomeViewModelRefreshPolicyTests.your-stats.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let manager = HubOrderManager(userDefaults: defaults)
+        let key = "plex:feed:global"
+        let week = HubOrderManager.yourStatsID
+        func hub(_ id: String) -> Hub { Hub(id: id, title: id, type: "album", items: []) }
+        func order(_ hubs: [String]) -> [String] {
+            manager.insertingYourStats(into: hubs.map(hub), for: key).map(\.id)
+        }
+
+        XCTAssertEqual(order(["a", "b"]), [week, "a", "b"], "no saved order")
+        XCTAssertEqual(order([]), [], "an empty Feed stays empty")
+
+        // An order saved before the card existed leaves the hubs as they were and adds it first.
+        manager.saveOrder(["b", "a"], for: key)
+        let ordered = manager.applyOrder(to: ["a", "b"].map(hub), for: key).map(\.id)
+        XCTAssertEqual(order(ordered), [week, "b", "a"])
+
+        // A saved order that places the card is respected, including new hubs after it.
+        manager.saveOrder(["b", week, "a"], for: key)
+        let moved = manager.applyOrder(to: ["a", "b", "c"].map(hub), for: key).map(\.id)
+        XCTAssertEqual(order(moved), ["b", week, "a", "c"])
     }
+    #endif
 
     func testHiddenFeedDefersAutoRefreshUntilVisible() async {
         let sut = makeViewModel()
@@ -1220,11 +1285,12 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
             await fulfillment(of: [releaseRestore], timeout: 1.0)
             return cachedSnapshot
         }
-        let (sut, _, _) = makeViewModel(hubLoader: loader)
+        let libraryChanges = LibraryChanges()
+        let (sut, _, _) = makeViewModel(hubLoader: loader, libraryChanges: libraryChanges)
         await fulfillment(of: [restoreStarted], timeout: 1.0)
         sut.seedHubsForTesting([makeHub(id: "visible-before-clear")])
 
-        NotificationCenter.default.post(name: CacheManager.libraryDataDidClear, object: nil)
+        libraryChanges.send(.libraryDataCleared)
         try? await Task.sleep(nanoseconds: 180_000_000)
         XCTAssertTrue(sut.hubs.isEmpty)
 
@@ -1930,6 +1996,87 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
         XCTAssertEqual(filtered[0].items[0].album?.thumbPath, "/library/metadata/album-1/thumb/123")
     }
 
+    func testFeedAndLaunchShareHealthBudgetAndSyncLateServerWhileAnotherIsOffline() async {
+        let slowProbe = DispatchSemaphore(value: 0)
+        let offlineProbe = DispatchSemaphore(value: 0)
+        let started = expectation(description: "Inventory refresh started")
+        let fixture = AccountConnectionFixture { request in
+            switch request.url?.host {
+            case "plex.tv": return [] as [[String: Any]]
+            case "late.invalid":
+                started.fulfill()
+                guard slowProbe.wait(timeout: .now() + 6) == .success else { throw URLError(.timedOut) }
+            case "offline.invalid":
+                _ = offlineProbe.wait(timeout: .now() + 6)
+                throw URLError(.timedOut)
+            default: break
+            }
+            return AccountConnectionFixture.sectionsResponse(request)
+        }
+        defer { fixture.close() }
+        let servers = ["late", "offline", "ready"].map { id in
+            PlexServerConfig(
+                id: id, name: id, url: "https://\(id).invalid", token: "token",
+                libraries: [PlexLibraryConfig(id: "1", key: "1", title: "Music", isEnabled: true)]
+            )
+        }
+        let harness = makeHarness(
+            accounts: [PlexAccountConfig(id: "a", authToken: "auth", servers: servers)], session: fixture.session
+        )
+        let coordinator = harness.coordinator
+        let ready = expectation(description: "Healthy library synced")
+        let late = expectation(description: "Late library synced")
+        for server in servers {
+            let source = MusicSourceIdentifier(type: .plex, accountId: "a", serverId: server.id, libraryId: "1")
+            coordinator.installSyncProviderForTesting(
+                MockSyncProvider(
+                    sourceIdentifier: source,
+                    onLibraryFetch: {
+                        switch server.id {
+                        case "ready": ready.fulfill()
+                        case "late": late.fulfill()
+                        default: XCTFail("Offline library should not sync")
+                        }
+                    }))
+        }
+        let refresh = Task { await coordinator.refreshServerHealthStates() }
+        await fulfillment(of: [started], timeout: 2)
+        let feed = expectation(description: "Feed starts fetching")
+        harness.viewModel.loadHubsRunnerForTesting = { _ in feed.fulfill() }
+        let load = Task { await harness.viewModel.loadHubs() }
+        let sockets = PlexWebSocketCoordinator(
+            accountManager: harness.accountManager, networkMonitor: coordinator.networkMonitor, clientIdentifier: "test"
+        )
+        defer { sockets.stop() }
+        let startup = Task {
+            await coordinator.performStartupHealthChecks()
+            sockets.start()
+            await coordinator.performStartupSync()
+        }
+        await fulfillment(of: [feed, ready], timeout: 2.5)
+        let socketStarted = await eventually { sockets.connectedServerKeys.contains("a:ready") }
+        XCTAssertTrue(socketStarted)
+        XCTAssertNil(coordinator.lastHealthCheckCompletion)
+        let checker = coordinator.serverHealthChecker
+        XCTAssertTrue(checker.getServerState(accountId: "a", serverId: "ready").isAvailable)
+        XCTAssertEqual(checker.getServerState(accountId: "a", serverId: "late"), .connecting)
+
+        slowProbe.signal()
+        await fulfillment(of: [late], timeout: 2)
+        XCTAssertEqual(
+            checker.getServerState(accountId: "a", serverId: "late"), .connected(url: "https://late.invalid"))
+        let lateSocketStarted = await eventually { sockets.connectedServerKeys.contains("a:late") }
+        XCTAssertTrue(lateSocketStarted)
+        XCTAssertNil(coordinator.lastHealthCheckCompletion)
+        offlineProbe.signal()
+        await refresh.value
+        await load.value
+        await startup.value
+        XCTAssertNotNil(coordinator.lastHealthCheckCompletion)
+        XCTAssertEqual(checker.getServerState(accountId: "a", serverId: "offline"), .offline)
+        XCTAssertEqual(fixture.requests.filter { $0.url?.path == "/identity" }.count, 3)
+    }
+
     func testInitialLoadWaitsForStartupHealthChecksBeforeFetchingNetworkHubs() async {
         let harness = makeHarness(accounts: [PlexAccountConfig(
             id: "account-enabled",
@@ -1998,57 +2145,30 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
         XCTAssertEqual(loadCount, 1)
     }
 
-    func testSourceStatusOnlyUpdateDoesNotTriggerFeedAutoRefresh() async {
-        let loader = MockHomeHubLoader()
-        let (sut, coordinator, _) = makeViewModel(hubLoader: loader)
-        try? await Task.sleep(nanoseconds: 30_000_000)
-        sut.markInitialLoadCompletedForTesting()
-        sut.clearPendingAutoRefreshForTesting()
-        var refreshCount = 0
-        sut.autoRefreshRunnerForTesting = { _ in refreshCount += 1 }
-        sut.handleViewVisibilityChange(isVisible: true)
-
-        let source = makeSourceIdentifier()
-        coordinator.installSyncProviderForTesting(
-            MockSyncProvider(sourceIdentifier: source),
-            status: MusicSourceStatus(syncStatus: .idle, connectionState: .connecting)
-        )
-        coordinator.installSyncProviderForTesting(
-            MockSyncProvider(sourceIdentifier: source),
-            status: MusicSourceStatus(syncStatus: .idle, connectionState: .connected(url: "https://enabled.example.com"))
-        )
-
-        try? await Task.sleep(nanoseconds: 2_300_000_000)
-
-        XCTAssertEqual(refreshCount, 0)
-        XCTAssertFalse(sut.hasPendingAutoRefreshForTesting)
-    }
-
-    func testMaterialContentChangeTriggersVisibleFeedAutoRefresh() async {
-        let loader = MockHomeHubLoader()
-        let (sut, coordinator, _) = makeViewModel(hubLoader: loader)
-        try? await Task.sleep(nanoseconds: 30_000_000)
-        sut.markInitialLoadCompletedForTesting()
-        sut.clearPendingAutoRefreshForTesting()
-        var refreshReasons: [HomeViewModel.AutoRefreshReason] = []
-        sut.autoRefreshRunnerForTesting = { reason in refreshReasons.append(reason) }
-        sut.handleViewVisibilityChange(isVisible: true)
-
-        let source = makeSourceIdentifier()
-        coordinator.installSyncProviderForTesting(
-            MockSyncProvider(
-                sourceIdentifier: source,
-                libraryResult: .success(LibrarySyncResult(changedTracks: 1))
-            ),
-            status: MusicSourceStatus(
-                syncStatus: .lastSynced(Date(timeIntervalSince1970: 1_000)),
-                connectionState: .connected(url: "https://enabled.example.com")
+    func testSharedWithYouIsThirdUnlessSavedOrderPlacesIt() {
+        let shared = SharedWithYouStore.hubID
+        func hub(_ id: String) -> Hub { Hub(id: id, title: id, type: "album", items: []) }
+        let cases: [(hubs: [String], savedOrder: [String]?, expected: [String])] = [
+            (["a", "b", "c", "d"], nil, ["a", "b", shared, "c", "d"]),
+            (["a"], nil, ["a", shared]),
+            (["a", "b", "c"], ["c", "a", "b"], ["a", "b", shared, "c"]),
+            (["c", "a", "b"], ["c", shared, "a", "b"], ["c", shared, "a", "b"]),
+            (["c", "a", "b"], ["c", "a", "b", shared], ["c", "a", "b", shared]),
+            ([shared, "a", "b", "c"], nil, ["a", "b", shared, "c"]),
+            ([], nil, []),
+            ([shared], nil, []),
+        ]
+        for testCase in cases {
+            let result = HomeViewModel.inserting(
+                hub(shared),
+                into: testCase.hubs.map(hub),
+                savedOrder: testCase.savedOrder
             )
+            XCTAssertEqual(result.map(\.id), testCase.expected, "\(testCase)")
+        }
+        XCTAssertEqual(
+            HomeViewModel.inserting(nil, into: [shared, "a"].map(hub), savedOrder: nil).map(\.id),
+            ["a"]
         )
-
-        await coordinator.sync(source: source)
-        try? await Task.sleep(nanoseconds: 1_300_000_000)
-
-        XCTAssertEqual(refreshReasons, [.contentChange])
     }
 }

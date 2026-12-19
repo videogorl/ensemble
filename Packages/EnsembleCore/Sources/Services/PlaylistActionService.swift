@@ -1,3 +1,5 @@
+import EnsemblePersistence
+import EnsembleDomain
 import Foundation
 
 /// Shared playlist action rules used by UI presentation surfaces and view models.
@@ -42,10 +44,31 @@ public struct PlaylistActionService {
         return filtered
     }
 
+    /// "1 song", "2 songs": a playlist's count as its surfaces show it.
+    public static func songCount(_ count: Int) -> String { "\(count) \(count == 1 ? "song" : "songs")" }
+
     /// Preserves order while removing tracks already present in the selected playlist.
     public func tracks(_ tracks: [Track], excluding existingTracks: [Track]) -> [Track] {
         tracks.filter { track in
             !existingTracks.contains { tracksMatch(track, $0) }
+        }
+    }
+
+    /// Preserves order while removing tracks the server reports in the playlist now, on proven identity only: the same
+    /// rating key on the playlist's own server (Plex), or the same Apple Music rating key, catalog ID or library ID.
+    /// A title, artist and duration that merely agree is not proof (a clean and an explicit version differ), so an
+    /// uncertain match stays in the write. `tracksMatch`'s metadata fallback is for other callers.
+    public func tracks(_ tracks: [Track], excludingMembers members: [PlaylistTrackSnapshot]) -> [Track] {
+        tracks.filter { track in
+            !members.contains { member in
+                guard member.ratingKey != track.id else { return true }
+                guard track.isAppleMusic else { return false }
+                let memberTrack = Track(id: member.ratingKey, key: member.key, title: member.title,
+                                        sourceCompositeKey: MusicSourceIdentifier.appleMusic.compositeKey)
+                if let catalog = track.appleMusicCatalogID, catalog == memberTrack.appleMusicCatalogID { return true }
+                if let library = track.appleMusicLibraryID, library == memberTrack.appleMusicLibraryID { return true }
+                return false
+            }
         }
     }
 
@@ -61,6 +84,26 @@ public struct PlaylistActionService {
                 DisplayPlaylist.normalizedTitle($0.title) == normalizedTitle &&
                 MediaSourceIdentity.playlistScopeKey(from: $0.sourceCompositeKey) == sourceKey
         }
+    }
+
+    /// Where "add these tracks to `playlist`" lands. When merging is on and the playlist belongs to a merged group, it is
+    /// the group's copy on the tracks' own server, as the Add to Playlist sheet picks it; nil when that server has no
+    /// copy (the sheet then offers to create one, which a voice or Shortcuts request cannot confirm). Smart groups,
+    /// standalone playlists and merging off keep the visible playlist that stands for the named one.
+    public func addTarget(
+        for playlist: Playlist,
+        tracks: [Track],
+        currentTrack: Track?,
+        among visible: [Playlist],
+        preferences: EnsembleMergingPreferences
+    ) -> Playlist? {
+        // Nothing visible stands for a hidden playlist, so it is never a write target.
+        guard let group = DisplayPlaylist.displayedGroup(for: playlist, among: visible, preferences: preferences) else { return nil }
+        guard group.isMerged, !group.isSmart else { return group.primaryPlaylist }
+        guard let serverSourceKey = defaultServerSourceKey(for: tracks, currentTrack: currentTrack) else {
+            return tracks.isEmpty ? playlist : nil
+        }
+        return self.playlist(named: group.title, forServerSourceKey: serverSourceKey, in: group.playlists)
     }
 
     private func tracksMatch(_ first: Track, _ second: Track) -> Bool {

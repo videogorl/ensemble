@@ -1,6 +1,24 @@
 @testable import EnsembleCore
 import XCTest
 
+final class ProcessLaunchKindTests: XCTestCase {
+    func testClassifyUsesOnlyLaunchOptionsAndNeverClaimsForegroundOrBackground() {
+        typealias Case = (activity: Bool, url: Bool, push: Bool, kind: ProcessLaunchKind)
+        let cases: [Case] = [
+            (false, false, false, .noLaunchRequest),
+            (true, true, true, .userActivity),
+            (false, true, true, .url),
+            (false, false, true, .remoteNotification)
+        ]
+        for c in cases {
+            XCTAssertEqual(
+                ProcessLaunchKind.classify(hasUserActivity: c.activity, hasURL: c.url, hasRemoteNotification: c.push),
+                c.kind
+            )
+        }
+    }
+}
+
 #if !os(watchOS)
 @MainActor
 final class PersistentLogServiceTests: XCTestCase {

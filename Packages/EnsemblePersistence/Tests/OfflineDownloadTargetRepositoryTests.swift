@@ -2,6 +2,40 @@ import XCTest
 @testable import EnsemblePersistence
 
 final class OfflineDownloadTargetRepositoryTests: XCTestCase {
+    /// The reconciler compares this list with one it sorts by source then rating key. Rows are written
+    /// in an unsorted order straight to a disk store, so only the final sort can produce the order.
+    func testFetchTrackReferencesReturnsOneTargetSortedBySourceThenRatingKey() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("membership-order-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let stack = CoreDataStack.onDisk(at: directory.appendingPathComponent("Ensemble.sqlite"))
+        let repository = OfflineDownloadTargetRepository(coreDataStack: stack)
+        let rows = [
+            ("offline:a", "2", "plex:b"), ("offline:b", "1", "plex:c"), ("offline:a", "9", "plex:a"),
+            ("offline:a", "10", "plex:a"), ("offline:b", "0", "plex:a")
+        ]
+        let context = stack.newBackgroundContext()
+        try await context.perform {
+            for (targetKey, ratingKey, sourceKey) in rows {
+                let membership = CDOfflineDownloadMembership(context: context)
+                membership.id = "\(targetKey)|\(sourceKey)|\(ratingKey)"
+                membership.targetKey = targetKey
+                membership.trackRatingKey = ratingKey
+                membership.trackSourceCompositeKey = sourceKey
+            }
+            try context.save()
+        }
+
+        let references = try await repository.fetchTrackReferences(targetKey: "offline:a")
+
+        XCTAssertEqual(references, [
+            OfflineTrackReference(trackRatingKey: "10", trackSourceCompositeKey: "plex:a"),
+            OfflineTrackReference(trackRatingKey: "9", trackSourceCompositeKey: "plex:a"),
+            OfflineTrackReference(trackRatingKey: "2", trackSourceCompositeKey: "plex:b")
+        ])
+    }
+
     func testReplaceMembershipsTracksCountsAndPrunesRemovedEntries() async throws {
         let stack = CoreDataStack.inMemory()
         let libraryRepository = LibraryRepository(coreDataStack: stack)
@@ -47,6 +81,14 @@ final class OfflineDownloadTargetRepositoryTests: XCTestCase {
         XCTAssertEqual(finalFirstCount, 1)
         XCTAssertEqual(finalSecondCount, 0)
         XCTAssertFalse(hasFinalSecondMembership)
+        let keyed = ["ITEM-A": firstReference, "ITEM-B": firstReference, secondReference.membershipID: secondReference]
+        try await repository.replaceMemberships(targetKey: "offline:playlist:plex:a:s:*:abc", keyedReferences: keyed)
+        let keyedBack = try await repository.fetchKeyedTrackReferences(targetKey: "offline:playlist:plex:a:s:*:abc")
+        let distinct = try await repository.fetchTrackReferences(targetKey: "offline:playlist:plex:a:s:*:abc")
+        let sharedCount = try await repository.membershipCount(for: firstReference)
+        XCTAssertEqual(keyedBack, keyed)
+        XCTAssertEqual(distinct, [firstReference, secondReference])
+        XCTAssertEqual(sharedCount, 2)
     }
 
     func testMembershipCountIsSourceAwareForSameRatingKey() async throws {

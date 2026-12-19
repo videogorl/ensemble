@@ -1,11 +1,13 @@
 import AVFoundation
+import AsyncAlgorithms
 import Combine
 import CoreData
 import EnsembleAPI
 import EnsemblePersistence
+import EnsembleSupport
 import Foundation
 
-public struct OfflineDownloadTargetSnapshot: Identifiable {
+public struct OfflineDownloadTargetSnapshot: Identifiable, Equatable, Sendable {
     public let id: String
     public let key: String
     public let kind: CDOfflineDownloadTarget.Kind
@@ -23,8 +25,6 @@ public struct OfflineDownloadTargetSnapshot: Identifiable {
     public var isComplete: Bool {
         totalTrackCount > 0 && completedTrackCount >= totalTrackCount
     }
-
-    public var hasFailedTracks: Bool { failedTrackCount > 0 }
 }
 
 public struct OfflineDownloadQualityRefreshResult: Sendable {
@@ -62,11 +62,155 @@ struct OfflineDownloadHealingSummary: Equatable, Sendable {
     }()
 }
 
+actor DownloadVerificationCache {
+    struct Artifacts: Codable, Equatable, Sendable {
+        let source: String
+        let track: String
+        let modified: Date?
+        let trackThumb: String?
+        let album: String?
+        let albumThumb: String?
+
+        var artwork: [ArtworkIdentity] {
+            var candidates: [ArtworkIdentity] = []
+            if let trackThumb, !trackThumb.isEmpty, trackThumb != albumThumb || album?.isEmpty != false {
+                candidates.append(
+                    ArtworkIdentity(
+                        ratingKey: track, type: .track, sourcePath: trackThumb, dateModified: modified,
+                        requestedPixelDimension: ArtworkSize.detail.rawValue, sourceCompositeKey: source
+                    ))
+            }
+            if let album, !album.isEmpty, let albumThumb, !albumThumb.isEmpty {
+                candidates.append(
+                    ArtworkIdentity(
+                        ratingKey: album, type: .album, sourcePath: albumThumb, dateModified: nil,
+                        requestedPixelDimension: ArtworkSize.detail.rawValue, sourceCompositeKey: source
+                    ))
+            }
+            return candidates
+        }
+    }
+
+    struct Snapshot: Sendable {
+        let files: [String: DownloadFileStamp]
+        let verified: [String: Entry]
+        let recentlyHealed: Bool
+    }
+
+    struct Entry: Codable, Sendable {
+        let stamp: DownloadFileStamp
+        let duration: Int64
+        var artifacts: Artifacts?
+        var verifiedArtworkFiles: [String]?
+        var lyrics: String?
+    }
+
+    private struct Store: Codable {
+        let build: String
+        var entries: [String: Entry] = [:]
+    }
+
+    private let url: URL
+    private let build: String
+    private lazy var store: Store = {
+        if let data = try? Data(contentsOf: url),
+            let saved = try? PropertyListDecoder().decode(Store.self, from: data),
+            saved.build == build
+        {
+            return saved
+        }
+        return Store(build: build)
+    }()
+    private var dirty = false
+    private var lastPass: (files: [String: DownloadFileStamp], finished: ContinuousClock.Instant)?
+
+    init(
+        url: URL = URL.cachesDirectory.appendingPathComponent("EnsembleDownloadVerification.plist"),
+        build: String = ["CFBundleShortVersionString", "CFBundleVersion"]
+            .map { Bundle.main.object(forInfoDictionaryKey: $0) as? String ?? "" }.joined(separator: "-")
+    ) {
+        self.url = url
+        self.build = build
+    }
+
+    func inspect(in directory: URL = DownloadManager.downloadsDirectory) throws -> Snapshot {
+        let files = try DownloadFileStamp.inventory(in: directory)
+        let artwork = ArtworkDownloadManager.artworkDirectory
+        let lyrics = EnsembleDirectories.applicationSupport.appendingPathComponent("Ensemble/LyricsCache")
+        var checked = Set<String>()
+        for (name, entry) in store.entries {
+            guard files[name] == entry.stamp else {
+                store.entries.removeValue(forKey: name)
+                dirty = true
+                continue
+            }
+            guard let state = entry.lyrics else { continue }
+            if !FileManager.default.fileExists(atPath: lyrics.appendingPathComponent(state).path)
+                || entry.verifiedArtworkFiles?.allSatisfy({ key in
+                    if checked.contains(key) { return true }
+                    guard FileManager.default.fileExists(atPath: artwork.appendingPathComponent(key).path) else {
+                        return false
+                    }
+                    checked.insert(key)
+                    return true
+                }) != true
+            {
+                recordAudio(name, stamp: entry.stamp, duration: entry.duration)
+                lastPass = nil
+            }
+        }
+        let recent = lastPass.map { $0.finished.duration(to: .now) < .seconds(120) && $0.files == files } ?? false
+        return Snapshot(files: files, verified: store.entries, recentlyHealed: recent)
+    }
+
+    func finish(_ snapshot: Snapshot) {
+        lastPass = (snapshot.files, .now)
+        save()
+    }
+
+    func recordAudio(_ name: String, stamp: DownloadFileStamp, duration: Int64) {
+        store.entries[name] = Entry(stamp: stamp, duration: duration)
+        dirty = true
+    }
+
+    func recordInstall(_ url: URL, duration: Int64) -> DownloadFileStamp? {
+        lastPass = nil
+        guard let stamp = try? DownloadFileStamp(at: url) else { return nil }
+        recordAudio(url.lastPathComponent, stamp: stamp, duration: duration)
+        return stamp
+    }
+
+    func recordArtifacts(_ artifacts: Artifacts, for name: String, stamp: DownloadFileStamp) {
+        guard store.entries[name]?.stamp == stamp else { return }
+        let state = "\(artifacts.track):\(artifacts.source):artifact-state"
+            .replacingOccurrences(of: "[^a-zA-Z0-9_-]", with: "_", options: .regularExpression)
+        store.entries[name]?.artifacts = artifacts
+        store.entries[name]?.lyrics = state + ".json"
+        store.entries[name]?.verifiedArtworkFiles = artifacts.artwork.map {
+            ArtworkDownloadManager.cacheFilename(
+                ratingKey: $0.ratingKey, type: $0.type, sourceCompositeKey: artifacts.source)
+        }
+        dirty = true
+    }
+
+    func save() {
+        guard dirty else { return }
+        do {
+            try PropertyListEncoder().encode(store).write(to: url, options: .atomic)
+            dirty = false
+        } catch {
+            EnsembleLogger.debug("Download verification cache save failed: \(error.localizedDescription)")
+        }
+    }
+}
+
 private struct TruncationScanCandidate: @unchecked Sendable {
     let downloadObjectID: NSManagedObjectID
     let title: String
-    let absolutePath: String
-    let expectedSeconds: Double
+    let filename: String
+    let stamp: DownloadFileStamp
+    let duration: Int64
+    var expectedSeconds: Double { Double(duration) / 1_000 }
 }
 
 private struct TruncatedDownloadResult: @unchecked Sendable {
@@ -87,7 +231,7 @@ public enum QueueStatusReason: Equatable, Sendable {
 }
 
 /// Tracks progress of a target removal operation (per-track file deletion)
-public struct RemovalProgress: Equatable {
+public struct RemovalProgress: Equatable, Sendable {
     public let targetTitle: String
     public let completed: Int
     public let total: Int
@@ -126,26 +270,75 @@ enum OfflineDownloadRecoveryReason: Equatable, Sendable {
 }
 
 @MainActor
-public final class OfflineDownloadService: ObservableObject {
-    /// Posted when download targets change (enable/disable/quality refresh) so track-displaying VMs can re-fetch
-    nonisolated public static let downloadsDidChange = Notification.Name("OfflineDownloadsDidChange")
-    @Published public private(set) var targets: [OfflineDownloadTargetSnapshot] = []
-    @Published public private(set) var isQueueRunning = false {
+@Observable
+public final class OfflineDownloadService {
+    @ObservationIgnored private let libraryChanges: LibraryChanges?
+    public private(set) var targets: [OfflineDownloadTargetSnapshot] = [] {
+        didSet {
+            let keys = Set(targets.map(\.key))
+            if keys != enabledTargetKeys { enabledTargetKeys = keys }
+            publishSnapshot()
+        }
+    }
+    private var enabledTargetKeys: Set<String> = []
+    public private(set) var isQueueRunning = false {
         didSet {
             guard isQueueRunning != oldValue else { return }
             if isQueueRunning {
                 foregroundWorkScheduler?.beginInteraction(.downloadTransfer)
             } else {
                 foregroundWorkScheduler?.endInteraction(.downloadTransfer)
+                Task { [verificationCache] in await verificationCache.save() }
             }
+            publishSnapshot()
         }
     }
     /// Current reason the queue is idle/paused — observed by detail views for status banners
-    @Published public private(set) var queueStatusReason: QueueStatusReason = .idle
+    public private(set) var queueStatusReason: QueueStatusReason = .idle {
+        didSet { publishSnapshot() }
+    }
     /// Per-target removal progress — keyed by target key, shown in DownloadsView during cleanup
-    @Published public private(set) var removalInProgress: [String: RemovalProgress] = [:]
+    public private(set) var removalInProgress: [String: RemovalProgress] = [:] {
+        didSet { publishSnapshot() }
+    }
     /// Track source-scoped identities currently pending or actively downloading, used by track-list rows to show spinners.
-    @Published public private(set) var activeDownloadTrackIdentities: Set<String> = []
+    public private(set) var activeDownloadTrackIdentities: Set<String> = [] {
+        didSet { publishSnapshot() }
+    }
+
+    /// Download state other services and views watch.
+    public struct Snapshot: Equatable, Sendable {
+        public var targets: [OfflineDownloadTargetSnapshot]
+        public var isQueueRunning: Bool
+        public var queueStatusReason: QueueStatusReason
+        public var removalInProgress: [String: RemovalProgress]
+        public var activeDownloadTrackIdentities: Set<String>
+    }
+
+    public var snapshot: Snapshot {
+        Snapshot(
+            targets: targets,
+            isQueueRunning: isQueueRunning,
+            queueStatusReason: queueStatusReason,
+            removalInProgress: removalInProgress,
+            activeDownloadTrackIdentities: activeDownloadTrackIdentities
+        )
+    }
+    @ObservationIgnored private let snapshotBroadcast = Broadcast<Snapshot>()
+    @ObservationIgnored private var publishedSnapshot: Snapshot?
+    @ObservationIgnored private var lastPlaybackSensitivity: Bool?
+
+    /// The current snapshot, then each change.
+    public func snapshots() -> AsyncStream<Snapshot> {
+        snapshotBroadcast.stream(startingWith: snapshot)
+    }
+
+    private func publishSnapshot() {
+        let current = snapshot
+        guard current != publishedSnapshot else { return }
+        publishedSnapshot = current
+        snapshotBroadcast.send(current)
+    }
     internal private(set) var lastHealingSummary: OfflineDownloadHealingSummary = .notRun
 
     private let downloadManager: DownloadManagerProtocol
@@ -163,6 +356,7 @@ public final class OfflineDownloadService: ObservableObject {
     private let playbackArtifactCache = PlaybackArtifactCache.shared
 
     private var cancellables = Set<AnyCancellable>()
+    private var subscriptions: [StreamSubscription] = []
     private var lastObservedSyncBySource: [String: Date] = [:]
 
     /// Coalesces expensive target progress refreshes so queue/network churn
@@ -173,10 +367,12 @@ public final class OfflineDownloadService: ObservableObject {
     private var isRecoverySweepInFlight = false
     private var queuedRecoveryRequest: (reason: OfflineDownloadRecoveryReason, resumeEligibleWork: Bool)?
 
-    /// Serializes post-download frequency analysis so only one FFT runs at a time.
-    /// Supports suspend/resume for app lifecycle and priority bumping for the playing track.
-    private let sidecarAnalysisQueue: SidecarAnalysisQueue
-    private let artifactQueue = DownloadArtifactQueue()
+    private let verificationCache = DownloadVerificationCache()
+    @ObservationIgnored private lazy var artifactQueue = DownloadArtifactQueue { @MainActor [weak self] in
+        guard let self, !self.isQueueRunning else { return }
+        await self.verificationCache.save()
+    }
+    @ObservationIgnored private var isHealing = false
     private var isUserPaused = false
     private var isLowPowerSuspended = false
     private var isPlaybackBufferLow = false
@@ -190,7 +386,7 @@ public final class OfflineDownloadService: ObservableObject {
     private var networkPolicyOverrideTask: Task<Void, Never>?
     internal var networkPolicyOverrideDuration: TimeInterval = 60 * 60
     private let retryPolicy = DownloadRetryPolicy()
-    private lazy var targetReconciler = DownloadTargetReconciler(
+    @ObservationIgnored private lazy var targetReconciler = DownloadTargetReconciler(
         dependencies: .init(
             targetRepository: targetRepository,
             libraryRepository: libraryRepository,
@@ -199,10 +395,22 @@ public final class OfflineDownloadService: ObservableObject {
             currentDownloadQuality: { [weak self] in self?.currentDownloadQuality() ?? "original" },
             didRemoveDownloads: { [weak self] references in
                 await self?.didRemoveDownloads(references)
-            }
+            },
+            sharedPlaylistContents: { [weak self] rowID in await self?.sharedPlaylistContents?(rowID) ?? .unavailable },
+            committedSharedPlaylist: { [weak self] rowID in await self?.committedSharedPlaylist?(rowID) ?? .unavailable
+            },
+            filterVisibleFavoriteTracks: { [weak self] tracks in self?.filterVisibleFavoriteTracks?(tracks) ?? tracks }
         )
     )
-    private lazy var cleanupCoordinator = OfflineDownloadCleanupCoordinator(
+    var sharedPlaylistContents: (@MainActor (String) async -> DownloadTargetReconciler.SharedPlaylistContents)?
+    var committedSharedPlaylist: (@MainActor (String) async -> DownloadTargetReconciler.SharedPlaylistContents)?
+    var sharedPlaylistAccount: (@MainActor () -> String?)?
+    var filterVisibleFavoriteTracks: (@MainActor ([Track]) -> [Track])?
+    @ObservationIgnored private var sharedPlaylistReconcile: Task<Void, Never>?
+    @ObservationIgnored private var isSharedPlaylistReconcileDue = false
+    @ObservationIgnored private var favoritesReconcile: Task<Void, Never>?
+    @ObservationIgnored private var isFavoritesReconcileDue = false
+    @ObservationIgnored private lazy var cleanupCoordinator = OfflineDownloadCleanupCoordinator(
         dependencies: .init(
             downloadManager: downloadManager,
             targetRepository: targetRepository,
@@ -211,7 +419,7 @@ public final class OfflineDownloadService: ObservableObject {
             }
         )
     )
-    private lazy var notificationBridge = OfflineDownloadNotificationBridge(
+    @ObservationIgnored private lazy var notificationBridge = OfflineDownloadNotificationBridge(
         dependencies: .init(
             fetchPendingDownloadCount: { [weak self] in
                 guard let self else { return 0 }
@@ -223,8 +431,8 @@ public final class OfflineDownloadService: ObservableObject {
             refreshViewContext: {
                 CoreDataStack.shared.refreshViewContext()
             },
-            postDownloadsDidChange: {
-                NotificationCenter.default.post(name: Self.downloadsDidChange, object: nil)
+            postDownloadsDidChange: { [weak self] in
+                self?.libraryChanges?.send(.downloadsChanged)
             },
             showCompletionToast: { [weak self] in
                 self?.toastCenter.show(
@@ -237,7 +445,7 @@ public final class OfflineDownloadService: ObservableObject {
             }
         )
     )
-    private lazy var targetProgressController = OfflineDownloadTargetProgressController(
+    @ObservationIgnored private lazy var targetProgressController = OfflineDownloadTargetProgressController(
         dependencies: .init(
             downloadManager: downloadManager,
             targetRepository: targetRepository,
@@ -253,7 +461,7 @@ public final class OfflineDownloadService: ObservableObject {
     private var isInstallingNativeReceipts = false
     private var backgroundHandoff: Task<Void, Never>?
     private let backgroundDownloads: BackgroundDownload
-    private lazy var transferExecutor = DownloadTransferExecutor(
+    @ObservationIgnored private lazy var transferExecutor = DownloadTransferExecutor(
         dependencies: .init(
             downloadManager: downloadManager,
             fetchDirectDownloadURL: { [weak self] track, quality in
@@ -287,18 +495,20 @@ public final class OfflineDownloadService: ObservableObject {
                 )
             },
             didComplete: { [weak self] ctx, fileURL in
-                await self?.enqueueArtifactReconciliation(ctx: ctx, fileURL: fileURL)
+                guard let self else { return }
+                let stamp = await self.verificationCache.recordInstall(fileURL, duration: ctx.trackDuration)
+                await self.enqueueArtifactReconciliation(ctx: ctx, filename: fileURL.lastPathComponent, stamp: stamp)
             },
             scheduleDownloadsChanged: { [weak self] in
                 self?.notificationBridge.scheduleDownloadsChanged()
             },
             isStillReferenced: { [weak self] ctx in
-                guard let self else { return false }
+                guard let self else { throw CancellationError() }
                 let reference = OfflineTrackReference(
                     trackRatingKey: ctx.trackRatingKey,
                     trackSourceCompositeKey: ctx.sourceCompositeKey
                 )
-                return (try? await self.targetRepository.hasAnyMembership(for: reference)) ?? false
+                return try await self.targetRepository.hasAnyMembership(for: reference)
             },
             restoredTransfer: { [weak self] ctx, quality in
                 guard let self else { return nil }
@@ -331,7 +541,7 @@ public final class OfflineDownloadService: ObservableObject {
             }
         )
     )
-    private lazy var queueCoordinator = DownloadQueueCoordinator(
+    @ObservationIgnored private lazy var queueCoordinator = DownloadQueueCoordinator(
         dependencies: .init(
             canRunAutomatically: { [weak self] in self?.canRunQueueAutomatically ?? false },
             setQueueRunning: { [weak self] value in self?.isQueueRunning = value },
@@ -385,9 +595,12 @@ public final class OfflineDownloadService: ObservableObject {
         toastCenter: ToastCenter,
         lyricsService: LyricsService,
         foregroundWorkScheduler: ForegroundWorkScheduling? = nil,
+        powerStateMonitor: PowerStateMonitor? = nil,
         launchRecoveryStartedAt: Date = Date(),
-        backgroundDownloads: BackgroundDownload = .shared
+        backgroundDownloads: BackgroundDownload = .shared,
+        libraryChanges: LibraryChanges? = nil
     ) {
+        self.libraryChanges = libraryChanges
         self.backgroundDownloads = backgroundDownloads
         self.downloadManager = downloadManager
         self.targetRepository = targetRepository
@@ -401,7 +614,6 @@ public final class OfflineDownloadService: ObservableObject {
         self.lyricsService = lyricsService
         self.foregroundWorkScheduler = foregroundWorkScheduler
         self.launchRecoveryStartedAt = launchRecoveryStartedAt
-        self.sidecarAnalysisQueue = SidecarAnalysisQueue(foregroundWorkScheduler: foregroundWorkScheduler)
 
         // Clean up legacy keys from the old transcode blacklist approach.
         UserDefaults.standard.removeObject(forKey: "offlineTranscodeUnsupportedServerKeys")
@@ -435,7 +647,14 @@ public final class OfflineDownloadService: ObservableObject {
             }
         }
 
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
+
         observeNetworkState()
+        if let powerStateMonitor {
+            subscriptions.append(powerStateMonitor.snapshots().map(\.isLowPowerMode).removeDuplicates().dropFirst().observe(self) { service, isLowPower in
+                Task { await service.setLowPowerModePaused(isLowPower) }
+            })
+        }
         observeSyncCompletions()
 
         Task {
@@ -448,6 +667,7 @@ public final class OfflineDownloadService: ObservableObject {
     /// Called when PMS download queue completes an item (via WebSocket activity event).
     /// Restarts the download queue if it's idle, ensuring prepared downloads are picked up.
     public func handleDownloadQueueCompleted() async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         guard !queueCoordinator.hasActiveTask else { return }
         EnsembleLogger.debug("⬇️ WebSocket: download queue completed — restarting idle queue")
         startQueueIfNeeded()
@@ -461,45 +681,46 @@ public final class OfflineDownloadService: ObservableObject {
     /// Extended refresh that also runs download file self-healing.
     /// Use for pull-to-refresh to detect missing files and orphaned targets.
     public func refreshStateWithHealing() async {
-        await runDownloadHealing()
+        await runDownloadHealing(force: true)
         await refreshState()
     }
 
     public func isLibraryDownloadEnabled(sourceCompositeKey: String) -> Bool {
-        targets.contains { $0.key == Self.targetKey(kind: .library, ratingKey: nil, sourceCompositeKey: sourceCompositeKey) }
+        enabledTargetKeys.contains(
+            Self.targetKey(kind: .library, ratingKey: nil, sourceCompositeKey: sourceCompositeKey))
     }
 
     public func isAlbumDownloadEnabled(_ album: Album) -> Bool {
         guard let sourceCompositeKey = album.sourceCompositeKey else { return false }
-        return targets.contains {
-            $0.key == Self.targetKey(
+        return enabledTargetKeys.contains(
+            Self.targetKey(
                 kind: .album,
                 ratingKey: album.id,
                 sourceCompositeKey: sourceCompositeKey
             )
-        }
+        )
     }
 
     public func isArtistDownloadEnabled(_ artist: Artist) -> Bool {
         guard let sourceCompositeKey = artist.sourceCompositeKey else { return false }
-        return targets.contains {
-            $0.key == Self.targetKey(
+        return enabledTargetKeys.contains(
+            Self.targetKey(
                 kind: .artist,
                 ratingKey: artist.id,
                 sourceCompositeKey: sourceCompositeKey
             )
-        }
+        )
     }
 
     public func isPlaylistDownloadEnabled(_ playlist: Playlist) -> Bool {
-        guard let sourceCompositeKey = playlist.sourceCompositeKey else { return false }
-        return targets.contains {
-            $0.key == Self.targetKey(
+        guard let sourceCompositeKey = playlist.itemSourceKey else { return false }
+        return enabledTargetKeys.contains(
+            Self.targetKey(
                 kind: .playlist,
                 ratingKey: playlist.id,
                 sourceCompositeKey: sourceCompositeKey
             )
-        }
+        )
     }
 
     var downloadedPlexPlaylistServerSourceKeys: Set<String> {
@@ -525,10 +746,11 @@ public final class OfflineDownloadService: ObservableObject {
     public static let favoritesTargetKey = "offline:favorites:*:*"
 
     public func isFavoritesDownloadEnabled() -> Bool {
-        targets.contains { $0.key == Self.favoritesTargetKey }
+        enabledTargetKeys.contains(Self.favoritesTargetKey)
     }
 
     public func setFavoritesDownloadEnabled(isEnabled: Bool) async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         let key = Self.favoritesTargetKey
         if isEnabled {
             await enableTarget(
@@ -546,6 +768,7 @@ public final class OfflineDownloadService: ObservableObject {
     /// Reconciles the favorites download target if it exists.
     /// Called after rating changes and source syncs to keep downloaded favorites in sync.
     public func reconcileFavoritesTargetIfEnabled() async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         guard isFavoritesDownloadEnabled() else { return }
         do {
             try await reconcileTarget(key: Self.favoritesTargetKey)
@@ -556,6 +779,32 @@ public final class OfflineDownloadService: ObservableObject {
         }
     }
 
+    public func scheduleFavoritesReconcile() {
+        isFavoritesReconcileDue = true
+        guard favoritesReconcile == nil else { return }
+        favoritesReconcile = Task { [weak self] in
+            while let self, self.isFavoritesReconcileDue {
+                self.isFavoritesReconcileDue = false
+                await self.reconcileFavoritesTargetIfEnabled()
+            }
+            self?.favoritesReconcile = nil
+        }
+    }
+
+    func observeFavoritesVisibility(
+        hiddenMediaStore: HiddenMediaStore,
+        accountManager: AccountManager
+    ) {
+        subscriptions.append(
+            hiddenMediaStore.snapshots().dropFirst().observe(self) { service, _ in
+                service.scheduleFavoritesReconcile()
+            })
+        subscriptions.append(
+            accountManager.sourceConfigurations().dropFirst().observe(self) { service, _ in
+                service.scheduleFavoritesReconcile()
+            })
+    }
+
     // MARK: - Library Download Target
 
     public func setLibraryDownloadEnabled(
@@ -563,6 +812,7 @@ public final class OfflineDownloadService: ObservableObject {
         displayName: String,
         isEnabled: Bool
     ) async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         let key = Self.targetKey(kind: .library, ratingKey: nil, sourceCompositeKey: sourceCompositeKey)
         if isEnabled {
             await enableTarget(
@@ -578,6 +828,7 @@ public final class OfflineDownloadService: ObservableObject {
     }
 
     public func setAlbumDownloadEnabled(_ album: Album, isEnabled: Bool) async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         guard let sourceCompositeKey = album.sourceCompositeKey else { return }
         let key = Self.targetKey(kind: .album, ratingKey: album.id, sourceCompositeKey: sourceCompositeKey)
         if isEnabled {
@@ -601,6 +852,7 @@ public final class OfflineDownloadService: ObservableObject {
     }
 
     public func setArtistDownloadEnabled(_ artist: Artist, isEnabled: Bool) async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         guard let sourceCompositeKey = artist.sourceCompositeKey else { return }
         let key = Self.targetKey(kind: .artist, ratingKey: artist.id, sourceCompositeKey: sourceCompositeKey)
         if isEnabled {
@@ -624,15 +876,22 @@ public final class OfflineDownloadService: ObservableObject {
     }
 
     public func setPlaylistDownloadEnabled(_ playlist: Playlist, isEnabled: Bool) async {
-        guard let sourceCompositeKey = playlist.sourceCompositeKey else { return }
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
+        guard let sourceCompositeKey = playlist.itemSourceKey else { return }
         let key = Self.targetKey(kind: .playlist, ratingKey: playlist.id, sourceCompositeKey: sourceCompositeKey)
         if isEnabled {
+            var cloudAccount: String?
+            if sourceCompositeKey == Playlist.cloudPlaylistKey {
+                guard let account = sharedPlaylistAccount?() else { return }
+                cloudAccount = account
+            }
             await enableTarget(
                 key: key,
                 kind: .playlist,
                 ratingKey: playlist.id,
                 sourceCompositeKey: sourceCompositeKey,
-                displayName: playlist.title
+                displayName: playlist.title,
+                cloudAccount: cloudAccount
             )
             // Cache playlist composite artwork for offline use
             await cacheArtworkForTarget(
@@ -683,6 +942,7 @@ public final class OfflineDownloadService: ObservableObject {
     /// Re-download completed tracks in a target whose stored quality differs from
     /// the current download quality setting. Failed tracks remain owned by retry.
     public func redownloadTargetAtCurrentQuality(key: String) async -> OfflineDownloadQualityRefreshResult {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return OfflineDownloadQualityRefreshResult(requeuedCount: 0, skippedUnsupportedCount: 0) }
         do {
             try await reconcileTarget(key: key)
 
@@ -755,11 +1015,118 @@ public final class OfflineDownloadService: ObservableObject {
     }
 
     public func handlePlaylistRefreshCompleted(serverSourceKey: String) async {
-        await reconcilePlaylistTargets(forServerSourceKey: serverSourceKey)
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
+        _ = await reconcileAfterRefresh(
+            librarySourceKeys: [],
+            playlistServerSourceKeys: [serverSourceKey]
+        )
+    }
+
+    /// Reconciles persisted offline targets for library and playlist phases that
+    /// completed successfully. Queue policy remains owned by the download service.
+    public func reconcileAfterRefresh(
+        librarySourceKeys: Set<String>,
+        playlistServerSourceKeys: Set<String>
+    ) async -> Bool {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return true }
+        guard !Task.isCancelled else { return false }
+        guard !librarySourceKeys.isEmpty || !playlistServerSourceKeys.isEmpty else { return true }
+
+        let allTargets: [CDOfflineDownloadTarget]
+        do {
+            allTargets = try await targetRepository.fetchTargets()
+        } catch {
+            EnsembleLogger.debug("Failed fetching offline targets after sync: \(error.localizedDescription)")
+            return false
+        }
+        guard !Task.isCancelled else { return false }
+
+        let libraryTargets = allTargets
+            .filter {
+                guard let sourceKey = $0.sourceCompositeKey,
+                      librarySourceKeys.contains(sourceKey) else {
+                    return false
+                }
+                return $0.targetKind == .library || $0.targetKind == .album || $0.targetKind == .artist
+            }
+            .sorted { $0.key < $1.key }
+            .map(targetDescriptor(for:))
+        let favoritesTarget = librarySourceKeys.isEmpty
+            ? nil
+            : allTargets.first { $0.key == Self.favoritesTargetKey }.map(targetDescriptor(for:))
+        let playlistTargets = allTargets
+            .filter {
+                guard $0.targetKind == .playlist, let sourceKey = $0.sourceCompositeKey else { return false }
+                if sourceKey == Playlist.cloudPlaylistKey { return !librarySourceKeys.isEmpty }
+                return playlistServerSourceKeys.contains(sourceKey)
+            }
+            .sorted { $0.key < $1.key }
+            .map(targetDescriptor(for:))
+        let targets = libraryTargets + (favoritesTarget.map { [$0] } ?? []) + playlistTargets
+        guard !targets.isEmpty else { return !Task.isCancelled }
+
+        defer { startQueueIfNeeded() }
+        for target in targets {
+            guard !Task.isCancelled else { return false }
+            let refreshProgress = !isAppInBackground
+                && (foregroundWorkScheduler?.isIdleForNonessentialWork ?? true)
+            do {
+                try await reconcileTarget(target, refreshProgress: refreshProgress)
+            } catch DownloadTargetReconciler.ReconcileError.sharedPlaylistUnavailable {
+                continue
+            } catch {
+                EnsembleLogger.debug(
+                    "Failed reconciling offline target after sync: \(error.localizedDescription)"
+                )
+                return false
+            }
+        }
+        guard !Task.isCancelled else { return false }
+
+        if !isAppInBackground {
+            if foregroundWorkScheduler?.isIdleForNonessentialWork == false {
+                scheduleFullProgressRefresh()
+            }
+            await refreshTargetSnapshots()
+        }
+        return !Task.isCancelled
+    }
+
+    public func scheduleSharedPlaylistReconcile() {
+        isSharedPlaylistReconcileDue = true
+        guard sharedPlaylistReconcile == nil else { return }
+        sharedPlaylistReconcile = Task { [weak self] in
+            while let self, self.isSharedPlaylistReconcileDue {
+                self.isSharedPlaylistReconcileDue = false
+                await self.reconcileSharedPlaylistTargets()
+            }
+            self?.sharedPlaylistReconcile = nil
+        }
+    }
+
+    private func reconcileSharedPlaylistTargets() async {
+        guard PlatformCapabilities.supportsOfflineDownloads,
+            let targets = try? await targetRepository.fetchTargets()
+        else { return }
+        let shared = targets.filter { $0.targetKind == .playlist && $0.sourceCompositeKey == Playlist.cloudPlaylistKey }
+        guard !shared.isEmpty else { return }
+        defer { startQueueIfNeeded() }
+        for target in shared.map(targetDescriptor(for:)) {
+            guard !Task.isCancelled else { return }
+            do {
+                try await reconcileTarget(target, refreshProgress: !isAppInBackground)
+            } catch DownloadTargetReconciler.ReconcileError.sharedPlaylistUnavailable {
+                continue
+            } catch {
+                EnsembleLogger.debug("Failed reconciling a Shared Playlist download: \(error.localizedDescription)")
+            }
+        }
+        if !isAppInBackground { await refreshTargetSnapshots() }
     }
 
     /// Requeue a failed/offline download for a specific track and wake the queue immediately.
     public func retryDownload(trackRatingKey: String, sourceCompositeKey: String?) async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         guard let sourceCompositeKey,
               MediaSourceIdentity.parse(sourceCompositeKey) != nil else {
             EnsembleLogger.debug("❌ Retry download failed: invalid music source")
@@ -804,7 +1171,8 @@ public final class OfflineDownloadService: ObservableObject {
         kind: CDOfflineDownloadTarget.Kind,
         ratingKey: String?,
         sourceCompositeKey: String?,
-        displayName: String
+        displayName: String,
+        cloudAccount: String? = nil
     ) async {
         do {
             _ = try await targetRepository.upsertTarget(
@@ -812,7 +1180,8 @@ public final class OfflineDownloadService: ObservableObject {
                 kind: kind,
                 ratingKey: ratingKey,
                 sourceCompositeKey: sourceCompositeKey,
-                displayName: displayName
+                displayName: displayName,
+                cloudAccount: cloudAccount
             )
             try await reconcileTarget(key: key)
             await refreshTargetSnapshots()
@@ -868,20 +1237,19 @@ public final class OfflineDownloadService: ObservableObject {
         }
     }
 
-    private func reconcileTarget(key: String) async throws {
-        let startedAt = ProcessInfo.processInfo.systemUptime
+    private func reconcileTarget(key: String, refreshProgress: Bool = true) async throws {
         guard let target = try await targetRepository.fetchTarget(key: key) else {
             return
         }
+        try await reconcileTarget(targetDescriptor(for: target), refreshProgress: refreshProgress)
+    }
 
-        let result = try await targetReconciler.reconcileTarget(
-            .init(
-                key: key,
-                kind: target.targetKind,
-                ratingKey: target.ratingKey,
-                sourceCompositeKey: target.sourceCompositeKey
-            )
-        )
+    private func reconcileTarget(
+        _ target: DownloadTargetReconciler.TargetDescriptor,
+        refreshProgress: Bool = true
+    ) async throws {
+        let startedAt = ProcessInfo.processInfo.systemUptime
+        let result = try await targetReconciler.reconcileTarget(target)
 
         if result.targetWasRemoved {
             EnsembleLogger.info("Removed offline playlist target whose authoritative playlist no longer exists")
@@ -893,7 +1261,20 @@ public final class OfflineDownloadService: ObservableObject {
             "Offline target reconciliation finished tracks=\(result.trackReferenceCount) newPending=\(result.newPendingCount) elapsedMs=\(elapsedMs)"
         )
 
-        await refreshTargetProgress(forTargetKey: key)
+        if refreshProgress {
+            await refreshTargetProgress(forTargetKey: target.key)
+        }
+    }
+
+    private func targetDescriptor(
+        for target: CDOfflineDownloadTarget
+    ) -> DownloadTargetReconciler.TargetDescriptor {
+        DownloadTargetReconciler.TargetDescriptor(
+            key: target.key,
+            kind: target.targetKind,
+            ratingKey: target.ratingKey,
+            sourceCompositeKey: target.sourceCompositeKey
+        )
     }
 
     // MARK: - Queue Control
@@ -909,6 +1290,7 @@ public final class OfflineDownloadService: ObservableObject {
 
     /// Resumes the download queue, temporarily overriding connected network restrictions when needed.
     public func resumeQueue() async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         isUserPaused = false
         if temporaryNetworkPolicyReason != nil {
             startNetworkPolicyOverride()
@@ -955,61 +1337,32 @@ public final class OfflineDownloadService: ObservableObject {
         }
     }
 
-    // MARK: - Sidecar Analysis Lifecycle
+    // MARK: - Derived Artifact Lifecycle
 
-    /// Suspend sidecar analysis when the app backgrounds to prevent background CPU abuse.
-    /// Any in-progress FFT stops at the next cancellation checkpoint (~0.1s); the
-    /// interrupted item is re-queued at the front and retries when the app foregrounds.
-    public func suspendSidecarAnalysis() async {
+    /// Suspend derived-artifact work when the app backgrounds to prevent background CPU abuse.
+    public func suspendDerivedArtifacts() async {
         await artifactQueue.suspend()
-        await sidecarAnalysisQueue.suspend()
+        await verificationCache.save()
         EnsembleLogger.info("Derived download artifacts suspended — app backgrounded")
     }
 
-    /// Resume sidecar analysis when the app foregrounds.
-    public func resumeSidecarAnalysis() async {
+    /// Resume derived-artifact work when the app foregrounds.
+    public func resumeDerivedArtifacts() async {
         await artifactQueue.resume()
-        await sidecarAnalysisQueue.resume()
         EnsembleLogger.info("Derived download artifacts resumed — app foregrounded")
     }
 
-    /// Subscribe to playback publishers so download work can protect active listening.
-    /// Track changes still prioritize sidecar generation, while playback-state changes
-    /// switch the queue into a lower-impact mode during active playback.
-    public func observePlayback(
-        trackPublisher: AnyPublisher<Track?, Never>,
-        playbackStatePublisher: AnyPublisher<PlaybackState, Never>
-    ) {
-        observePlayback(trackPublisher)
-
-        playbackStatePublisher
-            .map(Self.isPlaybackSensitiveState)
-            .removeDuplicates()
-            .sink { [weak self] isSensitive in
-                Task { @MainActor in
-                    await self?.handlePlaybackSensitivityChange(isSensitive)
-                }
+    /// Follows playback so download work protects active listening: playback
+    /// switches the queue into a lower-impact mode.
+    public func observePlayback(_ snapshots: AsyncStream<PlaybackSnapshot>) {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
+        subscriptions.append(snapshots.observe(self) { service, snapshot in
+            let isSensitive = Self.isPlaybackSensitiveState(snapshot.playbackState)
+            if isSensitive != service.lastPlaybackSensitivity {
+                service.lastPlaybackSensitivity = isSensitive
+                Task { await service.handlePlaybackSensitivityChange(isSensitive) }
             }
-            .store(in: &cancellables)
-    }
-
-    /// Subscribe to a playback track publisher and prioritize sidecar generation for the
-    /// playing track. If the track has a local file but no sidecar yet, it moves to the
-    /// front of the queue so the visualizer is ready quickly.
-    /// Call once after init, passing PlaybackService.currentTrackPublisher.
-    public func observePlayback(_ publisher: AnyPublisher<Track?, Never>) {
-        publisher
-            .compactMap { $0?.localFilePath }
-            .removeDuplicates()
-            .sink { [weak self] localPath in
-                guard let self else { return }
-                let sourceURL = URL(fileURLWithPath: localPath)
-                let sidecarURL = sourceURL.appendingPathExtension("freq")
-                Task {
-                    await self.sidecarAnalysisQueue.prioritize(sourceURL: sourceURL, sidecarURL: sidecarURL)
-                }
-            }
-            .store(in: &cancellables)
+        })
     }
 
     /// Cancels replacement work without removing the last completed audio file.
@@ -1037,9 +1390,18 @@ public final class OfflineDownloadService: ObservableObject {
         startQueueIfNeeded()
     }
 
+    /// Seeds the state of a process launched in the background with no scene: the same flags a backgrounded
+    /// app has, so launch healing and progress sweeps wait for the first foreground. The recovery sweep that
+    /// `init` starts then applies the network policy and queue as it does after `handleAppDidEnterBackground`.
+    public func beginInBackground() {
+        isAppInBackground = true
+        allowsBackgroundContinuation = true
+    }
+
     /// Called when the app backgrounds. Suspends discretionary queue work unless
     /// the OS explicitly grants a continued-processing window later.
     public func handleAppDidEnterBackground() async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         isAppInBackground = true
         allowsBackgroundContinuation = true
         try? await applyNetworkPolicy()
@@ -1078,6 +1440,7 @@ public final class OfflineDownloadService: ObservableObject {
 
     /// Called when the app foregrounds so the queue can resume under the current policy.
     public func handleAppWillEnterForeground() async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         isAppInBackground = false
         allowsBackgroundContinuation = false
         await recoverInterruptedDownloads(reason: .foreground, resumeEligibleWork: true)
@@ -1252,8 +1615,26 @@ public final class OfflineDownloadService: ObservableObject {
 
             let executionError = error as? DownloadTransferExecutionError
             let underlyingError = executionError?.underlying ?? error
-            // A native execution handoff is recoverable lifecycle work, not a failed download.
-            if PlexErrorClassification.classify(underlyingError) == .cancelled { return }
+            if PlexErrorClassification.classify(underlyingError) == .cancelled {
+                // Expiration can cancel an app waiter before the queue worker,
+                // while the handoff owner is starting its native replacement.
+                guard backgroundHandoff == nil,
+                      (try? await targetRepository.hasAnyMembership(for: reference)) == true,
+                      !Task.isCancelled, backgroundHandoff == nil else { return }
+                deferDownloadRetry(ctx.downloadObjectID)
+                do {
+                    try await downloadManager.updateDownloadStatus(ctx.downloadObjectID, status: .pending, quality: nil)
+                } catch {
+                    EnsembleLogger.error("Could not re-queue cancelled download track=\(ctx.trackRatingKey): \(error.localizedDescription)")
+                    return
+                }
+                let cancellation = underlyingError as NSError
+                EnsembleLogger.info(
+                    "Offline download request cancelled; re-queued track=\(ctx.trackRatingKey) retrySeconds=\(Int(retryDelays[ctx.downloadObjectID] ?? 0)) domain=\(cancellation.domain) code=\(cancellation.code)"
+                )
+                await refreshTargetsForTrack(ratingKey: ctx.trackRatingKey, sourceCompositeKey: ctx.sourceCompositeKey)
+                return
+            }
             let resolution = retryPolicy.resolveFailure(
                 .init(
                     trackRatingKey: ctx.trackRatingKey,
@@ -1296,18 +1677,49 @@ public final class OfflineDownloadService: ObservableObject {
 
     private func enqueueArtifactReconciliation(
         ctx: DownloadTransferContext,
-        fileURL: URL
+        filename: String,
+        stamp: DownloadFileStamp?
     ) async {
-        await sidecarAnalysisQueue.enqueue(
-            sourceURL: fileURL,
-            sidecarURL: fileURL.appendingPathExtension("freq")
-        )
-        await artifactQueue.enqueue(
-            key: "\(ctx.sourceCompositeKey)|\(ctx.trackRatingKey)"
+        await artifactQueue.enqueueMeasured(
+            key:
+                "\(ctx.sourceCompositeKey)|\(ctx.trackRatingKey)|\(filename)|\(stamp?.modified.timeIntervalSinceReferenceDate ?? 0)|\(stamp?.size ?? 0)"
         ) { @MainActor [weak self] in
-            guard let self, await self.waitUntilArtifactWorkIsAllowed() else { return }
-            await self.cacheArtworkForDownloadedTrack(ctx: ctx)
-            await self.lyricsService.fetchAndCacheLyrics(for: ctx.domainTrack)
+            var metrics = DownloadArtifactWorkMetrics()
+            guard let self else { return metrics }
+
+            let schedulerStartedAt = ProcessInfo.processInfo.systemUptime
+            let isAllowed = await self.waitUntilArtifactWorkIsAllowed()
+            metrics.schedulerWait = ProcessInfo.processInfo.systemUptime - schedulerStartedAt
+            guard isAllowed else {
+                metrics.schedulerDeferrals = 1
+                return metrics
+            }
+
+            let artworkStartedAt = ProcessInfo.processInfo.systemUptime
+            let identity = DownloadVerificationCache.Artifacts(
+                source: ctx.sourceCompositeKey, track: ctx.trackRatingKey, modified: ctx.domainTrack.dateModified,
+                trackThumb: ctx.trackThumbPath, album: ctx.albumRatingKey, albumThumb: ctx.albumThumbPath
+            )
+            let artworkMetrics = await self.cacheArtworkForDownloadedTrack(identity)
+            metrics.artworkElapsed = ProcessInfo.processInfo.systemUptime - artworkStartedAt
+            metrics.artworkChecks = artworkMetrics.checks
+            metrics.artworkHits = artworkMetrics.hits
+            metrics.artworkRecoveryAttempts = artworkMetrics.attempts
+            metrics.artworkDeferred = artworkMetrics.deferred
+
+            let lyricsMetrics = await self.lyricsService.fetchAndCacheLyricsWithMetrics(for: ctx.domainTrack)
+            metrics.lyricStateChecks = lyricsMetrics.stateChecks
+            metrics.lyricStateHits = lyricsMetrics.stateHits
+            metrics.lyricMetadataCalls = lyricsMetrics.metadataCalls
+            metrics.lyricContentCalls = lyricsMetrics.contentCalls
+            metrics.lyricStateCheckElapsed = lyricsMetrics.stateCheckDuration
+            metrics.lyricResolutionElapsed = lyricsMetrics.resolutionDuration
+            if let stamp, artworkMetrics.checks == artworkMetrics.hits, artworkMetrics.checkedSource,
+                lyricsMetrics.stateHits == 1
+            {
+                await self.verificationCache.recordArtifacts(identity, for: filename, stamp: stamp)
+            }
+            return metrics
         }
     }
 
@@ -1317,192 +1729,146 @@ public final class OfflineDownloadService: ObservableObject {
     }
 
     /// Best-effort artwork repair for completed downloads so offline surfaces retain artwork.
-    private func cacheArtworkForDownloadedTrack(ctx: DownloadTransferContext) async {
-        guard let persistenceWork = syncCoordinator.beginCurrentSourcePersistenceWork(
-            sourceKey: ctx.sourceCompositeKey
-        ) else {
-            return
+    private func cacheArtworkForDownloadedTrack(
+        _ artifacts: DownloadVerificationCache.Artifacts
+    ) async -> DownloadArtworkReconciliationMetrics {
+        var metrics = DownloadArtworkReconciliationMetrics()
+        guard
+            let persistenceWork = syncCoordinator.beginCurrentSourcePersistenceWork(
+                sourceKey: artifacts.source
+            )
+        else {
+            return metrics
         }
         defer { syncCoordinator.finishSourcePersistenceWork(persistenceWork) }
 
-        var candidates: [(ratingKey: String, path: String)] = []
-        if let path = ctx.trackThumbPath,
-           !path.isEmpty,
-           path != ctx.albumThumbPath || ctx.albumRatingKey == nil {
-            candidates.append((ctx.trackRatingKey, path))
-        }
-        if let albumRatingKey = ctx.albumRatingKey,
-           let albumThumbPath = ctx.albumThumbPath,
-           !albumThumbPath.isEmpty {
-            candidates.append((albumRatingKey, albumThumbPath))
-        }
-
-        var seen = Set<String>()
-        for candidate in candidates where seen.insert("\(candidate.ratingKey)|\(candidate.path)").inserted {
-            let exists = await artworkDownloadManager.localArtworkExists(
-                ratingKey: candidate.ratingKey,
-                type: .album,
-                sourceCompositeKey: ctx.sourceCompositeKey,
-                sourcePath: candidate.path,
-                dateModifiedSeconds: nil,
-                minimumPixelDimension: ArtworkSize.detail.rawValue
-            )
-            guard !exists else { continue }
-
+        metrics.checkedSource = true
+        for candidate in artifacts.artwork {
+            metrics.checks += 1
+            if await artworkDownloadManager.localArtwork(for: candidate, allowStale: false)?.satisfiesRequest == true {
+                metrics.hits += 1
+                continue
+            }
+            metrics.attempts += 1
             do {
-                guard let artworkURL = try await syncCoordinator.getArtworkURL(
-                    path: candidate.path,
-                    sourceKey: ctx.sourceCompositeKey,
-                    size: ArtworkSize.detail.requestPixelDimension
-                ) else {
+                guard let path = candidate.sourcePath,
+                    let artworkURL = try await syncCoordinator.getArtworkURL(
+                        path: path,
+                        sourceKey: artifacts.source,
+                        size: ArtworkSize.detail.requestPixelDimension
+                    )
+                else {
                     continue
                 }
-                try await artworkDownloadManager.downloadAndCacheArtwork(
-                    from: artworkURL,
-                    identity: ArtworkIdentity(
-                        ratingKey: candidate.ratingKey,
-                        type: .album,
-                        sourcePath: candidate.path,
-                        dateModifiedSeconds: nil,
-                        requestedPixelDimension: ArtworkSize.detail.rawValue,
-                        sourceCompositeKey: ctx.sourceCompositeKey
-                    )
-                )
+                try await artworkDownloadManager.downloadAndCacheArtwork(from: artworkURL, identity: candidate)
                 EnsembleLogger.debug(
-                    "🖼️ Reconciled download artwork: track=\(ctx.trackRatingKey) artworkKey=\(candidate.ratingKey)"
+                    "🖼️ Reconciled download artwork: track=\(artifacts.track) artworkKey=\(candidate.ratingKey)"
                 )
             } catch let error as ArtworkDownloadError where error.isRequestDeferred {
+                metrics.deferred += 1
                 continue
             } catch {
                 EnsembleLogger.debug(
-                    "⚠️ Download artwork reconciliation failed for \(ctx.trackRatingKey): \(error.localizedDescription)"
+                    "⚠️ Download artwork reconciliation failed for \(artifacts.track): \(error.localizedDescription)"
                 )
             }
         }
+        return metrics
     }
 
-    private func reconcileCompletedDownloadArtifacts() async {
-        do {
-            let completed = try await downloadManager.fetchCompletedDownloads()
-            let candidates = completed.compactMap { download -> (DownloadTransferContext, URL)? in
-                guard let track = download.track,
-                      let sourceCompositeKey = track.sourceCompositeKey,
-                      let filePath = download.filePath,
-                      !filePath.isEmpty else {
-                    return nil
-                }
-                let ctx = DownloadTransferContext(
-                    downloadObjectID: download.objectID,
-                    trackRatingKey: track.ratingKey,
-                    sourceCompositeKey: sourceCompositeKey,
-                    trackDuration: track.duration,
-                    downloadQuality: download.quality,
-                    domainTrack: Track(from: track),
-                    safeSourceKey: sourceCompositeKey.replacingOccurrences(of: ":", with: "_"),
-                    trackThumbPath: track.thumbPath,
-                    albumRatingKey: track.album?.ratingKey,
-                    albumThumbPath: track.album?.thumbPath
-                )
-                return (
-                    ctx,
-                    DownloadManager.downloadsDirectory.appendingPathComponent(filePath)
-                )
-            }
-
-            for (ctx, fileURL) in candidates {
-                await enqueueArtifactReconciliation(ctx: ctx, fileURL: fileURL)
-            }
-            if !candidates.isEmpty {
-                EnsembleLogger.debug(
-                    "📦 Queued derived-artifact reconciliation for \(candidates.count) completed download(s)"
-                )
-            }
-        } catch {
-            EnsembleLogger.debug(
-                "⚠️ Failed queuing derived download artifact reconciliation: \(error.localizedDescription)"
+    private func reconcileCompletedDownloadArtifacts(_ snapshot: DownloadVerificationCache.Snapshot) async throws {
+        let startedAt = ProcessInfo.processInfo.systemUptime
+        let completed = try await downloadManager.fetchCompletedDownloads()
+        let candidates = completed.compactMap { download -> (DownloadTransferContext, String, DownloadFileStamp)? in
+            guard let track = download.track, let source = track.sourceCompositeKey,
+                let filename = download.filePath, let stamp = snapshot.files[filename]
+            else { return nil }
+            let identity = DownloadVerificationCache.Artifacts(
+                source: source, track: track.ratingKey, modified: track.dateModified,
+                trackThumb: track.thumbPath, album: track.album?.ratingKey, albumThumb: track.album?.thumbPath
             )
+            guard snapshot.verified[filename]?.artifacts != identity else { return nil }
+            let ctx = DownloadTransferContext(
+                downloadObjectID: download.objectID,
+                trackRatingKey: track.ratingKey,
+                sourceCompositeKey: source,
+                trackDuration: track.duration,
+                downloadQuality: download.quality,
+                domainTrack: Track(from: track),
+                safeSourceKey: source.replacingOccurrences(of: ":", with: "_"),
+                trackThumbPath: identity.trackThumb,
+                albumRatingKey: identity.album,
+                albumThumbPath: identity.albumThumb
+            )
+            return (ctx, filename, stamp)
         }
+        for (ctx, filename, stamp) in candidates {
+            await enqueueArtifactReconciliation(ctx: ctx, filename: filename, stamp: stamp)
+        }
+        EnsembleLogger.debug(
+            "[Performance] downloadArtifactEnqueue completed=\(completed.count) candidates=\(candidates.count) elapsedMs=\(Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1_000))"
+        )
     }
 
     /// Scan all completed downloads for truncated audio files and mark them as failed.
     /// Runs at startup (after DownloadManager's own self-healing) to catch truncated files
     /// that passed the basic HTML/empty payload checks but have significantly shorter audio
     /// duration than expected (e.g. interrupted network transfer that closed cleanly).
-    private func scanForTruncatedDownloads() async {
-        do {
-            let completed = try await downloadManager.fetchCompletedDownloads()
-            guard !completed.isEmpty else { return }
+    private func scanForTruncatedDownloads(_ snapshot: DownloadVerificationCache.Snapshot) async throws {
+        let startedAt = ProcessInfo.processInfo.systemUptime
+        let completed = try await downloadManager.fetchCompletedDownloads()
+        let candidates = completed.compactMap { download -> TruncationScanCandidate? in
+            guard let filename = download.filePath, let stamp = snapshot.files[filename], let track = download.track,
+                snapshot.verified[filename]?.duration != track.duration
+            else { return nil }
+            return TruncationScanCandidate(
+                downloadObjectID: download.objectID, title: track.title, filename: filename,
+                stamp: stamp, duration: track.duration
+            )
+        }
 
-            let candidates = completed.compactMap { download -> TruncationScanCandidate? in
-                guard let filename = download.filePath, !filename.isEmpty,
-                      let track = download.track else { return nil }
+        let truncatedDownloads = await Self.findTruncatedDownloads(candidates, cache: verificationCache)
+        EnsembleLogger.debug(
+            "[Performance] downloadTruncationScan completed=\(completed.count) candidates=\(candidates.count) truncated=\(truncatedDownloads.count) elapsedMs=\(Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1_000))"
+        )
 
-                let expectedMs = track.duration
-                guard expectedMs > 10_000 else { return nil } // Skip very short tracks
-                let expectedSeconds = Double(expectedMs) / 1000.0
-
-                let absolutePath = DownloadManager.absolutePath(forFilename: filename)
-                return TruncationScanCandidate(
-                    downloadObjectID: download.objectID,
-                    title: track.title,
-                    absolutePath: absolutePath,
-                    expectedSeconds: expectedSeconds
-                )
-            }
-
-            let truncatedDownloads = await Self.findTruncatedDownloads(candidates)
-
-            for result in truncatedDownloads {
-                EnsembleLogger.debug(
-                    "[OfflineDownloads] Truncated download detected: '\(result.title)' file=\(String(format: "%.1f", result.fileDuration))s expected=\(String(format: "%.1f", result.expectedSeconds))s — marking failed"
-                )
-                try? await downloadManager.failDownload(
-                    result.downloadObjectID,
-                    error: "Truncated (\(String(format: "%.0f", result.fileDuration))s vs \(String(format: "%.0f", result.expectedSeconds))s expected)"
-                )
-            }
-
-            if !truncatedDownloads.isEmpty {
-                EnsembleLogger.debug("[OfflineDownloads] Startup scan found \(truncatedDownloads.count) truncated download(s) — marked as failed for re-download")
-            }
-        } catch {
-            EnsembleLogger.debug("[OfflineDownloads] Truncation scan failed: \(error.localizedDescription)")
+        for result in truncatedDownloads {
+            EnsembleLogger.debug(
+                "[OfflineDownloads] Truncated download detected: '\(result.title)' file=\(String(format: "%.1f", result.fileDuration))s expected=\(String(format: "%.1f", result.expectedSeconds))s — marking failed"
+            )
+            try await downloadManager.failDownload(
+                result.downloadObjectID,
+                error:
+                    "Truncated (\(String(format: "%.0f", result.fileDuration))s vs \(String(format: "%.0f", result.expectedSeconds))s expected)"
+            )
         }
     }
 
-    nonisolated private static func findTruncatedDownloads(_ candidates: [TruncationScanCandidate]) async -> [TruncatedDownloadResult] {
+    nonisolated private static func findTruncatedDownloads(
+        _ candidates: [TruncationScanCandidate], cache: DownloadVerificationCache
+    ) async -> [TruncatedDownloadResult] {
         await Task.detached(priority: .utility) {
             var truncatedDownloads: [TruncatedDownloadResult] = []
-
             for candidate in candidates {
-                guard FileManager.default.fileExists(atPath: candidate.absolutePath) else { continue }
-
-                let fileURL = URL(fileURLWithPath: candidate.absolutePath)
-                do {
-                    let audioFile = try AVAudioFile(forReading: fileURL)
+                let fileURL = DownloadManager.downloadsDirectory.appendingPathComponent(candidate.filename)
+                if candidate.duration > 10_000 {
+                    guard let audioFile = try? AVAudioFile(forReading: fileURL) else { continue }
                     let sampleRate = audioFile.processingFormat.sampleRate
                     guard sampleRate > 0 else { continue }
-                    let fileDuration = Double(audioFile.length) / sampleRate
-
-                    if fileDuration < candidate.expectedSeconds * 0.5 && fileDuration < candidate.expectedSeconds - 10 {
-                        // Delete truncated files off the main actor so DownloadManager
-                        // self-healing cannot recover them before the failed state is saved.
+                    let duration = Double(audioFile.length) / sampleRate
+                    if duration < candidate.expectedSeconds * 0.5 && duration < candidate.expectedSeconds - 10 {
+                        guard (try? DownloadFileStamp(at: fileURL)) == candidate.stamp else { continue }
                         try? FileManager.default.removeItem(at: fileURL)
                         truncatedDownloads.append(
                             TruncatedDownloadResult(
-                                downloadObjectID: candidate.downloadObjectID,
-                                title: candidate.title,
-                                fileDuration: fileDuration,
-                                expectedSeconds: candidate.expectedSeconds
-                            )
-                        )
+                                downloadObjectID: candidate.downloadObjectID, title: candidate.title,
+                                fileDuration: duration, expectedSeconds: candidate.expectedSeconds
+                            ))
+                        continue
                     }
-                } catch {
-                    // AVAudioFile can't read this file — skip, don't block other checks.
-                    continue
                 }
+                await cache.recordAudio(candidate.filename, stamp: candidate.stamp, duration: candidate.duration)
             }
-
             return truncatedDownloads
         }.value
     }
@@ -1680,6 +2046,7 @@ public final class OfflineDownloadService: ObservableObject {
     /// Re-evaluates network policy and restarts the queue if conditions now allow downloads.
     /// Called when the user toggles the cellular download setting.
     public func reevaluateQueuePolicy() async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         try? await applyNetworkPolicy()
         refreshQueueStatusReason()
         if canExecuteDownloads {
@@ -1763,7 +2130,10 @@ public final class OfflineDownloadService: ObservableObject {
 
     /// Runs the best-effort healing steps that keep persisted downloads aligned
     /// with target memberships before the UI recomputes its snapshots.
-    private func runDownloadHealing() async {
+    private func runDownloadHealing(force: Bool = false) async {
+        guard !isHealing else { return }
+        isHealing = true
+        defer { isHealing = false }
         if !isAppInBackground {
             if let foregroundWorkScheduler {
                 guard await foregroundWorkScheduler.waitUntilAllowed(.offlineHealing, policy: .idleOnly) else {
@@ -1773,31 +2143,36 @@ public final class OfflineDownloadService: ObservableObject {
         }
 
         let runStartedAt = Date()
-        // Verify files on disk, mark missing/invalid downloads as failed.
-        try? await downloadManager.repairDownloads()
-        // Catch truncated audio files (interrupted downloads that passed basic checks).
-        await scanForTruncatedDownloads()
-
+        let startedAt = ProcessInfo.processInfo.systemUptime
         do {
+            let snapshot = try await verificationCache.inspect()
+            guard force || !snapshot.recentlyHealed else { return }
+            try await downloadManager.repairDownloads(
+                files: snapshot.files, verified: snapshot.verified.mapValues(\.stamp))
+            let repairFinishedAt = ProcessInfo.processInfo.systemUptime
+            try await scanForTruncatedDownloads(snapshot)
+            let scanFinishedAt = ProcessInfo.processInfo.systemUptime
             let removedCount = try await cleanupCoordinator.removeOrphanedCompletedDownloads()
+            let cleanupFinishedAt = ProcessInfo.processInfo.systemUptime
+            try await reconcileCompletedDownloadArtifacts(snapshot)
+            await verificationCache.finish(snapshot)
             lastHealingSummary = OfflineDownloadHealingSummary(
                 ranAt: runStartedAt,
                 orphanedCompletedDownloadsRemoved: removedCount,
                 errorDescription: nil
             )
-            if removedCount > 0 {
-                EnsembleLogger.debug("🧹 OfflineDownloadService: removed \(removedCount) orphaned completed download(s)")
-            }
+            let finishedAt = ProcessInfo.processInfo.systemUptime
+            EnsembleLogger.debug(
+                "[Performance] downloadHealing repairMs=\(Int((repairFinishedAt - startedAt) * 1_000)) scanMs=\(Int((scanFinishedAt - repairFinishedAt) * 1_000)) cleanupMs=\(Int((cleanupFinishedAt - scanFinishedAt) * 1_000)) enqueueMs=\(Int((finishedAt - cleanupFinishedAt) * 1_000)) elapsedMs=\(Int((finishedAt - startedAt) * 1_000))"
+            )
         } catch {
             lastHealingSummary = OfflineDownloadHealingSummary(
                 ranAt: runStartedAt,
                 orphanedCompletedDownloadsRemoved: 0,
                 errorDescription: error.localizedDescription
             )
-            EnsembleLogger.debug("❌ Failed removing orphaned completed downloads: \(error.localizedDescription)")
+            EnsembleLogger.debug("Download healing failed: \(error.localizedDescription)")
         }
-
-        await reconcileCompletedDownloadArtifacts()
     }
 
     /// Reconciles interrupted work after launch, foreground, background URLSession wakes,
@@ -1891,6 +2266,7 @@ public final class OfflineDownloadService: ObservableObject {
 
     /// CoreData remains authoritative; a failed read must never discard retained bytes.
     func reconcileNativeTransfers(installCompleted: Bool = false) async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         guard !(await backgroundDownloads.identities()).isEmpty else { return }
         guard let downloads = try? await downloadManager.fetchDownloads() else { return }
         var allowed: Set<String> = []
@@ -1951,26 +2327,22 @@ public final class OfflineDownloadService: ObservableObject {
     }
 
     private func observeNetworkState() {
-        Publishers.Merge(
-            networkMonitor.$networkState.map { _ in () },
-            networkMonitor.$isConstrained.dropFirst().map { _ in () }
-        )
-            .sink { [weak self] in
-                Task { @MainActor in
-                    guard let self else { return }
-                    do {
-                        if !self.canExecuteDownloads {
-                            await self.stopQueueForSuspension()
-                        }
-                        try await self.applyNetworkPolicy()
-                        self.scheduleFullProgressRefresh()
-                        self.startQueueIfNeeded()
-                    } catch {
-                        EnsembleLogger.debug("❌ Failed applying offline network policy: \(error.localizedDescription)")
-                    }
-                }
+        subscriptions.append(networkMonitor.snapshots().observe(self) { service, _ in
+            Task { await service.applyNetworkChange() }
+        })
+    }
+
+    private func applyNetworkChange() async {
+        do {
+            if !canExecuteDownloads {
+                await stopQueueForSuspension()
             }
-            .store(in: &cancellables)
+            try await applyNetworkPolicy()
+            scheduleFullProgressRefresh()
+            startQueueIfNeeded()
+        } catch {
+            EnsembleLogger.debug("❌ Failed applying offline network policy: \(error.localizedDescription)")
+        }
     }
 
     private func stopQueueForSuspension(finishBackgroundTask: Bool = true) async {
@@ -2128,22 +2500,19 @@ public final class OfflineDownloadService: ObservableObject {
     }
 
     private func observeSyncCompletions() {
-        syncCoordinator.$sourceStatuses
-            .sink { [weak self] statuses in
-                Task { @MainActor in
-                    await self?.handleSourceSyncUpdate(statuses)
-                }
+        subscriptions.append(syncCoordinator.snapshots().map(\.sourceStatuses).removeDuplicates().observe(self) { service, statuses in
+            Task { await service.handleSourceSyncUpdate(statuses) }
+        })
+        subscriptions.append(syncCoordinator.events().observe(self) { service, event in
+            switch event {
+            case let .contentChanged(change):
+                Task { await service.handleContentChange(change) }
+            case let .playlistsRefreshed(serverSourceKey):
+                Task { await service.handlePlaylistRefreshCompleted(serverSourceKey: serverSourceKey) }
+            case .playlistRenamedLocally, .sourceCleanedUp:
+                break
             }
-            .store(in: &cancellables)
-
-        syncCoordinator.$lastContentChange
-            .compactMap { $0 }
-            .sink { [weak self] change in
-                Task { @MainActor in
-                    await self?.handleContentChange(change)
-                }
-            }
-            .store(in: &cancellables)
+        })
     }
 
     func handleContentChange(_ change: SyncContentChange) async {
@@ -2168,13 +2537,14 @@ public final class OfflineDownloadService: ObservableObject {
     }
 
     private func handleSourceSyncUpdate(_ statuses: [MusicSourceIdentifier: MusicSourceStatus]) async {
+        // Background refresh awaits its own committed-phase reconciliation.
+        // Keep this legacy observer as the idle foreground fallback.
         if let foregroundWorkScheduler {
             guard await foregroundWorkScheduler.waitUntilAllowed(.offlineHealing, policy: .idleOnly) else {
                 return
             }
         }
-
-        var anySourceUpdated = false
+        var updatedSources: [String: Date] = [:]
         for (source, status) in statuses {
             guard case .lastSynced(let syncDate) = status.syncStatus else { continue }
 
@@ -2182,57 +2552,26 @@ public final class OfflineDownloadService: ObservableObject {
             if let existing = lastObservedSyncBySource[key], existing >= syncDate {
                 continue
             }
+            updatedSources[key] = syncDate
+        }
+        guard !updatedSources.isEmpty else { return }
 
-            anySourceUpdated = true
+        for (key, syncDate) in updatedSources {
             lastObservedSyncBySource[key] = syncDate
-            await reconcileTargets(forSourceCompositeKey: key)
-            if let serverSourceKey = Self.serverSourceKey(fromLibrarySourceKey: key) {
-                await reconcilePlaylistTargets(forServerSourceKey: serverSourceKey)
-            }
         }
+        let librarySourceKeys = Set(updatedSources.keys)
+        let playlistServerSourceKeys = Set(
+            librarySourceKeys.compactMap(Self.serverSourceKey(fromLibrarySourceKey:))
+        )
 
-        // Reconcile favorites after source syncs so newly rated tracks are picked up
-        if anySourceUpdated {
-            await reconcileFavoritesTargetIfEnabled()
-        }
-    }
-
-    private func reconcileTargets(forSourceCompositeKey sourceCompositeKey: String) async {
-        do {
-            let allTargets = try await targetRepository.fetchTargets()
-            let sourceTargets = allTargets.filter {
-                guard $0.sourceCompositeKey == sourceCompositeKey else { return false }
-                return $0.targetKind == .library || $0.targetKind == .album || $0.targetKind == .artist
+        guard await reconcileAfterRefresh(
+            librarySourceKeys: librarySourceKeys,
+            playlistServerSourceKeys: playlistServerSourceKeys
+        ) else {
+            for (key, syncDate) in updatedSources where lastObservedSyncBySource[key] == syncDate {
+                lastObservedSyncBySource.removeValue(forKey: key)
             }
-
-            for target in sourceTargets {
-                try await reconcileTarget(key: target.key)
-            }
-            await refreshTargetSnapshots()
-
-            // Start downloading any newly-queued tracks from the reconciliation
-            startQueueIfNeeded()
-        } catch {
-            EnsembleLogger.debug("❌ Failed reconciling source targets for \(sourceCompositeKey): \(error.localizedDescription)")
-        }
-    }
-
-    private func reconcilePlaylistTargets(forServerSourceKey serverSourceKey: String) async {
-        do {
-            let allTargets = try await targetRepository.fetchTargets()
-            let playlistTargets = allTargets.filter {
-                $0.targetKind == .playlist && $0.sourceCompositeKey == serverSourceKey
-            }
-
-            for target in playlistTargets {
-                try await reconcileTarget(key: target.key)
-            }
-            await refreshTargetSnapshots()
-
-            // Start downloading any newly-queued tracks from the reconciliation
-            startQueueIfNeeded()
-        } catch {
-            EnsembleLogger.debug("❌ Failed reconciling playlist targets for \(serverSourceKey): \(error.localizedDescription)")
+            return
         }
     }
 
@@ -2280,16 +2619,69 @@ public final class OfflineDownloadService: ObservableObject {
 
 // MARK: - Derived Download Artifact Queue
 
+private struct DownloadArtworkReconciliationMetrics {
+    var checkedSource = false
+    var checks = 0
+    var hits = 0
+    var attempts = 0
+    var deferred = 0
+}
+
+struct DownloadArtifactWorkMetrics: Sendable {
+    var schedulerWait: TimeInterval = 0
+    var schedulerDeferrals = 0
+    var artworkChecks = 0
+    var artworkHits = 0
+    var artworkRecoveryAttempts = 0
+    var artworkDeferred = 0
+    var artworkElapsed: TimeInterval = 0
+    var lyricStateChecks = 0
+    var lyricStateHits = 0
+    var lyricMetadataCalls = 0
+    var lyricContentCalls = 0
+    var lyricStateCheckElapsed: TimeInterval = 0
+    var lyricResolutionElapsed: TimeInterval = 0
+
+    mutating func accumulate(_ other: Self) {
+        schedulerWait += other.schedulerWait
+        schedulerDeferrals += other.schedulerDeferrals
+        artworkChecks += other.artworkChecks
+        artworkHits += other.artworkHits
+        artworkRecoveryAttempts += other.artworkRecoveryAttempts
+        artworkDeferred += other.artworkDeferred
+        artworkElapsed += other.artworkElapsed
+        lyricStateChecks += other.lyricStateChecks
+        lyricStateHits += other.lyricStateHits
+        lyricMetadataCalls += other.lyricMetadataCalls
+        lyricContentCalls += other.lyricContentCalls
+        lyricStateCheckElapsed += other.lyricStateCheckElapsed
+        lyricResolutionElapsed += other.lyricResolutionElapsed
+    }
+}
+
 actor DownloadArtifactQueue {
     typealias Work = @MainActor @Sendable () async -> Void
+    typealias MeasuredWork = @MainActor @Sendable () async -> DownloadArtifactWorkMetrics
 
-    private var pending: [(key: String, work: Work)] = []
-    private var activeKey: String?
+    private let onDrain: @Sendable () async -> Void
+    private var pending: [(key: String, work: MeasuredWork)] = []
+    private var outstandingKeys = Set<String>()
     private var workerTask: Task<Void, Never>?
     private var isSuspended = false
 
+    init(onDrain: @escaping @Sendable () async -> Void = {}) {
+        self.onDrain = onDrain
+    }
+
     func enqueue(key: String, work: @escaping Work) {
-        guard activeKey != key, !pending.contains(where: { $0.key == key }) else { return }
+        enqueueMeasured(key: key) {
+            await work()
+            return DownloadArtifactWorkMetrics()
+        }
+    }
+
+    func enqueueMeasured(key: String, work: @escaping MeasuredWork) {
+        guard outstandingKeys.insert(key).inserted else { return }
         pending.append((key, work))
         startWorkerIfNeeded()
     }
@@ -2309,164 +2701,20 @@ actor DownloadArtifactQueue {
     }
 
     private func drain() async {
+        let startedAt = ProcessInfo.processInfo.systemUptime
+        var processedCount = 0
+        var metrics = DownloadArtifactWorkMetrics()
         while !isSuspended, !pending.isEmpty {
             let item = pending.removeFirst()
-            activeKey = item.key
-            await item.work()
-            activeKey = nil
+            metrics.accumulate(await item.work())
+            processedCount += 1
+            outstandingKeys.remove(item.key)
         }
+        EnsembleLogger.debug(
+            "[Performance] downloadArtifactBatch processed=\(processedCount) pending=\(pending.count) suspended=\(isSuspended) schedulerWaitMs=\(Int(metrics.schedulerWait * 1_000)) schedulerDeferred=\(metrics.schedulerDeferrals) artworkChecks=\(metrics.artworkChecks) artworkHits=\(metrics.artworkHits) artworkMisses=\(metrics.artworkChecks - metrics.artworkHits) artworkRecoveryAttempts=\(metrics.artworkRecoveryAttempts) artworkDeferred=\(metrics.artworkDeferred) artworkMs=\(Int(metrics.artworkElapsed * 1_000)) lyricStateChecks=\(metrics.lyricStateChecks) lyricStateHits=\(metrics.lyricStateHits) lyricMetadataCalls=\(metrics.lyricMetadataCalls) lyricContentCalls=\(metrics.lyricContentCalls) lyricStateMs=\(Int(metrics.lyricStateCheckElapsed * 1_000)) lyricResolutionMs=\(Int(metrics.lyricResolutionElapsed * 1_000)) elapsedMs=\(Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1_000))"
+        )
+        await onDrain()
         workerTask = nil
         startWorkerIfNeeded()
-    }
-}
-
-// MARK: - Sidecar Analysis Queue
-
-/// Serializes post-download frequency analysis so only one FFT runs at a time.
-/// Supports suspend/resume for app lifecycle and priority bumping so the currently-
-/// playing track's sidecar is generated first.
-///
-/// Design notes:
-/// - Pending items are stored in an explicit array (not chained Task references) so they
-///   can be reordered and inspected.
-/// - On suspend(), the worker Task is cancelled. FrequencyAnalysisService.analyzeForSidecar
-///   calls analyzeFile() directly (no inner Task.detached), so Task.isCancelled inside the
-///   FFT loop (~every 0.1s at 10fps) responds to our cancellation.
-/// - The interrupted item is re-queued at the front so it retries on resume().
-private actor SidecarAnalysisQueue {
-    private weak var foregroundWorkScheduler: ForegroundWorkScheduling?
-    private var pending: [(sourceURL: URL, sidecarURL: URL)] = []
-    /// The item currently being analyzed (popped from pending, held here for re-queuing on suspend).
-    private var currentItem: (sourceURL: URL, sidecarURL: URL)?
-    /// Active worker task. Cancelled on suspend().
-    private var workerTask: Task<Void, Never>?
-    private var isSuspended = false
-
-    init(foregroundWorkScheduler: ForegroundWorkScheduling? = nil) {
-        self.foregroundWorkScheduler = foregroundWorkScheduler
-    }
-
-    // MARK: - Public Interface
-
-    /// Add an item to the end of the queue. Skips duplicates (same sourceURL already pending).
-    func enqueue(sourceURL: URL, sidecarURL: URL) {
-        guard Self.sourceFileExists(sourceURL, sidecarURL: sidecarURL) else { return }
-        guard !FileManager.default.fileExists(atPath: sidecarURL.path) else { return }
-        guard !pending.contains(where: { $0.sourceURL == sourceURL }) else { return }
-        pending.append((sourceURL: sourceURL, sidecarURL: sidecarURL))
-        startWorkerIfNeeded()
-    }
-
-    /// Move an item to the front so it runs next. If not already queued, inserts it.
-    /// No-op if the sidecar file already exists.
-    func prioritize(sourceURL: URL, sidecarURL: URL) {
-        guard Self.sourceFileExists(sourceURL, sidecarURL: sidecarURL) else { return }
-        guard !FileManager.default.fileExists(atPath: sidecarURL.path) else { return }
-        pending.removeAll { $0.sourceURL == sourceURL }
-        pending.insert((sourceURL: sourceURL, sidecarURL: sidecarURL), at: 0)
-        startWorkerIfNeeded()
-    }
-
-    /// Suspend the queue. Cancels the worker task — the FFT loop checks Task.isCancelled
-    /// every ~0.1s, so it stops quickly. The interrupted item is re-queued at the front.
-    func suspend() {
-        isSuspended = true
-        workerTask?.cancel()
-        workerTask = nil
-        if let item = currentItem {
-            pending.insert(item, at: 0)
-            currentItem = nil
-        }
-    }
-
-    /// Resume processing the queue.
-    func resume() {
-        isSuspended = false
-        startWorkerIfNeeded()
-    }
-
-    // MARK: - Worker
-
-    private func startWorkerIfNeeded() {
-        guard !isSuspended, workerTask == nil, !pending.isEmpty else { return }
-        let task = Task.detached(priority: .background) { [self] in
-            while let item = await self.popNextItem() {
-                guard Self.sourceFileExists(item.sourceURL, sidecarURL: item.sidecarURL) else {
-                    await self.clearCurrentItem()
-                    continue
-                }
-                // Skip if sidecar was already generated (e.g. by the playback path)
-                if FileManager.default.fileExists(atPath: item.sidecarURL.path) {
-                    await self.clearCurrentItem()
-                    continue
-                }
-                // Brief delay so download workers can start the next transfer first.
-                // Task.sleep is cancellation-aware — exits immediately on cancel.
-                try? await Task.sleep(nanoseconds: 500_000_000)
-                guard !Task.isCancelled else {
-                    await self.requeueCurrentItem()
-                    break
-                }
-                guard Self.sourceFileExists(item.sourceURL, sidecarURL: item.sidecarURL) else {
-                    await self.clearCurrentItem()
-                    continue
-                }
-                if let scheduler = await self.scheduler() {
-                    guard await scheduler.waitUntilAllowed(.sidecarAnalysis, policy: .playbackSafe) else {
-                        await self.requeueCurrentItem()
-                        break
-                    }
-                }
-                if let timeline = await FrequencyAnalysisService.analyzeForSidecar(fileURL: item.sourceURL) {
-                    guard Self.sourceFileExists(item.sourceURL, sidecarURL: item.sidecarURL) else {
-                        await self.clearCurrentItem()
-                        continue
-                    }
-                    try? FrequencyTimelinePersistence.save(timeline, to: item.sidecarURL)
-                }
-                await self.clearCurrentItem()
-            }
-            await self.markWorkerFinished()
-        }
-        workerTask = task
-    }
-
-    /// Pop the next item. Returns nil if suspended or empty (stops the worker loop).
-    private func popNextItem() -> (sourceURL: URL, sidecarURL: URL)? {
-        guard !isSuspended, !pending.isEmpty else { return nil }
-        let item = pending.removeFirst()
-        currentItem = item
-        return item
-    }
-
-    private func clearCurrentItem() {
-        currentItem = nil
-    }
-
-    /// Re-insert the current item at the front so it retries after resume().
-    private func requeueCurrentItem() {
-        if let item = currentItem {
-            pending.insert(item, at: 0)
-            currentItem = nil
-        }
-    }
-
-    /// Called when the worker loop exits naturally. Clears task reference and
-    /// restarts if items arrived while the last worker was finishing.
-    private func markWorkerFinished() {
-        workerTask = nil
-        startWorkerIfNeeded()
-    }
-
-    private func scheduler() -> ForegroundWorkScheduling? {
-        foregroundWorkScheduler
-    }
-
-    private static func sourceFileExists(_ sourceURL: URL, sidecarURL: URL) -> Bool {
-        let exists = FileManager.default.fileExists(atPath: sourceURL.path)
-        if !exists {
-            try? FileManager.default.removeItem(at: sidecarURL)
-        }
-        return exists
     }
 }

@@ -1,33 +1,44 @@
+import AsyncAlgorithms
 import Combine
 import EnsembleDomain
 import EnsemblePersistence
+import EnsembleSupport
 import Foundation
+import Observation
 
 /// ViewModel for Favorites view - displays tracks rated 4/5 or 5/5 stars
 /// This is an offline-first hub that pulls data directly from CoreData without server requests
 /// Spans visible configured servers and libraries
 @MainActor
-public final class FavoritesViewModel: ObservableObject, MediaDetailViewModelProtocol {
+@Observable
+public final class FavoritesViewModel: MediaDetailViewModelProtocol {
     private static var lastGoodTracksSnapshot: [Track] = []
+    private static var latestLoadRevision = 0
+    @ObservationIgnored private var loadRevision = 0
 
     static func resetLastGoodSnapshotForTesting() {
         lastGoodTracksSnapshot = []
     }
 
-    @Published public private(set) var tracks: [Track] = []
-    @Published public var filterOptions: FilterOptions
-    @Published public var favoritesSortOption: FavoritesSortOption = .dateFavorited {
+    public private(set) var tracks: [Track] = []
+    public var filterOptions: FilterOptions {
+        didSet {
+            FilterPersistence.save(filterOptions, for: "Favorites")
+            scheduleFilteredTracks()
+        }
+    }
+    public var favoritesSortOption: FavoritesSortOption = .dateFavorited {
         didSet {
             filterOptions.sortBy = favoritesSortOption.rawValue
         }
     }
-    @Published public private(set) var isLoading: Bool = true
-    @Published public private(set) var hasLoadedTracks: Bool = false
-    @Published public private(set) var error: String?
+    public private(set) var isLoading: Bool = true
+    public private(set) var hasLoadedTracks: Bool = false
+    public private(set) var error: String?
     // Pre-computed filtered+sorted tracks (avoids O(n log n) sort per body evaluation)
-    @Published public private(set) var filteredTracks: [Track] = []
+    public private(set) var filteredTracks: [Track] = []
     // Pre-computed total duration derived from filteredTracks
-    @Published public private(set) var totalDuration: String = "0 min"
+    public private(set) var totalDuration: String = "0 min"
 
     private let libraryRepository: LibraryRepositoryProtocol
     private let accountManager: AccountManager
@@ -35,15 +46,25 @@ public final class FavoritesViewModel: ObservableObject, MediaDetailViewModelPro
     private let hiddenMediaStore: HiddenMediaStore
     private let settingsManager: SettingsManager
     private var cancellables = Set<AnyCancellable>()
+    @ObservationIgnored private var subscriptions: [StreamSubscription] = []
     private var allTracks: [Track] = []
+    private var isStarted = false
+    private var filterTask: Task<Void, Never>?
+
+    @ObservationIgnored private let libraryChanges: LibraryChanges?
+    @ObservationIgnored private let trackAvailabilityResolver: TrackAvailabilityResolver?
 
     public init(
         libraryRepository: LibraryRepositoryProtocol,
         accountManager: AccountManager,
         visibilityStore: LibraryVisibilityStore? = nil,
         hiddenMediaStore: HiddenMediaStore? = nil,
-        settingsManager: SettingsManager? = nil
+        settingsManager: SettingsManager? = nil,
+        libraryChanges: LibraryChanges? = nil,
+        trackAvailabilityResolver: TrackAvailabilityResolver? = nil
     ) {
+        self.libraryChanges = libraryChanges
+        self.trackAvailabilityResolver = trackAvailabilityResolver
         self.libraryRepository = libraryRepository
         self.accountManager = accountManager
         self.visibilityStore = visibilityStore ?? .shared
@@ -59,59 +80,90 @@ public final class FavoritesViewModel: ObservableObject, MediaDetailViewModelPro
         }
 
         seedFromLastGoodSnapshotIfAvailable()
-        seedFromPersistentCacheIfAvailable()
-        setupFilterPersistence()
-        setupFilteredTracksPipeline()
+    }
+
+    /// Starts filtering, change observation, and the initial load. Safe to
+    /// call on every appearance.
+    public func start() {
+        guard !isStarted else { return }
+        isStarted = true
         observeReloadTriggers()
         setupVisibilityObservation()
-
-        // Initial load
+        subscriptions.append(settingsManager.snapshots().map(\.mergingPreferences).removeDuplicates().dropFirst().observe(self) { model, _ in
+            model.scheduleFilteredTracks()
+        })
+        if let trackAvailabilityResolver {
+            subscriptions.append(
+                trackAvailabilityResolver.availabilityGenerations().dropFirst().observe(self) { model, _ in
+                    guard model.settingsManager.mergingPreferences.isEnabled,
+                        model.settingsManager.mergingPreferences.mergeTracks
+                    else { return }
+                    model.scheduleFilteredTracks()
+                })
+        }
+        let revisionAtStart = loadRevision
         Task {
+            guard loadRevision == revisionAtStart else { return }
             await loadTracks()
         }
     }
 
-    private func setupFilterPersistence() {
-        FilterPersistence.observe($filterOptions, key: "Favorites", storingIn: &cancellables)
-    }
-
     /// Reactive pipeline: recompute filteredTracks whenever inputs change.
     /// Runs filter+sort on a background queue with debouncing.
-    private func setupFilteredTracksPipeline() {
-        Publishers.CombineLatest4($tracks, $favoritesSortOption, $filterOptions, settingsManager.$mergingPreferences)
-            .debounce(for: .milliseconds(100), scheduler: DispatchQueue.global(qos: .userInitiated))
-            .map { [weak self] tracks, sortOption, filterOptions, preferences -> [Track] in
-                guard self != nil else { return tracks }
-                return MergingProjection.tracks(
+    /// Recomputes the filtered, sorted, merged tracks off the main actor,
+    /// coalescing changes that arrive within 100 ms.
+    private func scheduleFilteredTracks() {
+        guard isStarted else { return }
+        filterTask?.cancel()
+        let tracks = tracks
+        let sortOption = favoritesSortOption
+        let filterOptions = filterOptions
+        let preferences = settingsManager.mergingPreferences
+        let playability = trackAvailabilityResolver?.makePlayabilitySnapshot()
+        filterTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled else { return }
+            let filtered = await Task.detached(priority: .userInitiated) {
+                MergingProjection.tracks(
                     FavoritesViewModel.filterAndSort(tracks, sortOption: sortOption, filterOptions: filterOptions),
-                    preferences: preferences
+                    preferences: preferences,
+                    canPlay: playability.map { snapshot in { snapshot.canPlay($0) } }
                 )
-            }
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] filtered in
-                self?.filteredTracks = filtered
-                self?.totalDuration = MediaFormatters.trackCollectionDuration(filtered)
-            }
-            .store(in: &cancellables)
+            }.value
+            guard !Task.isCancelled, let self else { return }
+            self.filteredTracks = filtered
+            self.totalDuration = MediaFormatters.trackCollectionDuration(filtered)
+        }
     }
 
     /// Loads favorite tracks directly from CoreData (offline-first)
     /// Fetches all provider-normalized favorite tracks across all sources.
     public func loadTracks() async {
+        Self.latestLoadRevision += 1
+        let revision = Self.latestLoadRevision
+        loadRevision = revision
         if tracks.isEmpty {
             isLoading = true
         }
         error = nil
 
         do {
-            // Favorites can reopen while the view context still holds stale sync placeholders.
-            await libraryRepository.refreshContext()
-            let favoriteTracks = try await libraryRepository.fetchFavoriteTracks()
-            let nextTracks = favoriteTracks.map { Track(from: $0) }
+            let nextTracks: [Track]
+            if let repository = libraryRepository as? LibraryRepository {
+                nextTracks = try await repository.mapFavoriteTracks { rows in
+                    rows.map(TrackBatchMapper().track)
+                }
+            } else {
+                await libraryRepository.refreshContext()
+                nextTracks = try await libraryRepository.fetchFavoriteTracks().map(Track.init(from:))
+            }
+            guard revision == loadRevision else { return }
             publishTracksIfChanged(nextTracks)
-            updateLastGoodSnapshot(nextTracks)
+            if revision == Self.latestLoadRevision {
+                Self.lastGoodTracksSnapshot = nextTracks
+            }
         } catch {
-            // Silently fail - offline-first means we show what we have
+            guard revision == loadRevision else { return }
             self.error = error.localizedDescription
             if allTracks.isEmpty {
                 publishTracksIfChanged([])
@@ -133,36 +185,31 @@ public final class FavoritesViewModel: ObservableObject, MediaDetailViewModelPro
     // MARK: - Change Observation
 
     private func observeReloadTriggers() {
-        ViewModelNotificationObserver.observeDownloadAndMetadataChanges(storingIn: &cancellables) { [weak self] in
-            await self?.loadTracks()
+        subscriptions += ViewModelChangeObserver.observeDownloadAndMetadataChanges(from: libraryChanges, for: self) { model in
+            await model.loadTracks()
         }
     }
 
     private func setupVisibilityObservation() {
-        Publishers.CombineLatest3(
-            visibilityStore.$profiles,
-            visibilityStore.$activeProfileID,
-            visibilityStore.$focusFilter
-        )
-            .dropFirst()
-            .map { _ in () }
-            .merge(with: hiddenMediaStore.$snapshot.dropFirst().map { _ in () })
-            .merge(with: accountManager.sourceConfigurationPublisher.dropFirst().map { _ in () })
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                self?.applyVisibilityToPublishedTracks()
-            }
-            .store(in: &cancellables)
+        subscriptions.append(visibilityStore.snapshots().dropFirst().observe(self) { model, _ in
+            model.applyVisibilityToPublishedTracks()
+        })
+        subscriptions.append(hiddenMediaStore.snapshots().dropFirst().observe(self) { model, _ in
+            model.applyVisibilityToPublishedTracks()
+        })
+        subscriptions.append(accountManager.sourceConfigurations().dropFirst().observe(self) { model, _ in
+            model.applyVisibilityToPublishedTracks()
+        })
     }
 
     // MARK: - Filter + Sort (static for background pipeline)
 
-    private static func filterAndSort(_ tracks: [Track], sortOption: FavoritesSortOption, filterOptions: FilterOptions) -> [Track] {
+    nonisolated private static func filterAndSort(_ tracks: [Track], sortOption: FavoritesSortOption, filterOptions: FilterOptions) -> [Track] {
         let filtered = MediaFilterEngine.filterTracks(tracks, with: filterOptions, configuration: .favorites)
         return sortTracks(filtered, by: sortOption, direction: filterOptions.sortDirection)
     }
 
-    private static func sortTracks(_ tracks: [Track], by sortOption: FavoritesSortOption, direction: SortDirection) -> [Track] {
+    nonisolated private static func sortTracks(_ tracks: [Track], by sortOption: FavoritesSortOption, direction: SortDirection) -> [Track] {
         let ascending = direction == .ascending
         switch sortOption {
         case .title:
@@ -189,7 +236,7 @@ public final class FavoritesViewModel: ObservableObject, MediaDetailViewModelPro
     }
 
     /// Compares optional dates with nils sorting last regardless of direction
-    private static func compareOptionalDates(_ a: Date?, _ b: Date?, ascending: Bool) -> Bool {
+    nonisolated private static func compareOptionalDates(_ a: Date?, _ b: Date?, ascending: Bool) -> Bool {
         switch (a, b) {
         case (.some(let aDate), .some(let bDate)):
             return ascending ? aDate < bDate : aDate > bDate
@@ -209,19 +256,6 @@ public final class FavoritesViewModel: ObservableObject, MediaDetailViewModelPro
         hasLoadedTracks = true
     }
 
-    private func seedFromPersistentCacheIfAvailable() {
-        guard tracks.isEmpty,
-              let repository = libraryRepository as? LibraryRepository,
-              let snapshot = try? repository.fetchFavoriteTracksSnapshot().map({ Track(from: $0) }),
-              !snapshot.isEmpty else {
-            return
-        }
-        publishTracksIfChanged(snapshot)
-        updateLastGoodSnapshot(snapshot)
-        hasLoadedTracks = true
-        isLoading = false
-    }
-
     private func publishTracksIfChanged(_ nextTracks: [Track]) {
         if allTracks != nextTracks {
             allTracks = nextTracks
@@ -230,29 +264,25 @@ public final class FavoritesViewModel: ObservableObject, MediaDetailViewModelPro
     }
 
     private func applyVisibilityToPublishedTracks() {
-        let sourceConfiguration = accountManager.sourceConfigurationSnapshot
-        let hiddenSourceCompositeKeys = visibilityStore.effectiveHiddenSourceCompositeKeys(
-            enabledSourceCompositeKeys: sourceConfiguration.enabledSourceKeys
+        let snapshot = LibraryVisibilitySnapshot.capture(
+            accountManager: accountManager,
+            visibilityStore: visibilityStore,
+            hiddenMediaStore: hiddenMediaStore
         )
-        let cachedSourceFilter = sourceConfiguration.hasAnySources || !sourceConfiguration.isAuthoritative
-            ? sourceConfiguration
-            : nil
-        let visibleTracks = LibraryVisibilityFiltering.visibleItems(
-            allTracks,
-            hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
-            sourceConfiguration: cachedSourceFilter,
-            hiddenMedia: hiddenMediaStore.snapshot
-        )
+        let visibleTracks = LibraryVisibilityFiltering.visibleItems(allTracks, snapshot: snapshot)
         if tracks != visibleTracks {
             tracks = visibleTracks
         }
+        filterTask?.cancel()
         applyFilteredTracks(visibleTracks)
     }
 
     private func applyFilteredTracks(_ nextTracks: [Track]) {
+        let playability = trackAvailabilityResolver?.makePlayabilitySnapshot()
         let filtered = MergingProjection.tracks(
             Self.filterAndSort(nextTracks, sortOption: favoritesSortOption, filterOptions: filterOptions),
-            preferences: settingsManager.mergingPreferences
+            preferences: settingsManager.mergingPreferences,
+            canPlay: playability.map { snapshot in { snapshot.canPlay($0) } }
         )
         if filteredTracks != filtered {
             filteredTracks = filtered
@@ -260,16 +290,6 @@ public final class FavoritesViewModel: ObservableObject, MediaDetailViewModelPro
         let duration = MediaFormatters.trackCollectionDuration(filtered)
         if totalDuration != duration {
             totalDuration = duration
-        }
-    }
-
-    private func updateLastGoodSnapshot(_ nextTracks: [Track]) {
-        guard !nextTracks.isEmpty else {
-            Self.lastGoodTracksSnapshot = []
-            return
-        }
-        if Self.lastGoodTracksSnapshot != nextTracks {
-            Self.lastGoodTracksSnapshot = nextTracks
         }
     }
 }

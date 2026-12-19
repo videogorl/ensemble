@@ -1,89 +1,66 @@
 import EnsembleCore
 import SwiftUI
 
-/// Shared card factory for every Now Playing layout.
-struct NowPlayingPanelCard: View {
-    let page: NowPlayingPanelPage
+public struct NowPlayingDetailPanel: View {
     private let viewModel: NowPlayingViewModel
-    @Binding private var currentPage: Int
+    private let drawer: NowPlayingDrawer
     private let isLowPowerMode: Bool
-    private let isAlwaysVisible: Bool
-    private let showsLyricsTransportControls: Bool
+    private let queueContentInset: CGFloat
 
-    init(
-        page: NowPlayingPanelPage,
-        viewModel: NowPlayingViewModel,
-        currentPage: Binding<Int>,
-        isLowPowerMode: Bool,
-        isAlwaysVisible: Bool = false,
-        showsLyricsTransportControls: Bool = true
+    public init(
+        viewModel: NowPlayingViewModel, drawer: NowPlayingDrawer, isLowPowerMode: Bool, queueContentInset: CGFloat = 0
     ) {
-        self.page = page
         self.viewModel = viewModel
-        self._currentPage = currentPage
+        self.drawer = drawer
         self.isLowPowerMode = isLowPowerMode
-        self.isAlwaysVisible = isAlwaysVisible
-        self.showsLyricsTransportControls = showsLyricsTransportControls
+        self.queueContentInset = queueContentInset
     }
 
-    var body: some View {
-        switch page {
-        case .queue:
-            QueueCard(
-                viewModel: viewModel,
-                currentPage: $currentPage,
-                isAlwaysVisible: isAlwaysVisible
-            )
-        case .controls:
-            ControlsCard(
-                viewModel: viewModel,
-                currentPage: $currentPage,
-                isAlwaysVisible: isAlwaysVisible
-            )
-        case .lyrics:
-            LyricsCard(
-                viewModel: viewModel,
-                currentPage: $currentPage,
-                isLowPowerMode: isLowPowerMode,
-                showsTransportControls: showsLyricsTransportControls
-            )
-        case .info:
-            InfoCard(viewModel: viewModel, currentPage: $currentPage)
+    public var body: some View {
+        switch drawer {
+        case .queue: QueueCard(viewModel: viewModel, contentInset: queueContentInset)
+        case .lyrics: LyricsCard(viewModel: viewModel, isLowPowerMode: isLowPowerMode)
+        case .info: InfoCard(viewModel: viewModel)
         }
     }
 }
 
-/// Shared Queue/Lyrics/Info renderer for Now Playing surfaces that show one detail panel at a time.
-struct NowPlayingDetailPanel: View {
-    private let viewModel: NowPlayingViewModel
-    @Binding private var currentPage: Int
-    private let isLowPowerMode: Bool
-    private let showsLyricsTransportControls: Bool
-    private let keepsQueueAlwaysVisible: Bool
+#if !os(tvOS)
+extension EnvironmentValues {
+    @Entry var nowPlayingDrawerClipsBottomExternally = false
+}
 
-    init(
-        viewModel: NowPlayingViewModel,
-        currentPage: Binding<Int>,
-        isLowPowerMode: Bool,
-        showsLyricsTransportControls: Bool = true,
-        keepsQueueAlwaysVisible: Bool = false
-    ) {
-        self.viewModel = viewModel
-        self._currentPage = currentPage
-        self.isLowPowerMode = isLowPowerMode
-        self.showsLyricsTransportControls = showsLyricsTransportControls
-        self.keepsQueueAlwaysVisible = keepsQueueAlwaysVisible
+extension View {
+    func nowPlayingDrawerScrollFade() -> some View {
+        modifier(NowPlayingDrawerScrollFadeModifier())
     }
 
-    var body: some View {
-        let page = NowPlayingPanelPage.detailPage(for: currentPage)
-        NowPlayingPanelCard(
-            page: page,
-            viewModel: viewModel,
-            currentPage: $currentPage,
-            isLowPowerMode: isLowPowerMode,
-            isAlwaysVisible: page == .queue && keepsQueueAlwaysVisible,
-            showsLyricsTransportControls: showsLyricsTransportControls
-        )
+    func nowPlayingDrawerBottomFade() -> some View {
+        mask {
+            VStack(spacing: 0) {
+                Rectangle()
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 24)
+            }
+        }
     }
 }
+
+private struct NowPlayingDrawerScrollFadeModifier: ViewModifier {
+    @Environment(\.nowPlayingDrawerClipsBottomExternally) private var clipsBottomExternally
+
+    func body(content: Content) -> some View {
+        content.mask {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 10)
+                Rectangle()
+                if !clipsBottomExternally {
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 24)
+                }
+            }
+        }
+    }
+}
+#endif

@@ -98,6 +98,7 @@ final class AudioPlaybackEngineStreamingTests: XCTestCase {
         engine.stop()
     }
 
+    @MainActor
     func testStreamingSourceResumesAfterPause() async throws {
         let fixtureURL = URL(fileURLWithPath: "/System/Library/CoreServices/Language Chooser.app/Contents/Resources/VOInstructions-en.m4a")
         guard FileManager.default.fileExists(atPath: fixtureURL.path) else {
@@ -143,6 +144,50 @@ final class AudioPlaybackEngineStreamingTests: XCTestCase {
         engine.stop()
     }
 
+    @MainActor
+    func testStreamingReplacementKeepsOnlyMatchingSourceAndRendersNewGeneration() async throws {
+        let engine = AudioPlaybackEngine()
+        try engine.setup()
+        defer { engine.stop() }
+        var previous: AVAudioSourceNode?
+        for (index, rate) in [44_100.0, 44_100.0, 48_000.0].enumerated() {
+            let id = "replacement-\(index)"
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).wav")
+            defer { try? FileManager.default.removeItem(at: url) }
+            let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2))
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(rate)))
+            buffer.frameLength = buffer.frameCapacity
+            try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
+            let source = PlaybackSource.directHTTP(
+                URLRequest(url: url),
+                metadata: PlaybackSourceMetadata(
+                    trackId: id, ratingKey: id, estimatedContentLength: nil,
+                    duration: 1, isSeekable: true, cacheFileExtension: "wav"
+                )
+            )
+            let rendered = expectation(description: id)
+            engine.onFirstAudibleRender = { track, generation in
+                XCTAssertEqual(track, id)
+                XCTAssertEqual(generation, UInt64(index + 1))
+                rendered.fulfill()
+            }
+            if previous != nil {
+                engine.pause(forReplacement: true)
+                XCTAssertTrue(engine.isRunningForDiagnostics)
+            }
+            try await engine.load(source: source, trackId: id, playbackGeneration: UInt64(index + 1))
+            let node = try XCTUnwrap(streamingSourceNode(from: engine))
+            if let previous {
+                XCTAssertEqual(node === previous, index == 1)
+            }
+            previous = node
+            try engine.playLoadedSource()
+            await fulfillment(of: [rendered], timeout: 2)
+        }
+        engine.pause()
+        XCTAssertFalse(engine.isRunningForDiagnostics)
+    }
+
     func testStreamingFailureAfterFormatReadyReachesEngineErrorHandler() async throws {
         let fixtureURL = URL(fileURLWithPath: "/System/Library/CoreServices/Language Chooser.app/Contents/Resources/VOInstructions-en.m4a")
         guard FileManager.default.fileExists(atPath: fixtureURL.path) else {
@@ -179,6 +224,16 @@ final class AudioPlaybackEngineStreamingTests: XCTestCase {
         )
 
         XCTAssertGreaterThan(format.sampleRate, 0)
+        // A drop that cannot be resumed is reported once the buffered audio has played out, so play it out (faster than real time).
+        let output = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096))
+        let renderLoop = Task {
+            while !Task.isCancelled {
+                output.frameLength = 4096
+                pipeline.render(into: output.mutableAudioBufferList, frameCount: 4096)
+                try? await Task.sleep(nanoseconds: 2_000_000)
+            }
+        }
+        defer { renderLoop.cancel() }
         await fulfillment(of: [failed], timeout: 1)
         let diagnostics = pipeline.diagnostics()
         XCTAssertEqual(diagnostics.responseSummary, "status=200 expectedBytes=-1 framing=unknown")
@@ -284,6 +339,8 @@ final class AudioPlaybackEngineStreamingTests: XCTestCase {
         )
 
         try await engine.load(source: source, trackId: trackId)
+        XCTAssertEqual(engine.currentTime(), 4, accuracy: 0.001)
+        XCTAssertEqual(engine.currentTimeSubject.value.time, 4, accuracy: 0.001)
         try engine.play()
 
         XCTAssertEqual(engine.currentTime(), 4, accuracy: 0.5)

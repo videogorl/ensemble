@@ -20,14 +20,31 @@ final class ForegroundWorkSchedulerTests: XCTestCase {
         now.addTimeInterval(1.6)
         XCTAssertTrue(scheduler.isIdleForNonessentialWork)
 
-        scheduler.beginInteraction(.nowPlayingInteractive)
+        let finish = scheduler.beginNowPlayingInteraction()
         now.addTimeInterval(3)
         XCTAssertFalse(scheduler.isIdleForNonessentialWork)
 
-        scheduler.endInteraction(.nowPlayingInteractive)
+        finish()
         XCTAssertFalse(scheduler.isIdleForNonessentialWork)
 
         now.addTimeInterval(1.6)
+        XCTAssertTrue(scheduler.isIdleForNonessentialWork)
+    }
+
+    func testFinishingOneNowPlayingInteractionKeepsTheOtherProtected() {
+        let scheduler = ForegroundWorkScheduler(
+            configuration: .init(isConstrainedLegacyDevice: false, idleDelay: 0),
+            thermalState: { .nominal }
+        )
+        scheduler.clearLaunchState()
+        let finishSwipe = scheduler.beginNowPlayingInteraction()
+        let finishPresentation = scheduler.beginNowPlayingInteraction()
+
+        finishSwipe()
+        finishSwipe()
+        XCTAssertFalse(scheduler.isIdleForNonessentialWork)
+
+        finishPresentation()
         XCTAssertTrue(scheduler.isIdleForNonessentialWork)
     }
 
@@ -133,7 +150,7 @@ final class ForegroundWorkSchedulerTests: XCTestCase {
         scheduler.clearLaunchState()
         scheduler.setForegroundActive(false)
 
-        let allowed = await scheduler.waitUntilAllowed(.smartMixAnalysis, policy: .playbackSafe)
+        let allowed = await scheduler.waitUntilAllowed(.logExport, policy: .playbackSafe)
 
         XCTAssertFalse(allowed)
     }
@@ -151,7 +168,7 @@ final class ForegroundWorkSchedulerTests: XCTestCase {
 
         var didRun = false
         let task = Task { @MainActor in
-            didRun = await scheduler.waitUntilAllowed(.sidecarAnalysis, policy: .playbackSafe)
+            didRun = await scheduler.waitUntilAllowed(.logExport, policy: .playbackSafe)
         }
 
         try? await Task.sleep(nanoseconds: 30_000_000)
@@ -224,5 +241,76 @@ final class ForegroundWorkSchedulerTests: XCTestCase {
         thermalState = .nominal
         await task.value
         XCTAssertTrue(didRun)
+    }
+
+    func testLaunchKindDecidesWhetherLaunchWorkStartsInForeground() {
+        let rows: [(ProcessLaunchKind, appIsBackground: Bool, foreground: Bool)] = [
+            (.noLaunchRequest, false, false),
+            (.foregroundScene, false, false),
+            (.userActivity, false, true),
+            (.url, false, true),
+            (.remoteNotification, false, true),
+            (.remoteNotification, true, false),
+            (.noLaunchRequest, true, false),
+        ]
+        for row in rows {
+            XCTAssertEqual(row.0.isForegroundLaunch(applicationIsBackground: row.appIsBackground), row.foreground, "\(row)")
+        }
+    }
+
+    func testBackgroundSeededSchedulerSkipsIdleWorkUntilForegroundThenAllowsIt() async {
+        let scheduler = ForegroundWorkScheduler(
+            configuration: ForegroundWorkSchedulerConfiguration(isConstrainedLegacyDevice: false, idleDelay: 0, pollingInterval: 0.01)
+        )
+        scheduler.clearLaunchState()
+        scheduler.setForegroundActive(false)
+
+        let whileBackground = await scheduler.waitUntilAllowed(.startupSync, policy: .idleOnly)
+        XCTAssertFalse(whileBackground)
+
+        scheduler.setForegroundActive(true)
+        let afterForeground = await scheduler.waitUntilAllowed(.startupSync, policy: .idleOnly)
+        XCTAssertTrue(afterForeground)
+    }
+
+    func testSkippedStartupSyncIsRetriedAtTheNextActivationAndRunsOnce() {
+        var gate = ForegroundLaunchWorkGate()
+        XCTAssertTrue(gate.claim(isForeground: true))
+        XCTAssertTrue(gate.claimStartupSync(isForeground: true))
+
+        // The app left the foreground before the sync was allowed to run.
+        gate.finishStartupSync(ran: false)
+        XCTAssertFalse(gate.claim(isForeground: true), "health and WebSocket startup must not run twice")
+        XCTAssertFalse(gate.claimStartupSync(isForeground: false), "never retried while in the background")
+
+        XCTAssertTrue(gate.claimStartupSync(isForeground: true))
+        XCTAssertFalse(gate.claimStartupSync(isForeground: true), "not started again while running")
+
+        gate.finishStartupSync(ran: true)
+        XCTAssertFalse(gate.claimStartupSync(isForeground: true))
+    }
+
+    func testSkippedSiriRefreshIsRetriedIndependentlyOfStartupSync() {
+        var gate = ForegroundLaunchWorkGate()
+        XCTAssertFalse(gate.claimSiriRefresh(isForeground: false))
+        XCTAssertTrue(gate.claimSiriRefresh(isForeground: true))
+        XCTAssertTrue(gate.claimStartupSync(isForeground: true))
+
+        gate.finishSiriRefresh(ran: false)
+        gate.finishStartupSync(ran: true)
+        XCTAssertTrue(gate.claimSiriRefresh(isForeground: true), "a skipped refresh runs at the next activation")
+        XCTAssertFalse(gate.claimStartupSync(isForeground: true))
+
+        gate.finishSiriRefresh(ran: true)
+        XCTAssertFalse(gate.claimSiriRefresh(isForeground: true))
+    }
+
+    func testForegroundLaunchWorkGateClaimsOnceAndNeverWhileBackground() {
+        var gate = ForegroundLaunchWorkGate()
+        XCTAssertFalse(gate.claim(isForeground: false))
+        XCTAssertFalse(gate.hasStarted)
+        XCTAssertTrue(gate.claim(isForeground: true))
+        XCTAssertFalse(gate.claim(isForeground: true))
+        XCTAssertFalse(gate.claim(isForeground: false))
     }
 }

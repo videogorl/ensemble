@@ -34,10 +34,6 @@ private enum StageFlowChromeMetrics {
     static let detailPanelCornerRadius: CGFloat = 24
     static let detailPanelStrokeOpacity = 0.08
     static let detailPanelStrokeWidth: CGFloat = 1
-    static let detailPanelShadowOpacity = 0.26
-    static let detailPanelShadowRadius: CGFloat = 18
-    static let detailPanelShadowX = -EnsembleDesign.Spacing.chipVertical
-    static let detailPanelShadowY = EnsembleDesign.Spacing.sm
     static let detailPanelZIndex: Double = 150
     static let closeButtonFontSize = EnsembleDesign.Spacing.md
     static let closeButtonForegroundOpacity = 0.8
@@ -128,15 +124,16 @@ struct StageFlowView<Item: Identifiable, ItemView: View, DetailView: View>: View
     let detailView: (Item) -> DetailView
     let titleContent: (Item) -> String
     let subtitleContent: (Item) -> String?
-    let resolvePlaybackTracks: (Item) async -> [Track]
+    let resolvePlayback: (Item) async -> (tracks: [Track], origins: PlaylistQueueOrigins)
     @Binding var selectedItem: Item?
 
+    @Environment(DependencyContainer.self) private var dependencies
     @State private var isPanelPresented = false
     @State private var isPlaying = false
     @State private var isTransportLoading = false
     @State private var hasPlaybackContext = false
-    @ObservedObject private var settingsManager = DependencyContainer.shared.settingsManager
-    @ObservedObject private var powerStateMonitor = DependencyContainer.shared.powerStateMonitor
+    private var settingsManager: SettingsManager { dependencies.settingsManager }
+    private var powerStateMonitor: PowerStateMonitor { dependencies.powerStateMonitor }
 
     private let layoutMetrics = StageFlowLayoutMetrics.default
 
@@ -162,7 +159,10 @@ struct StageFlowView<Item: Identifiable, ItemView: View, DetailView: View>: View
         }
         .onAppear {
             syncSelectionWithItems(closePanel: true)
-            updatePlaybackContext(currentTrack: nowPlayingVM.currentTrack, queueCount: nowPlayingVM.queue.count)
+            updatePlaybackContext(
+                currentTrack: nowPlayingVM.currentTrack,
+                queueCount: nowPlayingVM.queueProjection.queue.count
+            )
             updateTransportState(
                 currentTrack: nowPlayingVM.currentTrack,
                 playbackState: nowPlayingVM.playbackState
@@ -174,41 +174,59 @@ struct StageFlowView<Item: Identifiable, ItemView: View, DetailView: View>: View
         .onChange(of: selectedItem?.id) { _ in
             isPanelPresented = false
         }
-        .onReceive(nowPlayingVM.$playbackState) { playbackState in
+        .onChange(of: nowPlayingVM.playbackState, initial: true) { _, playbackState in
             updateTransportState(
                 currentTrack: nowPlayingVM.currentTrack,
                 playbackState: playbackState
             )
         }
-        .onReceive(nowPlayingVM.$currentTrack) { track in
-            updatePlaybackContext(currentTrack: track, queueCount: nowPlayingVM.queue.count)
+        .onChange(of: nowPlayingVM.currentTrack, initial: true) { _, track in
+            updatePlaybackContext(
+                currentTrack: track,
+                queueCount: nowPlayingVM.queueProjection.queue.count
+            )
             updateTransportState(
                 currentTrack: track,
                 playbackState: nowPlayingVM.playbackState
             )
         }
-        .onReceive(nowPlayingVM.$queue) { queue in
-            updatePlaybackContext(currentTrack: nowPlayingVM.currentTrack, queueCount: queue.count)
+        .onChange(of: nowPlayingVM.queueProjection.queue.count, initial: true) { _, count in
+            updatePlaybackContext(currentTrack: nowPlayingVM.currentTrack, queueCount: count)
         }
         .ignoresSafeArea()
     }
 
+    private var auroraAccentColor: Color {
+        #if os(macOS)
+        .accentColor
+        #else
+        settingsManager.accentColor.color
+        #endif
+    }
+
+    /// Black, with the visualizer when it is on, as in Now Playing, and otherwise Aurora.
     @ViewBuilder
     private var stageBackground: some View {
-        Color.black
-            .ignoresSafeArea()
+        if NowPlayingVisualizer.isShowing(settings: settingsManager, track: nowPlayingVM.currentTrack) {
+            NowPlayingVisualizerBackdrop(isPlaying: nowPlayingVM.playbackState == .playing)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+        } else {
+            Color.black
+                .ignoresSafeArea()
 
-        if settingsManager.auroraVisualizationEnabled && nowPlayingVM.currentTrack?.sourceCapabilities.supportsWaveform != false {
-            AuroraVisualizationView(
-                playbackService: DependencyContainer.shared.playbackService,
-                consumer: .stageFlow,
-                accentColor: settingsManager.accentColor.color,
-                isPaused: false,
-                isLowPowerMode: powerStateMonitor.isLowPowerMode
-            )
-            .environment(\.colorScheme, .dark)
-            .ignoresSafeArea()
-            .allowsHitTesting(false)
+            if settingsManager.auroraVisualizationEnabled && nowPlayingVM.currentTrack?.sourceCapabilities.supportsWaveform != false {
+                AuroraVisualizationView(
+                    playbackService: dependencies.playbackService,
+                    consumer: .stageFlow,
+                    accentColor: auroraAccentColor,
+                    isPaused: false,
+                    isLowPowerMode: powerStateMonitor.isLowPowerMode
+                )
+                .environment(\.colorScheme, .dark)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+            }
         }
     }
 
@@ -219,7 +237,8 @@ struct StageFlowView<Item: Identifiable, ItemView: View, DetailView: View>: View
             items: items,
             selectedID: selectedItem?.id,
             hidesSelectedItem: isPanelPresented,
-            itemView: { itemView($0).id($0.id) },
+            // Carousel cells host separate SwiftUI roots that do not inherit the environment.
+            itemView: { itemView($0).id($0.id).environment(dependencies) },
             title: titleContent,
             onSelection: { selectedItem = $0 },
             onActivate: { item in
@@ -273,12 +292,7 @@ struct StageFlowView<Item: Identifiable, ItemView: View, DetailView: View>: View
                             lineWidth: StageFlowChromeMetrics.detailPanelStrokeWidth
                         )
                 )
-                .shadow(
-                    color: .black.opacity(StageFlowChromeMetrics.detailPanelShadowOpacity),
-                    radius: StageFlowChromeMetrics.detailPanelShadowRadius,
-                    x: StageFlowChromeMetrics.detailPanelShadowX,
-                    y: StageFlowChromeMetrics.detailPanelShadowY
-                )
+                .elevation(.raised)
 
             HStack(spacing: EnsembleDesign.Spacing.none) {
                 itemView(item)
@@ -385,7 +399,7 @@ struct StageFlowView<Item: Identifiable, ItemView: View, DetailView: View>: View
     }
 
     private var stagePanelBackground: Color {
-        #if canImport(UIKit)
+        #if canImport(UIKit) && !os(tvOS)
         return Color(UIColor.secondarySystemBackground)
         #elseif canImport(AppKit)
         return Color(nsColor: .windowBackgroundColor)
@@ -449,9 +463,9 @@ struct StageFlowView<Item: Identifiable, ItemView: View, DetailView: View>: View
         }
 
         Task {
-            let tracks = await resolvePlaybackTracks(centeredItem)
+            let (tracks, origins) = await resolvePlayback(centeredItem)
             guard !tracks.isEmpty else { return }
-            nowPlayingVM.play(tracks: tracks, startingAt: 0)
+            nowPlayingVM.play(tracks: tracks, startingAt: 0, context: PlaybackStartContext(playlistOrigins: origins))
         }
     }
 

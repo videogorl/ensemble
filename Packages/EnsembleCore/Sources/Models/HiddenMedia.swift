@@ -1,5 +1,6 @@
 import Combine
 import EnsembleDomain
+import EnsembleSupport
 import Foundation
 
 public struct HiddenMediaSnapshot: Equatable, Sendable {
@@ -16,7 +17,7 @@ public struct HiddenMediaSnapshot: Equatable, Sendable {
     }
 
     public func isHidden(_ track: Track) -> Bool {
-        guard let sourceKey = track.sourceCompositeKey else { return false }
+        guard !identities.isEmpty, let sourceKey = track.sourceCompositeKey else { return false }
         if contains(.init(kind: .track, itemID: track.id, sourceCompositeKey: sourceKey)) { return true }
         if let albumID = track.albumRatingKey,
            contains(.init(kind: .album, itemID: albumID, sourceCompositeKey: sourceKey)) { return true }
@@ -32,6 +33,11 @@ public struct HiddenMediaSnapshot: Equatable, Sendable {
         return contains(.init(kind: .artist, itemID: artistID, sourceCompositeKey: sourceKey))
     }
 
+    public func isAlbumHidden(ratingKey: String, sourceCompositeKey: String?) -> Bool {
+        guard !identities.isEmpty, let sourceCompositeKey else { return false }
+        return contains(.init(kind: .album, itemID: ratingKey, sourceCompositeKey: sourceCompositeKey))
+    }
+
     public func isHidden(_ artist: Artist) -> Bool {
         HiddenMediaIdentity(artist).map(contains) ?? false
     }
@@ -41,7 +47,7 @@ public struct HiddenMediaSnapshot: Equatable, Sendable {
     }
 
     public func visibleTracks(_ tracks: [Track]) -> [Track] {
-        tracks.filter { !isHidden($0) }
+        identities.isEmpty ? tracks : tracks.filter { !isHidden($0) }
     }
 
 }
@@ -68,11 +74,22 @@ public struct HiddenMediaCandidate: Identifiable, Equatable, Sendable {
 }
 
 @MainActor
-public final class HiddenMediaStore: ObservableObject {
+@Observable
+public final class HiddenMediaStore {
     public static let shared = HiddenMediaStore()
 
-    @Published public private(set) var snapshot: HiddenMediaSnapshot = .empty
-    @Published public private(set) var sectionOrder: [HiddenMediaKind]
+    public private(set) var snapshot: HiddenMediaSnapshot = .empty {
+        didSet {
+            if snapshot != oldValue { broadcast.send(snapshot) }
+        }
+    }
+    public private(set) var sectionOrder: [HiddenMediaKind]
+    @ObservationIgnored private let broadcast = Broadcast<HiddenMediaSnapshot>()
+
+    /// The current snapshot, then each change.
+    public func snapshots() -> AsyncStream<HiddenMediaSnapshot> {
+        broadcast.stream(startingWith: snapshot)
+    }
 
     public private(set) var lastRemoteApplyTime: Date?
 
@@ -215,7 +232,7 @@ public extension HiddenMediaIdentity {
     }
 
     init?(_ playlist: Playlist) {
-        guard let sourceKey = playlist.sourceCompositeKey, !sourceKey.isEmpty else { return nil }
+        guard let sourceKey = playlist.itemSourceKey, !sourceKey.isEmpty else { return nil }
         self.init(kind: .playlist, itemID: playlist.id, sourceCompositeKey: sourceKey)
     }
 }

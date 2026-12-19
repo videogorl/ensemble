@@ -1,6 +1,7 @@
-import Combine
+import AsyncAlgorithms
 import EnsembleAPI
 import EnsembleDomain
+import EnsembleSupport
 import Foundation
 
 /// Whether the persisted source configuration was read authoritatively.
@@ -54,7 +55,8 @@ public struct SourceConfigurationSnapshot: Equatable, Sendable {
 
 /// Manages connected music source accounts (Plex, future Apple Music, etc.)
 @MainActor
-public final class AccountManager: ObservableObject {
+@Observable
+public final class AccountManager {
     struct AppleMusicSetupState: Equatable {
         let isEnabled: Bool
         let isInitialSyncPending: Bool
@@ -99,40 +101,77 @@ public final class AccountManager: ObservableObject {
         }
     }
 
-    @Published public private(set) var plexAccounts: [PlexAccountConfig] = [] {
+    public private(set) var plexAccounts: [PlexAccountConfig] = [] {
         didSet {
             recordPlexSourceConfigurationChanges(from: oldValue, to: plexAccounts)
+            reconcileAPIClients(previousAccounts: oldValue, previousPolicy: connectionPolicy)
+            connectionPolicy = AllowInsecureConnectionsPolicy.storedPreference()
+            publishSnapshot()
         }
     }
-    @Published public private(set) var isAppleMusicEnabled: Bool {
+    public private(set) var isAppleMusicEnabled: Bool {
         didSet {
             guard isAppleMusicEnabled != oldValue else { return }
             advanceSourceConfigurationRevision(forSourceKey: MusicSourceIdentifier.appleMusic.compositeKey)
+            publishSnapshot()
         }
     }
-    @Published public private(set) var isAppleMusicInitialSyncPending: Bool
-    @Published public private(set) var isAwaitingCloudSources = false
+    public private(set) var isAppleMusicInitialSyncPending: Bool {
+        didSet { publishSnapshot() }
+    }
+    public private(set) var isAwaitingCloudSources = false {
+        didSet { publishSnapshot() }
+    }
     /// Distinguishes a valid empty Keychain from a Keychain access failure.
-    @Published public private(set) var credentialLoadState: AccountCredentialLoadState = .loading
+    public private(set) var credentialLoadState: AccountCredentialLoadState = .loading {
+        didSet { publishSnapshot() }
+    }
 
     /// Emits once initially and when configured or enabled source identities change.
-    public var sourceConfigurationPublisher: AnyPublisher<SourceConfigurationSnapshot, Never> {
-        Publishers.CombineLatest4(
-            $plexAccounts,
-            $isAppleMusicEnabled,
-            $credentialLoadState,
-            $isAwaitingCloudSources
+    /// The accounts and source state other services and views watch.
+    public struct Snapshot: Equatable, Sendable {
+        public var plexAccounts: [PlexAccountConfig]
+        public var isAppleMusicEnabled: Bool
+        public var isAppleMusicInitialSyncPending: Bool
+        public var isAwaitingCloudSources: Bool
+        public var credentialLoadState: AccountCredentialLoadState
+        public var sourceConfiguration: SourceConfigurationSnapshot {
+            AccountManager.makeSourceConfigurationSnapshot(
+                plexAccounts: plexAccounts,
+                isAppleMusicEnabled: isAppleMusicEnabled,
+                credentialLoadState: credentialLoadState,
+                isAwaitingCloudSources: isAwaitingCloudSources
+            )
+        }
+    }
+
+    public var snapshot: Snapshot {
+        Snapshot(
+            plexAccounts: plexAccounts,
+            isAppleMusicEnabled: isAppleMusicEnabled,
+            isAppleMusicInitialSyncPending: isAppleMusicInitialSyncPending,
+            isAwaitingCloudSources: isAwaitingCloudSources,
+            credentialLoadState: credentialLoadState
         )
-            .map { accounts, appleMusicEnabled, credentialState, isAwaitingCloudSources in
-                Self.makeSourceConfigurationSnapshot(
-                    plexAccounts: accounts,
-                    isAppleMusicEnabled: appleMusicEnabled,
-                    credentialLoadState: credentialState,
-                    isAwaitingCloudSources: isAwaitingCloudSources
-                )
-            }
-            .removeDuplicates()
-            .eraseToAnyPublisher()
+    }
+    @ObservationIgnored private let broadcast = Broadcast<Snapshot>()
+    @ObservationIgnored private var publishedSnapshot: Snapshot?
+
+    /// The current snapshot, then each change.
+    public func snapshots() -> AsyncStream<Snapshot> {
+        broadcast.stream(startingWith: snapshot)
+    }
+
+    /// The current source configuration, then each change.
+    public func sourceConfigurations() -> AsyncRemoveDuplicatesSequence<AsyncMapSequence<AsyncStream<Snapshot>, SourceConfigurationSnapshot>> {
+        snapshots().map(\.sourceConfiguration).removeDuplicates()
+    }
+
+    private func publishSnapshot() {
+        let current = snapshot
+        guard current != publishedSnapshot else { return }
+        publishedSnapshot = current
+        broadcast.send(current)
     }
 
     public var sourceConfigurationSnapshot: SourceConfigurationSnapshot {
@@ -150,33 +189,53 @@ public final class AccountManager: ObservableObject {
     }
 
     private let keychain: KeychainServiceProtocol
-    private let connectionRegistry: ServerConnectionRegistry?
-    private let isNetworkAvailable: @Sendable () async -> Bool
-    private var apiClientCache: [String: PlexAPIClient] = [:]  // Cache by "accountId:serverId"
+    private struct CachedClient {
+        let accountId: String
+        let serverId: String
+        let client: PlexAPIClient
+        var revision: UInt64 = 0
+        var wakeTask: Task<Void, Never>?
+    }
+    private struct ResourceRefresh {
+        let id = UUID()
+        let authToken: String
+        let task: Task<[PlexDevice], Error>
+    }
+    private let networkMonitor: NetworkMonitor?
+    private let urlSession: URLSession?
+    private var connectionPolicy = AllowInsecureConnectionsPolicy.storedPreference()
+    private var apiClientCache: [String: CachedClient] = [:]
+    private var resourceRefreshTasks: [String: ResourceRefresh] = [:]
+    private var resourceRefreshDates: [String: [String: Date]] = [:]
     private var syncedLibraryFlagEntries: [String: LibraryFlagEntry] = [:]
     private var libraryFlagModifiedAt: [String: TimeInterval]
     private var accountLoadTask: Task<AccountLoadResult, Never>?
     private var accountLoadGeneration = 0
     private var nextSourceConfigurationRevision: UInt64 = 0
     private var sourceConfigurationRevisions: [String: UInt64] = [:]
-    private static let accountLoadPollNanoseconds: UInt64 = 25_000_000
-    private static let accountLoadPollLimit = 40
+    private static let accountLoadTimeout: Duration = .seconds(1)
     nonisolated private static let authMigrationVersionKey = "plex_auth_migration_version"
     nonisolated private static let authMigrationVersion = 2
     private static let libraryFlagModifiedAtKey = "sync.libraryFlagModifiedAt"
     private static let appleMusicEnabledKey = "sources.appleMusic.enabled"
     private static let appleMusicInitialSyncPendingKey = "sources.appleMusic.initialSyncPending"
 
+    @ObservationIgnored private let libraryChanges: LibraryChanges?
+    @ObservationIgnored private var policySubscription: StreamSubscription?
+
     public init(
         keychain: KeychainServiceProtocol,
-        connectionRegistry: ServerConnectionRegistry? = nil,
-        isNetworkAvailable: @escaping @Sendable () async -> Bool = { true }
+        networkMonitor: NetworkMonitor? = nil,
+        urlSession: URLSession? = nil,
+        libraryChanges: LibraryChanges? = nil,
+        settingsManager: SettingsManager? = nil
     ) {
+        self.libraryChanges = libraryChanges
         self.keychain = keychain
-        self.connectionRegistry = connectionRegistry
-        self.isNetworkAvailable = isNetworkAvailable
+        self.networkMonitor = networkMonitor
+        self.urlSession = urlSession
         self.libraryFlagModifiedAt = Self.loadLibraryFlagModifiedAt()
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
         let appleMusicSetupState = Self.loadAppleMusicSetupState()
         self.isAppleMusicEnabled = appleMusicSetupState.isEnabled
         self.isAppleMusicInitialSyncPending = appleMusicSetupState.isInitialSyncPending
@@ -184,6 +243,16 @@ public final class AccountManager: ObservableObject {
         self.isAppleMusicEnabled = false
         self.isAppleMusicInitialSyncPending = false
         #endif
+        // Re-resolve existing clients as soon as the connection policy setting changes;
+        // client reads also pick the policy up lazily.
+        policySubscription = settingsManager?.snapshots()
+            .map(\.allowInsecureConnectionsPolicy)
+            .removeDuplicates()
+            .dropFirst()
+            .observe(self) { manager, _ in manager.connectionPolicyDidChange() }
+        networkMonitor?.onRoutingChanged = { [weak self] in
+            self?.networkConditionsDidChange()
+        }
     }
 
     // MARK: - Load / Save
@@ -209,22 +278,29 @@ public final class AccountManager: ObservableObject {
                 Self.readAccountLoadResult(keychain: keychain)
             }
             accountLoadTask = task
+        }
 
-            Task { @MainActor [weak self] in
-                let result = await task.value
-                guard let self, self.accountLoadGeneration == generation else { return }
+        guard let task = accountLoadTask else { return }
+        let generation = accountLoadGeneration
+        let (finished, signal) = AsyncStream.makeStream(of: Void.self)
+        // Every waiter applies the result; whichever runs first clears `accountLoadTask`.
+        // A result arriving after the deadline is still applied.
+        Task { [weak self] in
+            let result = await task.value
+            if let self, self.accountLoadGeneration == generation, self.accountLoadTask != nil {
                 self.accountLoadTask = nil
                 self.applyAccountLoadResult(result)
             }
+            signal.yield()
         }
-
-        for _ in 0..<Self.accountLoadPollLimit {
-            guard accountLoadTask != nil else { return }
-            guard !Task.isCancelled else { return }
-            try? await Task.sleep(nanoseconds: Self.accountLoadPollNanoseconds)
+        let deadline = Task {
+            try? await Task.sleep(for: Self.accountLoadTimeout)
+            signal.yield()
         }
+        await finished.first { _ in true }
+        deadline.cancel()
 
-        guard accountLoadTask != nil else { return }
+        guard accountLoadTask != nil, !Task.isCancelled else { return }
         credentialLoadState = .unavailable
         EnsembleLogger.error("AccountManager: credential read timed out; preserving cached source data")
     }
@@ -318,7 +394,7 @@ public final class AccountManager: ObservableObject {
         guard let data = try? JSONEncoder().encode(plexAccounts),
               let json = String(data: data, encoding: .utf8) else { return }
         try? keychain.save(json, forKey: KeychainKey.plexAccounts)
-        SiriMediaIndexNotifications.postRebuildRequest(reason: "account_configuration_changed")
+        libraryChanges?.send(.catalogChanged)
 
         // Push stripped credentials to iCloud Keychain for cross-device sync
         pushSyncCredentials()
@@ -403,7 +479,7 @@ public final class AccountManager: ObservableObject {
             LibraryFlagEntry(
                 key: key,
                 isEnabled: flags[key] ?? false,
-                updatedAt: ensureLibraryFlagModifiedAt(for: key)
+                updatedAt: libraryFlagModifiedAt(for: key)
             )
         }
         let encoder = JSONEncoder()
@@ -600,31 +676,34 @@ public final class AccountManager: ObservableObject {
         cancelPendingAccountLoad()
         credentialLoadState = .loaded
         let resolvedAccount = applyingSyncedLibraryFlags(to: preservingExistingConfiguration(in: account))
-        // Replace if same account ID already exists
-        plexAccounts.removeAll { $0.id == resolvedAccount.id }
-        plexAccounts.append(resolvedAccount)
+        guard !plexAccounts.contains(resolvedAccount) else { return }
+        plexAccounts = plexAccounts.filter { $0.id != resolvedAccount.id } + [resolvedAccount]
         saveAccounts()
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    /// The fixture's sources, in memory only: nothing is written to the Keychain or the defaults, so a later
+    /// launch of this simulator does not find them (see `AutomationFixture`).
+    func installFixtureSources(plex account: PlexAccountConfig) {
+        credentialLoadState = .loaded
+        plexAccounts = [account]
+        isAppleMusicEnabled = true
+        isAppleMusicInitialSyncPending = false
+    }
+    #endif
 
     public func removePlexAccount(id: String) {
         cancelPendingAccountLoad()
         credentialLoadState = .loaded
-        // Clear cached API clients for this account
-        plexAccounts.first(where: { $0.id == id })?.servers.forEach { server in
-            clearAPIClientCache(accountId: id, serverId: server.id)
-        }
         plexAccounts.removeAll { $0.id == id }
         saveAccounts()
     }
 
     public func updatePlexAccount(_ account: PlexAccountConfig) {
         let resolvedAccount = applyingSyncedLibraryFlags(to: account)
-        if let index = plexAccounts.firstIndex(where: { $0.id == resolvedAccount.id }) {
-            // NOTE: We intentionally do NOT clear the API client cache here.
-            // Clearing the cache invalidates existing references held by providers,
-            // causing them to use stale URLs when building stream requests.
-            // The cached API client's currentServerURL is updated separately by
-            // SyncCoordinator.refreshAPIClientConnections() after health checks.
+        if let index = plexAccounts.firstIndex(where: { $0.id == resolvedAccount.id }),
+            plexAccounts[index] != resolvedAccount
+        {
             plexAccounts[index] = resolvedAccount
             saveAccounts()
         }
@@ -793,7 +872,7 @@ public final class AccountManager: ObservableObject {
             }
         }
 
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
         if isAppleMusicEnabled {
             configuredSources.append(.appleMusic)
             enabledSources.append(.appleMusic)
@@ -817,17 +896,17 @@ public final class AccountManager: ObservableObject {
     }
 
     public func setAppleMusicEnabled(_ isEnabled: Bool) {
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
         guard isAppleMusicEnabled != isEnabled else { return }
         Self.persistAppleMusicEnabled(isEnabled)
         isAppleMusicInitialSyncPending = isEnabled
         isAppleMusicEnabled = isEnabled
-        SiriMediaIndexNotifications.postRebuildRequest(reason: "account_configuration_changed")
+        libraryChanges?.send(.catalogChanged)
         #endif
     }
 
     func markAppleMusicInitialSyncCompleted() {
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
         guard isAppleMusicInitialSyncPending else { return }
         Self.persistAppleMusicInitialSyncCompleted()
         isAppleMusicInitialSyncPending = false
@@ -873,12 +952,20 @@ public final class AccountManager: ObservableObject {
                 }
             }
         }
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
         if isAppleMusicEnabled {
             sources.append(.appleMusic)
         }
         #endif
         return sources
+    }
+
+    /// Whether Apple Music is enabled and neither the visibility profile nor a Focus filter hides it.
+    /// Search and Shared Playlists both ask this before offering an Apple Music copy.
+    public func isAppleMusicVisible(in visibilityStore: LibraryVisibilityStore) -> Bool {
+        let sourceKey = MusicSourceIdentifier.appleMusic.compositeKey
+        return isAppleMusicEnabled &&
+            !visibilityStore.effectiveHiddenSourceCompositeKeys(enabledSourceCompositeKeys: [sourceKey]).contains(sourceKey)
     }
 
     /// Returns all disabled MusicSourceIdentifiers across all accounts.
@@ -896,40 +983,6 @@ public final class AccountManager: ObservableObject {
                 }
             }
         }
-        return sources
-    }
-
-    /// Returns all enabled sources as MusicSource domain objects (without live status)
-    public func enabledMusicSources() -> [MusicSource] {
-        var sources: [MusicSource] = []
-        for account in plexAccounts {
-            for server in account.servers {
-                for library in server.libraries where library.isEnabled {
-                    let identifier = MusicSourceIdentifier(
-                        type: .plex,
-                        accountId: account.id,
-                        serverId: server.id,
-                        libraryId: library.key
-                    )
-                    sources.append(MusicSource(
-                        id: identifier,
-                        displayName: "\(server.name) - \(library.title)",
-                        accountName: account.accountIdentifier,
-                        sourceType: .plex
-                    ))
-                }
-            }
-        }
-        #if os(iOS)
-        if isAppleMusicEnabled {
-            sources.append(MusicSource(
-                id: .appleMusic,
-                displayName: "Apple Music",
-                accountName: "This Device",
-                sourceType: .appleMusic
-            ))
-        }
-        #endif
         return sources
     }
 
@@ -1014,74 +1067,188 @@ public final class AccountManager: ObservableObject {
 
     /// Whether any sources are configured
     public var hasAnySources: Bool {
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
         !plexAccounts.isEmpty || isAppleMusicEnabled
         #else
         !plexAccounts.isEmpty
         #endif
     }
 
-    /// Create or retrieve cached PlexAPIClient for a specific server
+    /// Canonical client shared by libraries of one exact account/server.
     public func makeAPIClient(accountId: String, serverId: String) -> PlexAPIClient? {
-        let cacheKey = "\(accountId):\(serverId)"
-
-        // Return cached client if available (no log — called frequently)
-        if let cachedClient = apiClientCache[cacheKey] {
-            return cachedClient
-        }
-
-        guard let account = plexAccounts.first(where: { $0.id == accountId }),
-              let server = account.servers.first(where: { $0.id == serverId }) else {
-            EnsembleLogger.debug("❌ makeAPIClient: account/server not found — accountId:\(accountId) serverId:\(serverId)")
-            return nil
-        }
-
-        let insecurePolicy = currentAllowInsecureConnectionsPolicy()
-        let orderedConnections = policyFilteredConnections(
-            from: server.orderedConnections,
-            allowInsecure: insecurePolicy
-        )
-        EnsembleLogger.debug(
-            "makeAPIClient: creating client serverId=\(server.id) endpoints=\(orderedConnections.count)"
-        )
-
-        let endpointDescriptors = orderedConnections.map(\.endpointDescriptor)
-
-        let primaryURL = endpointDescriptors.first?.url ?? server.url
-        let alternativeURLs = endpointDescriptors
-            .map(\.url)
-            .filter { $0 != primaryURL }
-        let connection = PlexServerConnection(
-            url: primaryURL,
-            alternativeURLs: alternativeURLs,
-            endpoints: endpointDescriptors,
-            selectionPolicy: .plexSpecBalanced,
-            allowInsecurePolicy: insecurePolicy,
-            token: server.token,
-            identifier: server.id,
-            name: server.name
-        )
-
+        connectionPolicyDidChange()
+        let key = "\(accountId):\(serverId)"
+        if let cached = apiClientCache[key] { return cached.client }
+        guard let connection = connectionConfiguration(accountId: accountId, serverId: serverId) else { return nil }
+        let instanceID = UUID()
         let client = PlexAPIClient(
             connection: connection,
             keychain: keychain,
-            connectionRegistry: connectionRegistry,
-            serverKey: cacheKey,
-            isNetworkAvailable: isNetworkAvailable
+            instanceID: instanceID,
+            configurationReader: { [weak self] in
+                await self?.readConnectionConfiguration(key: key, instanceID: instanceID)
+            },
+            probeURLSession: urlSession,
+            urlSession: urlSession
         )
-        apiClientCache[cacheKey] = client
+        apiClientCache[key] = CachedClient(accountId: accountId, serverId: serverId, client: client)
         return client
     }
 
-    /// Clear the API client cache (useful when accounts/servers are removed or reconfigured)
-    public func clearAPIClientCache() {
-        apiClientCache.removeAll()
+    func requireAPIClient(sourceKey: String?) throws -> PlexAPIClient {
+        guard let identity = MediaSourceIdentity.parse(sourceKey), identity.sourceType == .plex,
+              let client = makeAPIClient(accountId: identity.accountId, serverId: identity.serverId) else {
+            throw PlexAPIError.noServerSelected
+        }
+        return client
     }
 
-    /// Clear cache for a specific server
-    public func clearAPIClientCache(accountId: String, serverId: String) {
-        let cacheKey = "\(accountId):\(serverId)"
-        apiClientCache.removeValue(forKey: cacheKey)
+    public func clearAPIClientCache() {
+        for key in Array(apiClientCache.keys) { retireClient(key: key) }
+    }
+
+    func connectionPolicyDidChange() {
+        let policy = AllowInsecureConnectionsPolicy.storedPreference()
+        guard policy != connectionPolicy else { return }
+        reconcileAPIClients(previousAccounts: plexAccounts, previousPolicy: connectionPolicy)
+        connectionPolicy = policy
+    }
+
+    func networkConditionsDidChange() {
+        for key in Array(apiClientCache.keys) { advanceClientRevision(key: key) }
+    }
+
+    private func readConnectionConfiguration(key: String, instanceID: UUID) -> PlexServerConnection? {
+        connectionPolicyDidChange()
+        guard let entry = apiClientCache[key], entry.client.instanceID == instanceID else { return nil }
+        return connectionConfiguration(accountId: entry.accountId, serverId: entry.serverId, revision: entry.revision)
+    }
+
+    private func connectionConfiguration(
+        accountId: String, serverId: String, revision: UInt64 = 0,
+        accounts: [PlexAccountConfig]? = nil, policy: AllowInsecureConnectionsPolicy? = nil
+    ) -> PlexServerConnection? {
+        guard let account = (accounts ?? plexAccounts).first(where: { $0.id == accountId }),
+              let server = account.servers.first(where: { $0.id == serverId }) else { return nil }
+        let policy = policy ?? AllowInsecureConnectionsPolicy.storedPreference()
+        let endpoints = policyFilteredConnections(from: server.orderedConnections, allowInsecure: policy).map(\.endpointDescriptor)
+        return PlexServerConnection(
+            url: endpoints.first?.url ?? "", alternativeURLs: endpoints.dropFirst().map(\.url), endpoints: endpoints,
+            selectionPolicy: .plexSpecBalanced, allowInsecurePolicy: policy,
+            token: server.token, identifier: server.id, name: server.name,
+            revision: revision, routingGeneration: networkMonitor?.routingGeneration ?? 0,
+            networkContext: networkMonitor?.reachabilityContext ?? .unknown,
+            isDeviceOffline: networkMonitor?.networkState == .offline
+        )
+    }
+
+    private func reconcileAPIClients(previousAccounts: [PlexAccountConfig], previousPolicy: AllowInsecureConnectionsPolicy) {
+        for (key, entry) in apiClientCache {
+            guard let current = connectionConfiguration(accountId: entry.accountId, serverId: entry.serverId) else {
+                retireClient(key: key)
+                continue
+            }
+            let previous = connectionConfiguration(accountId: entry.accountId, serverId: entry.serverId, accounts: previousAccounts, policy: previousPolicy)
+            if previous?.token != current.token || previous?.endpoints != current.endpoints || previous?.allowInsecurePolicy != current.allowInsecurePolicy {
+                advanceClientRevision(key: key)
+            }
+        }
+        let policyChanged = previousPolicy != AllowInsecureConnectionsPolicy.storedPreference()
+        for accountId in Set(resourceRefreshTasks.keys).union(resourceRefreshDates.keys) {
+            guard !policyChanged, let account = plexAccounts.first(where: { $0.id == accountId }),
+                let previous = previousAccounts.first(where: { $0.id == accountId }),
+                previous.authToken == account.authToken,
+                account.servers.allSatisfy({ server in
+                    previous.servers.first { $0.id == server.id }?.token == server.token
+                })
+            else {
+                resourceRefreshTasks.removeValue(forKey: accountId)?.task.cancel()
+                resourceRefreshDates.removeValue(forKey: accountId)
+                continue
+            }
+            resourceRefreshDates[accountId] = resourceRefreshDates[accountId]?.filter { serverId, _ in
+                account.servers.contains(where: { $0.id == serverId })
+            }
+        }
+    }
+
+    private func retireClient(key: String) {
+        guard let entry = apiClientCache.removeValue(forKey: key) else { return }
+        entry.wakeTask?.cancel()
+        Task { await entry.client.refreshConfiguration() }
+    }
+
+    private func advanceClientRevision(key: String) {
+        guard var entry = apiClientCache[key] else { return }
+        entry.revision &+= 1
+        let client = entry.client
+        if entry.wakeTask == nil {
+            entry.wakeTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    let applied = await client.refreshConfiguration()
+                    guard let self, let current = self.apiClientCache[key], current.client === client else { return }
+                    if applied == nil || applied == current.revision {
+                        self.apiClientCache[key]?.wakeTask = nil
+                        return
+                    }
+                }
+            }
+        }
+        apiClientCache[key] = entry
+    }
+
+    /// Refresh candidate descriptors without replacing newer credentials/library choices.
+    func refreshServerResources(accountId: String, serverId: String, force: Bool = false) async -> Bool {
+        guard networkMonitor?.networkState != .offline,
+              let account = plexAccounts.first(where: { $0.id == accountId }),
+              let client = makeAPIClient(accountId: accountId, serverId: serverId) else { return false }
+        let token = account.authToken
+        let revision = apiClientCache["\(accountId):\(serverId)"]?.revision
+        let refresh: ResourceRefresh
+        if let existing = resourceRefreshTasks[accountId], existing.authToken == token {
+            refresh = existing
+        } else {
+            let obsolete = resourceRefreshTasks.removeValue(forKey: accountId)
+            obsolete?.task.cancel()
+            if obsolete == nil, !force, let date = resourceRefreshDates[accountId]?[serverId], Date().timeIntervalSince(date) < 60 { return false }
+            refresh = ResourceRefresh(authToken: token, task: Task { try await client.getResources(token: token) })
+            resourceRefreshTasks[accountId] = refresh
+        }
+        resourceRefreshDates[accountId, default: [:]][serverId] = Date()
+        defer {
+            if resourceRefreshTasks[accountId]?.id == refresh.id { resourceRefreshTasks[accountId] = nil }
+        }
+        do {
+            let devices = try await refresh.task.value
+            connectionPolicyDidChange()
+            guard !Task.isCancelled, apiClientCache["\(accountId):\(serverId)"]?.client === client,
+                  apiClientCache["\(accountId):\(serverId)"]?.revision == revision,
+                  resourceRefreshTasks[accountId] == nil || resourceRefreshTasks[accountId]?.id == refresh.id,
+                let accountIndex = plexAccounts.firstIndex(where: { $0.id == accountId }),
+                plexAccounts[accountIndex].authToken == refresh.authToken,
+                let server = plexAccounts[accountIndex].servers.first(where: { $0.id == serverId }),
+                  let device = devices.first(where: { $0.clientIdentifier == serverId }), !device.connections.isEmpty else { return false }
+            let connections = device.connections.map {
+                PlexConnectionConfig(uri: $0.uri, local: $0.local, relay: $0.relay, address: $0.address, port: $0.port, protocol: $0.protocol)
+            }
+            guard
+                connections.allSatisfy({ connection in
+                    guard let url = URL(string: connection.uri), url.host?.isEmpty == false,
+                        let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http"
+                    else { return false }
+                    return (connection.protocol?.lowercased() ?? scheme) == scheme
+                }), Set(connections.map(\.endpointDescriptor)) != Set(server.connections.map(\.endpointDescriptor))
+            else { return false }
+            let refreshed = server.replacing(url: device.bestConnection?.uri ?? server.url, connections: connections)
+            let latest = plexAccounts[accountIndex]
+            plexAccounts[accountIndex] = latest.replacing(
+                servers: latest.servers.map { $0.id == serverId ? refreshed : $0 })
+            saveAccountsFromSync()
+            return apiClientCache["\(accountId):\(serverId)"]?.revision != revision
+        } catch {
+            EnsembleLogger.debug("Plex resources refresh failed: \(PlexErrorClassification.classify(error))")
+            return false
+        }
     }
 
     /// Remove accounts with expired auth tokens.
@@ -1101,13 +1268,8 @@ public final class AccountManager: ObservableObject {
             "🔐 AccountManager: Removed \(plexAccounts.count - validAccounts.count) account(s) with expired auth tokens"
         )
         plexAccounts = validAccounts
-        clearAPIClientCache()
         saveAccounts()
         return true
-    }
-
-    private func currentAllowInsecureConnectionsPolicy() -> AllowInsecureConnectionsPolicy {
-        AllowInsecureConnectionsPolicy.storedPreference()
     }
 
     private func policyFilteredConnections(
@@ -1115,6 +1277,7 @@ public final class AccountManager: ObservableObject {
         allowInsecure: AllowInsecureConnectionsPolicy
     ) -> [PlexConnectionConfig] {
         let filtered = connections.filter { connection in
+            if networkMonitor?.reachabilityContext == .remoteNetwork && connection.local { return false }
             let isSecure = connection.protocol == "https" || connection.uri.lowercased().hasPrefix("https://")
             guard !isSecure else { return true }
             switch allowInsecure {
@@ -1127,10 +1290,6 @@ public final class AccountManager: ObservableObject {
             }
         }
 
-        // Guard against policy lockout when only insecure endpoints are returned.
-        if filtered.isEmpty {
-            return connections
-        }
         return filtered
     }
 
@@ -1193,14 +1352,10 @@ public final class AccountManager: ObservableObject {
         saveLibraryFlagModifiedAt()
     }
 
-    private func ensureLibraryFlagModifiedAt(for key: String) -> TimeInterval {
-        if let timestamp = libraryFlagModifiedAt[key] {
-            return timestamp
-        }
-        let timestamp = Date().timeIntervalSince1970
-        libraryFlagModifiedAt[key] = timestamp
-        saveLibraryFlagModifiedAt()
-        return timestamp
+    /// A flag no one has edited or synced here is older than any real edit, so a device
+    /// joining sync for the first time never overrides the other devices' choices.
+    private func libraryFlagModifiedAt(for key: String) -> TimeInterval {
+        libraryFlagModifiedAt[key] ?? 0
     }
 
     private func preservingExistingConfiguration(in account: PlexAccountConfig) -> PlexAccountConfig {

@@ -6,18 +6,17 @@ import SwiftUI
 import AppKit
 #endif
 
-/// Right card displaying scrollable queue with pinned header and secondary controls
-/// Includes shuffle, repeat, autoplay buttons relocated from Controls card
-public struct QueueCard: View {
+struct QueueCard: View {
     private let viewModel: NowPlayingViewModel
-    @ObservedObject private var playbackProjection: NowPlayingPlaybackProjection
-    @ObservedObject private var queueProjection: NowPlayingQueueProjection
-    @Binding var currentPage: Int
-    private let isAlwaysVisible: Bool
-    @Environment(\.dependencies) private var deps
-    @EnvironmentObject private var navigationCoordinator: NavigationCoordinator
-    @Environment(\.dismissViewportNowPlaying) private var dismissNowPlaying
-    @Environment(\.dismiss) private var dismiss
+    private let playbackProjection: NowPlayingPlaybackProjection
+    private let queueProjection: NowPlayingQueueProjection
+    @Environment(DependencyContainer.self) private var deps
+    @Environment(NavigationCoordinator.self) private var navigationCoordinator
+    @Environment(\.nowPlayingDismissDrawer) private var dismissDrawer
+    #if os(macOS) || os(tvOS)
+    @Environment(\.nowPlayingAccentColor) private var nowPlayingAccentColor
+    #endif
+    private let contentInset: CGFloat
 
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
     @State private var libraryItemInfoRequest: LibraryItemInfoRequest?
@@ -26,92 +25,18 @@ public struct QueueCard: View {
     @State private var macOSDraggingQueueItemID: String?
     #endif
     private let queueDisplayLimit = 50
+    private static let historyIcon = "list.bullet.rectangle"
 
-    public init(
-        viewModel: NowPlayingViewModel,
-        currentPage: Binding<Int>,
-        isAlwaysVisible: Bool = false
-    ) {
+    init(viewModel: NowPlayingViewModel, contentInset: CGFloat) {
         self.viewModel = viewModel
-        _playbackProjection = ObservedObject(wrappedValue: viewModel.playbackProjection)
-        _queueProjection = ObservedObject(wrappedValue: viewModel.queueProjection)
-        _currentPage = currentPage
-        self.isAlwaysVisible = isAlwaysVisible
+        self.playbackProjection = viewModel.playbackProjection
+        self.queueProjection = viewModel.queueProjection
+        self.contentInset = contentInset
     }
 
-    /// Render the active or adjacent queue panel so page swipes do not reveal an
-    /// empty placeholder before SwiftUI commits the new page selection.
-    private var shouldRenderContent: Bool {
-        NowPlayingPanelPage.queue.shouldRenderContent(
-            currentPage: currentPage,
-            isAlwaysVisible: isAlwaysVisible
-        )
-    }
-
-    private var usesReducedVisualEffects: Bool {
-        EnsembleDesign.Performance.prefersReducedVisualEffects
-    }
-
-    public var body: some View {
-        VStack(spacing: EnsembleDesign.Spacing.none) {
-            // Pinned header
-            headerView
-                .padding(.top, EnsembleScaffold.NowPlaying.headerTopPadding)
-                .padding(.bottom, EnsembleScaffold.NowPlaying.headerBottomPadding)
-
-            if shouldRenderContent {
-                // QueueTableView manages its own scrolling so cell recycling remains native.
-                queueListView
-                    .if(!usesReducedVisualEffects) { view in
-                        view.mask(
-                        VStack(spacing: EnsembleDesign.Spacing.none) {
-                            // Top fade
-                            LinearGradient(
-                                gradient: Gradient(stops: [
-                                    .init(color: .clear, location: 0),
-                                    .init(color: .black, location: EnsembleScaffold.NowPlaying.FadeMask.topOpaqueLocation),
-                                ]),
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                            .frame(height: EnsembleScaffold.NowPlaying.FadeMask.topHeight)
-
-                            // Middle: full opacity
-                            Rectangle().fill(Color.black)
-
-                            // Bottom fade
-                            LinearGradient(
-                                gradient: Gradient(stops: [
-                                    .init(color: .black, location: EnsembleScaffold.NowPlaying.FadeMask.bottomOpaqueLocation),
-                                    .init(color: .clear, location: 1),
-                                ]),
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                            .frame(height: EnsembleScaffold.NowPlaying.FadeMask.bottomHeight)
-                        }
-                        )
-                    }
-            } else {
-                // Lightweight placeholder for far-off pages only.
-                Color.clear
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-
-            Spacer(minLength: EnsembleDesign.Spacing.none) // Push secondary controls to bottom, matching ControlsCard
-
-            // Secondary controls + spacing for fixed page indicator
-            VStack(spacing: EnsembleScaffold.NowPlaying.secondaryControlsStackSpacing) {
-                secondaryControlsView
-                    .frame(
-                        minHeight: EnsembleScaffold.NowPlaying.controlsSecondaryRowMinHeight,
-                        alignment: .bottom
-                    )
-                    .padding(.top, EnsembleScaffold.NowPlaying.secondaryControlsTopPadding)
-                Spacer().frame(height: EnsembleScaffold.NowPlaying.pageIndicatorReservedHeight)
-            }
-            .padding(.bottom, EnsembleScaffold.NowPlaying.secondaryControlsBottomPadding)
-        }
+    var body: some View {
+        queueListView
+            .nowPlayingDrawerChips { chips.padding(.horizontal, contentInset) }
         .playlistActionPresentation(request: $playlistActionRequest, nowPlayingVM: viewModel)
         .libraryItemInfoPresentation(request: $libraryItemInfoRequest)
         .recentPlaylistTargetObservation(
@@ -121,74 +46,54 @@ public struct QueueCard: View {
         )
     }
 
-    // MARK: - Header
-
-    private var headerView: some View {
-        HStack {
-            Text(queueProjection.showHistory ? "History" : "Queue")
-                .font(EnsembleDesign.Typography.sectionTitle)
-                .foregroundColor(EnsembleDesign.Color.primaryText)
-
-            Spacer()
-
-            HStack(spacing: TrackListLayoutMetrics.rowHorizontalPadding) {
-                // History toggle
-                Button(action: {
-                    withAnimation(.spring()) {
-                        viewModel.toggleHistory()
-                    }
-                }) {
-                    HStack(spacing: EnsembleDesign.Spacing.chipVertical) {
-                        Image(systemName: EnsembleDesign.Icon.recentPlaylist)
-                            .font(.system(size: EnsembleScaffold.NowPlaying.smallIconSize))
-                        Text("History")
-                            .font(EnsembleDesign.Typography.stateMessage)
-                    }
-                    .foregroundColor(queueProjection.showHistory ? EnsembleDesign.Color.accent : EnsembleDesign.Color.secondaryText)
-                }
-
-                // Tertiary actions menu
-                Menu {
-                    Button {
-                        let snapshot = viewModel.queueSnapshotForPlaylistSave()
-                        presentPlaylistPicker(
-                            with: snapshot,
-                            title: "Save Queue as Playlist",
-                            createsPlaylistAcrossSources: true
-                        )
-                    } label: {
-                        Label("Save Queue as Playlist", systemImage: EnsembleDesign.Icon.saveQueue)
-                    }
-                } label: {
-                    Image(systemName: EnsembleDesign.Icon.trackActionsCircle)
-                        .font(.system(size: EnsembleScaffold.NowPlaying.menuIconSize))
-                        .foregroundColor(EnsembleDesign.Color.primaryText.opacity(EnsembleScaffold.NowPlaying.inactiveControlOpacity))
-                }
+    private var chips: some View {
+        let isOnline = deps.networkMonitor.isConnected
+        return NowPlayingChipRow {
+            NowPlayingChip(
+                title: "Smart Mix",
+                symbol: EnsembleDesign.Icon.smartMix,
+                isOn: queueProjection.isSmartMixEnabled,
+                action: viewModel.toggleSmartMix
+            )
+            NowPlayingChip(
+                title: isOnline ? "Autoplay" : "Autoplay (offline)",
+                symbol: EnsembleDesign.Icon.infinity,
+                isOn: queueProjection.isAutoplayEnabled,
+                isEnabled: isOnline,
+                disabledHint: String(localized: "Autoplay needs an internet connection"),
+                action: viewModel.toggleAutoplay
+            )
+            NowPlayingChip(
+                title: "History",
+                symbol: Self.historyIcon,
+                isOn: queueProjection.showHistory
+            ) {
+                withAnimation(.spring()) { viewModel.toggleHistory() }
             }
-            .chromelessMediaControlButton()
-            .chromelessMediaControlMenu()
         }
-        .padding(.horizontal, TrackListLayoutMetrics.detailHorizontalPadding)
-        .frame(minHeight: EnsembleScaffold.NowPlaying.headerMinHeight)
     }
 
     // MARK: - Queue List
 
     private var queueListView: some View {
-        ZStack {
-            if !queueProjection.queue.isEmpty || !queueProjection.playbackHistory.isEmpty {
+        let showsHistory = queueProjection.showHistory
+        let hasHistory = !queueProjection.playbackHistory.isEmpty
+        return ZStack {
+            if hasHistory || (!showsHistory && !queueProjection.queue.isEmpty) {
                 let upcomingQueue = queueProjection.queue.dropFirst(queueProjection.currentQueueIndex + 1)
                 let queueItemsToShow = Array(upcomingQueue.prefix(queueDisplayLimit))
                 let hiddenQueueItemCount = max(0, upcomingQueue.count - queueItemsToShow.count)
                 let capturedCurrentIndex = queueProjection.currentQueueIndex
 
-                #if canImport(UIKit)
+                #if canImport(UIKit) && !os(tvOS)
                     QueueTableView(
                         queueItems: queueItemsToShow,
                         hiddenQueueItemCount: hiddenQueueItemCount,
+                    showsEndOfRecommendations: queueProjection.recommendationsExhausted
+                        && queueProjection.isAutoplayEnabled,
                         history: queueProjection.playbackHistory,
                         showHistory: queueProjection.showHistory,
-                        currentQueueIndex: -1,
+                    rowContentInset: contentInset,
                         onItemTap: { _, absoluteIndex in
                             viewModel.playFromQueue(at: capturedCurrentIndex + 1 + absoluteIndex)
                         },
@@ -196,9 +101,10 @@ public struct QueueCard: View {
                             viewModel.playFromHistory(at: historyIndex)
                         },
                         interactionModel: trackInteractionModel,
-                        onRemoveFromQueue: { absoluteIndex in
-                            viewModel.removeFromQueue(at: capturedCurrentIndex + 1 + absoluteIndex)
-                        },
+                    onRemoveFromQueue: viewModel.removeUpcomingQueueItem,
+                    swipeLayout: deps.settingsManager.trackSwipeLayout,
+                    onDrawerDismiss: dismissDrawer,
+                    playlistRemoval: viewModel.playlistRemoval,
                         onMoveItem: { itemId, sourceIndex, destinationIndex, destinationSource in
                             let offset = capturedCurrentIndex + 1
                             viewModel.moveQueueItem(
@@ -209,24 +115,13 @@ public struct QueueCard: View {
                             )
                         }
                     )
-                    .padding(.horizontal, TrackListLayoutMetrics.queueOuterContentPadding)
+                .nowPlayingDrawerScrollFade()
 
-                    // Recommendations exhausted indicator
-                    if queueProjection.recommendationsExhausted && queueProjection.isAutoplayEnabled {
-                        VStack {
-                            Spacer()
-                            HStack(spacing: EnsembleDesign.Spacing.chipVertical) {
-                                Image(systemName: EnsembleDesign.Icon.playlist)
-                                    .font(.system(size: EnsembleScaffold.NowPlaying.smallIconSize))
-                                Text("End of recommendations")
-                                    .font(EnsembleDesign.Typography.stateMessage)
-                            }
-                            .foregroundColor(EnsembleDesign.Color.secondaryText)
-                            .padding(.vertical, TrackListLayoutMetrics.rowInterItemSpacing + EnsembleDesign.Spacing.xs)
-                        }
+                    if queueProjection.isSmartShuffleRefining {
+                        generatingMixIndicator
                     }
                 #else
-                    // macOS: SwiftUI-based queue list
+                    // macOS and tvOS: SwiftUI-based queue list
                     macOSQueueListView(
                         queueItemsToShow: queueItemsToShow,
                         hiddenQueueItemCount: hiddenQueueItemCount,
@@ -236,11 +131,11 @@ public struct QueueCard: View {
             } else {
                 // Empty state
                 VStack(spacing: TrackListLayoutMetrics.rowHorizontalPadding) {
-                    Image(systemName: EnsembleDesign.Icon.playlist)
+                    Image(systemName: showsHistory ? Self.historyIcon : EnsembleDesign.Icon.playlist)
                         .font(.system(size: EnsembleScaffold.NowPlaying.emptyIconSize))
                         .foregroundColor(EnsembleDesign.Color.primaryText.opacity(EnsembleScaffold.NowPlaying.lyricFutureOpacity))
 
-                    Text("Queue is empty")
+                    Text(showsHistory ? "History is empty" : "Queue is empty")
                         .font(EnsembleDesign.Typography.actionLabel)
                         .foregroundColor(EnsembleDesign.Color.primaryText.opacity(EnsembleScaffold.NowPlaying.lyricIndicatorFilledOpacity))
                 }
@@ -250,9 +145,9 @@ public struct QueueCard: View {
         }
     }
 
-    // MARK: - macOS Queue List (SwiftUI-native, no UIKit dependency)
+    // MARK: - macOS and tvOS Queue List (SwiftUI-native, no UIKit dependency)
 
-    #if os(macOS)
+    #if os(macOS) || os(tvOS)
         @ViewBuilder
         private func macOSQueueListView(
             queueItemsToShow: [QueueItem],
@@ -262,29 +157,30 @@ public struct QueueCard: View {
             if queueProjection.showHistory {
                 // History list
                 List {
-                    ForEach(Array(queueProjection.playbackHistory.enumerated()), id: \.element.id) { index, item in
-                        macOSQueueRow(item: item, isAutoplay: false)
+                    // Newest first, as on iOS; `index` stays the stored position.
+                    ForEach(Array(queueProjection.playbackHistory.enumerated().reversed()), id: \.element.id) { index, item in
+                        tappableRow(macOSQueueRow(item: item, isAutoplay: false)) { viewModel.playFromHistory(at: index) }
                             .listRowBackground(Color.clear)
-                            .contentShape(Rectangle())
-                            .onTapGesture { viewModel.playFromHistory(at: index) }
                             .contextMenu { historyContextMenu(for: item) }
                     }
                 }
                 .listStyle(.plain)
                 .modifier(ClearScrollContentBackgroundModifier())
+            .nowPlayingSoftScrollEdges()
             } else {
                 // Queue list with drag-to-reorder
                 List {
                     ForEach(Array(queueItemsToShow.enumerated()), id: \.element.id) { index, item in
-                        macOSQueueRow(
-                            item: item,
-                            isAutoplay: item.source == .autoplay,
-                            contextMenu: AnyView(queueContextMenu(for: item, at: capturedCurrentIndex + 1 + index))
-                        )
+                        tappableRow(
+                            macOSQueueRow(
+                                item: item,
+                                isAutoplay: item.source == .autoplay,
+                                contextMenu: AnyView(queueContextMenu(for: item, at: capturedCurrentIndex + 1 + index))
+                            )
+                        ) { viewModel.playFromQueue(at: capturedCurrentIndex + 1 + index) }
                             .listRowBackground(Color.clear)
-                            .contentShape(Rectangle())
-                            .onTapGesture { viewModel.playFromQueue(at: capturedCurrentIndex + 1 + index) }
                             .contextMenu { queueContextMenu(for: item, at: capturedCurrentIndex + 1 + index) }
+                            #if os(macOS)
                             .onDrag {
                                 macOSDraggingQueueItemID = item.id
                                 return NSItemProvider(object: item.id as NSString)
@@ -306,6 +202,7 @@ public struct QueueCard: View {
                                     }
                                 )
                             )
+                            #endif
                     }
                     if hiddenQueueItemCount > 0 {
                         Text("\(hiddenQueueItemCount) more songs")
@@ -313,22 +210,41 @@ public struct QueueCard: View {
                             .foregroundColor(EnsembleDesign.Color.secondaryText)
                             .listRowBackground(Color.clear)
                     }
-                }
-                .listStyle(.plain)
-                .modifier(ClearScrollContentBackgroundModifier())
-
-                // Recommendations exhausted indicator
                 if queueProjection.recommendationsExhausted && queueProjection.isAutoplayEnabled {
                     HStack(spacing: EnsembleDesign.Spacing.chipVertical) {
+                        Spacer()
                         Image(systemName: EnsembleDesign.Icon.playlist)
                             .font(.system(size: EnsembleScaffold.NowPlaying.smallIconSize))
                         Text("End of recommendations")
                             .font(EnsembleDesign.Typography.stateMessage)
+                        Spacer()
                     }
                     .foregroundColor(EnsembleDesign.Color.secondaryText)
                     .padding(.vertical, TrackListLayoutMetrics.rowInterItemSpacing)
+                    .listRowBackground(Color.clear)
+                    #if os(macOS)
+                    .listRowSeparator(.hidden)
+                    #endif
+                }
+                }
+                .listStyle(.plain)
+                .modifier(ClearScrollContentBackgroundModifier())
+            .nowPlayingSoftScrollEdges()
+
+                if queueProjection.isSmartShuffleRefining {
+                    generatingMixIndicator
                 }
             }
+        }
+
+        /// macOS rows take a click; on tvOS the row is a button, so the remote can focus and click it.
+        @ViewBuilder
+        private func tappableRow(_ row: some View, action: @escaping () -> Void) -> some View {
+            #if os(tvOS)
+            Button(action: action) { row }
+            #else
+            row.contentShape(Rectangle()).onTapGesture(perform: action)
+            #endif
         }
 
         /// Single row for the macOS queue/history list
@@ -343,11 +259,11 @@ public struct QueueCard: View {
                         if isAutoplay {
                             Image(systemName: EnsembleDesign.Icon.aurora)
                                 .font(EnsembleDesign.Typography.overflowIcon)
-                                .foregroundColor(EnsembleDesign.Color.generated)
+                            .foregroundColor(nowPlayingAccentColor)
                         }
                         Text(item.track.title)
                             .font(EnsembleDesign.Typography.stateMessage)
-                            .foregroundColor(isAutoplay ? EnsembleDesign.Color.generated : EnsembleDesign.Color.primaryText)
+                        .foregroundColor(isAutoplay ? nowPlayingAccentColor : EnsembleDesign.Color.primaryText)
                             .lineLimit(1)
                     }
                     if let artist = item.track.artistName, !artist.isEmpty {
@@ -360,10 +276,13 @@ public struct QueueCard: View {
 
                 Spacer()
 
+                #if os(macOS) // tvOS: reordering is in the long-press menu
                 Image(systemName: EnsembleDesign.Icon.dragReorder)
                     .font(EnsembleDesign.Typography.overflowIcon)
                     .foregroundColor(EnsembleDesign.Color.secondaryText)
+                #endif
 
+                #if !os(tvOS) // tvOS: the long-press menu replaces the overflow button
                 if let contextMenu {
                     Menu {
                         contextMenu
@@ -375,10 +294,12 @@ public struct QueueCard: View {
                     .menuStyle(.borderlessButton)
                     .fixedSize()
                 }
+                #endif
             }
             .padding(.vertical, EnsembleScaffold.UtilityRow.halfRowVerticalPadding)
         }
 
+        #if os(macOS)
         private func triggerQueueReorderFeedback() {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
@@ -418,9 +339,30 @@ public struct QueueCard: View {
                 return true
             }
         }
+        #endif
 
         /// Context menu for queue items
+        @ViewBuilder
         private func queueContextMenu(for item: QueueItem, at absoluteIndex: Int) -> some View {
+            #if os(tvOS)
+            // tvOS has no drag reordering: the long-press menu moves the row instead.
+            let firstUpcoming = queueProjection.currentQueueIndex + 1
+            Group {
+                if absoluteIndex > firstUpcoming {
+                    Button { viewModel.moveQueueItem(byId: item.id, from: absoluteIndex, to: firstUpcoming) } label: {
+                        Label("Play Next", systemImage: "text.insert")
+                    }
+                    Button { viewModel.moveQueueItem(byId: item.id, from: absoluteIndex, to: absoluteIndex - 1) } label: {
+                        Label("Move Up", systemImage: "arrow.up")
+                    }
+                }
+                if absoluteIndex < queueProjection.queue.count - 1 {
+                    Button { viewModel.moveQueueItem(byId: item.id, from: absoluteIndex, to: absoluteIndex + 2) } label: {
+                        Label("Move Down", systemImage: "arrow.down")
+                    }
+                }
+            }
+            #endif
             sharedQueueContextMenuItems(
                 for: item,
                 context: .queue(canRemove: true),
@@ -465,81 +407,24 @@ public struct QueueCard: View {
                 onGetInfo: {
                     libraryItemInfoRequest = .track(item.track)
                 },
-                onRemoveFromQueue: onRemoveFromQueue
+                onRemoveFromQueue: onRemoveFromQueue,
+            playlistRemoval: viewModel.playlistRemoval(for: item.playlistOrigin, track: item.track)
             )
         }
     #endif
 
-    // MARK: - Secondary Controls (Relocated from Controls Card)
-
-    private var secondaryControlsView: some View {
-        HStack(spacing: EnsembleScaffold.NowPlaying.secondaryControlsSpacing) {
-            // Shuffle
-            Button(action: viewModel.toggleShuffle) {
-                Image(systemName: EnsembleDesign.Icon.shuffle)
-                    .font(EnsembleDesign.Typography.detailSubtitle)
-                    .foregroundColor(playbackProjection.isShuffleEnabled ? EnsembleDesign.Color.accent : EnsembleDesign.Color.primaryText.opacity(EnsembleScaffold.NowPlaying.inactiveControlOpacity))
-            }
-            .accessibilityLabel("Shuffle")
-            .accessibilityValue(playbackProjection.isShuffleEnabled ? "On" : "Off")
-
-            // Repeat
-            Button(action: viewModel.cycleRepeatMode) {
-                Image(systemName: playbackProjection.repeatMode.icon)
-                    .font(EnsembleDesign.Typography.detailSubtitle)
-                    .foregroundColor(playbackProjection.repeatMode.isActive ? EnsembleDesign.Color.accent : EnsembleDesign.Color.primaryText.opacity(EnsembleScaffold.NowPlaying.inactiveControlOpacity))
-            }
-            .accessibilityLabel("Repeat")
-            .accessibilityValue(repeatAccessibilityValue)
-
-            // SmartMix
-            Button(action: viewModel.toggleSmartMix) {
-                Image(systemName: EnsembleDesign.Icon.smartMix)
-                    .font(EnsembleDesign.Typography.detailSubtitle)
-                    .foregroundColor(smartMixColor)
-            }
-            .accessibilityLabel("Smart Mix")
-            .accessibilityValue(queueProjection.isSmartMixEnabled ? "On" : "Off")
-
-            // Autoplay — dimmed and non-interactive when offline (no network for recommendations)
-            Button(action: viewModel.toggleAutoplay) {
-                Image(systemName: autoplayIcon)
-                    .font(EnsembleDesign.Typography.detailSubtitle)
-                    .foregroundColor(autoplayColor)
-            }
-            .accessibilityLabel("Autoplay")
-            .accessibilityValue(queueProjection.isAutoplayEnabled ? "On" : "Off")
-            .disabled(!deps.networkMonitor.isConnected)
-            .opacity(!deps.networkMonitor.isConnected ? EnsembleScaffold.NowPlaying.offlineControlOpacity : 1.0)
+    /// Shown under the queue while a Smart Shuffle is still fetching similar songs and may reorder it.
+    private var generatingMixIndicator: some View {
+        HStack(spacing: EnsembleDesign.Spacing.chipVertical) {
+            ProgressView()
+                .controlSize(.small)
+            Text("Generating mix…")
+                .font(EnsembleDesign.Typography.stateMessage)
         }
-        .chromelessMediaControlButton()
-        .if(!EnsembleDesign.Performance.prefersReducedVisualEffects) { view in
-            view.ensembleStandardShadow()
-        }
-    }
-
-    private var autoplayIcon: String {
-        EnsembleDesign.Icon.infinity
-    }
-
-    private var repeatAccessibilityValue: String {
-        switch playbackProjection.repeatMode {
-        case .off: return "Off"
-        case .all: return "All"
-        case .one: return "One"
-        }
-    }
-
-    private var autoplayColor: Color {
-        queueProjection.isAutoplayEnabled
-            ? EnsembleDesign.Color.accent
-            : EnsembleDesign.Color.primaryText.opacity(EnsembleScaffold.NowPlaying.inactiveControlOpacity)
-    }
-
-    private var smartMixColor: Color {
-        queueProjection.isSmartMixEnabled
-            ? EnsembleDesign.Color.accent
-            : EnsembleDesign.Color.primaryText.opacity(EnsembleScaffold.NowPlaying.inactiveControlOpacity)
+        .foregroundColor(EnsembleDesign.Color.secondaryText)
+        .padding(.vertical, TrackListLayoutMetrics.rowInterItemSpacing)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("queue.generatingMix")
     }
 
     // MARK: - Helper Methods
@@ -548,6 +433,7 @@ public struct QueueCard: View {
         .nowPlayingActions(
             nowPlayingVM: viewModel,
             deps: deps,
+            includeMenuInfo: false,
             onNavigate: navigateFromNowPlaying(to:),
             recentPlaylistTitle: lastPlaylistQuickTarget?.title
         ) { tracks in
@@ -557,11 +443,7 @@ public struct QueueCard: View {
         }
     }
 
-    private func presentPlaylistPicker(
-        with tracks: [Track],
-        title: String,
-        createsPlaylistAcrossSources: Bool = false
-    ) {
+    private func presentPlaylistPicker(with tracks: [Track], title: String) {
         guard !tracks.isEmpty else {
             deps.toastCenter.show(
                 ToastPayload(
@@ -574,19 +456,10 @@ public struct QueueCard: View {
             )
             return
         }
-        playlistActionRequest = PlaylistActionPresentationHost.request(
-            for: tracks,
-            title: title,
-            createsPlaylistAcrossSources: createsPlaylistAcrossSources
-        )
+        playlistActionRequest = PlaylistActionPresentationHost.request(for: tracks, title: title)
     }
 
     private func navigateFromNowPlaying(to destination: NavigationCoordinator.Destination) {
         navigationCoordinator.navigateFromNowPlaying(to: destination)
-        if let dismissNowPlaying {
-            dismissNowPlaying()
-        } else {
-            dismiss()
-        }
     }
 }

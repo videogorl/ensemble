@@ -50,6 +50,8 @@ extension CDServer {
 public class CDSyncCursor: NSManagedObject {
     @NSManaged public var scopeKey: String
     @NSManaged public var scopeType: String
+    /// A value a scope keeps beside its dates, such as the account a history cursor belongs to.
+    @NSManaged public var scopeValue: String?
     @NSManaged public var lastIncrementalSyncAt: Date?
     @NSManaged public var lastInventorySyncAt: Date?
     @NSManaged public var lastFullSyncAt: Date?
@@ -60,6 +62,40 @@ public class CDSyncCursor: NSManagedObject {
 extension CDSyncCursor {
     @nonobjc public class func fetchRequest() -> NSFetchRequest<CDSyncCursor> {
         return NSFetchRequest<CDSyncCursor>(entityName: "CDSyncCursor")
+    }
+}
+
+// MARK: - CDListen
+
+/// One listen: a track the user played, with a snapshot of its metadata so
+/// the entry still counts after the song leaves the library.
+@objc(CDListen)
+public class CDListen: NSManagedObject {
+    @NSManaged public var id: String
+    @NSManaged public var sourceCompositeKey: String
+    @NSManaged public var trackKey: String
+    @NSManaged public var title: String
+    @NSManaged public var artistName: String?
+    @NSManaged public var albumName: String?
+    @NSManaged public var genreNames: String?
+    @NSManaged public var year: Int32
+    /// Track length in seconds; 0 when unknown.
+    @NSManaged public var duration: Double
+    @NSManaged public var startedAt: Date
+    /// Seconds actually heard; 0 for imported rows, which only know a play happened.
+    @NSManaged public var secondsListened: Double
+    @NSManaged public var completed: Bool
+    @NSManaged public var skipped: Bool
+    @NSManaged public var contextKind: String?
+    @NSManaged public var contextID: String?
+    @NSManaged public var deviceName: String?
+    @NSManaged public var devicePlatform: String?
+    @NSManaged public var origin: String
+}
+
+extension CDListen {
+    @nonobjc public class func fetchRequest() -> NSFetchRequest<CDListen> {
+        return NSFetchRequest<CDListen>(entityName: "CDListen")
     }
 }
 
@@ -86,11 +122,6 @@ public class CDArtist: NSManagedObject {
 extension CDArtist {
     @nonobjc public class func fetchRequest() -> NSFetchRequest<CDArtist> {
         return NSFetchRequest<CDArtist>(entityName: "CDArtist")
-    }
-
-    public var albumsArray: [CDAlbum] {
-        let set = albums as? Set<CDAlbum> ?? []
-        return set.sorted { ($0.year) > ($1.year) }
     }
 
     /// O(n) lookup for the newest album by year (avoids sorting the full set)
@@ -238,15 +269,20 @@ extension CDPlaylist {
         return result
     }
 
+    /// Rows in position order. A store that has not finished its membership backfill can
+    /// still hold exact duplicates of one item at one position; show each once.
     public var playlistItemsArray: [CDPlaylistTrack] {
-        let memberships = playlistTracks as? Set<CDPlaylistTrack> ?? []
-        var seen = Set<String>()
-        return memberships.sorted { $0.order < $1.order }.filter { membership in
-            let itemIdentity = membership.playlistItemID
-                ?? membership.trackRatingKey
-                ?? membership.track?.ratingKey
-                ?? membership.objectID.uriRepresentation().absoluteString
-            return seen.insert("\(membership.order)|\(itemIdentity)").inserted
+        var seen = Set<PlaylistMembershipPosition>()
+        return (playlistTracks as? Set<CDPlaylistTrack> ?? []).sorted { $0.order < $1.order }.filter {
+            seen.insert(PlaylistMembershipPosition(
+                order: $0.order,
+                item: PlaylistMembershipItem(
+                    itemID: $0.playlistItemID,
+                    trackRatingKey: $0.trackRatingKey,
+                    linkedTrackRatingKey: $0.track?.ratingKey,
+                    objectID: $0.objectID
+                )
+            )).inserted
         }
     }
 
@@ -271,10 +307,38 @@ extension CDPlaylist {
 
 // MARK: - CDPlaylistTrack
 
+/// What a membership row says about its item. The fields are different namespaces (an item
+/// ID "42" is not track rating key "42"), so they are compared field by field. Two rows at
+/// one position are the same item only when every field is equal, which is what the old
+/// concurrent writer produced; rows that might describe one item through different fields
+/// are not treated as duplicates. A row with no item information is unique.
+struct PlaylistMembershipItem: Hashable {
+    let itemID: String?
+    let trackRatingKey: String?
+    let linkedTrackRatingKey: String?
+    let objectID: NSManagedObjectID?
+
+    init(itemID: String?, trackRatingKey: String?, linkedTrackRatingKey: String?, objectID: NSManagedObjectID) {
+        self.itemID = itemID
+        self.trackRatingKey = trackRatingKey
+        self.linkedTrackRatingKey = linkedTrackRatingKey
+        self.objectID = itemID == nil && trackRatingKey == nil && linkedTrackRatingKey == nil ? objectID : nil
+    }
+}
+
+struct PlaylistMembershipPosition: Hashable {
+    let order: Int32
+    let item: PlaylistMembershipItem
+}
+
 @objc(CDPlaylistTrack)
 public class CDPlaylistTrack: NSManagedObject {
     @NSManaged public var order: Int32
     @NSManaged public var playlistItemID: String?
+    /// Copies of the owning playlist's identity: Core Data constraints cannot name a
+    /// relationship. Position within a playlist is unique; the same track may repeat.
+    @NSManaged public var playlistRatingKey: String?
+    @NSManaged public var playlistSourceCompositeKey: String?
     @NSManaged public var trackRatingKey: String?
     @NSManaged public var trackSourceCompositeKey: String?
     @NSManaged public var trackKey: String?
@@ -316,6 +380,7 @@ public class CDOfflineDownloadTarget: NSManagedObject {
     @NSManaged public var kind: String
     @NSManaged public var ratingKey: String?
     @NSManaged public var sourceCompositeKey: String?
+    @NSManaged public var cloudAccount: String?
     @NSManaged public var displayName: String?
     @NSManaged public var status: String?
     @NSManaged public var totalTrackCount: Int32
@@ -346,11 +411,6 @@ extension CDOfflineDownloadTarget {
         case completed
         case paused
         case failed
-    }
-
-    public var membershipArray: [CDOfflineDownloadMembership] {
-        let set = memberships as? Set<CDOfflineDownloadMembership> ?? []
-        return set.sorted { $0.id < $1.id }
     }
 
     public var targetKind: Kind {

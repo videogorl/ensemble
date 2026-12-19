@@ -80,7 +80,7 @@ extension AppDelegate {
             AppLogger.info("SIRI_APP: Executing affinity request: \(affinityTypeStr)")
 
             Task { @MainActor in
-                try? await DependencyContainer.shared.siriAffinityCoordinator.execute(payload: payload)
+                try? await AppRoot.container.siriAffinityCoordinator.execute(payload: payload)
             }
         } catch {
             AppLogger.error("SIRI_APP: Failed to read/process affinity file: \(error.localizedDescription)")
@@ -108,6 +108,7 @@ extension AppDelegate {
 
     private func handleSiriPendingAddToPlaylistNotification() {
         AppLogger.info("SIRI_APP: Received trigger for pending add-to-playlist")
+        SiriExtensionBreadcrumbs.drain().forEach { AppLogger.info($0.logLine) }
 
         guard let containerURL = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: Self.appGroupIdentifier
@@ -129,7 +130,7 @@ extension AppDelegate {
             AppLogger.info("SIRI_APP: Executing add-to-playlist playlistNameLength=\(payload.playlistDisplayName?.count ?? 0)")
 
             Task { @MainActor in
-                try? await DependencyContainer.shared.siriAddToPlaylistCoordinator.execute(payload: payload)
+                try? await AppRoot.container.siriAddToPlaylistCoordinator.execute(payload: payload)
             }
         } catch {
             AppLogger.error("SIRI_APP: Failed to read/process add-to-playlist file: \(error.localizedDescription)")
@@ -147,7 +148,7 @@ extension AppDelegate {
             return
         }
 
-        AppLogger.info("SIRI_APP: Executing pending payload kind=\(payload.kind.rawValue) entity=\(payload.entityID)")
+        AppLogger.info("SIRI_APP: Executing pending payload kind=\(payload.kind.rawValue) \(payload.playbackOptionsLogDescription)")
         executeSiriPlaybackInBackground(payload: payload, origin: "pendingPlaybackTrigger")
     }
 
@@ -259,7 +260,7 @@ extension AppDelegate {
             return false
         }
 
-        AppLogger.info("SIRI_APP: Payload decoded - kind=\(payload.kind.rawValue), entityID=\(payload.entityID)")
+        AppLogger.info("SIRI_APP: Payload decoded - kind=\(payload.kind.rawValue) \(payload.playbackOptionsLogDescription)")
 
         executeSiriPlaybackInBackground(payload: payload, origin: "continueUserActivity")
 
@@ -276,62 +277,7 @@ extension AppDelegate {
             return nil
         }
 
-        return payload(fromForwardedPlayMediaIntent: playMediaIntent)
-    }
-
-    private func payload(fromForwardedPlayMediaIntent intent: INPlayMediaIntent) -> SiriPlaybackRequestPayload? {
-        let fields = intent.ensembleSiriPlaybackFields
-        let rawIdentifier = fields.normalizedIdentifier
-        let shuffle = fields.playShuffled
-
-        if let identifier = rawIdentifier,
-           var decoded = decodePayloadIdentifier(identifier),
-           decoded.schemaVersion == SiriPlaybackRequestPayload.currentSchemaVersion {
-            // Prefer the live forwarded intent when iOS preserves an explicit shuffle value.
-            if let shuffle, decoded.shuffle != shuffle {
-                decoded = decoded.updatingShuffle(shuffle)
-            }
-            return decoded
-        }
-
-        // Fallback to query if identifier is missing or failed to decode.
-        if let query = fields.queryText {
-            let sanitizedQuery = SiriPhraseNormalizer.normalized(query)
-
-            let kind = fields.primaryKind(fallbackQuery: query)
-            AppLogger.debug("AppDelegate: Siri fallback payload queryLength=\(sanitizedQuery.count) kind=\(kind.rawValue)")
-
-            return SiriPlaybackRequestPayload(
-                kind: kind,
-                entityID: sanitizedQuery,
-                sourceCompositeKey: nil,
-                displayName: sanitizedQuery,
-                artistHint: fields.artistHint,
-                shuffle: shuffle
-            )
-        }
-
-        if let rawIdentifier {
-            let kind = fields.primaryKind()
-            AppLogger.debug("AppDelegate: Siri fallback payload using raw identifier kind=\(kind.rawValue)")
-            return SiriPlaybackRequestPayload(
-                kind: kind,
-                entityID: rawIdentifier,
-                sourceCompositeKey: nil,
-                displayName: fields.queryText ?? rawIdentifier,
-                artistHint: fields.artistHint,
-                shuffle: shuffle
-            )
-        }
-
-        return nil
-    }
-
-    private func decodePayloadIdentifier(_ identifier: String) -> SiriPlaybackRequestPayload? {
-        guard let data = Data(base64Encoded: identifier) else {
-            return nil
-        }
-        return try? SiriPlaybackActivityCodec.decode(from: data)
+        return forwardedSiriPlaybackPayload(playMediaIntent)
     }
 }
 
@@ -342,7 +288,7 @@ func executeSiriPlaybackInBackground(
 ) {
     guard let executionSignature = SiriPlaybackExecutionGate.beginExecution(payload: payload) else {
         AppLogger.info(
-            "SIRI_APP: [origin=\(origin)] Skipping duplicate Siri payload kind=\(payload.kind.rawValue) entity=\(payload.entityID)"
+            "SIRI_APP: [origin=\(origin)] Skipping duplicate Siri payload kind=\(payload.kind.rawValue) \(payload.playbackOptionsLogDescription)"
         )
         intentCompletion?(INPlayMediaIntentResponse(code: .success, userActivity: nil))
         return
@@ -360,76 +306,57 @@ func executeSiriPlaybackInBackground(
         }
 
         // Siri can launch us without the normal UI lifecycle warmup.
-        // Load accounts synchronously (already done in didFinishLaunching,
-        // but harmless and safe for the cold-launch race).
-        DependencyContainer.shared.accountManager.loadAccounts()
-        DependencyContainer.shared.serverHealthChecker.prepopulateUnknownStates()
-        let sc = DependencyContainer.shared.syncCoordinator
-
-        // Await the early health check task from didFinishLaunching instead of
-        // running a separate set of health checks. This avoids redundant work
-        // and means Siri can proceed as soon as the already-in-flight checks finish.
-        let appDelegate = UIApplication.shared.delegate as? AppDelegate
-        let shc = DependencyContainer.shared.serverHealthChecker
-        if let earlyTask = appDelegate?.earlyHealthCheckTask {
-            AppLogger.info("SIRI_APP: [origin=\(origin)] Awaiting early health checks from didFinishLaunching...")
-            await earlyTask.value
-        } else {
-            AppLogger.info("SIRI_APP: [origin=\(origin)] No earlyHealthCheckTask found — running standalone health checks")
+        do {
+            try await prepareForBackgroundPlayback(origin: origin, serverHealth: .deferUntilPlaybackStarts)
+        } catch {
+            AppLogger.error("SIRI_APP: [origin=\(origin)] Not ready for playback: \(error.localizedDescription)")
+            intentCompletion?(INPlayMediaIntentResponse(code: .failure, userActivity: nil))
+            return
         }
 
-        // Log server states at this point for diagnostics
-        let statesSummary = shc.serverStates.map { "\($0.key.suffix(8)):\($0.value.isAvailable ? "up" : "down")" }.joined(separator: ",")
-        AppLogger.info("SIRI_APP: [origin=\(origin)] Post-health serverStates: [\(statesSummary)]")
-
-        // If early checks didn't find any connected servers (edge case: first
-        // launch, network delay, etc.), fall back to running our own checks.
-        let hasConnectedServers = shc.serverStates.values.contains { $0.isAvailable }
-        if !hasConnectedServers {
-            AppLogger.info("SIRI_APP: [origin=\(origin)] No connected servers — running fallback health checks")
-            let nm = DependencyContainer.shared.networkMonitor
-            for _ in 0..<10 {
-                if nm.networkState != .unknown { break }
-                try? await Task.sleep(nanoseconds: 100_000_000) // 0.1s
-            }
-            await sc.refreshServerHealthStates()
-            let postFallback = shc.serverStates.map { "\($0.key.suffix(8)):\($0.value.isAvailable ? "up" : "down")" }.joined(separator: ",")
-            AppLogger.info("SIRI_APP: [origin=\(origin)] Post-fallback serverStates: [\(postFallback)]")
+        let playbackService = AppRoot.container.playbackService
+        let addsToQueue = (payload.queueLocation ?? .now) != .now
+        if addsToQueue {
+            await restoreQueueSuppressedForSiri(origin: origin)
         }
-
-        // Build sync providers (needed for stream URL resolution) and update
-        // API client connections from the registry endpoints.
-        sc.refreshProviders()
-        await sc.refreshAPIClientConnections()
-        AppLogger.info("SIRI_APP: [origin=\(origin)] Server connectivity ready")
+        // Play Next and Play Later only edit an existing queue, even a paused one (G10): leave the audio session
+        // and the route alone. With no current item they start playback, so they take the full start path.
+        let startsPlayback = !addsToQueue || playbackService.currentTrack == nil
 
         do {
-            let playbackService = DependencyContainer.shared.playbackService
-            var categoryConfigured = playbackService.ensureAudioSessionConfigured()
-            if !categoryConfigured {
-                for attempt in 1...3 {
-                    AppLogger.info("SIRI_APP: [origin=\(origin)] setCategory retry \(attempt)/3")
-                    try? await Task.sleep(nanoseconds: 500_000_000)
-                    categoryConfigured = playbackService.ensureAudioSessionConfigured()
-                    if categoryConfigured { break }
-                }
+            if startsPlayback {
+                var categoryConfigured = playbackService.ensureAudioSessionConfigured()
                 if !categoryConfigured {
-                    AppLogger.error("SIRI_APP: [origin=\(origin)] setCategory failed after retries — proceeding anyway")
+                    for attempt in 1...3 {
+                        AppLogger.info("SIRI_APP: [origin=\(origin)] setCategory retry \(attempt)/3")
+                        try? await Task.sleep(nanoseconds: 500_000_000)
+                        categoryConfigured = playbackService.ensureAudioSessionConfigured()
+                        if categoryConfigured { break }
+                    }
+                    if !categoryConfigured {
+                        AppLogger.error("SIRI_APP: [origin=\(origin)] setCategory failed after retries — proceeding anyway")
+                    }
                 }
-            }
 
-            let shouldStartPlayback = await playbackService.preparePlaybackRouteSelection()
-            AppLogger.info("SIRI_APP: [origin=\(origin)] prepareRouteSelection: shouldActivate=\(shouldStartPlayback ? 1 : 0)")
-            if !shouldStartPlayback {
-                AppLogger.info("SIRI_APP: [origin=\(origin)] System declined route activation — activating anyway")
-            }
-            await playbackService.activatePlaybackAudioSession(shouldStartPlayback: shouldStartPlayback)
+                let shouldStartPlayback = await playbackService.preparePlaybackRouteSelection()
+                AppLogger.info("SIRI_APP: [origin=\(origin)] prepareRouteSelection: shouldActivate=\(shouldStartPlayback ? 1 : 0)")
+                if !shouldStartPlayback {
+                    AppLogger.info("SIRI_APP: [origin=\(origin)] System declined route activation — activating anyway")
+                }
+                await playbackService.activatePlaybackAudioSession(shouldStartPlayback: shouldStartPlayback)
 
-            let initialRoute = playbackService.currentAudioRouteDescription()
-            AppLogger.info("SIRI_APP: [origin=\(origin)] Audio session activated; initial route: \(initialRoute)")
+                let initialRoute = playbackService.currentAudioRouteDescription()
+                AppLogger.info("SIRI_APP: [origin=\(origin)] Audio session activated; initial route: \(initialRoute)")
+            }
 
             AppLogger.info("SIRI_APP: [origin=\(origin)] Calling coordinator.execute()")
-            try await DependencyContainer.shared.siriPlaybackCoordinator.execute(payload: payload)
+            do {
+                try await AppRoot.container.siriPlaybackCoordinator.execute(payload: payload)
+            } catch {
+                startDeferredServerHealthChecks(origin: origin)
+                throw error
+            }
+            startDeferredServerHealthChecks(origin: origin)
 
             let routeAfter = playbackService.currentAudioRouteDescription()
             AppLogger.info("SIRI_APP: [origin=\(origin)] Coordinator execute SUCCESS; route: \(routeAfter)")
@@ -438,6 +365,7 @@ func executeSiriPlaybackInBackground(
             // the intent handler alive until now preserves the system's
             // routing association with the requesting HomePod/AirPlay device.
             intentCompletion?(INPlayMediaIntentResponse(code: .success, userActivity: nil))
+            guard startsPlayback else { return }
 
             // After playback starts, give the system time to establish the
             // AirPlay route to HomePod. Once we see it, nudge the player.
@@ -449,7 +377,7 @@ func executeSiriPlaybackInBackground(
             if switchedAfterExecute {
                 AppLogger.info("SIRI_APP: [origin=\(origin)] External route appeared post-execute; nudging playback in 500ms")
                 try? await Task.sleep(nanoseconds: 500_000_000)
-                DependencyContainer.shared.playbackService.nudgeForAirPlayRoute()
+                AppRoot.container.playbackService.nudgeForAirPlayRoute()
             }
         } catch {
             if let siriError = error as? SiriPlaybackCoordinatorError {
@@ -460,6 +388,19 @@ func executeSiriPlaybackInBackground(
             intentCompletion?(INPlayMediaIntentResponse(code: .failure, userActivity: nil))
         }
     }
+}
+
+/// A cold launch for a Siri request skips restoring the saved queue so it cannot overwrite the requested playback.
+/// Play Next and Play Later add to that saved queue instead, so restore it first.
+@MainActor
+private func restoreQueueSuppressedForSiri(origin: String) async {
+    let playbackService = AppRoot.container.playbackService
+    guard playbackService.currentTrack == nil,
+          let appDelegate = UIApplication.shared.delegate as? AppDelegate else { return }
+    await appDelegate.playbackRestoreTask?.value
+    guard appDelegate.startupRestoreWasSuppressedForSiri else { return }
+    AppLogger.info("SIRI_APP: [origin=\(origin)] Restoring the saved queue before adding to it")
+    await playbackService.restorePlaybackState()
 }
 
 @MainActor
@@ -476,23 +417,19 @@ private func waitForPotentialExternalRoute(
     }
 
     // HomePod requests can establish the AirPlay route shortly after Siri
-    // wakes the app. Poll briefly before and after playback setup to avoid
+    // wakes the app. Wait briefly before and after playback setup to avoid
     // racing local speaker playback when route transfer is still in flight.
-    let stepNanoseconds: UInt64 = 250_000_000
-    var waited: UInt64 = 0
-
-    while waited < timeoutNanoseconds {
-        try? await Task.sleep(nanoseconds: stepNanoseconds)
-        waited += stepNanoseconds
-
-        let outputs = session.currentRoute.outputs
-        if hasExternalOutputRoute(outputs) {
-            let route = outputs
-                .map { "\($0.portType.rawValue):\($0.portName)" }
-                .joined(separator: ",")
-            AppLogger.info("SIRI_APP: [origin=\(origin)][phase=\(phase)] Route switched to external: \(route)")
-            return true
-        }
+    let switched = await NotificationCenter.default.waitUntil(
+        { hasExternalOutputRoute(session.currentRoute.outputs) },
+        after: AVAudioSession.routeChangeNotification,
+        timeout: .nanoseconds(Int64(timeoutNanoseconds))
+    )
+    if switched {
+        let route = session.currentRoute.outputs
+            .map { "\($0.portType.rawValue):\($0.portName)" }
+            .joined(separator: ",")
+        AppLogger.info("SIRI_APP: [origin=\(origin)][phase=\(phase)] Route switched to external: \(route)")
+        return true
     }
 
     let route = session.currentRoute.outputs
@@ -521,7 +458,8 @@ enum SiriPlaybackExecutionGate {
         let signature = [
             payload.kind.rawValue,
             payload.entityID,
-            payload.shuffle == true ? "shuffle" : "ordered"
+            payload.shuffle == true ? "shuffle" : "ordered",
+            (payload.queueLocation ?? .now).rawValue
         ].joined(separator: "|")
 
         let now = Date()
@@ -566,14 +504,14 @@ final class InAppPlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
     func handle(intent: INPlayMediaIntent, completion: @escaping (INPlayMediaIntentResponse) -> Void) {
         AppLogger.info("SIRI_APP: InAppPlayMediaIntentHandler.handle() called")
 
-        guard let payload = payload(from: intent) else {
+        guard let payload = forwardedSiriPlaybackPayload(intent) else {
             AppLogger.error("SIRI_APP: InAppPlayMediaIntentHandler - failed to decode payload/query from intent")
             completion(INPlayMediaIntentResponse(code: .failureUnknownMediaType, userActivity: nil))
             return
         }
 
         AppLogger.info(
-            "SIRI_APP: InAppPlayMediaIntentHandler - accepted payload kind=\(payload.kind.rawValue) entity=\(payload.entityID)"
+            "SIRI_APP: InAppPlayMediaIntentHandler - accepted payload kind=\(payload.kind.rawValue) \(payload.playbackOptionsLogDescription)"
         )
 
         // Return .success immediately so Siri doesn't time out during cold
@@ -590,54 +528,99 @@ final class InAppPlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
             intentCompletion: nil
         )
     }
+}
 
-    private func payload(from intent: INPlayMediaIntent) -> SiriPlaybackRequestPayload? {
-        let fields = intent.ensembleSiriPlaybackFields
-        let rawIdentifier = fields.normalizedIdentifier
-        let shuffle = fields.playShuffled
+/// Builds the playback payload for an `INPlayMediaIntent` iOS hands the app directly: the extension's encoded
+/// identifier when present, else the spoken name, else the raw identifier. The live intent's shuffle, queue location
+/// and repeat win over the encoded ones where iOS preserves them.
+func forwardedSiriPlaybackPayload(_ intent: INPlayMediaIntent) -> SiriPlaybackRequestPayload? {
+    let fields = intent.ensembleSiriPlaybackFields
 
-        if let identifier = rawIdentifier,
-           let data = Data(base64Encoded: identifier),
-           var payload = try? SiriPlaybackActivityCodec.decode(from: data) {
-            // Prefer the live forwarded intent when iOS preserves an explicit shuffle value.
-            if let shuffle, payload.shuffle != shuffle {
-                payload = payload.updatingShuffle(shuffle)
-            }
-            return payload
+    if let identifier = fields.normalizedIdentifier,
+       let data = Data(base64Encoded: identifier),
+       let decoded = try? SiriPlaybackActivityCodec.decode(from: data),
+       decoded.schemaVersion == SiriPlaybackRequestPayload.currentSchemaVersion {
+        return decoded
+            .updatingShuffle(fields.playShuffled ?? decoded.shuffle)
+            .updatingPlaybackOptions(from: fields)
+    }
+
+    if let query = fields.queryText {
+        let sanitizedQuery = SiriPhraseNormalizer.normalized(query)
+        guard !sanitizedQuery.isEmpty else { return nil }
+        AppLogger.info("SIRI_APP: forwarded intent uses fallback queryLength=\(sanitizedQuery.count)")
+        return SiriPlaybackRequestPayload(
+            kind: fields.primaryKind(fallbackQuery: query),
+            entityID: sanitizedQuery,
+            displayName: sanitizedQuery,
+            artistHint: fields.artistHint,
+            shuffle: fields.playShuffled,
+            queueLocation: fields.queueLocation,
+            repeatMode: fields.repeatMode
+        )
+    }
+
+    if let rawIdentifier = fields.normalizedIdentifier {
+        AppLogger.info("SIRI_APP: forwarded intent uses raw identifier fallback")
+        return SiriPlaybackRequestPayload(
+            kind: fields.primaryKind(),
+            entityID: rawIdentifier,
+            displayName: rawIdentifier,
+            artistHint: fields.artistHint,
+            shuffle: fields.playShuffled,
+            queueLocation: fields.queueLocation,
+            repeatMode: fields.repeatMode
+        )
+    }
+
+    return nil
+}
+#if DEBUG
+/// Debug-only harness: `ensemble://debug/siri-play?name=<song>&type=song|album|artist|playlist&location=now|next|later`
+/// `&repeat=off|all|one` builds a real `INPlayMediaIntent` and hands it to the in-app handler, the path Siri takes when
+/// it forwards the intent, since a voice request cannot be automated.
+enum SiriPlayMediaDebugRoute {
+    static func handle(_ url: URL) -> Bool {
+        guard url.scheme == "ensemble", url.host == "debug", url.path == "/siri-play" else { return false }
+        let query = Dictionary(
+            (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") },
+            uniquingKeysWith: { $1 }
+        )
+        let mediaType: INMediaItemType = switch query["type"] {
+        case "album": .album
+        case "artist": .artist
+        case "playlist": .playlist
+        case "song": .song
+        default: .unknown
         }
-
-        if let query = fields.queryText {
-            let sanitizedQuery = SiriPhraseNormalizer.normalized(query)
-            guard !sanitizedQuery.isEmpty else {
-                return nil
-            }
-
-            AppLogger.info("SIRI_APP: InAppPlayMediaIntentHandler - using fallback queryLength=\(sanitizedQuery.count)")
-            let kind = fields.primaryKind(fallbackQuery: query)
-            return SiriPlaybackRequestPayload(
-                kind: kind,
-                entityID: sanitizedQuery,
-                sourceCompositeKey: nil,
-                displayName: sanitizedQuery,
-                artistHint: fields.artistHint,
-                shuffle: shuffle
-            )
+        let location: INPlaybackQueueLocation = switch query["location"] {
+        case "now": .now
+        case "next": .next
+        case "later": .later
+        default: .unknown
         }
-
-        if let rawIdentifier {
-            AppLogger.info("SIRI_APP: InAppPlayMediaIntentHandler - using raw identifier fallback")
-            let kind = fields.primaryKind()
-            return SiriPlaybackRequestPayload(
-                kind: kind,
-                entityID: rawIdentifier,
-                sourceCompositeKey: nil,
-                displayName: fields.queryText ?? rawIdentifier,
-                artistHint: fields.artistHint,
-                shuffle: shuffle
-            )
+        let repeatMode: INPlaybackRepeatMode = switch query["repeat"] {
+        case "off": .none
+        case "all": .all
+        case "one": .one
+        default: .unknown
         }
-
-        return nil
+        let intent = INPlayMediaIntent(
+            mediaItems: nil,
+            mediaContainer: nil,
+            playShuffled: nil,
+            playbackRepeatMode: repeatMode,
+            resumePlayback: nil,
+            playbackQueueLocation: location,
+            playbackSpeed: nil,
+            mediaSearch: INMediaSearch(mediaType: mediaType, mediaName: query["name"])
+        )
+        AppLogger.info("SIRI_APP: debug siri-play route accepted")
+        InAppPlayMediaIntentHandler().handle(intent: intent) { response in
+            AppLogger.info("SIRI_APP: debug siri-play response code=\(response.code.rawValue)")
+        }
+        return true
     }
 }
+#endif
 #endif

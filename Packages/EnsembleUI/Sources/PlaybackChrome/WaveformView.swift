@@ -1,3 +1,5 @@
+#if !os(tvOS)
+import EnsembleCore
 import SwiftUI
 
 public struct WaveformView: View {
@@ -5,50 +7,139 @@ public struct WaveformView: View {
     let bufferedProgress: Double
     let color: Color
     let heights: [Double]
-    
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(DependencyContainer.self) private var dependencies
+    @State private var levels: WaveformLevels
+
     public init(progress: Double, bufferedProgress: Double = 0, color: Color, heights: [Double] = []) {
         self.progress = progress
         self.bufferedProgress = bufferedProgress
         self.color = color
         self.heights = heights
+        _levels = State(initialValue: WaveformLevels(heights: heights))
     }
-    
-    public var body: some View {
-        ZStack {
-            Canvas { context, size in
-                drawProgressBar(context: context, size: size)
-            }
-            .opacity(heights.isEmpty ? 1 : 0)
 
-            Canvas { context, size in
-                drawWaveform(context: context, size: size)
+    public var body: some View {
+        WaveformBars(levels: levels, progress: progress, bufferedProgress: bufferedProgress, color: color)
+            .onChange(of: heights) { _, heights in
+                let animation: Animation? =
+                    reduceMotion || dependencies.powerStateMonitor.isLowPowerMode
+                    ? nil
+                    : .nowPlayingDrawer(reduceMotion: false)
+                withAnimation(animation) { levels = WaveformLevels(heights: heights) }
             }
-            .opacity(heights.isEmpty ? 0 : 1)
+    }
+
+    static func peakPreservingResample(_ source: [Double], to count: Int) -> [Double] {
+        guard !source.isEmpty, count > 0 else { return [] }
+        let ratio = Double(source.count) / Double(count)
+        return (0..<count).map { index in
+            let start = Double(index) * ratio
+            if ratio <= 1 {
+                let lower = min(Int(start), source.count - 1)
+                let upper = min(lower + 1, source.count - 1)
+                return source[lower] + (source[upper] - source[lower]) * (start - Double(lower))
+            }
+            let lower = Int(start)
+            let upper = min(max(lower + 1, Int(Double(index + 1) * ratio)), source.count)
+            return source[lower..<upper].max() ?? 0
         }
-        .animation(.easeInOut(duration: 0.25), value: heights.isEmpty)
+    }
+}
+
+private struct WaveformLevels: VectorArithmetic {
+    static let sampleCount = 128
+
+    var values: [Double]
+    var line: Double
+
+    init(values: [Double], line: Double) {
+        self.values = values
+        self.line = line
+    }
+
+    init(heights: [Double]) {
+        if heights.isEmpty {
+            self.init(
+                values: Array(repeating: EnsembleScaffold.Waveform.emptyBarHeightRatio, count: Self.sampleCount),
+                line: 1
+            )
+        } else {
+            self.init(values: WaveformView.peakPreservingResample(heights, to: Self.sampleCount), line: 0)
+        }
+    }
+
+    static let zero = WaveformLevels(values: Array(repeating: 0, count: sampleCount), line: 0)
+
+    static func + (lhs: Self, rhs: Self) -> Self {
+        Self(values: zip(lhs.values, rhs.values).map(+), line: lhs.line + rhs.line)
+    }
+
+    static func - (lhs: Self, rhs: Self) -> Self {
+        Self(values: zip(lhs.values, rhs.values).map(-), line: lhs.line - rhs.line)
+    }
+
+    mutating func scale(by rhs: Double) {
+        values = values.map { $0 * rhs }
+        line *= rhs
+    }
+
+    var magnitudeSquared: Double {
+        values.reduce(line * line) { $0 + $1 * $1 }
+    }
+}
+
+private struct WaveformBars: View, Animatable {
+    var levels: WaveformLevels
+    let progress: Double
+    let bufferedProgress: Double
+    let color: Color
+
+    var animatableData: WaveformLevels {
+        get { levels }
+        set { levels = newValue }
+    }
+
+    var body: some View {
+        Canvas { context, size in
+            let line = min(max(levels.line, 0), 1)
+            if line > 0 {
+                var lineContext = context
+                lineContext.opacity = line
+                drawProgressBar(context: lineContext, size: size)
+            }
+            if line < 1 {
+                var barsContext = context
+                barsContext.opacity = 1 - line
+                drawWaveform(context: barsContext, size: size)
+            }
+        }
     }
 
     /// Draw bars in one render pass so progress ticks don't rebuild a SwiftUI
     /// shape tree for every waveform sample.
     private func drawWaveform(context: GraphicsContext, size: CGSize) {
-        let count = heights.count
-        guard count > 0, size.width > 0, size.height > 0 else { return }
+        guard size.width > 0, size.height > 0 else { return }
 
+        let barWidth = EnsembleScaffold.Waveform.barWidth
         let spacing = EnsembleScaffold.Waveform.barSpacing
-        let totalSpacing = CGFloat(max(0, count - 1)) * spacing
-        let barWidth = max(1, (size.width - totalSpacing) / CGFloat(count))
+        let count = Int((size.width + spacing) / (barWidth + spacing))
+        guard count > 0 else { return }
+
+        let samples = WaveformView.peakPreservingResample(levels.values, to: count)
+        let drawnWidth = CGFloat(count) * barWidth + CGFloat(count - 1) * spacing
+        let originX = ((size.width - drawnWidth) / 2).rounded()
         let maxHeight = size.height
 
-        for index in 0..<count {
-            let barProgress = Double(index) / Double(count)
+        for (index, height) in samples.enumerated() {
+            let barProgress = (Double(index) + 0.5) / Double(count)
             let isPlayed = barProgress <= progress
             let isBuffered = barProgress <= bufferedProgress
-            let height = heights[index]
             let barHeight = max(
                 EnsembleScaffold.Waveform.minimumBarHeight,
-                CGFloat(height) * maxHeight
+                CGFloat(min(max(height, 0), 1)) * maxHeight
             )
-            let x = CGFloat(index) * (barWidth + spacing)
+            let x = originX + CGFloat(index) * (barWidth + spacing)
             let y = (maxHeight - barHeight) / 2
             let rect = CGRect(x: x, y: y, width: barWidth, height: barHeight)
             let cornerRadius = min(
@@ -98,3 +189,4 @@ public struct WaveformView: View {
         return color.opacity(EnsembleScaffold.Waveform.idleOpacity)
     }
 }
+#endif

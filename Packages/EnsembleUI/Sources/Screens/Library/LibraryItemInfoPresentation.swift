@@ -7,13 +7,19 @@ import AppKit
 
 private struct LibraryItemInfoPresentationModifier: ViewModifier {
     @Binding var request: LibraryItemInfoRequest?
+    #if os(macOS)
+    @Environment(DependencyContainer.self) private var dependencies
+    @Environment(NowPlayingAccentState.self) private var accentState: NowPlayingAccentState?
+    #endif
 
     func body(content: Content) -> some View {
         #if os(macOS)
         content
             .onChange(of: request) { newRequest in
                 guard let newRequest else { return }
-                MacLibraryItemInfoWindowPresenter.shared.present(newRequest)
+                MacLibraryItemInfoWindowPresenter.shared.present(
+                    newRequest, dependencies: dependencies, accentState: accentState
+                )
                 request = nil
             }
         #else
@@ -21,6 +27,9 @@ private struct LibraryItemInfoPresentationModifier: ViewModifier {
             .sheet(item: $request) { request in
                 LibraryItemInfoSourcePicker(request: request)
                     .nativeSheetNavigationContainer()
+                    #if !os(tvOS)
+                .modifier(AppAccent())
+                    #endif
             }
         #endif
     }
@@ -36,7 +45,7 @@ public extension View {
 private struct LibraryItemInfoSourcePicker: View {
     let request: LibraryItemInfoRequest
     @State private var selectedSourceID: String?
-    @Environment(\.dependencies) private var deps
+    @Environment(DependencyContainer.self) private var deps
 
     var body: some View {
         if case .playlist(let primary, let sources) = request, sources.count > 1 {
@@ -53,11 +62,11 @@ private struct LibraryItemInfoSourcePicker: View {
                 .pickerStyle(.segmented)
                 .padding()
                 .accessibilityIdentifier("info.sources")
-                LibraryItemInfoView(request: .playlist(selected))
+                LibraryItemInfoView(request: .playlist(selected), dependencies: deps)
                     .id(selected.sourceScopedID)
             }
         } else {
-            LibraryItemInfoView(request: request)
+            LibraryItemInfoView(request: request, dependencies: deps)
         }
     }
 
@@ -77,7 +86,11 @@ private final class MacLibraryItemInfoWindowPresenter {
 
     private var window: NSWindow?
 
-    func present(_ request: LibraryItemInfoRequest) {
+    func present(
+        _ request: LibraryItemInfoRequest,
+        dependencies: DependencyContainer,
+        accentState: NowPlayingAccentState?
+    ) {
         let rootView = MacAuxiliaryWindowScaffold(
             configuration: EnsembleScaffold.AuxiliaryWindow.Configuration(
                 minHeight: 460,
@@ -86,8 +99,9 @@ private final class MacLibraryItemInfoWindowPresenter {
         ) {
             LibraryItemInfoSourcePicker(request: request)
         }
-        .environment(\.dependencies, DependencyContainer.shared)
-        .accentColor(DependencyContainer.shared.settingsManager.accentColor.color)
+        .modifier(AppAccent())
+        .environment(accentState)
+        .environment(dependencies)
 
         if let window {
             window.contentViewController = NSHostingController(rootView: rootView)

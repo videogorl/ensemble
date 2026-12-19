@@ -1,3 +1,5 @@
+import EnsembleDomain
+import EnsemblePersistence
 import XCTest
 @testable import EnsembleCore
 
@@ -17,6 +19,45 @@ final class PlaylistActionServiceTests: XCTestCase {
             "plex:account:server-b"
         )
         XCTAssertNil(service.defaultServerSourceKey(for: [], currentTrack: nil))
+    }
+
+    /// "Add to <merged playlist>" lands on the group's copy on the song's own server, as the Add to Playlist sheet
+    /// picks it; with merging off, or for a standalone playlist, on the named playlist.
+    func testAddTargetFollowsTheSheetRuleForMergedGroups() {
+        let apple = MusicSourceIdentifier.appleMusic.compositeKey
+        let a = Playlist(id: "a", key: "/a", title: "Focus", sourceCompositeKey: "plex:account:server-a")
+        let b = Playlist(id: "b", key: "/b", title: "focus", sourceCompositeKey: "plex:account:server-b")
+        let am = Playlist(id: "am", key: "am", title: "Focus", sourceCompositeKey: apple)
+        let solo = Playlist(id: "solo", key: "/solo", title: "Solo", sourceCompositeKey: "plex:account:server-a")
+        let onlyPlex = [a, b, solo]
+        let withApple = [a, b, am]
+        var off = EnsembleMergingPreferences.default
+        off.mergePlaylists = false
+
+        let songA = makeTrack(id: "t", sourceCompositeKey: "plex:account:server-a:library")
+        let songB = makeTrack(id: "t", sourceCompositeKey: "plex:account:server-b:library")
+        let songC = makeTrack(id: "t", sourceCompositeKey: "plex:account:server-c:library")
+        let songApple = makeTrack(id: "t", sourceCompositeKey: apple)
+
+        let cases: [(name: String, named: Playlist, song: Track, visible: [Playlist], preferences: EnsembleMergingPreferences, expected: String?)] = [
+            ("song on the representative's server", a, songA, onlyPlex, .default, "a"),
+            ("song on the other server", a, songB, onlyPlex, .default, "b"),
+            ("named copy is on the other server", b, songA, onlyPlex, .default, "a"),
+            ("song's server has no copy", a, songC, onlyPlex, .default, nil),
+            ("Apple Music song with an Apple Music copy", a, songApple, withApple, .default, "am"),
+            ("Plex song with an Apple Music copy present", am, songA, withApple, .default, "a"),
+            ("Apple Music song, Plex copies only", a, songApple, onlyPlex, .default, nil),
+            ("merging off keeps the named playlist", a, songB, onlyPlex, off, "a"),
+            ("standalone playlist keeps itself", solo, songB, onlyPlex, .default, "solo"),
+            ("hidden playlist is never a target, merging", Playlist(id: "h", key: "/h", title: "Hidden", sourceCompositeKey: "plex:account:server-a"), songA, onlyPlex, .default, nil),
+            ("hidden playlist is never a target, merging off", Playlist(id: "h", key: "/h", title: "Hidden", sourceCompositeKey: "plex:account:server-a"), songA, onlyPlex, off, nil)
+        ]
+        for testCase in cases {
+            XCTAssertEqual(
+                service.addTarget(for: testCase.named, tracks: [testCase.song], currentTrack: nil, among: testCase.visible, preferences: testCase.preferences)?.id,
+                testCase.expected, testCase.name
+            )
+        }
     }
 
     func testCompatibleTrackCountUsesServerIdentityStrictly() {
@@ -163,6 +204,43 @@ final class PlaylistActionServiceTests: XCTestCase {
                 in: [apple, plex]
             )
         )
+    }
+
+    /// An add sends only what the server's current membership lacks: all present sends nothing, some present sends
+    /// the missing ones, and the cache is never consulted here.
+    func testLiveMembershipFiltersWhatIsSent() {
+        let key = "plex:account:server:library"
+        let a = makeTrack(id: "A", sourceCompositeKey: key)
+        let b = makeTrack(id: "B", sourceCompositeKey: key)
+        let member = { (id: String) in PlaylistTrackSnapshot(ratingKey: id, title: id) }
+        let cases: [([Track], [PlaylistTrackSnapshot], [String])] = [
+            ([a], [member("A")], []),
+            ([a, b], [member("A")], ["B"]),
+            ([a, b], [], ["A", "B"]),
+            ([a, b], [member("A"), member("B"), member("C")], [])
+        ]
+        for (tracks, members, expected) in cases {
+            XCTAssertEqual(service.tracks(tracks, excludingMembers: members).map(\.id), expected)
+        }
+    }
+
+    /// Apple Music: only a shared ID suppresses a send. The same title, artist and duration with different or missing
+    /// IDs (a clean and an explicit version) is still sent.
+    func testLiveMembershipSuppressesAppleMusicOnProvenIdentityOnly() {
+        let explicit = makeAppleTrack(id: "catalog-explicit", key: "apple-catalog")
+        let member = { (id: String, key: String) in
+            PlaylistTrackSnapshot(ratingKey: id, key: key, title: "Espresso", artistName: "Sabrina Carpenter", duration: 175.5)
+        }
+        let cases: [(PlaylistTrackSnapshot, Bool)] = [
+            (member("catalog-explicit", "apple-library-catalog:x"), true),
+            (member("i.lib1", "apple-library-catalog:catalog-explicit"), true),
+            (member("catalog-clean", "apple-catalog"), false),
+            (member("i.lib2", "apple-library:i.lib2"), false),
+            (member("i.lib3", ""), false)
+        ]
+        for (snapshot, suppressed) in cases {
+            XCTAssertEqual(service.tracks([explicit], excludingMembers: [snapshot]).isEmpty, suppressed, snapshot.ratingKey)
+        }
     }
 
     private func makeTrack(id: String, sourceCompositeKey: String?) -> Track {

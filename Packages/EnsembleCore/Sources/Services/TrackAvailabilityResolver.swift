@@ -1,5 +1,7 @@
+import AsyncAlgorithms
 import Combine
 import EnsembleAPI
+import EnsembleSupport
 import Foundation
 
 /// Availability state for a single track.
@@ -55,20 +57,34 @@ public enum TrackAvailability: Sendable, Equatable {
 /// counter that increments on any state change. Views observe this counter
 /// via `.onChange` and re-evaluate visibility for on-screen tracks.
 @MainActor
-public final class TrackAvailabilityResolver: ObservableObject {
+@Observable
+public final class TrackAvailabilityResolver {
     /// Incremented whenever connectivity, server state, or download state changes.
     /// Views should observe this and re-evaluate track availability for visible rows.
-    @Published public private(set) var availabilityGeneration: UInt64 = 0
+    public private(set) var availabilityGeneration: UInt64 = 0 {
+        didSet { generationBroadcast.send(availabilityGeneration) }
+    }
+    @ObservationIgnored private let generationBroadcast = Broadcast<UInt64>()
+
+    /// The current generation, then each increment.
+    public func availabilityGenerations() -> AsyncStream<UInt64> {
+        generationBroadcast.stream(startingWith: availabilityGeneration)
+    }
 
     private let networkMonitor: NetworkMonitor
+    @ObservationIgnored private let libraryChanges: LibraryChanges?
     private let serverHealthChecker: ServerHealthChecker
     private let artifactCache: PlaybackArtifactCache
     private var cancellables = Set<AnyCancellable>()
+    private var subscriptions: [StreamSubscription] = []
+    private var lastStreamingQuality = AudioQualityPreference.storedStreamingQuality()
 
     public init(
         networkMonitor: NetworkMonitor,
-        serverHealthChecker: ServerHealthChecker
+        serverHealthChecker: ServerHealthChecker,
+        libraryChanges: LibraryChanges? = nil
     ) {
+        self.libraryChanges = libraryChanges
         self.networkMonitor = networkMonitor
         self.serverHealthChecker = serverHealthChecker
         artifactCache = .shared
@@ -78,53 +94,123 @@ public final class TrackAvailabilityResolver: ObservableObject {
 
     // MARK: - Resolve
 
-    /// Determine the current availability of a track.
-    /// - Parameter track: The track to check. Must have `sourceCompositeKey` set.
-    public func availability(for track: Track) -> TrackAvailability {
-        guard track.isLibraryAvailable else {
-            return .unavailableLibraryNotSynced
-        }
+    @MainActor
+    final class QueueSnapshot {
+        private var streamingBySource: [String?: TrackAvailability] = [:]
+        lazy var quality = StreamingQuality(rawValue: AudioQualityPreference.storedStreamingQuality()) ?? .high
+        lazy var artifacts = PlaybackArtifactCache.shared.snapshot()
 
-        let quality = StreamingQuality(
-            rawValue: AudioQualityPreference.storedStreamingQuality()
-        ) ?? .high
-        let hasLocalMedia = track.isDownloaded || artifactCache.hasCompletedArtifact(
+        func streaming(for track: Track, resolver: TrackAvailabilityResolver) -> TrackAvailability {
+            let source = track.sourceCompositeKey
+            if let value = streamingBySource[source] { return value }
+            let value = resolver.streamingAvailability(for: track)
+            streamingBySource[source] = value
+            return value
+        }
+    }
+
+    @TaskLocal static var queueSnapshot: QueueSnapshot?
+
+    public struct PlayabilitySnapshot: Sendable {
+        let isConnected: Bool
+        let isOnCellular: Bool
+        let allowStreamingOnCellular: Bool
+        let offlineServerKeys: Set<String>
+        let quality: StreamingQuality
+        let artifacts: PlaybackArtifactCache.Index?
+        let artifactCache: PlaybackArtifactCache
+
+        public func canPlay(_ track: Track) -> Bool {
+            guard track.isPlayable else { return false }
+            let streamingAvailable: Bool
+            if !isConnected {
+                streamingAvailable = false
+            } else if isOnCellular, !track.isAppleMusic, !allowStreamingOnCellular {
+                streamingAvailable = false
+            } else if let serverKey = MediaSourceIdentity.parse(track.sourceCompositeKey)?.accountServerKey,
+                offlineServerKeys.contains(serverKey)
+            {
+                streamingAvailable = false
+            } else {
+                streamingAvailable = true
+            }
+            if streamingAvailable { return true }
+            if track.isDownloaded { return true }
+            guard let artifacts else { return false }
+            return artifacts.validatedURL(for: track, quality: quality, in: artifactCache) != nil
+        }
+    }
+
+    public func makePlayabilitySnapshot() -> PlayabilitySnapshot {
+        let isConnected = networkMonitor.isConnected
+        let isOnCellular: Bool
+        if case .online(.cellular) = networkMonitor.networkState {
+            isOnCellular = true
+        } else {
+            isOnCellular = false
+        }
+        let allowStreamingOnCellular = AudioQualityPreference.storedAllowStreamingOnCellular()
+        let offlineServerKeys = Set(
+            serverHealthChecker.serverStates.compactMap { key, state in
+                state == .offline ? key : nil
+            }
+        )
+        let quality = StreamingQuality(rawValue: AudioQualityPreference.storedStreamingQuality()) ?? .high
+        let needsArtifactIndex =
+            !isConnected || (isOnCellular && !allowStreamingOnCellular) || !offlineServerKeys.isEmpty
+        return PlayabilitySnapshot(
+            isConnected: isConnected,
+            isOnCellular: isOnCellular,
+            allowStreamingOnCellular: allowStreamingOnCellular,
+            offlineServerKeys: offlineServerKeys,
+            quality: quality,
+            artifacts: needsArtifactIndex ? artifactCache.snapshot() : nil,
+            artifactCache: artifactCache
+        )
+    }
+
+    public func canPlay(_ track: Track) -> Bool {
+        track.isPlayable && availability(for: track).canPlay
+    }
+
+    public func availability(for track: Track) -> TrackAvailability {
+        guard track.isLibraryAvailable else { return .unavailableLibraryNotSynced }
+        let snapshot = Self.queueSnapshot
+        let streaming = snapshot?.streaming(for: track, resolver: self) ?? streamingAvailability(for: track)
+        guard streaming != .available else { return .available }
+        let local: TrackAvailability = streaming == .unavailableNetworkOffline ? .availableDownloadedOnly : .available
+        if track.isDownloaded { return local }
+        if let snapshot {
+            let url = snapshot.artifacts.validatedURL(for: track, quality: snapshot.quality, in: artifactCache)
+            return url != nil ? local : streaming
+        }
+        let quality = StreamingQuality(rawValue: AudioQualityPreference.storedStreamingQuality()) ?? .high
+        return artifactCache.hasCompletedArtifact(
             trackIdentity: track.playbackIdentity,
             sourceFingerprint: PlaybackArtifactKey.sourceFingerprint(for: track),
             requestedQuality: quality.rawValue,
             requireDirect: quality == .original
-        )
+        ) ? local : streaming
+    }
 
-        if hasLocalMedia {
-            if networkMonitor.isConnected {
-                return .available
-            } else {
-                return .availableDownloadedOnly
-            }
-        }
-
-        // Not downloaded — check device connectivity first
-        guard networkMonitor.isConnected else {
-            return .unavailableNetworkOffline
-        }
-
-        if !track.isAppleMusic,
-           case .online(.cellular) = networkMonitor.networkState,
-           !AudioQualityPreference.storedAllowStreamingOnCellular()
+    private func streamingAvailability(for track: Track) -> TrackAvailability {
+        guard networkMonitor.isConnected else { return .unavailableNetworkOffline }
+        if case .online(.cellular) = networkMonitor.networkState, !track.isAppleMusic,
+            !AudioQualityPreference.storedAllowStreamingOnCellular()
         {
             return .unavailableCellularStreamingDisabled
         }
-
-        // Device is online — check per-server health
-        let serverKey = extractServerKey(from: track.sourceCompositeKey)
-        if let serverKey,
-           serverHealthChecker.serverStates[serverKey] == .offline
+        if let serverKey = extractServerKey(from: track.sourceCompositeKey),
+            serverHealthChecker.serverStates[serverKey] == .offline
         {
-            let reason = serverHealthChecker.serverFailureReasons[serverKey] ?? .offline
-            return .unavailableServerOffline(reason: reason)
+            return .unavailableServerOffline(reason: serverHealthChecker.serverFailureReasons[serverKey] ?? .offline)
         }
-
         return .available
+    }
+
+    /// The "stream on cellular" setting changed; playability on cellular follows it.
+    public func cellularStreamingPolicyDidChange() {
+        bumpGeneration()
     }
 
     // MARK: - Private
@@ -132,40 +218,36 @@ public final class TrackAvailabilityResolver: ObservableObject {
     /// Observe network state, server health, and download changes to bump the generation counter.
     private func setupObservers() {
         // Network state changes
-        networkMonitor.$networkState
-            .removeDuplicates()
-            .sink { [weak self] _ in
-                self?.bumpGeneration()
-            }
-            .store(in: &cancellables)
+        subscriptions.append(networkMonitor.snapshots().map(\.state).removeDuplicates().observe(self) { resolver, _ in
+            resolver.bumpGeneration()
+        })
 
-        NotificationCenter.default.publisher(for: AudioQualityPreference.cellularStreamingPolicyDidChange)
-            .sink { [weak self] _ in
-                self?.bumpGeneration()
-            }
-            .store(in: &cancellables)
-
-        NotificationCenter.default.publisher(for: PlaybackArtifactCache.didChange)
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                self?.bumpGeneration()
-            }
-            .store(in: &cancellables)
+        subscriptions.append(PlaybackArtifactCache.changes.stream().observe(self) { resolver, _ in
+            resolver.bumpGeneration()
+        })
 
         // Server health state changes
-        serverHealthChecker.$serverStates
-            .removeDuplicates()
-            .sink { [weak self] _ in
-                self?.bumpGeneration()
-            }
-            .store(in: &cancellables)
+        subscriptions.append(serverHealthChecker.snapshots().map(\.serverStates).removeDuplicates().observe(self) { resolver, _ in
+            resolver.bumpGeneration()
+        })
 
         // Download state changes — use deferred bump (5s) since download completions
         // don't affect playability of other tracks, only download icons/offline availability.
         // This prevents 8+ separate re-render cascades during bulk download sessions.
-        NotificationCenter.default.publisher(for: OfflineDownloadService.downloadsDidChange)
+        if let libraryChanges {
+            subscriptions.append(libraryChanges.events([.downloadsChanged]).observe(self) { resolver, _ in
+                resolver.bumpGenerationDeferred()
+            })
+        }
+
+        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                self?.bumpGenerationDeferred()
+                guard let self else { return }
+                let current = AudioQualityPreference.storedStreamingQuality()
+                guard current != self.lastStreamingQuality else { return }
+                self.lastStreamingQuality = current
+                self.bumpGeneration()
             }
             .store(in: &cancellables)
     }
@@ -178,9 +260,11 @@ public final class TrackAvailabilityResolver: ObservableObject {
     private func bumpGeneration() {
         generationBumpTask?.cancel()
         generationDeferredBumpTask?.cancel() // A fast bump supersedes any pending deferred bump
+        generationDeferredBumpTask = nil
         generationBumpTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 100_000_000) // 100ms
             guard !Task.isCancelled else { return }
+            self?.generationBumpTask = nil
             self?.applyGenerationBump()
         }
     }
@@ -196,6 +280,7 @@ public final class TrackAvailabilityResolver: ObservableObject {
         generationDeferredBumpTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 5_000_000_000) // 5s
             guard !Task.isCancelled else { return }
+            self?.generationDeferredBumpTask = nil
             self?.applyGenerationBump()
         }
     }

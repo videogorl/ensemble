@@ -12,9 +12,8 @@ public struct GenresView: View {
     let nowPlayingVM: NowPlayingViewModel
     private let presentationMode: PresentationMode
     private let externalSelectedGenre: Binding<DisplayGenre?>?
-    @State private var localSelectedGenre: DisplayGenre?
-    @StateObject private var genreSnapshotCache = BrowseSnapshotCache(GenreBrowseSnapshot.empty)
-    @EnvironmentObject private var navigationCoordinator: NavigationCoordinator
+    private let genreSnapshotCache: BrowseSnapshotCache<GenreBrowseSnapshot>
+    @Environment(NavigationCoordinator.self) private var navigationCoordinator
 
     public init(
         libraryVM: LibraryViewModel,
@@ -24,6 +23,7 @@ public struct GenresView: View {
     ) {
         self.libraryVM = libraryVM
         self.nowPlayingVM = nowPlayingVM
+        self.genreSnapshotCache = libraryVM.genreBrowse
         self.presentationMode = presentationMode
         self.externalSelectedGenre = selectedGenre
     }
@@ -40,45 +40,36 @@ public struct GenresView: View {
     }
 
     public var body: some View {
-        Group {
-            if genreSnapshot.phase != .idle && !genreSnapshot.hasVisibleContent {
-                loadingView
-            } else if !genreSnapshot.hasVisibleContent {
-                emptyView
-            } else {
-                rootContent
-            }
-        }
-        .navigationTitle("Genres")
-        .genreBrowseSearchable(
-            isVisible: isGenreBrowseSearchVisible,
-            text: genreFilterOptions.searchText
+        LibraryBrowseScreen(
+            title: "Genres",
+            loadingTitle: "Loading genres…",
+            state: LibraryBrowseState(
+                isLoading: genreSnapshot.phase != .idle,
+                hasContent: genreSnapshot.hasVisibleContent
+            ),
+            empty: LibraryBrowseEmptyState(
+                title: "No Genres",
+                icon: EnsembleDesign.Icon.genreEmpty,
+                recovery: libraryVM.emptyStateRecovery(message: "No genres found in enabled libraries")
+            ),
+            search: LibraryBrowseSearch(
+                text: genreFilterOptions.searchText,
+                prompt: "Filter genres",
+                isVisible: isGenreBrowseSearchVisible,
+                usesNavigationBarDrawer: true
+            ),
+            refresh: { await libraryVM.refreshFromServer() },
+            content: { rootContent }
         )
-        .refreshable {
-            await libraryVM.refreshFromServer()
-        }
-        .refreshCommand {
-            await libraryVM.refreshFromServer()
-        }
-        .onReceive(libraryVM.$genreBrowseSnapshot) { snapshot in
-            genreSnapshotCache.snapshot = snapshot
-        }
-        .onAppear {
-            genreSnapshotCache.snapshot = libraryVM.genreBrowseSnapshot
-        }
     }
 
     private var genreSnapshot: GenreBrowseSnapshot {
-        genreSnapshotCache.snapshot.hasVisibleContent || genreSnapshotCache.snapshot.phase != .idle
-            ? genreSnapshotCache.snapshot
-            : libraryVM.genreBrowseSnapshot
+        genreSnapshotCache.snapshot
     }
 
     private var isGenreBrowseSearchVisible: Bool {
-        #if os(iOS)
+        // The list column keeps its own search; a genre beside it filters inline.
         if presentationMode == .selectionColumn { return true }
-        #endif
-        // macOS has one toolbar search item, shared with genre album search.
         return selectedGenre == nil &&
         navigationCoordinator.pathSnapshot(for: .genres).isEmpty &&
         !navigationCoordinator.isRouteTransitionActive(for: .genres)
@@ -88,86 +79,32 @@ public struct GenresView: View {
     private var rootContent: some View {
         switch presentationMode {
         case .compactRoot:
-            adaptiveGenreView
+            genreListView
         case .selectionColumn:
-            if #available(iOS 18.0, macOS 15.0, *) {
-                NativeBrowseScrollView {
-                    ForEach(filteredGenres) { genre in
-                        Button { setSelectedGenre(genre) } label: {
-                            genreRow(genre)
-                                .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
-                                .padding(.vertical, TrackListLayoutMetrics.rowVerticalPadding)
-                                .frame(minHeight: 44)
-                        }
-                        .buttonStyle(.plain)
-                        .browseSelectionBackground(isSelected: selectedGenre?.id == genre.id)
-                        .padding(.horizontal, EnsembleScaffold.BrowseSelection.outerHorizontalPadding)
-                        .id(genre.id)
+            NativeBrowseScrollView {
+                ForEach(filteredGenres) { genre in
+                    Button { setSelectedGenre(genre) } label: {
+                        genreRow(genre)
+                            .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
+                            .padding(.vertical, TrackListLayoutMetrics.rowVerticalPadding)
+                            .frame(minHeight: 44)
                     }
+                    .buttonStyle(.plain)
+                    .browseSelectionBackground(isSelected: selectedGenre?.id == genre.id)
+                    .padding(.horizontal, EnsembleScaffold.BrowseSelection.outerHorizontalPadding)
+                    .id(genre.id)
                 }
-                .accessibilityIdentifier("browse.genres")
-            } else {
-                genreSelectionList
             }
+            .accessibilityIdentifier("browse.genres")
         }
     }
 
     private var selectedGenre: DisplayGenre? {
-        externalSelectedGenre?.wrappedValue ?? localSelectedGenre
+        externalSelectedGenre?.wrappedValue
     }
 
     private func setSelectedGenre(_ genre: DisplayGenre?) {
-        if let externalSelectedGenre {
-            externalSelectedGenre.wrappedValue = genre
-        } else {
-            localSelectedGenre = genre
-        }
-    }
-
-    private var selectedGenreBinding: Binding<DisplayGenre?> {
-        Binding(
-            get: { selectedGenre },
-            set: { setSelectedGenre($0) }
-        )
-    }
-
-    private var adaptiveGenreView: some View {
-        LargeScreenBrowseSplitView(
-            selection: selectedGenreBinding,
-            configuration: .rootBrowse,
-            compact: {
-                genreListView
-            },
-            sidebar: {
-                genreSelectionList
-            },
-            detail: { genre in
-                GenreDetailContentView(
-                    libraryVM: libraryVM,
-                    genre: genre,
-                    nowPlayingVM: nowPlayingVM,
-                    presentationStyle: .splitPane
-                )
-                    .id(genre.id)
-            },
-            placeholder: {
-                LargeScreenPlaceholderView(systemImage: EnsembleDesign.Icon.genreEmpty, title: "Select a Genre")
-            }
-        )
-    }
-
-    private var loadingView: some View {
-        EnsembleStateScaffold(kind: .loading, title: "Loading genres…")
-    }
-
-    private var emptyView: some View {
-        EnsembleLibraryEmptyStateScaffold(
-            title: "No Genres",
-            iconSystemName: EnsembleDesign.Icon.genreEmpty,
-            recovery: libraryVM.emptyStateRecovery(message: "No genres found in enabled libraries"),
-            addSource: { navigationCoordinator.showingAddAccount = true },
-            manageSources: { navigationCoordinator.openProfile() }
-        )
+        externalSelectedGenre?.wrappedValue = genre
     }
 
     private var genreListView: some View {
@@ -184,40 +121,12 @@ public struct GenresView: View {
         }
         .listStyle(.plain)
         .foregroundScrollActivity()
-        .miniPlayerBottomSpacing()
     }
 
     private func openGenrePage(_ genre: DisplayGenre) {
         let targetTab = navigationCoordinator.selectedTab
         navigationCoordinator.beginRouteTransition(in: targetTab)
         navigationCoordinator.push(.displayGenre(id: genre.id), in: targetTab)
-    }
-
-    private var genreSelectionList: some View {
-        List {
-            ForEach(filteredGenres) { genre in
-                genreRow(genre)
-                    .genreListRowPadding()
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        setSelectedGenre(genre)
-                    }
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityAction {
-                        setSelectedGenre(genre)
-                    }
-                    .listRowBackground(
-                        RoundedRectangle(
-                            cornerRadius: EnsembleScaffold.BrowseSelection.cornerRadius,
-                            style: .continuous
-                        )
-                        .fill(selectedGenre?.id == genre.id ? EnsembleScaffold.BrowseSelection.fillColor : Color.clear)
-                    )
-            }
-        }
-        .listStyle(.plain)
-        .foregroundScrollActivity()
-        .miniPlayerBottomSpacing()
     }
 
     private func genreRow(_ genre: DisplayGenre) -> some View {
@@ -234,29 +143,23 @@ public struct GenresView: View {
 }
 
 struct GenreDetailContentView: View {
-    enum PresentationStyle {
-        case navigationPage
-        case splitPane
-    }
-
-    @ObservedObject var libraryVM: LibraryViewModel
-    @ObservedObject private var settingsManager = DependencyContainer.shared.settingsManager
+    @Bindable var libraryVM: LibraryViewModel
+    @Environment(DependencyContainer.self) private var dependencies
+    private var settingsManager: SettingsManager { dependencies.settingsManager }
     let genre: DisplayGenre
     let nowPlayingVM: NowPlayingViewModel
-    let presentationStyle: PresentationStyle
-    @EnvironmentObject private var navigationCoordinator: NavigationCoordinator
+    @Environment(NavigationCoordinator.self) private var navigationCoordinator
     @State private var showFilterSheet = false
+    @State private var shuffleRequested: Bool?
 
     init(
         libraryVM: LibraryViewModel,
         genre: DisplayGenre,
-        nowPlayingVM: NowPlayingViewModel,
-        presentationStyle: PresentationStyle = .splitPane
+        nowPlayingVM: NowPlayingViewModel
     ) {
         self.libraryVM = libraryVM
         self.genre = genre
         self.nowPlayingVM = nowPlayingVM
-        self.presentationStyle = presentationStyle
     }
 
     var body: some View {
@@ -265,18 +168,25 @@ struct GenreDetailContentView: View {
         let displayAlbums = DisplayAlbum.group(albums, preferences: settingsManager.mergingPreferences)
         let sections = albumSections(from: displayAlbums)
 
-        VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.none) {
-            if genreAlbums.isEmpty {
-                LargeScreenPlaceholderView(systemImage: EnsembleDesign.Icon.album, title: "No Albums")
+        genreAlbumList(
+            albums: displayAlbums,
+            sections: sections,
+            emptyTitle: genreAlbums.isEmpty ? "No Albums" : "No Matching Albums"
+        )
+        .task(id: shuffleRequested) {
+            guard let shuffle = shuffleRequested else { return }
+            let tracks = await libraryVM.playbackTracks(for: displayAlbums)
+            guard !Task.isCancelled else { return }
+            shuffleRequested = nil
+            guard !tracks.isEmpty else { return }
+            if shuffle {
+                nowPlayingVM.shufflePlay(tracks: tracks)
             } else {
-                genreAlbumList(
-                    albums: displayAlbums,
-                    sections: sections,
-                    playbackTracks: playbackTracks(for: displayAlbums)
-                )
+                nowPlayingVM.play(tracks: tracks)
             }
         }
-        .genreDetailNavigationTitle(genre.title, presentationStyle: presentationStyle)
+        .onDisappear { shuffleRequested = nil }
+        .collapsingDetailHeaderTitle(genre.title)
         .genreAlbumSearchable(text: $libraryVM.genreDetailAlbumFilterOptions.searchText)
         .toolbar {
             EnsembleBrowseToolbar(isVisible: !genreAlbums.isEmpty) {
@@ -296,81 +206,44 @@ struct GenreDetailContentView: View {
     }
 
     private func genreHeader(albums: [DisplayAlbum]) -> some View {
-        VStack(alignment: .leading, spacing: EnsembleScaffold.Genres.detailHeaderSpacing) {
-            Text(genre.title)
-                .font(EnsembleDesign.Typography.stateTitle)
-                .fontWeight(.semibold)
-            Text("\(albums.count) album\(albums.count == 1 ? "" : "s")")
-                .font(EnsembleDesign.Typography.stateMessage)
-                .foregroundColor(EnsembleDesign.Color.secondaryText)
-        }
-        .padding(EnsembleDesign.Spacing.lg)
-    }
-
-    private func genreControls(tracks: [Track]) -> some View {
-        playbackActionButtons(tracks: tracks)
-        .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
-        .padding(.top, presentationStyle == .splitPane ? EnsembleDesign.Spacing.none : EnsembleDesign.Spacing.md)
-        .padding(.bottom, EnsembleDesign.Spacing.md)
-    }
-
-    private func playbackActionButtons(tracks: [Track]) -> some View {
-        MediaDetailSurface<EmptyView>.PlaybackActionRow(
-            horizontalPadding: EnsembleDesign.Spacing.none,
-            bottomPadding: EnsembleDesign.Spacing.none,
-            isDisabled: tracks.isEmpty,
-            play: {
-                nowPlayingVM.play(tracks: tracks)
+        MediaDetailSurface<EmptyView>.PlaybackHeader(
+            title: genre.title,
+            subtitle: "\(albums.count) album\(albums.count == 1 ? "" : "s")",
+            isDisabled: shuffleRequested != nil || !libraryVM.hasPlaybackTracks(for: albums),
+            artwork: {
+                MediaDetailSurface<EmptyView>.SymbolArtwork(
+                    systemImage: EnsembleDesign.Icon.genre,
+                    foregroundColor: EnsembleDesign.Color.accent
+                )
             },
-            shuffle: {
-                nowPlayingVM.shufflePlay(tracks: tracks)
-            }
-        ) {
-            EmptyView()
-        }
+            play: { shuffleRequested = false },
+            shuffle: { shuffleRequested = true }
+        )
     }
 
     private func genreAlbumList(
         albums: [DisplayAlbum],
         sections: [LibraryViewModel.AlbumSection],
-        playbackTracks: [Track]
+        emptyTitle: String
     ) -> some View {
         ScrollViewReader { proxy in
             GeometryReader { geometry in
                 ScrollView {
                     VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.none) {
-                        if presentationStyle == .splitPane {
-                            genreHeader(albums: albums)
-                        }
-
-                        genreControls(tracks: playbackTracks)
+                        genreHeader(albums: albums)
 
                         if albums.isEmpty {
-                            LargeScreenPlaceholderView(systemImage: EnsembleDesign.Icon.album, title: "No Matching Albums")
-                        } else if isSortIndexed {
-                            ForEach(sections) { section in
-                                VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.none) {
-                                    sectionHeader(section.letter)
-                                        .id(section.letter)
-
-                                    AlbumGrid(
-                                        albums: section.albums,
-                                        nowPlayingVM: nowPlayingVM,
-                                        navigationCoordinator: navigationCoordinator
-                                    )
-                                }
-                            }
+                            LargeScreenPlaceholderView(systemImage: EnsembleDesign.Icon.album, title: emptyTitle)
                         } else {
                             AlbumGrid(
                                 albums: albums,
+                                sections: isSortIndexed ? sections : nil,
                                 nowPlayingVM: nowPlayingVM,
                                 navigationCoordinator: navigationCoordinator
                             )
                         }
                     }
-                    .padding(.vertical)
                 }
-                .miniPlayerBottomSpacing()
                 .libraryScrollIndexOverlay(.centered) {
                     if isSortIndexed && !sections.isEmpty && ScrollIndex.isVisible(forContainerWidth: geometry.size.width) {
                         ScrollIndex(
@@ -397,29 +270,12 @@ struct GenreDetailContentView: View {
     }
 
     private var sortMenu: some View {
-        Menu {
-            ForEach(AlbumSortOption.allCases, id: \.self) { option in
-                Button {
-                    if libraryVM.genreDetailAlbumSortOption == option {
-                        libraryVM.genreDetailAlbumFilterOptions.sortDirection =
-                            libraryVM.genreDetailAlbumFilterOptions.sortDirection == .ascending ? .descending : .ascending
-                    } else {
-                        libraryVM.genreDetailAlbumSortOption = option
-                        libraryVM.genreDetailAlbumFilterOptions.sortDirection = option.defaultDirection
-                    }
-                } label: {
-                    HStack {
-                        Text(option.rawValue)
-                        if libraryVM.genreDetailAlbumSortOption == option {
-                            Image(systemName: libraryVM.genreDetailAlbumFilterOptions.sortDirection == .ascending
-                                ? EnsembleDesign.Icon.chevronUp : EnsembleDesign.Icon.chevronDown)
-                        }
-                    }
-                }
-            }
-        } label: {
-            Label("Sort By", systemImage: EnsembleDesign.Icon.sort)
-        }
+        EnsembleBrowseSortMenu(
+            model: libraryVM,
+            options: AlbumSortOption.allCases,
+            option: \.genreDetailAlbumSortOption,
+            filterOptions: \.genreDetailAlbumFilterOptions
+        )
         .accessibilityLabel("Sort Genre Albums")
     }
 
@@ -524,47 +380,6 @@ struct GenreDetailContentView: View {
     private func availableArtists(from albums: [Album]) -> [String] {
         Array(Set(albums.compactMap { $0.artistName ?? $0.albumArtist })).sorted()
     }
-
-    private func playbackTracks(for albums: [DisplayAlbum]) -> [Track] {
-        var tracksByAlbum: [String: [Track]] = [:]
-
-        for track in libraryVM.tracks {
-            guard let albumRatingKey = track.albumRatingKey else { continue }
-            tracksByAlbum[sourceScopedAlbumKey(id: albumRatingKey, sourceCompositeKey: track.sourceCompositeKey), default: []].append(track)
-        }
-
-        for key in tracksByAlbum.keys {
-            tracksByAlbum[key]?.sort(by: trackPrecedes)
-        }
-
-        return albums.flatMap { displayAlbum in
-            let tracks = displayAlbum.albums.flatMap { album in
-                tracksByAlbum[sourceScopedAlbumKey(id: album.id, sourceCompositeKey: album.sourceCompositeKey)] ?? []
-            }
-            return MergingProjection.albumTracks(tracks, preferences: settingsManager.mergingPreferences)
-        }
-    }
-
-    private func sourceScopedAlbumKey(id: String, sourceCompositeKey: String?) -> String {
-        if let sourceCompositeKey, !sourceCompositeKey.isEmpty {
-            return "\(sourceCompositeKey)||\(id)"
-        }
-        return id
-    }
-
-    private func trackPrecedes(_ left: Track, _ right: Track) -> Bool {
-        if left.discNumber != right.discNumber {
-            return left.discNumber < right.discNumber
-        }
-        if left.trackNumber != right.trackNumber {
-            return left.trackNumber < right.trackNumber
-        }
-        return left.title.localizedStandardCompare(right.title) == .orderedAscending
-    }
-
-    private func sectionHeader(_ letter: String) -> some View {
-        EnsembleBrowseSectionHeader(letter)
-    }
 }
 
 private struct GenreAlbumSearchModifier: ViewModifier {
@@ -578,60 +393,14 @@ private struct GenreAlbumSearchModifier: ViewModifier {
             prompt: "Filter albums"
         )
         #else
-        content.searchable(text: $text, prompt: "Filter albums")
+        content.detailSearchable(text: $text, prompt: "Filter albums")
         #endif
     }
 }
 
-private struct GenreBrowseSearchModifier: ViewModifier {
-    let isVisible: Bool
-    @Binding var text: String
-
-    func body(content: Content) -> some View {
-        if isVisible {
-            #if os(iOS)
-            content.searchable(
-                text: $text,
-                placement: .navigationBarDrawer(displayMode: .automatic),
-                prompt: "Filter genres"
-            )
-            #else
-            content.searchable(text: $text, prompt: "Filter genres")
-            #endif
-        } else {
-            content
-        }
-    }
-}
-
-private struct GenreDetailNavigationTitleModifier: ViewModifier {
-    let title: String
-    let presentationStyle: GenreDetailContentView.PresentationStyle
-
-    func body(content: Content) -> some View {
-        switch presentationStyle {
-        case .navigationPage:
-            content.navigationTitle(title)
-        case .splitPane:
-            content
-        }
-    }
-}
-
 private extension View {
-    func genreDetailNavigationTitle(
-        _ title: String,
-        presentationStyle: GenreDetailContentView.PresentationStyle
-    ) -> some View {
-        modifier(GenreDetailNavigationTitleModifier(title: title, presentationStyle: presentationStyle))
-    }
-
     func genreAlbumSearchable(text: Binding<String>) -> some View {
         modifier(GenreAlbumSearchModifier(text: text))
-    }
-
-    func genreBrowseSearchable(isVisible: Bool, text: Binding<String>) -> some View {
-        modifier(GenreBrowseSearchModifier(isVisible: isVisible, text: text))
     }
 
     func genreListRowPadding() -> some View {

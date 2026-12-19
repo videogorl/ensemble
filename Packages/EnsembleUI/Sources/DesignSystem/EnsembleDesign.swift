@@ -21,6 +21,7 @@ public extension EnsembleDesign {
         public static let screenTitle: Font = .largeTitle.weight(.bold)
         public static let sectionTitle: Font = .title2.weight(.bold)
         public static let detailSubtitle: Font = .title3
+        public static let detailDescription: Font = .subheadline
         public static let cardTitle: Font = .subheadline.weight(.medium)
         public static let cardSubtitle: Font = .caption
         public static let cardMetadata: Font = .caption2
@@ -49,21 +50,41 @@ public extension EnsembleDesign {
     }
 
     enum Breakpoint {
-        public static let compactControlMinimumWidth: CGFloat = 430
         public static let detailWideHeader: CGFloat = 620
         public static let browseSplitMinimumWidth: CGFloat = 760
         public static let auxiliaryWindowMaxWidth: CGFloat = 420
     }
 
-    enum Effect {
-        public static let shadowColor = SwiftUI.Color.black.opacity(0.15)
-        public static let shadowRadius: CGFloat = 6
-        public static let shadowX: CGFloat = 0
-        public static let shadowY: CGFloat = 2
+    enum Elevation: Equatable, Sendable {
+        case resting
+        case raised
+        case lifted(tint: SwiftUI.Color)
 
-        public static let cardShadowColor = shadowColor
-        public static let cardShadowRadius = shadowRadius
-        public static let cardShadowY = shadowY
+        struct Shadow {
+            let color: SwiftUI.Color
+            let radius: CGFloat
+            let y: CGFloat
+        }
+
+        var shadows: (ambient: Shadow, key: Shadow) {
+            switch self {
+            case .resting:
+                return (
+                    Shadow(color: .black.opacity(0.10), radius: 12, y: 4),
+                    Shadow(color: .black.opacity(0.12), radius: 2, y: 1)
+                )
+            case .raised:
+                return (
+                    Shadow(color: .black.opacity(0.18), radius: 24, y: 10),
+                    Shadow(color: .black.opacity(0.14), radius: 4, y: 2)
+                )
+            case .lifted(let tint):
+                return (
+                    Shadow(color: tint.opacity(0.35), radius: 40, y: 18),
+                    Shadow(color: .black.opacity(0.20), radius: 6, y: 3)
+                )
+            }
+        }
     }
 
     enum Animation {
@@ -76,11 +97,8 @@ public extension EnsembleDesign {
             public static let fallbackMaterial = SwiftUI.Material.ultraThinMaterial
             public static let tintOpacity: Double = 0
             public static let strokeOpacity: Double = 0.10
-            public static let shadowRadius = EnsembleDesign.Effect.shadowRadius
-            public static let shadowY = EnsembleDesign.Effect.shadowY
-            public static let shadowColor = EnsembleDesign.Effect.shadowColor
 
-            #if canImport(UIKit)
+            #if canImport(UIKit) && !os(tvOS)
             public static let chromeBlurStyle = UIBlurEffect.Style.systemUltraThinMaterial
             public static let chromeBackgroundAlpha: CGFloat = 0.85
             #endif
@@ -129,28 +147,13 @@ public extension EnsembleDesign {
                 }
             }
 
-            var shadowRadius: CGFloat {
-                switch self {
-                case .toolbarPill, .floatingControl, .popover:
-                    return EnsembleDesign.Material.FloatingGlass.shadowRadius
-                case .miniPlayer:
-                    return EnsembleDesign.Material.FloatingGlass.shadowRadius
-                case .sheet, .detailSurface, .sidebar, .selection:
-                    return 0
-                }
-            }
-
-            var shadowY: CGFloat {
+            var elevation: EnsembleDesign.Elevation? {
                 switch self {
                 case .miniPlayer, .toolbarPill, .floatingControl, .popover:
-                    return EnsembleDesign.Material.FloatingGlass.shadowY
+                    return .raised
                 case .sheet, .detailSurface, .sidebar, .selection:
-                    return 0
+                    return nil
                 }
-            }
-
-            var shadowColor: SwiftUI.Color {
-                EnsembleDesign.Material.FloatingGlass.shadowColor
             }
 
             var fallbackBackgroundColor: SwiftUI.Color {
@@ -166,7 +169,7 @@ public extension EnsembleDesign {
                 }
             }
 
-            #if canImport(UIKit)
+            #if canImport(UIKit) && !os(tvOS)
             var chromeBlurStyle: UIBlurEffect.Style {
                 switch self {
                 case .miniPlayer, .toolbarPill, .floatingControl, .popover:
@@ -200,7 +203,10 @@ public extension EnsembleDesign {
 
 public extension EnsembleDesign.Color {
     static var groupedSurface: SwiftUI.Color {
-        #if os(iOS)
+        #if os(tvOS)
+        // tvOS has no system background colors and is dark only.
+        SwiftUI.Color(white: 0.11)
+        #elseif os(iOS)
         SwiftUI.Color(UIColor.secondarySystemGroupedBackground)
         #else
         SwiftUI.Color(NSColor.controlBackgroundColor)
@@ -208,7 +214,9 @@ public extension EnsembleDesign.Color {
     }
 
     static var windowSurface: SwiftUI.Color {
-        #if os(iOS)
+        #if os(tvOS)
+        SwiftUI.Color.black
+        #elseif os(iOS)
         SwiftUI.Color(uiColor: .systemBackground)
         #else
         SwiftUI.Color(nsColor: .windowBackgroundColor)
@@ -222,29 +230,13 @@ public extension EnsembleDesign.Icon {
     }
 
     static var chords: String {
-        chordIconName(modernSymbolSetAvailable: isModernChordSymbolAvailable)
+        "apple.classical.pages"
     }
 }
 
 extension EnsembleDesign.Icon {
-    static func chordIconName(modernSymbolSetAvailable: Bool) -> String {
-        modernSymbolSetAvailable ? "apple.classical.pages" : "music.note.list"
-    }
-
     static func smartMixIconName(modernSymbolSetAvailable: Bool) -> String {
         modernSymbolSetAvailable ? "circle.dotted.and.circle" : "sparkles"
-    }
-
-    private static var isModernChordSymbolAvailable: Bool {
-        #if os(iOS)
-        if #available(iOS 16.0, *) { return true }
-        return false
-        #elseif os(macOS)
-        if #available(macOS 13.0, *) { return true }
-        return false
-        #else
-        return false
-        #endif
     }
 
     private static var isModernSmartMixSymbolAvailable: Bool {
@@ -279,6 +271,8 @@ public extension TabItem {
             return EnsembleDesign.Icon.search
         case .downloads:
             return EnsembleDesign.Icon.download
+        case .stats:
+            return EnsembleDesign.Icon.stats
         case .settings:
             return EnsembleDesign.Icon.settings
         }
@@ -330,7 +324,8 @@ private struct EnsembleMaterialModifier: ViewModifier {
                 .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                 .glassEffect(in: .rect(cornerRadius: cornerRadius))
         } else {
-            content
+            let surface =
+                content
                 .background(
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                         .fill(role.fallbackMaterial)
@@ -344,11 +339,11 @@ private struct EnsembleMaterialModifier: ViewModifier {
                         )
                 )
                 .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                .shadow(
-                    color: role.shadowColor,
-                    radius: role.shadowRadius,
-                    y: role.shadowY
-                )
+            if let elevation = role.elevation {
+                surface.elevation(elevation)
+            } else {
+                surface
+            }
         }
     }
 }
@@ -363,7 +358,8 @@ private struct EnsembleCapsuleMaterialModifier: ViewModifier {
                 .clipShape(Capsule())
                 .glassEffect(in: .capsule)
         } else {
-            content
+            let surface =
+                content
                 .background(
                     Capsule()
                         .fill(role.fallbackMaterial)
@@ -377,11 +373,11 @@ private struct EnsembleCapsuleMaterialModifier: ViewModifier {
                         )
                 )
                 .clipShape(Capsule())
-                .shadow(
-                    color: role.shadowColor,
-                    radius: role.shadowRadius,
-                    y: role.shadowY
-                )
+            if let elevation = role.elevation {
+                surface.elevation(elevation)
+            } else {
+                surface
+            }
         }
     }
 }

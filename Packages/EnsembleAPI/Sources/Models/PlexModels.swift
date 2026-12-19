@@ -1,3 +1,4 @@
+import EnsembleSupport
 import Foundation
 
 /// Models representing Plex API responses
@@ -193,10 +194,15 @@ public struct PlexLibrarySection: Codable, Sendable, Identifiable {
 
 // MARK: - Lightweight Inventory Item (for orphan detection)
 
-/// Minimal model for fetching just ratingKeys (used for orphan removal)
-/// Using includeFields=ratingKey reduces response size significantly
+/// Minimal identity and optional parent relationship for library reconciliation.
 public struct PlexInventoryItem: Codable, Sendable {
     public let ratingKey: String
+    public let parentRatingKey: String?
+
+    public init(ratingKey: String, parentRatingKey: String? = nil) {
+        self.ratingKey = ratingKey
+        self.parentRatingKey = parentRatingKey
+    }
 }
 
 // MARK: - Artist
@@ -329,6 +335,12 @@ public struct PlexAlbumDetail: Codable, Sendable {
 }
 
 // MARK: - Track
+
+/// One of the tracks Plex's sonic analysis places nearest to another, with its distance (0 is identical).
+public struct PlexNearestTrack: Codable, Sendable {
+    public let ratingKey: String
+    public let distance: Double?
+}
 
 public struct PlexTrack: Codable, Sendable, Identifiable {
     public let ratingKey: String
@@ -737,6 +749,7 @@ public struct PlexPlaylist: Codable, Sendable, Identifiable {
     public let lastViewedAt: Int?
     public let lastRatedAt: Int?
     public let userRating: Double?
+    public var thumb: String? = nil
 
     public var id: String { ratingKey }
 
@@ -751,64 +764,8 @@ public struct PlexPlaylist: Codable, Sendable, Identifiable {
     }
 }
 
-/// Cross-client rules for presenting same-named Plex playlists as one collection.
-public enum PlexPlaylistMergeRules {
-    /// Case-, diacritic-, width-, and whitespace-insensitive playlist identity.
-    public static func normalizedTitle(_ title: String) -> String {
-        title
-            .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current)
-            .components(separatedBy: .whitespacesAndNewlines)
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
-            .lowercased()
-    }
-
-    public static func key(title: String, isSmart: Bool) -> String {
-        "\(normalizedTitle(title))\u{0}\(isSmart)"
-    }
-
-    /// Groups equal playlist identities while preserving their first occurrence and source order.
-    public static func grouped<Item>(
-        _ items: [Item],
-        title: (Item) -> String,
-        isSmart: (Item) -> Bool
-    ) -> [[Item]] {
-        var groups: [[Item]] = []
-        var indexes: [String: Int] = [:]
-
-        for item in items {
-            let itemKey = key(title: title(item), isSmart: isSmart(item))
-            if let index = indexes[itemKey] {
-                groups[index].append(item)
-            } else {
-                indexes[itemKey] = groups.count
-                groups.append([item])
-            }
-        }
-        return groups
-    }
-
-    /// Round-robin interleaves values, continuing with remaining collections as shorter ones end.
-    public static func interleaved<Element>(_ collections: [[Element]]) -> [Element] {
-        guard collections.count > 1 else { return collections.first ?? [] }
-
-        var result: [Element] = []
-        result.reserveCapacity(collections.reduce(0) { $0 + $1.count })
-        var iterators = collections.map { $0.makeIterator() }
-        var active = Array(repeating: true, count: iterators.count)
-
-        while active.contains(true) {
-            for index in iterators.indices where active[index] {
-                if let next = iterators[index].next() {
-                    result.append(next)
-                } else {
-                    active[index] = false
-                }
-            }
-        }
-        return result
-    }
-}
+/// Lives in EnsembleSupport so the Siri extension shares it; existing callers keep using it through EnsembleAPI.
+public typealias PlexPlaylistMergeRules = EnsembleSupport.PlexPlaylistMergeRules
 
 /// Parsed account, server, and optional library scope for a Plex source key.
 public struct PlexSourceIdentity: Equatable, Sendable {
@@ -826,41 +783,6 @@ public struct PlexSourceIdentity: Equatable, Sendable {
 
     public var serverSourceKey: String {
         "\(type):\(accountId):\(serverId)"
-    }
-
-    public var accountServerKey: String {
-        "\(accountId):\(serverId)"
-    }
-
-    public var isServerScoped: Bool {
-        libraryId == nil
-    }
-
-    public var librarySourceKey: String? {
-        guard let libraryId else { return nil }
-        return "\(serverSourceKey):\(libraryId)"
-    }
-
-    public static func parse(_ sourceKey: String?) -> PlexSourceIdentity? {
-        guard let sourceKey else { return nil }
-        let components = sourceKey.split(separator: ":")
-        guard components.count >= 3 else { return nil }
-        return PlexSourceIdentity(
-            type: String(components[0]),
-            accountId: String(components[1]),
-            serverId: String(components[2]),
-            libraryId: components.count >= 4 ? String(components[3]) : nil
-        )
-    }
-
-    public static func serverSourceKey(from sourceKey: String?) -> String? {
-        parse(sourceKey)?.serverSourceKey
-    }
-
-    public static func isSameServer(_ lhs: String?, _ rhs: String?) -> Bool {
-        guard let lhsServer = serverSourceKey(from: lhs),
-              let rhsServer = serverSourceKey(from: rhs) else { return false }
-        return lhsServer == rhsServer
     }
 }
 
@@ -981,13 +903,6 @@ public enum PlexHubIdentity {
         guard let lastDot = identifier.lastIndex(of: ".") else { return identifier }
         let suffix = identifier[identifier.index(after: lastDot)...]
         return suffix.allSatisfy(\.isNumber) ? String(identifier[..<lastDot]) : identifier
-    }
-
-    /// Extracts and normalizes the hub identifier from Ensemble's source-scoped hub ID.
-    public static func normalizedSourceScopedIdentifier(_ hubID: String) -> String {
-        let components = hubID.split(separator: ":")
-        guard components.count >= 5 else { return normalized(hubID) }
-        return normalized(components[4...].joined(separator: ":"))
     }
 }
 
@@ -1117,5 +1032,74 @@ public struct PlexArtistDetail: Codable, Sendable {
         case similar = "Similar"
         case style = "Style"
         case guid = "Guid"
+    }
+}
+
+// MARK: - Play History
+
+/// One row of the server's play history (`/status/sessions/history/all`). Every field is
+/// optional because rows for deleted or re-added items come back partly empty.
+public struct PlexHistoryItem: Codable, Sendable {
+    public let historyKey: String?
+    public let ratingKey: String?
+    public let title: String?
+    public let parentTitle: String?  // Album name
+    public let grandparentTitle: String?  // Artist name
+    public let type: String?
+    public let viewedAt: Int?
+    public let accountID: Int?
+    /// The server's id for the device that played it; `PlexServerDevice.id` names it.
+    public let deviceID: Int?
+    public let librarySectionID: String?
+
+    enum CodingKeys: String, CodingKey {
+        case historyKey, ratingKey, title, parentTitle, grandparentTitle, type, viewedAt, accountID, deviceID, librarySectionID
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        historyKey = try container.decodeIfPresent(String.self, forKey: .historyKey)
+        ratingKey = try container.decodeIfPresent(String.self, forKey: .ratingKey)
+        title = try container.decodeIfPresent(String.self, forKey: .title)
+        parentTitle = try container.decodeIfPresent(String.self, forKey: .parentTitle)
+        grandparentTitle = try container.decodeIfPresent(String.self, forKey: .grandparentTitle)
+        type = try container.decodeIfPresent(String.self, forKey: .type)
+        viewedAt = try container.decodeIfPresent(Int.self, forKey: .viewedAt)
+        accountID = try container.decodeIfPresent(Int.self, forKey: .accountID)
+        deviceID = try? container.decodeIfPresent(Int.self, forKey: .deviceID)
+        // Plex writes the section id as a string here and as a number elsewhere.
+        if let text = try? container.decodeIfPresent(String.self, forKey: .librarySectionID) {
+            librarySectionID = text
+        } else {
+            librarySectionID = (try? container.decodeIfPresent(Int.self, forKey: .librarySectionID)).map(String.init)
+        }
+    }
+}
+
+/// A checked page of play history: the container agreed with itself about offset and size.
+public struct PlexHistoryPage: Sendable {
+    public let items: [PlexHistoryItem]
+    public let offset: Int
+    public let totalSize: Int
+
+    public init(items: [PlexHistoryItem], offset: Int, totalSize: Int) {
+        self.items = items
+        self.offset = offset
+        self.totalSize = totalSize
+    }
+
+    public var isLast: Bool { offset + items.count >= totalSize }
+}
+
+/// A device the server has seen, from `GET /devices`.
+public struct PlexServerDevice: Codable, Sendable, Equatable {
+    public let id: Int
+    public let name: String?
+    public let platform: String?
+
+    public init(id: Int, name: String?, platform: String?) {
+        self.id = id
+        self.name = name
+        self.platform = platform
     }
 }

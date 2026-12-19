@@ -1,0 +1,9 @@
+// Corner radii from Packages/EnsembleUI/DesignTokens/EnsembleDesign.swift (EnsembleDesign.Radius).
+// The artwork radii are computed from the artwork size, so they have no token here.
+export radius = tokens {
+  control: 10,
+  compact-control: 8,
+  card: 12,
+  sheet: 20,
+  mini-player: 28
+}

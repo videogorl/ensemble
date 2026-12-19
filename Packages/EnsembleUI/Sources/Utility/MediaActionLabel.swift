@@ -12,6 +12,8 @@ struct MediaActionLabel: View {
         case repeatAll(isEnabled: Bool)
         case repeatOne(isEnabled: Bool)
         case radio
+        case startTrackRadio
+        case shuffleFromTrack
         case playNext
         case playLast
         case addToLibrary
@@ -31,17 +33,34 @@ struct MediaActionLabel: View {
         case shareEnsembleLink
         case shareLink
         case shareAudioFile
-        case removeFromPlaylist
+        case sharePlaylist(isActive: Bool)
+        case removeFromPlaylist(named: String? = nil)
         case removeFromQueue
         case deleteTrack
         case deleteAlbum
         case deletePlaylist
+        case leavePlaylist
     }
 
     let kind: Kind
 
+    var subtitle: String?
+
     var body: some View {
-        Label(title, systemImage: systemImage)
+        if let subtitle {
+            Label {
+                Text(title)
+                Text(subtitle)
+            } icon: {
+                Image(systemName: systemImage)
+            }
+        } else {
+            Label(title, systemImage: systemImage)
+        }
+    }
+
+    static func removeFromPlaylistTitle(named name: String?) -> String {
+        name.map { "Remove from “\($0)”" } ?? "Remove from Playlist"
     }
 
     private var title: String {
@@ -56,6 +75,10 @@ struct MediaActionLabel: View {
             return isEnabled ? "Repeat On" : "Repeat"
         case .repeatOne(let isEnabled):
             return isEnabled ? "Repeat One On" : "Repeat One"
+        case .startTrackRadio:
+            return "Start Track Radio"
+        case .shuffleFromTrack:
+            return "Shuffle from Here"
         case .radio:
             return "Radio"
         case .playNext:
@@ -77,7 +100,7 @@ struct MediaActionLabel: View {
         case .editMetadata:
             return "Edit Metadata…"
         case .rename:
-            return "Rename…"
+            return "Edit Details…"
         case .editPlaylist:
             return "Edit Playlist…"
         case .download(let isDownloaded):
@@ -96,8 +119,10 @@ struct MediaActionLabel: View {
             return "Share Link…"
         case .shareAudioFile:
             return "Share Audio File…"
-        case .removeFromPlaylist:
-            return "Remove from Playlist"
+        case .sharePlaylist(let isActive):
+            return isActive ? "Manage Sharing…" : "Share Playlist…"
+        case .removeFromPlaylist(let name):
+            return Self.removeFromPlaylistTitle(named: name)
         case .removeFromQueue:
             return "Remove from Queue"
         case .deleteTrack:
@@ -106,6 +131,8 @@ struct MediaActionLabel: View {
             return "Delete Album"
         case .deletePlaylist:
             return "Delete Playlist"
+        case .leavePlaylist:
+            return "Leave"
         }
     }
 
@@ -119,6 +146,10 @@ struct MediaActionLabel: View {
             return RepeatMode.all.icon
         case .repeatOne:
             return RepeatMode.one.icon
+        case .startTrackRadio:
+            return EnsembleDesign.Icon.radio
+        case .shuffleFromTrack:
+            return EnsembleDesign.Icon.shuffle
         case .radio:
             return EnsembleDesign.Icon.radio
         case .playNext:
@@ -158,12 +189,16 @@ struct MediaActionLabel: View {
             return EnsembleDesign.Icon.shareLink
         case .shareAudioFile:
             return EnsembleDesign.Icon.shareAudioFile
+        case .sharePlaylist(let isActive):
+            return isActive ? "person.crop.circle.badge.checkmark" : "person.crop.circle.badge.plus"
         case .removeFromPlaylist:
             return EnsembleDesign.Icon.removeFromPlaylist
         case .removeFromQueue:
             return EnsembleDesign.Icon.removeCircle
         case .deleteTrack, .deleteAlbum, .deletePlaylist:
             return EnsembleDesign.Icon.delete
+        case .leavePlaylist:
+            return "rectangle.portrait.and.arrow.right"
         }
     }
 }

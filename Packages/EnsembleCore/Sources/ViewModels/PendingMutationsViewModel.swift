@@ -1,6 +1,9 @@
+import AsyncAlgorithms
 import Combine
 import EnsemblePersistence
+import EnsembleSupport
 import Foundation
+import Observation
 
 /// Display model for a single pending or failed mutation
 public struct PendingMutationRow: Identifiable {
@@ -14,15 +17,18 @@ public struct PendingMutationRow: Identifiable {
 
 /// ViewModel for the Pending Mutations screen showing offline-queued changes
 @MainActor
-public final class PendingMutationsViewModel: ObservableObject {
-    @Published public private(set) var rows: [PendingMutationRow] = []
-    @Published public private(set) var isLoading = false
+@Observable
+public final class PendingMutationsViewModel {
+    public private(set) var rows: [PendingMutationRow] = []
+    public private(set) var isLoading = false
 
     private let mutationCoordinator: MutationCoordinator
     private let repository: PendingMutationRepositoryProtocol
     private let libraryRepository: LibraryRepositoryProtocol
     private let playlistRepository: PlaylistRepositoryProtocol
     private var cancellables = Set<AnyCancellable>()
+    @ObservationIgnored private var subscriptions: [StreamSubscription] = []
+    @ObservationIgnored private var isStarted = false
 
     public init(
         mutationCoordinator: MutationCoordinator,
@@ -34,16 +40,16 @@ public final class PendingMutationsViewModel: ObservableObject {
         self.repository = repository
         self.libraryRepository = libraryRepository
         self.playlistRepository = playlistRepository
+    }
 
-        // Refresh rows whenever the queue count changes (drain/enqueue events)
-        mutationCoordinator.$pendingCount
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    await self?.loadMutations()
-                }
-            }
-            .store(in: &cancellables)
+    /// Starts refreshing rows whenever the queue count changes (drain and
+    /// enqueue events). Safe to call on every appearance.
+    public func start() {
+        guard !isStarted else { return }
+        isStarted = true
+        subscriptions.append(mutationCoordinator.pendingCounts().observe(self) { model, _ in
+            Task { await model.loadMutations() }
+        })
     }
 
     // MARK: - Public
@@ -144,11 +150,10 @@ public final class PendingMutationsViewModel: ObservableObject {
         )
 
         if let rating = payload.rating {
-            // rating >= 8 = loved (5-star), 1–7 = disliked (1-star). Matches TrackRating.from(rating:).
-            if rating >= 8 {
-                return "Set \(trackTitle) as Loved"
-            } else {
-                return "Set \(trackTitle) as Disliked"
+            switch MediaRating(rating: rating) {
+            case .favorite: return "Set \(trackTitle) as Loved"
+            case .disliked: return "Set \(trackTitle) as Disliked"
+            case .unrated: return "Update rating for \(trackTitle)"
             }
         } else {
             return "Removed rating from \(trackTitle)"
@@ -162,8 +167,12 @@ public final class PendingMutationsViewModel: ObservableObject {
         ) else {
             return "Update favorite"
         }
-        let action = (payload.rating ?? 0) >= 8 ? "Favorite" : "Unfavorite"
-        return "\(action) \(payload.kind.rawValue) \(payload.ratingKey)"
+        let item = "\(payload.kind.rawValue) \(payload.ratingKey)"
+        switch MediaRating(rating: payload.rating ?? 0) {
+        case .favorite: return "Favorite \(item)"
+        case .disliked: return "Dislike \(item)"
+        case .unrated: return "Remove rating from \(item)"
+        }
     }
 
     private func describePlaylistAdd(_ mutation: CDPendingMutation) async -> String {

@@ -1,3 +1,4 @@
+#if !os(tvOS)
 import EnsembleCore
 import SwiftUI
 
@@ -6,6 +7,26 @@ import UIKit
 #elseif canImport(AppKit)
 import AppKit
 #endif
+
+struct MiniPlayerSurface: ViewModifier {
+    var style: MiniPlayer.SurfaceStyle = .automatic
+    let cornerRadius: CGFloat
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if style == .automatic, #available(iOS 26, macOS 26, *) {
+            content
+                .clipShape(shape)
+                .glassEffect(in: .rect(cornerRadius: cornerRadius))
+        } else {
+            content
+                .background(MiniPlayerBackground(pillCornerRadius: cornerRadius))
+                .clipShape(shape)
+                .elevation(.raised)
+        }
+    }
+}
 
 /// Handcrafted system-material background used on iOS 15-25.
 ///
@@ -56,3 +77,4 @@ struct MiniPlayerBackground: View {
     }
 
 }
+#endif

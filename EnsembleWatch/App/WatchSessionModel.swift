@@ -5,9 +5,16 @@ import MediaPlayer
 import UIKit
 import WatchConnectivity
 
+/// A play, shuffle or radio for the iPhone. With a collection the iPhone reads the whole list itself; `tracks`
+/// (or `loadTracks`) stand in when it can't.
 struct WatchRemoteQueueReplacementRequest {
     let kind: WatchCompanionCommandKind
-    let tracks: [WatchCompanionTrackPayload]
+    var tracks: [WatchCompanionTrackPayload] = []
+    var startIndex: Int?
+    var collection: EnsembleCompanionCollection?
+    /// The tapped track `.play` starts at.
+    var start: WatchCompanionTrackPayload?
+    var loadTracks: (@MainActor () async -> [WatchCompanionTrackPayload])?
 }
 
 @MainActor
@@ -29,6 +36,8 @@ final class WatchSessionModel: NSObject, ObservableObject {
     private var inFlightCommandID: UUID?
     private var inFlightCompletion: ((Bool, String?) -> Void)?
     private var inFlightQueueReplacement: WatchRemoteQueueReplacementRequest?
+    /// Sends the tracks when the iPhone can't read the in-flight command's collection.
+    private var inFlightFallback: (@MainActor () async -> Void)?
     private var requestedQueueArtworkRevision: Int?
     private var remoteCommandTargets: [(MPRemoteCommand, Any)] = []
     private var systemArtwork: (data: Data, artwork: MPMediaItemArtwork)?
@@ -36,10 +45,46 @@ final class WatchSessionModel: NSObject, ObservableObject {
     override init() {
         super.init()
         activate()
+        #if DEBUG
+        startAutomationPhoneTicks()
+        #endif
     }
+
+    #if DEBUG
+    private var automationTickTimer: Timer?
+
+    /// `-EnsembleAutomationPhoneTicks YES`: applies a playing iPhone snapshot every second, as a paired iPhone
+    /// does while it plays, so a simulator can show what those updates cost.
+    private func startAutomationPhoneTicks() {
+        guard UserDefaults.standard.bool(forKey: "EnsembleAutomationPhoneTicks") else { return }
+        var tick = 0.0
+        automationTickTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                tick += 1
+                self.apply(WatchCompanionSessionSnapshot(
+                    currentTrack: WatchCompanionTrackSnapshot(
+                        id: "automation", sourceKey: nil, title: "Automation Tick", artistName: "Probe",
+                        albumTitle: nil, artworkData: nil
+                    ),
+                    playbackState: .playing, playbackError: nil, currentTime: tick, duration: 600,
+                    currentQueueIndex: 0, queueCount: 1, isShuffleEnabled: false, repeatMode: .off,
+                    updatedAt: Date(), supportsCollections: true
+                ))
+                self.updateSystemNowPlayingProxy()
+                self.statusMessage = "Connected to iPhone"
+            }
+        }
+    }
+    #endif
 
     var isPlaying: Bool {
         snapshot?.playbackState.isPlaying ?? false
+    }
+
+    /// The iPhone is reachable and playing, so playback started on the Watch should go there.
+    var isPlayingOnPhone: Bool {
+        isReachable && isPlaying
     }
 
     var currentTrackTitle: String {
@@ -79,33 +124,112 @@ final class WatchSessionModel: NSObject, ObservableObject {
         snapshot?.isQueueProtected == true
     }
 
-    @discardableResult
-    func requestQueueReplacement(
-        _ kind: WatchCompanionCommandKind,
-        tracks: [WatchCompanionTrackPayload]
-    ) -> Bool {
-        guard !tracks.isEmpty else { return false }
-        guard kind == .play || kind == .shuffle || kind == .radio else {
-            send(kind, tracks: tracks)
-            return true
-        }
+    /// The iPhone reads a named list from its own library, so the Watch need not send every track.
+    var supportsCollections: Bool {
+        snapshot?.supportsCollections == true
+    }
+
+    func requestQueueReplacement(_ request: WatchRemoteQueueReplacementRequest) {
+        guard request.collection != nil || !request.tracks.isEmpty || request.loadTracks != nil else { return }
         if shouldConfirmQueueReplacement {
-            pendingQueueReplacement = WatchRemoteQueueReplacementRequest(kind: kind, tracks: tracks)
-            return false
+            pendingQueueReplacement = request
+            return
         }
-        send(kind, queueRevision: snapshot?.queueRevision, tracks: tracks)
-        return true
+        perform(request, confirmed: false)
     }
 
     func confirmQueueReplacement() {
         guard let request = pendingQueueReplacement else { return }
         pendingQueueReplacement = nil
-        send(
-            request.kind,
-            queueRevision: snapshot?.queueRevision,
-            tracks: request.tracks,
-            booleanValue: true
-        )
+        perform(request, confirmed: true)
+    }
+
+    /// Play Next, Play Last or Add to Playlist on a list: the collection when the iPhone can read it, else its tracks.
+    func requestAction(
+        _ kind: WatchCompanionCommandKind,
+        collection: EnsembleCompanionCollection?,
+        targetID: String? = nil,
+        targetSourceKey: String? = nil,
+        loadTracks: @escaping @MainActor () async -> [WatchCompanionTrackPayload]
+    ) {
+        let sendTracks: @MainActor () async -> Void = { [weak self] in
+            let tracks = await loadTracks()
+            guard let self, let fitted = self.fitting(kind, tracks, startIndex: nil) else { return }
+            self.send(kind, tracks: fitted.tracks, targetID: targetID, targetSourceKey: targetSourceKey)
+        }
+        if let collection, supportsCollections {
+            send(kind, collection: collection, targetID: targetID, targetSourceKey: targetSourceKey, fallback: sendTracks)
+        } else {
+            Task { await sendTracks() }
+        }
+    }
+
+    private func perform(_ request: WatchRemoteQueueReplacementRequest, confirmed: Bool) {
+        let booleanValue: Bool? = confirmed ? true : nil
+        let sendTracks: @MainActor () async -> Void = { [weak self] in
+            var tracks = request.tracks
+            if tracks.isEmpty, let loadTracks = request.loadTracks { tracks = await loadTracks() }
+            let startIndex = request.startIndex ?? request.start.flatMap { start in
+                tracks.firstIndex {
+                    $0.id == start.id && $0.sourceKey == start.sourceKey && $0.playlistItemID == start.playlistItemID
+                }
+            }
+            guard let self, let fitted = self.fitting(request.kind, tracks, startIndex: startIndex) else { return }
+            self.send(
+                request.kind,
+                queueRevision: self.snapshot?.queueRevision,
+                tracks: fitted.tracks,
+                startIndex: fitted.startIndex,
+                booleanValue: booleanValue,
+                replacement: request
+            )
+        }
+        if let collection = request.collection, supportsCollections {
+            send(
+                request.kind,
+                itemID: request.start?.id,
+                itemSourceKey: request.start?.sourceKey,
+                itemPlaylistItemID: request.start?.playlistItemID,
+                queueRevision: snapshot?.queueRevision,
+                collection: collection,
+                booleanValue: booleanValue,
+                replacement: request,
+                fallback: sendTracks
+            )
+        } else {
+            Task { await sendTracks() }
+        }
+    }
+
+    /// Most of a Watch Connectivity message (about 64 KB) a track list may take.
+    private static let trackBudget = 56_000
+
+    /// `tracks` as one message can carry them: all when they fit, else the window around the tapped track for
+    /// Play, a random sample for Shuffle and Radio, the first ones for Play Next and Play Last. Nil, with a status,
+    /// for a playlist add, which must not drop tracks, or for no tracks.
+    private func fitting(
+        _ kind: WatchCompanionCommandKind,
+        _ tracks: [WatchCompanionTrackPayload],
+        startIndex: Int?
+    ) -> (tracks: [WatchCompanionTrackPayload], startIndex: Int?)? {
+        guard !tracks.isEmpty else { return nil }
+        let sample = Array(tracks.prefix(50))
+        let sampleSize = (try? encoder.encode(sample).count) ?? Self.trackBudget
+        let size = sampleSize * tracks.count / sample.count
+        guard size > Self.trackBudget else { return (tracks, startIndex) }
+        let limit = max(1, tracks.count * Self.trackBudget / size)
+        switch kind {
+        case .play:
+            let window = EnsembleCompanionQueuePolicy.playWindow(count: tracks.count, startIndex: startIndex ?? 0, limit: limit)
+            return (Array(tracks[window.range]), window.startIndex)
+        case .shuffle, .radio:
+            return (Array(tracks.shuffled().prefix(limit)), nil)
+        case .playNext, .playLast:
+            return (Array(tracks.prefix(limit)), nil)
+        default:
+            statusMessage = "Too many tracks to send to iPhone."
+            return nil
+        }
     }
 
     func cancelQueueReplacement() {
@@ -143,15 +267,24 @@ final class WatchSessionModel: NSObject, ObservableObject {
         itemPlaylistItemID: String? = nil,
         queueRevision: Int? = nil,
         tracks: [WatchCompanionTrackPayload]? = nil,
+        startIndex: Int? = nil,
+        collection: EnsembleCompanionCollection? = nil,
         booleanValue: Bool? = nil,
         repeatMode: WatchCompanionRepeatMode? = nil,
         targetID: String? = nil,
         targetSourceKey: String? = nil,
         targetTitle: String? = nil,
+        replacement: WatchRemoteQueueReplacementRequest? = nil,
+        fallback: (@MainActor () async -> Void)? = nil,
         completion: ((Bool, String?) -> Void)? = nil
     ) {
         guard WCSession.isSupported() else {
             completion?(false, "Watch Connectivity is unavailable.")
+            return
+        }
+        if let collection, !canControl(sourceKeys: collection.members.map(\.sourceKey)) {
+            statusMessage = "Source is not synced to iPhone."
+            completion?(false, statusMessage)
             return
         }
         if let tracks, !canControl(tracks) {
@@ -178,46 +311,48 @@ final class WatchSessionModel: NSObject, ObservableObject {
             itemPlaylistItemID: itemPlaylistItemID,
             queueRevision: queueRevision,
             tracks: tracks,
+            startIndex: startIndex,
+            collection: collection,
             booleanValue: booleanValue,
             repeatMode: repeatMode,
             targetID: targetID,
             targetSourceKey: targetSourceKey,
             targetTitle: targetTitle
         )
+        guard let payload = try? encoder.encode(command), payload.count < 65_000 else {
+            // Larger than one Watch Connectivity message; it would fail without a word.
+            statusMessage = "Too many tracks to send to iPhone."
+            completion?(false, statusMessage)
+            return
+        }
         inFlightCommandID = command.id
         inFlightCompletion = completion
+        inFlightFallback = fallback
         if kind == .play || kind == .shuffle || kind == .radio {
-            inFlightQueueReplacement = WatchRemoteQueueReplacementRequest(kind: kind, tracks: tracks ?? [])
+            inFlightQueueReplacement = replacement
+                ?? WatchRemoteQueueReplacementRequest(kind: kind, tracks: tracks ?? [], startIndex: startIndex)
         }
         isCommandInFlight = true
 
-        do {
-            let payload = try encoder.encode(command)
-            WCSession.default.sendMessage(
-                [WatchCompanionPayloadKey.command: payload],
-                replyHandler: { [weak self] reply in
-                    Task { @MainActor in
-                        self?.handleReply(reply)
-                    }
-                },
-                errorHandler: { [weak self] error in
-                    Task { @MainActor in
-                        guard let self, self.inFlightCommandID == command.id else { return }
-                        self.inFlightCommandID = nil
-                        self.isCommandInFlight = false
-                        self.inFlightQueueReplacement = nil
-                        self.statusMessage = error.localizedDescription
-                        self.finishCommand(false, error.localizedDescription)
-                    }
+        WCSession.default.sendMessage(
+            [WatchCompanionPayloadKey.command: payload],
+            replyHandler: { [weak self] reply in
+                Task { @MainActor in
+                    self?.handleReply(reply)
                 }
-            )
-        } catch {
-            inFlightCommandID = nil
-            isCommandInFlight = false
-            inFlightQueueReplacement = nil
-            statusMessage = error.localizedDescription
-            finishCommand(false, error.localizedDescription)
-        }
+            },
+            errorHandler: { [weak self] error in
+                Task { @MainActor in
+                    guard let self, self.inFlightCommandID == command.id else { return }
+                    self.inFlightCommandID = nil
+                    self.isCommandInFlight = false
+                    self.inFlightQueueReplacement = nil
+                    self.inFlightFallback = nil
+                    self.statusMessage = error.localizedDescription
+                    self.finishCommand(false, error.localizedDescription)
+                }
+            }
+        )
     }
 
     func requestQueue() {
@@ -254,6 +389,7 @@ final class WatchSessionModel: NSObject, ObservableObject {
         guard let responseData = reply[WatchCompanionPayloadKey.response] as? Data else {
             inFlightCommandID = nil
             inFlightQueueReplacement = nil
+            inFlightFallback = nil
             isCommandInFlight = false
             statusMessage = "iPhone returned an invalid response."
             finishCommand(false, statusMessage)
@@ -280,11 +416,19 @@ final class WatchSessionModel: NSObject, ObservableObject {
             }
             if let errorMessage = response.errorMessage, !response.accepted {
                 statusMessage = errorMessage
-                if response.snapshot?.isQueueProtected == true {
+                if response.snapshot?.isQueueProtected == true, response.needsTracks != true {
                     pendingQueueReplacement = inFlightQueueReplacement
                 }
             }
             inFlightQueueReplacement = nil
+            let fallback = inFlightFallback
+            inFlightFallback = nil
+            if response.needsTracks == true, let fallback {
+                // The iPhone can't read this list; send its tracks instead.
+                finishCommand(true, nil)
+                Task { await fallback() }
+                return
+            }
             finishCommand(response.accepted, response.errorMessage)
             if let queue = response.queue, inFlightCommandID == nil {
                 requestQueueArtworkIfNeeded(for: queue)
@@ -293,6 +437,7 @@ final class WatchSessionModel: NSObject, ObservableObject {
             inFlightCommandID = nil
             isCommandInFlight = false
             inFlightQueueReplacement = nil
+            inFlightFallback = nil
             statusMessage = error.localizedDescription
             finishCommand(false, error.localizedDescription)
         }
@@ -364,7 +509,8 @@ final class WatchSessionModel: NSObject, ObservableObject {
             queueRevision: incoming.queueRevision,
             isAutoplayEnabled: incoming.isAutoplayEnabled,
             enabledSourceKeys: incoming.enabledSourceKeys,
-            isQueueProtected: incoming.isQueueProtected
+            isQueueProtected: incoming.isQueueProtected,
+            supportsCollections: incoming.supportsCollections
         )
     }
 

@@ -9,14 +9,12 @@ final class TestKeychain: KeychainServiceProtocol, @unchecked Sendable {
     private var storage: [String: String] = [:]
     private var syncStorage: [String: String] = [:]
     var localReadFailure: Failure?
-    var localReadDelay: TimeInterval = 0
 
     func save(_ value: String, forKey key: String) throws {
         storage[key] = value
     }
 
     func get(_ key: String) throws -> String? {
-        Thread.sleep(forTimeInterval: localReadDelay)
         if let localReadFailure {
             throw localReadFailure
         }

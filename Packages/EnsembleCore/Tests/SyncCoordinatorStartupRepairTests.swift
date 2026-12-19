@@ -12,7 +12,7 @@ final class SyncCoordinatorStartupRepairTests: XCTestCase {
         libraryId: "1"
     )
 
-    private final class RecordingSyncProvider: MusicSourceSyncProvider, @unchecked Sendable {
+    private final class RecordingSyncProvider: MusicSourceConnector, @unchecked Sendable {
         let sourceIdentifier: MusicSourceIdentifier
         private(set) var fullLibrarySyncCount = 0
         private(set) var incrementalLibrarySyncCount = 0
@@ -23,44 +23,19 @@ final class SyncCoordinatorStartupRepairTests: XCTestCase {
             self.sourceIdentifier = sourceIdentifier
         }
 
-        func syncLibrary(
-            to repository: LibraryRepositoryProtocol,
-            progressHandler: @Sendable (Double) -> Void
-        ) async throws -> LibrarySyncResult {
-            fullLibrarySyncCount += 1
-            onFullLibrarySync?()
-            progressHandler(1.0)
-            return LibrarySyncResult(changedAlbums: 10, changedTracks: 50, changedGenres: 5)
-        }
-
-        func syncLibraryIncremental(
-            since timestamp: TimeInterval,
-            to repository: LibraryRepositoryProtocol,
-            progressHandler: @Sendable (Double) -> Void
-        ) async throws -> LibrarySyncResult {
+        func fetchLibrary(plan: LibrarySyncPlan) async throws -> LibraryBatch {
+            if plan.since == nil {
+                fullLibrarySyncCount += 1
+                onFullLibrarySync?()
+                return .writing(albums: 10, tracks: 50, genres: 5)
+            }
             incrementalLibrarySyncCount += 1
             onIncrementalLibrarySync?()
-            progressHandler(1.0)
-            return LibrarySyncResult()
+            return LibraryBatch(queryStartedAt: Date())
         }
 
-        func syncPlaylists(
-            to repository: PlaylistRepositoryProtocol,
-            progressHandler: @Sendable (Double) -> Void
-        ) async throws -> PlaylistSyncResult {
-            progressHandler(1.0)
-            return PlaylistSyncResult()
-        }
-
-        func syncPlaylistsIncremental(
-            to repository: PlaylistRepositoryProtocol,
-            forceOrphanCheck: Bool,
-            progressHandler: @Sendable (Double) -> Void
-        ) async throws -> PlaylistSyncResult {
-            progressHandler(1.0)
-            return PlaylistSyncResult()
-        }
-
+        func fetchPlaylistHeaders() async throws -> PlaylistHeaderList { PlaylistHeaderList(headers: [], inventory: nil, queryStartedAt: Date()) }
+        func fetchPlaylistBodies(for headers: [PlaylistUpsertInput]) async throws -> [PlaylistEntry] { [] }
         func getStreamURL(
             for trackRatingKey: String,
             trackStreamKey: String?,
@@ -121,6 +96,7 @@ final class SyncCoordinatorStartupRepairTests: XCTestCase {
         )
 
         let networkMonitor = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 1_000,
             monitorQueue: DispatchQueue(label: "test.network.monitor"),
             monitorFactory: { SystemNetworkPathMonitor() }
@@ -137,7 +113,6 @@ final class SyncCoordinatorStartupRepairTests: XCTestCase {
         coordinator.healthCheckRunnerForTesting = { _, _ in
             ServerHealthChecker.CheckSummary(checkedCount: 1, skippedCount: 0)
         }
-        coordinator.refreshAPIClientConnectionsRunnerForTesting = {}
 
         let sourceKey = sourceId.compositeKey
         _ = try await libraryRepository.upsertMusicSource(
@@ -213,14 +188,24 @@ final class SyncCoordinatorStartupRepairTests: XCTestCase {
         let provider = RecordingSyncProvider(sourceIdentifier: sourceId)
         coordinator.installSyncProviderForTesting(provider)
 
+        let recent = MusicSourceIdentifier(type: .plex, accountId: "account-1", serverId: "server-1", libraryId: "2")
+        _ = try await libraryRepository.upsertMusicSource(
+            compositeKey: recent.compositeKey, type: "plex", accountId: recent.accountId,
+            serverId: recent.serverId, libraryId: recent.libraryId, displayName: "Recent", accountName: "tester"
+        )
+        try await libraryRepository.updateMusicSourceSyncTimestamp(compositeKey: recent.compositeKey)
+        let recentProvider = RecordingSyncProvider(sourceIdentifier: recent)
+        coordinator.installSyncProviderForTesting(recentProvider)
         await coordinator.performStartupSync()
 
+        XCTAssertEqual(recentProvider.incrementalLibrarySyncCount, 1)
+        XCTAssertEqual(recentProvider.fullLibrarySyncCount, 0)
         XCTAssertEqual(provider.fullLibrarySyncCount, 1)
         XCTAssertEqual(provider.incrementalLibrarySyncCount, 0)
         XCTAssertNotNil(coordinator.lastStartupSyncCompletion)
     }
 
-    func testStartupSyncWaitsForHealthChecksAndInvalidatesPlexReconciliationCursors() async throws {
+    func testStartupSyncWaitsForHealthChecksAndKeepsFreshPlexReconciliationCursors() async throws {
         let stack = CoreDataStack.inMemory()
         let libraryRepository = LibraryRepository(coreDataStack: stack)
         let syncCursorRepository = SyncCursorRepository(coreDataStack: stack)
@@ -247,6 +232,7 @@ final class SyncCoordinatorStartupRepairTests: XCTestCase {
         )
 
         let networkMonitor = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 1_000,
             monitorQueue: DispatchQueue(label: "test.network.monitor"),
             monitorFactory: { SystemNetworkPathMonitor() }
@@ -261,7 +247,6 @@ final class SyncCoordinatorStartupRepairTests: XCTestCase {
             networkMonitor: networkMonitor,
             serverHealthChecker: serverHealthChecker
         )
-        coordinator.refreshAPIClientConnectionsRunnerForTesting = {}
 
         var healthChecksCompleted = false
         coordinator.healthCheckRunnerForTesting = { _, _ in
@@ -281,20 +266,12 @@ final class SyncCoordinatorStartupRepairTests: XCTestCase {
             accountName: "tester"
         )
         try await libraryRepository.updateMusicSourceSyncTimestamp(compositeKey: sourceKey)
+        let fullSync = Date(timeIntervalSinceNow: -3600)
         try await syncCursorRepository.recordFullSync(
             scopeKey: sourceKey,
-            scopeType: .plexLibrary,
-            at: Date()
+            scopeType: .library,
+            at: fullSync
         )
-        let serverSourceKey = MediaSourceIdentity.serverSourceKey(for: sourceId)
-        try await syncCursorRepository.recordFullSync(
-            scopeKey: serverSourceKey,
-            scopeType: .serverPlaylists,
-            at: Date()
-        )
-        let legacyPlaylistKey = PlexMusicSourceSyncProvider.playlistOrphanCheckKey(for: serverSourceKey)
-        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: legacyPlaylistKey)
-        defer { UserDefaults.standard.removeObject(forKey: legacyPlaylistKey) }
 
         let provider = RecordingSyncProvider(sourceIdentifier: sourceId)
         var syncObservedCompletedHealthChecks = false
@@ -316,14 +293,9 @@ final class SyncCoordinatorStartupRepairTests: XCTestCase {
         XCTAssertEqual(provider.incrementalLibrarySyncCount, 1)
         let cursor = try await syncCursorRepository.fetchCursor(
             scopeKey: sourceKey,
-            scopeType: .plexLibrary
+            scopeType: .library
         )
-        XCTAssertNil(cursor)
-        let playlistCursor = try await syncCursorRepository.fetchCursor(
-            scopeKey: serverSourceKey,
-            scopeType: .serverPlaylists
-        )
-        XCTAssertNil(playlistCursor?.lastInventorySyncAt)
-        XCTAssertNil(UserDefaults.standard.object(forKey: legacyPlaylistKey))
+        XCTAssertEqual(cursor?.lastInventorySyncAt, fullSync)
+        XCTAssertEqual(cursor?.lastFullSyncAt, fullSync)
     }
 }

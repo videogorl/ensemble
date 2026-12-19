@@ -678,6 +678,8 @@ final class MusicSourceAccountDetailViewModelTests: XCTestCase {
             libraryRepository: harness.libraryRepository
         )
 
+        viewModel.start()
+
         let refreshTask = Task { await viewModel.performInitialRefreshIfNeeded() }
         await gatedDiscovery.waitForStart()
 
@@ -703,6 +705,7 @@ final class MusicSourceAccountDetailViewModelTests: XCTestCase {
         let libraryRepository = LibraryRepository(coreDataStack: stack)
         let playlistRepository = PlaylistRepository(coreDataStack: stack)
         let networkMonitor = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 1_000,
             monitorQueue: DispatchQueue(label: "test.network.monitor"),
             monitorFactory: { SystemNetworkPathMonitor() }
@@ -718,13 +721,14 @@ final class MusicSourceAccountDetailViewModelTests: XCTestCase {
         let discoveryService = MockDiscoveryService()
         let mutationCoordinator = MutationCoordinator(
             repository: MockPendingMutationRepository(),
+            coreDataStack: .inMemory(),
+            toastCenter: ToastCenter(),
             networkMonitor: networkMonitor,
             syncCoordinator: syncCoordinator
         )
 
         let wsc = PlexWebSocketCoordinator(
             accountManager: accountManager,
-            connectionRegistry: ServerConnectionRegistry(),
             networkMonitor: networkMonitor,
             clientIdentifier: "test"
         )
@@ -741,7 +745,7 @@ final class MusicSourceAccountDetailViewModelTests: XCTestCase {
     }
 
     private func makeViewModel(accountId: String, harness: Harness) -> MusicSourceAccountDetailViewModel {
-        MusicSourceAccountDetailViewModel(
+        let viewModel = MusicSourceAccountDetailViewModel(
             accountId: accountId,
             accountManager: harness.accountManager,
             accountDiscoveryService: harness.discoveryService,
@@ -750,6 +754,8 @@ final class MusicSourceAccountDetailViewModelTests: XCTestCase {
             webSocketCoordinator: harness.webSocketCoordinator,
             libraryRepository: harness.libraryRepository
         )
+        viewModel.start()
+        return viewModel
     }
 
     private func makeAccount(

@@ -1,20 +1,28 @@
 import Combine
+import EnsembleSupport
 import Foundation
+import Observation
 
 @MainActor
-public final class NowPlayingPlaybackProjection: ObservableObject {
-    @Published public private(set) var currentTrack: Track?
-    @Published public private(set) var playbackState: PlaybackState = .stopped
-    @Published public private(set) var duration: TimeInterval = 0
-    @Published public private(set) var isCurrentTrackPlayable = false
-    @Published public private(set) var isShuffleEnabled = false
-    @Published public private(set) var repeatMode: RepeatMode = .off
-    @Published public private(set) var isSmartMixTransitionActive = false
+@Observable
+public final class NowPlayingPlaybackProjection {
+    public private(set) var currentTrack: Track?
+    public private(set) var playbackState: PlaybackState = .stopped
+    public private(set) var duration: TimeInterval = 0 {
+        didSet { durationSubject.send(duration) }
+    }
+    public private(set) var isCurrentTrackPlayable = false
+    public private(set) var playbackUnavailableReason: String?
+    public private(set) var scanStatus: PlaybackScanStatus?
+    public private(set) var isShuffleEnabled = false
+    public private(set) var repeatMode: RepeatMode = .off
+    public private(set) var isSmartMixTransitionActive = false
 
     private let progressSubject = CurrentValueSubject<Double, Never>(0)
     private let bufferedProgressSubject = CurrentValueSubject<Double, Never>(0)
     private let currentTimeSubject = CurrentValueSubject<TimeInterval, Never>(0)
     private let waveformSubject = CurrentValueSubject<[Double], Never>([])
+    private let durationSubject = CurrentValueSubject<TimeInterval, Never>(0)
 
     public var progressPublisher: AnyPublisher<Double, Never> {
         progressSubject.eraseToAnyPublisher()
@@ -29,7 +37,7 @@ public final class NowPlayingPlaybackProjection: ObservableObject {
     }
 
     public var durationPublisher: AnyPublisher<TimeInterval, Never> {
-        $duration.eraseToAnyPublisher()
+        durationSubject.eraseToAnyPublisher()
     }
 
     public var waveformPublisher: AnyPublisher<[Double], Never> {
@@ -64,17 +72,8 @@ public final class NowPlayingPlaybackProjection: ObservableObject {
         max(0, duration)
     }
 
-    public var formattedCurrentTime: String {
-        MediaFormatters.trackClock(currentTime)
-    }
-
     public var formattedDuration: String {
         MediaFormatters.trackClock(duration)
-    }
-
-    public var formattedRemainingTime: String {
-        let remaining = max(0, scrubberDuration - currentTime)
-        return MediaFormatters.negativeTrackClock(remaining)
     }
 
     func updateCurrentTrack(_ track: Track?) {
@@ -93,9 +92,15 @@ public final class NowPlayingPlaybackProjection: ObservableObject {
         duration = sanitized
     }
 
-    func updatePlaybackAvailability(_ isPlayable: Bool) {
-        guard isCurrentTrackPlayable != isPlayable else { return }
-        isCurrentTrackPlayable = isPlayable
+    func updatePlaybackAvailability(_ availability: TrackAvailability?) {
+        let isPlayable = availability?.canPlay ?? false
+        if isCurrentTrackPlayable != isPlayable { isCurrentTrackPlayable = isPlayable }
+        let reason = availability?.userMessage
+        if playbackUnavailableReason != reason { playbackUnavailableReason = reason }
+    }
+
+    func updateScanStatus(_ status: PlaybackScanStatus?) {
+        if scanStatus != status { scanStatus = status }
     }
 
     func updateShuffle(_ isEnabled: Bool) {
@@ -134,18 +139,33 @@ public final class NowPlayingPlaybackProjection: ObservableObject {
 }
 
 @MainActor
-public final class NowPlayingQueueProjection: ObservableObject {
-    @Published public private(set) var queue: [QueueItem] = []
-    @Published public private(set) var currentQueueIndex: Int = -1
-    @Published public private(set) var playbackHistory: [QueueItem] = []
-    @Published public private(set) var showHistory = false
-    @Published public private(set) var isAutoplayEnabled = false
-    @Published public private(set) var isSmartMixEnabled = false
-    @Published public private(set) var recommendationsExhausted = false
+@Observable
+public final class NowPlayingQueueProjection {
+    public private(set) var queue: [QueueItem] = []
+    public private(set) var currentQueueIndex: Int = -1
+    public private(set) var playbackHistory: [QueueItem] = []
+    public private(set) var showHistory = false
+    public private(set) var isAutoplayEnabled = false
+    public private(set) var isSmartMixEnabled = false
+    public private(set) var recommendationsExhausted = false
+    /// A Smart Shuffle is still settling the order of the unplayed queue.
+    public private(set) var isSmartShuffleRefining = false
+    @ObservationIgnored private var snapshotSubscription: StreamSubscription?
 
     public var currentQueueItem: QueueItem? {
         guard currentQueueIndex >= 0, currentQueueIndex < queue.count else { return nil }
         return queue[currentQueueIndex]
+    }
+
+    func bind(to playbackService: PlaybackServiceProtocol) {
+        snapshotSubscription = playbackService.snapshots().observe(self) { projection, snapshot in
+            projection.updateQueue(snapshot.queue)
+            projection.updateCurrentQueueIndex(snapshot.currentQueueIndex)
+            projection.updatePlaybackHistory(snapshot.history)
+            if projection.isSmartShuffleRefining != snapshot.isSmartShuffleRefining {
+                projection.isSmartShuffleRefining = snapshot.isSmartShuffleRefining
+            }
+        }
     }
 
     func updateQueue(_ newQueue: [QueueItem]) {
@@ -186,26 +206,34 @@ public final class NowPlayingQueueProjection: ObservableObject {
 }
 
 @MainActor
-public final class NowPlayingArtworkProjection: ObservableObject {
+@Observable
+public final class NowPlayingArtworkProjection {
     public struct State {
         public let currentTrack: Track?
         public let artworkIdentityKey: String?
         public let artworkImage: PlatformImage?
         public let blurredArtworkImage: PlatformImage?
+        public let artworkPalette: ArtworkPalette?
         public let isLoading: Bool
     }
 
-    @Published public private(set) var state = State(
+    public private(set) var state = State(
         currentTrack: nil,
         artworkIdentityKey: nil,
         artworkImage: nil,
         blurredArtworkImage: nil,
+        artworkPalette: nil,
         isLoading: false
     )
 
     public var currentTrack: Track? { state.currentTrack }
     public var artworkImage: PlatformImage? { state.artworkImage }
     public var blurredArtworkImage: PlatformImage? { state.blurredArtworkImage }
+    public var artworkPalette: ArtworkPalette? { state.artworkPalette }
+
+    public var isPreparingBackdrop: Bool {
+        state.isLoading || (state.artworkImage != nil && state.artworkPalette == nil)
+    }
 
     @discardableResult
     func beginLoading(
@@ -220,11 +248,14 @@ public final class NowPlayingArtworkProjection: ObservableObject {
                 ?? ArtworkBlurRenderer.cachedBlurredImage(for: $0.image)
         }
         let needsLoad = !keepsResolvedArtwork && cached == nil
+        let keepsDisplayedArtwork = keepsResolvedArtwork || needsLoad
         state = State(
             currentTrack: track,
             artworkIdentityKey: cached?.identityKey ?? (keepsResolvedArtwork ? state.artworkIdentityKey : nil),
-            artworkImage: cached?.image ?? (keepsResolvedArtwork ? state.artworkImage : nil),
-            blurredArtworkImage: cachedBlurredArtwork ?? (keepsResolvedArtwork ? state.blurredArtworkImage : nil),
+            artworkImage: cached?.image ?? (keepsDisplayedArtwork ? state.artworkImage : nil),
+            blurredArtworkImage: cachedBlurredArtwork ?? (keepsDisplayedArtwork ? state.blurredArtworkImage : nil),
+            artworkPalette: cached.flatMap { ArtworkPalette.cached(for: $0.blurCacheKey) }
+                ?? (keepsDisplayedArtwork ? state.artworkPalette : nil),
             isLoading: needsLoad
         )
         return needsLoad
@@ -232,27 +263,32 @@ public final class NowPlayingArtworkProjection: ObservableObject {
 
     func resolveArtwork(_ resolved: ArtworkResolvedImage, for track: Track) {
         guard state.currentTrack?.sourceScopedID == track.sourceScopedID else { return }
+        let cachedBlurredArtwork =
+            ArtworkBlurRenderer.memoryCachedBlurredImage(forStableKey: resolved.blurCacheKey)
+            ?? ArtworkBlurRenderer.cachedBlurredImage(for: resolved.image)
         state = State(
             currentTrack: track,
             artworkIdentityKey: resolved.identityKey,
             artworkImage: resolved.image,
-            blurredArtworkImage: nil,
+            blurredArtworkImage: cachedBlurredArtwork ?? state.blurredArtworkImage,
+            artworkPalette: ArtworkPalette.cached(for: resolved.blurCacheKey),
             isLoading: false
         )
     }
 
-    func resolveBlurredArtwork(
+    func resolveBackdrop(
         _ image: PlatformImage?,
-        identityKey: String,
-        trackIdentity: String
+        palette: ArtworkPalette,
+        artwork: ArtworkResolvedImage,
+        didFinishBlur: Bool = false
     ) {
-        guard state.currentTrack?.sourceScopedID == trackIdentity,
-              state.artworkIdentityKey == identityKey else { return }
+        guard state.artworkIdentityKey == artwork.identityKey, state.artworkImage === artwork.image else { return }
         state = State(
             currentTrack: state.currentTrack,
             artworkIdentityKey: state.artworkIdentityKey,
             artworkImage: state.artworkImage,
-            blurredArtworkImage: image,
+            blurredArtworkImage: didFinishBlur ? image : (image ?? state.blurredArtworkImage),
+            artworkPalette: palette,
             isLoading: false
         )
     }
@@ -263,22 +299,24 @@ public final class NowPlayingArtworkProjection: ObservableObject {
             artworkIdentityKey: nil,
             artworkImage: nil,
             blurredArtworkImage: nil,
-            isLoading: track != nil
+            artworkPalette: nil,
+            isLoading: false
         )
     }
 }
 
 @MainActor
-public final class NowPlayingLyricsProjection: ObservableObject {
-    @Published public private(set) var lyricsState: LyricsState = .notAvailable
-    @Published public private(set) var lyricsSource: LyricsSource = .none
-    @Published public private(set) var instrumentalGapAfterIndices: Set<Int> = []
-    @Published public private(set) var hasIntroInstrumentalGap = false
-    @Published public private(set) var hasOutroInstrumentalGap = false
-    @Published public private(set) var isInstrumentalModeActive = false
-    @Published public private(set) var hasChordLyrics = false
-    @Published public private(set) var isChordModeEnabled = false
-    @Published public private(set) var isDisplayingChordLyrics = false
+@Observable
+public final class NowPlayingLyricsProjection {
+    public private(set) var lyricsState: LyricsState = .notAvailable
+    public private(set) var lyricsSource: LyricsSource = .none
+    public private(set) var instrumentalGapAfterIndices: Set<Int> = []
+    public private(set) var hasIntroInstrumentalGap = false
+    public private(set) var hasOutroInstrumentalGap = false
+    public private(set) var isInstrumentalModeActive = false
+    public private(set) var hasChordLyrics = false
+    public private(set) var isChordModeEnabled = false
+    public private(set) var isDisplayingChordLyrics = false
     public let isInstrumentalModeSupported: Bool
 
     private let currentLineIndexSubject = CurrentValueSubject<Int?, Never>(nil)
@@ -295,22 +333,6 @@ public final class NowPlayingLyricsProjection: ObservableObject {
 
     public var lyricsScrollTargetIndex: Int? {
         scrollTargetIndexSubject.value
-    }
-
-    public var instrumentalProgress: Double? {
-        instrumentalProgressSubject.value
-    }
-
-    public var currentLyricsLineIndexPublisher: AnyPublisher<Int?, Never> {
-        currentLineIndexSubject.eraseToAnyPublisher()
-    }
-
-    public var lyricsScrollTargetIndexPublisher: AnyPublisher<Int?, Never> {
-        scrollTargetIndexSubject.eraseToAnyPublisher()
-    }
-
-    public var instrumentalProgressPublisher: AnyPublisher<Double?, Never> {
-        instrumentalProgressSubject.eraseToAnyPublisher()
     }
 
     func updateLyricsState(_ state: LyricsState) {
@@ -374,16 +396,17 @@ public final class NowPlayingLyricsProjection: ObservableObject {
 }
 
 @MainActor
-public final class NowPlayingRatingProjection: ObservableObject {
-    @Published public private(set) var currentTrack: Track?
-    @Published public private(set) var currentRating: TrackRating = .none
-    @Published public private(set) var displayRatingsRevision: UInt64 = 0
+@Observable
+public final class NowPlayingRatingProjection {
+    public private(set) var currentTrack: Track?
+    public private(set) var currentRating: MediaRating = .unrated
+    public private(set) var displayRatingsRevision: UInt64 = 0
 
     private var displayRatingsByTrackIdentity: [String: Int] = [:]
 
     public func isTrackFavorited(_ track: Track) -> Bool {
         if let displayRating = displayRatingsByTrackIdentity[track.playbackIdentity] {
-            return displayRating >= 8
+            return MediaRating(rating: displayRating) == .favorite
         }
         return track.isFavorite
     }
@@ -392,13 +415,13 @@ public final class NowPlayingRatingProjection: ObservableObject {
         guard currentTrack != track else { return }
         currentTrack = track
         if let track {
-            currentRating = TrackRating.from(rating: displayRating ?? track.rating)
+            currentRating = MediaRating(rating: displayRating ?? track.rating)
         } else {
-            currentRating = .none
+            currentRating = .unrated
         }
     }
 
-    func updateCurrentRating(_ rating: TrackRating) {
+    func updateCurrentRating(_ rating: MediaRating) {
         guard currentRating != rating else { return }
         currentRating = rating
     }

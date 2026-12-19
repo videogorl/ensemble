@@ -12,12 +12,12 @@ public struct SearchView: View {
             ProxyRepresentation(exporting: \.id)
         }
     }
-    @StateObject private var viewModel: SearchViewModel
+    @State private var viewModel: SearchViewModel
     let nowPlayingVM: NowPlayingViewModel
     @FocusState private var isSearchFieldFocused: Bool
-    @ObservedObject private var pinnedVM: PinnedViewModel
-    @EnvironmentObject private var navigationCoordinator: NavigationCoordinator
-    @EnvironmentObject private var sourceActionPresenter: MediaSourceActionPresenter
+    private let pinnedVM: PinnedViewModel
+    @Environment(NavigationCoordinator.self) private var navigationCoordinator
+    @Environment(MediaSourceActionPresenter.self) private var sourceActionPresenter
     @State private var isPinnedExpanded = false
     @State private var collapsesPinsAfterDrag = false
     @State private var pinDragSource: ResolvedPin?
@@ -27,7 +27,6 @@ public struct SearchView: View {
     private let accountManager: AccountManager
     private let syncCoordinator: SyncCoordinator
     @State private var hasAnySources: Bool
-    @State private var hasAppleMusic: Bool
     @State private var isSyncing: Bool
     @State private var hasEnabledLibrariesState: Bool
     @State private var isRestoringCloudSources: Bool
@@ -35,49 +34,40 @@ public struct SearchView: View {
     @State private var currentTrackId: String?
     @State private var nvmRecentPlaylistTitle: String?
     // Targeted observation: only re-evaluate when these specific values change
-    @State private var activeDownloadTrackIdentities: Set<String>
-    @State private var availabilityGeneration: UInt64
-    @State private var isSearchTabActive = false
-    @State private var isSearchPathEmpty = true
-    @State private var isMoreSearchRootActive = false
+    private var activeDownloadTrackIdentities: Set<String> { deps.offlineDownloadService.activeDownloadTrackIdentities }
+    private var availabilityGeneration: UInt64 { deps.trackAvailabilityResolver.availabilityGeneration }
+    @State private var wasSearchTabActive = false
     @State private var preservesSearchChromeDuringTabExit = false
     @Environment(\.dismissSearch) private var dismissSearch
-    @Environment(\.dependencies) private var deps
+    @Environment(DependencyContainer.self) private var deps
     private let resultSection: SearchSection?
 
     public init(
         nowPlayingVM: NowPlayingViewModel,
-        viewModel: SearchViewModel? = nil,
-        pinnedVM: PinnedViewModel? = nil,
+        viewModel: SearchViewModel,
+        pinnedVM: PinnedViewModel,
+        dependencies container: DependencyContainer,
         resultSection: SearchSection? = nil
     ) {
-        let container = DependencyContainer.shared
         accountManager = container.accountManager
         syncCoordinator = container.syncCoordinator
-        _viewModel = StateObject(wrappedValue: viewModel ?? container.makeSearchViewModel())
+        _viewModel = State(initialValue: viewModel)
         self.nowPlayingVM = nowPlayingVM
-        self.pinnedVM = pinnedVM ?? container.makePinnedViewModel()
+        self.pinnedVM = pinnedVM
         self.resultSection = resultSection
         _hasAnySources = State(initialValue: container.accountManager.hasAnySources)
-        _hasAppleMusic = State(initialValue: container.accountManager.isAppleMusicEnabled)
         _isSyncing = State(initialValue: container.syncCoordinator.isSyncing)
         _hasEnabledLibrariesState = State(
             initialValue: !container.accountManager.enabledSources().isEmpty
         )
         _isRestoringCloudSources = State(initialValue: container.accountManager.isAwaitingCloudSources)
-        _activeDownloadTrackIdentities = State(
-            initialValue: container.offlineDownloadService.activeDownloadTrackIdentities
-        )
-        _availabilityGeneration = State(
-            initialValue: container.trackAvailabilityResolver.availabilityGeneration
-        )
     }
 
     public var body: some View {
         let baseContent = VStack(spacing: EnsembleDesign.Spacing.none) {
             #if os(iOS)
             if resultSection == nil,
-               hasAppleMusic,
+               viewModel.isAppleMusicScopeAvailable,
                isSearchFieldFocused || !viewModel.searchQuery.isEmpty {
                 Picker("Search", selection: $viewModel.scope) {
                     ForEach(SearchScope.allCases, id: \.self) { scope in
@@ -110,53 +100,34 @@ public struct SearchView: View {
             isSearchFieldFocused = true
         }
         .task {
+            viewModel.start()
             await viewModel.loadExploreContentIfNeeded()
             await pinnedVM.loadPinnedItemsIfNeeded()
         }
-        .miniPlayerBottomSpacing()
         .nowPlayingTrackListObservation(
             nowPlayingVM: nowPlayingVM,
             currentTrackId: $currentTrackId,
             recentPlaylistTitle: $nvmRecentPlaylistTitle
         )
-        .onReceive(accountManager.sourceConfigurationPublisher) { snapshot in
+        .onChange(of: accountManager.sourceConfigurationSnapshot, initial: true) { _, snapshot in
             if snapshot.hasAnySources != hasAnySources { hasAnySources = snapshot.hasAnySources }
             let enabledLibs = !snapshot.enabledSources.isEmpty
             if enabledLibs != hasEnabledLibrariesState { hasEnabledLibrariesState = enabledLibs }
         }
-        .onReceive(accountManager.$isAppleMusicEnabled) { enabled in
-            hasAppleMusic = enabled
-            hasAnySources = accountManager.hasAnySources
-            if !enabled, viewModel.scope == .appleMusic {
-                viewModel.scope = .library
-            }
-        }
-        .onReceive(syncCoordinator.$isSyncing) { syncing in
+        .onChange(of: syncCoordinator.isSyncing, initial: true) { _, syncing in
             if syncing != isSyncing { isSyncing = syncing }
         }
-        .onReceive(accountManager.$isAwaitingCloudSources) { awaiting in
+        .onChange(of: accountManager.isAwaitingCloudSources, initial: true) { _, awaiting in
             if awaiting != isRestoringCloudSources { isRestoringCloudSources = awaiting }
         }
-        .trackListRuntimeObservation(
-            activeDownloadTrackIdentities: $activeDownloadTrackIdentities,
-            availabilityGeneration: $availabilityGeneration
-        )
-        .onReceive(navigationCoordinator.$selectedTab) { tab in
+        .onChange(of: navigationCoordinator.selectedTab, initial: true) { _, tab in
             let isActive = tab == .search
-            if isSearchTabActive && !isActive {
+            if wasSearchTabActive && !isActive {
                 preservesSearchChromeDuringTabExit = true
             } else if isActive {
                 preservesSearchChromeDuringTabExit = false
             }
-            if isActive != isSearchTabActive { isSearchTabActive = isActive }
-        }
-        .onReceive(navigationCoordinator.$searchPath) { path in
-            let isEmpty = path.isEmpty
-            if isEmpty != isSearchPathEmpty { isSearchPathEmpty = isEmpty }
-        }
-        .onReceive(navigationCoordinator.$settingsPath) { path in
-            let isMoreRoot = Self.isMoreSearchRootPath(path)
-            if isMoreRoot != isMoreSearchRootActive { isMoreSearchRootActive = isMoreRoot }
+            if isActive != wasSearchTabActive { wasSearchTabActive = isActive }
         }
         .onChange(of: shouldShowSearchChrome) { shouldShow in
             EnsembleLogger.debug(
@@ -168,11 +139,6 @@ public struct SearchView: View {
         }
         .playlistActionPresentation(request: $playlistActionRequest, nowPlayingVM: nowPlayingVM)
         .libraryItemInfoPresentation(request: $libraryItemInfoRequest)
-        .onAppear {
-            isSearchTabActive = navigationCoordinator.selectedTab == .search
-            isSearchPathEmpty = navigationCoordinator.searchPath.isEmpty
-            isMoreSearchRootActive = Self.isMoreSearchRootPath(navigationCoordinator.settingsPath)
-        }
         // Keep the search controller mounted through the native tab handoff so
         // Search does not relayout under the outgoing tab transition frame.
         .task(id: preservesSearchChromeDuringTabExit) {
@@ -204,6 +170,9 @@ public struct SearchView: View {
                     }
             #endif
         }
+        #if os(tvOS)
+        content
+        #else
         if #available(iOS 18.0, macOS 15.0, *) {
             if shouldShowSearchChrome {
                 content.searchFocused($isSearchFieldFocused)
@@ -213,6 +182,19 @@ public struct SearchView: View {
         } else {
             content
         }
+        #endif
+    }
+
+    private var isSearchTabActive: Bool {
+        navigationCoordinator.selectedTab == .search
+    }
+
+    private var isSearchPathEmpty: Bool {
+        navigationCoordinator.searchPath.isEmpty
+    }
+
+    private var isMoreSearchRootActive: Bool {
+        Self.isMoreSearchRootPath(navigationCoordinator.settingsPath)
     }
 
     private var shouldShowSearchChrome: Bool {
@@ -237,7 +219,7 @@ public struct SearchView: View {
     }
 
     private func routeSearchResult(to destination: NavigationCoordinator.Destination) {
-        if EnsemblePlatformFeaturePolicy.current.usesSidebarRootNavigation {
+        if EnsemblePlatformFeaturePolicy.current.usesNativeBrowse {
             handleSearchResultNavigation()
             navigationCoordinator.navigateFromExternalSearch(to: destination)
         } else {
@@ -266,9 +248,11 @@ public struct SearchView: View {
 
     private func collapseSearchPresentation() {
         dismissSearch()
+        #if !os(tvOS)
         if #available(iOS 18.0, macOS 15.0, *) {
             isSearchFieldFocused = false
         }
+        #endif
     }
 
     // MARK: - Explore View (Empty State)
@@ -292,7 +276,7 @@ public struct SearchView: View {
                 manageSources: { navigationCoordinator.openProfile() }
             )
         } else {
-            ScrollView {
+            let content = ScrollView {
                 VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.exploreSectionSpacing) {
                     // Recent Searches
                     if !viewModel.recentSearches.isEmpty {
@@ -330,7 +314,8 @@ public struct SearchView: View {
                             id: \.id
                         ) { displayAlbum in
                             navigationCoordinator.routeLink(to: .albumDetail(displayAlbum)) {
-                                AlbumCard(displayAlbum: displayAlbum)
+                                MediaCard(album: displayAlbum)
+                                    .albumDragExport(displayAlbum.primaryAlbum)
                             }
                             .buttonStyle(.plain)
                             .contextMenu {
@@ -345,12 +330,11 @@ public struct SearchView: View {
                             EnsembleContentSectionHeader("Recommended for You")
                                 .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
 
-                            LazyVGrid(columns: gridColumns, spacing: EnsembleScaffold.Discovery.gridSpacing) {
+                            MediaGrid(.compact) {
                                 ForEach(recommendedDisplayItems) { item in
                                     recommendedItemCard(item)
                                 }
                             }
-                            .padding(.horizontal)
                         }
                     }
 
@@ -370,15 +354,14 @@ public struct SearchView: View {
                             EnsembleContentSectionHeader("Moods")
                                 .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
 
-                            LazyVGrid(columns: gridColumns, spacing: EnsembleScaffold.Discovery.gridSpacing) {
+                            MediaGrid(.compact) {
                                 ForEach(viewModel.allMoods) { mood in
                                     navigationCoordinator.routeLink(to: .moodTracks(mood: mood)) {
-                                        GenreCard(genre: Genre(id: mood.id, key: mood.key, title: mood.title))
+                                        MediaCard(genre: Genre(id: mood.id, key: mood.key, title: mood.title))
                                     }
                                     .buttonStyle(.plain)
                                 }
                             }
-                            .padding(.horizontal)
                         }
                     }
 
@@ -392,7 +375,7 @@ public struct SearchView: View {
                         emptyExploreView
                     }
                 }
-                .padding(.vertical)
+                .padding(.top)
             }
             .foregroundScrollActivity()
             .onAppear {
@@ -410,14 +393,23 @@ public struct SearchView: View {
             .refreshCommand {
                 await viewModel.loadExploreContent()
             }
-            .onDrop(
-                of: [.text],
-                delegate: PinnedGridBackgroundDropDelegate(
-                    viewModel: pinnedVM,
-                    begin: beginPinDrag,
-                    finish: { finishPinDrag() }
+            // Native reordering owns pin drops on iOS 27; a second drop target here takes them from it.
+            #if os(tvOS)
+            content
+            #else
+            if #available(iOS 27.0, macOS 27.0, *) {
+                content
+            } else {
+                content.onDrop(
+                    of: [.text],
+                    delegate: PinnedGridBackgroundDropDelegate(
+                        viewModel: pinnedVM,
+                        begin: beginPinDrag,
+                        finish: { finishPinDrag() }
+                    )
                 )
-            )
+            }
+            #endif
         }
     }
 
@@ -426,6 +418,13 @@ public struct SearchView: View {
     private var recentSearchesList: some View {
         let items = Array(viewModel.recentSearches.prefix(3))
 
+        #if os(tvOS)
+        // tvOS has no swipe actions; deleting a recent search comes with the TV search step.
+        VStack(spacing: 0) {
+            recentSearchRows(items)
+        }
+        .background(EnsembleDesign.Color.neutralBadge)
+        #else
         if #available(iOS 27.0, macOS 27.0, watchOS 27.0, *) {
             VStack(spacing: 0) {
                 recentSearchRows(items)
@@ -435,6 +434,7 @@ public struct SearchView: View {
         } else {
             legacyRecentSearchesList(items)
         }
+        #endif
     }
 
     @ViewBuilder
@@ -458,6 +458,7 @@ public struct SearchView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            #if !os(tvOS)
             .swipeActions(edge: .trailing) {
                 Button(role: .destructive) {
                     viewModel.removeRecentSearch(search)
@@ -465,9 +466,11 @@ public struct SearchView: View {
                     Label("Delete", systemImage: EnsembleDesign.Icon.delete)
                 }
             }
+            #endif
         }
     }
 
+    #if !os(tvOS)
     private func legacyRecentSearchesList(_ items: [String]) -> some View {
         let listHeight = CGFloat(items.count) * EnsembleScaffold.Discovery.recentSearchRowHeight
             + EnsembleScaffold.Discovery.recentSearchExtraHeight
@@ -500,12 +503,9 @@ public struct SearchView: View {
         .listStyle(.plain)
         .frame(height: listHeight)
 
-        if #available(iOS 16.0, macOS 13.0, watchOS 9.0, *) {
-            return AnyView(list.scrollDisabled(true))
-        } else {
-            return AnyView(list)
-        }
+        return AnyView(list.scrollDisabled(true))
     }
+    #endif
 
     private func exploreSection<T: Identifiable, ID: Hashable, Content: View>(
         title: String,
@@ -517,12 +517,11 @@ public struct SearchView: View {
             EnsembleContentSectionHeader(title)
                 .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
 
-            LazyVGrid(columns: gridColumns, spacing: EnsembleScaffold.Discovery.gridSpacing) {
+            MediaGrid(.compact) {
                 ForEach(items, id: id) { item in
                     content(item)
                 }
             }
-            .padding(.horizontal)
         }
     }
 
@@ -530,7 +529,8 @@ public struct SearchView: View {
         return Group {
             if let displayAlbum = displayItem.displayAlbum {
                 navigationCoordinator.routeLink(to: .albumDetail(displayAlbum)) {
-                    AlbumCard(displayAlbum: displayAlbum)
+                    MediaCard(album: displayAlbum)
+                        .albumDragExport(displayAlbum.primaryAlbum)
                 }
                 .buttonStyle(.plain)
                 .contextMenu {
@@ -544,7 +544,7 @@ public struct SearchView: View {
                         sourceKey: displayArtist.primaryArtist.sourceCompositeKey
                     )
                 ) {
-                    ArtistCard(artist: displayArtist.primaryArtist)
+                    MediaCard(artist: displayArtist)
                 }
                 .buttonStyle(.plain)
                 .contextMenu {
@@ -554,27 +554,23 @@ public struct SearchView: View {
                         nowPlayingVM: nowPlayingVM,
                         customPinAction: { isPinned in
                             if isPinned {
-                                deps.pinMutationWorkflow.unpinAll(identities: Set(displayArtist.artists.map(\.sourceScopedID)))
+                                deps.pinManager.unpinAll(identities: Set(displayArtist.artists.map(\.sourceScopedID)))
                             } else {
-                                deps.pinMutationWorkflow.pinAll(items: displayArtist.artists.map { artist in
+                                deps.pinManager.pinAll(items: displayArtist.artists.map { artist in
                                     (id: artist.id, sourceKey: artist.sourceCompositeKey ?? "", type: .artist, title: displayArtist.name)
                                 })
                             }
                         },
                         customIsPinned: {
                             displayArtist.artists.allSatisfy {
-                                deps.pinMutationWorkflow.isPinned(id: $0.id, sourceKey: $0.sourceCompositeKey ?? "")
+                                deps.pinManager.isPinned(id: $0.id, sourceKey: $0.sourceCompositeKey ?? "")
                             }
                         }
                     )
                 }
             } else if let displayPlaylist = displayItem.displayPlaylist {
-                navigationCoordinator.routeLink(
-                    to: displayPlaylist.isMerged
-                        ? .mergedPlaylist(title: displayPlaylist.title, isSmart: displayPlaylist.isSmart)
-                        : .playlistDetail(displayPlaylist.primaryPlaylist)
-                ) {
-                    DisplayPlaylistCard(displayPlaylist: displayPlaylist)
+                navigationCoordinator.routeLink(to: .playlist(for: displayPlaylist)) {
+                    MediaCard(playlist: displayPlaylist)
                 }
                 .buttonStyle(.plain)
                 .contextMenu {
@@ -583,7 +579,8 @@ public struct SearchView: View {
                         nowPlayingVM: nowPlayingVM,
                         onGetInfo: {
                             libraryItemInfoRequest = .playlist(displayPlaylist.primaryPlaylist)
-                        }
+                        },
+                        presentPlaylistPicker: { playlistActionRequest = $0 }
                     )
                 }
             }
@@ -630,23 +627,30 @@ public struct SearchView: View {
                     .foregroundColor(EnsembleDesign.Color.secondaryText)
                     .padding(.horizontal)
             } else {
+                #if os(tvOS)
+                legacyPinnedGrid(displayItems)
+                #else
                 if #available(iOS 27.0, macOS 27.0, *) {
                     nativePinnedGrid(displayItems)
                 } else {
                     legacyPinnedGrid(displayItems)
                 }
+                #endif
             }
         }
     }
 
+    #if !os(tvOS)
     @available(iOS 27.0, macOS 27.0, *)
     private func nativePinnedGrid(_ displayItems: [ResolvedPin]) -> some View {
         let items = displayItems.map { PinnedReorderTransfer(id: $0.id) }
 
-        return LazyVGrid(columns: gridColumns, spacing: EnsembleScaffold.Discovery.gridSpacing) {
+        return MediaGrid(.compact) {
             ForEach(items) { item in
-                if let pin = pinnedVM.resolvedPins.first(where: { $0.id == item.id }) {
-                    pinnedItemCard(pin, usesNativeReordering: true)
+                VStack(spacing: 0) {
+                    if let pin = pinnedVM.resolvedPins.first(where: { $0.id == item.id }) {
+                        pinnedItemCard(pin, usesNativeReordering: true)
+                    }
                 }
             }
             .reorderable()
@@ -664,22 +668,33 @@ public struct SearchView: View {
         }
         .dragContainer(for: PinnedReorderTransfer.self) { draggedID -> [PinnedReorderTransfer] in
             guard let pin = pinnedVM.resolvedPins.first(where: { $0.id == draggedID }) else { return [] }
+            // Lifting a pin asks for this payload even when the press ends in the context menu, so the
+            // dragging state starts only once the session is moving and always ends with the session.
             pinDragSource = pin
-            beginPinDrag()
             return [PinnedReorderTransfer(id: draggedID)]
         }
-        .padding(.horizontal)
+        .onDragSessionUpdated { session in
+            switch session.phase {
+            case .active:
+                beginPinDrag()
+            case .ended, .dataTransferCompleted:
+                finishPinDrag(persistsOrder: false)
+            default:
+                break
+            }
+        }
     }
+    #endif
 
     private func legacyPinnedGrid(_ displayItems: [ResolvedPin]) -> some View {
-        LazyVGrid(columns: gridColumns, spacing: EnsembleScaffold.Discovery.gridSpacing) {
+        MediaGrid(.compact) {
             ForEach(displayItems) { pin in
                 pinnedItemCard(pin)
             }
         }
-        .padding(.horizontal)
     }
 
+    #if !os(tvOS)
     /// Background drop delegate to ensure dragging state is cleared even if dropped outside an item
     private struct PinnedGridBackgroundDropDelegate: DropDelegate {
         let viewModel: PinnedViewModel
@@ -713,6 +728,8 @@ public struct SearchView: View {
         }
     }
 
+    #endif
+
     /// Renders the appropriate route-owned card for a resolved pin.
     @ViewBuilder
     private func pinnedItemCard(_ pin: ResolvedPin, usesNativeReordering: Bool = false) -> some View {
@@ -720,7 +737,7 @@ public struct SearchView: View {
         case let .album(album, _):
             navigationCoordinator.routeLink(to: .albumDetail(.single(album))) {
                 pinnedItemCardLabel(
-                    AlbumCard(album: album, allowsDragExport: false),
+                    MediaCard(album: album),
                     pin: pin,
                     usesNativeReordering: usesNativeReordering
                 )
@@ -729,7 +746,7 @@ public struct SearchView: View {
         case let .mergedAlbum(displayAlbum, _):
             navigationCoordinator.routeLink(to: .albumDetail(displayAlbum)) {
                 pinnedItemCardLabel(
-                    AlbumCard(displayAlbum: displayAlbum, allowsDragExport: false),
+                    MediaCard(album: displayAlbum),
                     pin: pin,
                     usesNativeReordering: usesNativeReordering
                 )
@@ -737,22 +754,25 @@ public struct SearchView: View {
             .buttonStyle(.plain)
         case let .artist(artist, _):
             navigationCoordinator.routeLink(to: .artistDetail(artist)) {
-                pinnedItemCardLabel(ArtistCard(artist: artist), pin: pin, usesNativeReordering: usesNativeReordering)
+                pinnedItemCardLabel(MediaCard(artist: artist), pin: pin, usesNativeReordering: usesNativeReordering)
             }
             .buttonStyle(.plain)
         case let .mergedArtist(displayArtist, _):
             navigationCoordinator.routeLink(to: .displayArtist(id: displayArtist.id)) {
                 pinnedItemCardLabel(
-                    ArtistCard(artist: displayArtist.primaryArtist),
+                    MediaCard(artist: displayArtist),
                     pin: pin,
                     usesNativeReordering: usesNativeReordering
                 )
             }
             .buttonStyle(.plain)
         case let .playlist(playlist, _):
-            navigationCoordinator.routeLink(to: .playlistDetail(playlist)) {
+            // Opens as the playlist list shows it: merged with its same-named copies when merging is on.
+            navigationCoordinator.routeLink(to: playlist.cloudPlaylistID.map { .cloudPlaylist(id: $0) }
+                ?? .playlist(id: playlist.id, sourceKey: playlist.sourceCompositeKey)) {
                 pinnedItemCardLabel(
-                    PlaylistCard(playlist: playlist, allowsDragExport: false),
+                    MediaCard(playlist: playlist, status: deps.cloudPlaylistService.joinedStatusText(for: playlist))
+                        .sharedPlaylistMenu(playlist, nowPlayingVM: nowPlayingVM),
                     pin: pin,
                     usesNativeReordering: usesNativeReordering
                 )
@@ -763,7 +783,7 @@ public struct SearchView: View {
                 to: .mergedPlaylist(title: displayPlaylist.title, isSmart: displayPlaylist.isSmart)
             ) {
                 pinnedItemCardLabel(
-                    DisplayPlaylistCard(displayPlaylist: displayPlaylist),
+                    MediaCard(playlist: displayPlaylist),
                     pin: pin,
                     usesNativeReordering: usesNativeReordering
                 )
@@ -785,9 +805,15 @@ public struct SearchView: View {
                 } label: {
                     Label("Unpin", systemImage: EnsembleDesign.Icon.unpin)
                 }
+                MediaMenuInfoSections.pinned(pin, among: [], deps: deps)
             }
+            .prefetchingMenuStats { .pinned(pin, among: [], deps: $0) }
             .opacity(pinnedVM.draggingPinId == pin.id ? 0.1 : 1.0)
+            .accessibilityIdentifier("search.pin.\(pin.id)")
 
+        #if os(tvOS)
+        label
+        #else
         if usesNativeReordering {
             label
         } else {
@@ -805,8 +831,10 @@ public struct SearchView: View {
                 )
             )
         }
+        #endif
     }
 
+    #if !os(tvOS)
     /// Delegate for handling interactive grid reordering
     private struct PinnedDropDelegate: DropDelegate {
         let item: ResolvedPin
@@ -837,6 +865,7 @@ public struct SearchView: View {
             return true
         }
     }
+    #endif
 
     private func beginPinDrag() {
         guard pinnedVM.draggingPin == nil, let pinDragSource else { return }
@@ -882,7 +911,7 @@ public struct SearchView: View {
         if usesLibrarySyncRecovery {
             return .syncing
         }
-        if !hasEnabledSearchLibrary {
+        if !hasEnabledLibrariesState {
             return .noEnabledLibraries
         }
         return .empty(message: "Start typing to search your library")
@@ -890,14 +919,25 @@ public struct SearchView: View {
 
     // MARK: - Search Results View
 
+    @ViewBuilder
     private var searchResultsView: some View {
+        if resultSection == .songs {
+            songsResultsSection
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .foregroundScrollActivity()
+        } else {
+            mixedOrExpandedResults
+        }
+    }
+
+    private var mixedOrExpandedResults: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.sectionSpacing) {
                 ForEach(resultSection.map { [$0] } ?? viewModel.orderedSections, id: \.self) { section in
                     searchResultSection(for: section)
                 }
             }
-            .padding(.vertical)
+            .padding(.top)
         }
         .foregroundScrollActivity()
     }
@@ -914,7 +954,7 @@ public struct SearchView: View {
                     items: displayedResults(viewModel.displayArtistResults)
                 ) { displayArtist in
                     Button {
-                        routeSearchResult(to: .displayArtist(id: displayArtist.id))
+                        routeSearchResult(to: .artistDetail(displayArtist.primaryArtist))
                     } label: {
                         CompactArtistRow(displayArtist: displayArtist)
                     }
@@ -937,11 +977,10 @@ public struct SearchView: View {
                     count: viewModel.displayAlbumResults.count,
                     items: displayedResults(viewModel.displayAlbumResults)
                 ) { displayAlbum in
-                    let album = displayAlbum.primaryAlbum
                     Button {
                         routeSearchResult(to: .albumDetail(displayAlbum))
                     } label: {
-                        CompactAlbumRow(album: album)
+                        CompactAlbumRow(displayAlbum: displayAlbum)
                     }
                     .buttonStyle(.plain)
                     .contextMenu {
@@ -974,18 +1013,15 @@ public struct SearchView: View {
 
         case .songs:
             if !viewModel.trackResults.isEmpty {
-                #if os(iOS)
-                    songsResultsSection
-                #else
-                    songsResultsSection
-                #endif
+                songsResultsSection
             }
         }
     }
 
     private var songsResultsSection: some View {
         let tracks = limitedTrackResults
-        let height: CGFloat = tracks.isEmpty ? 0 : CGFloat(tracks.count) * TrackListLayoutMetrics.defaultRowHeight
+        let expanded = resultSection == .songs
+        let height: CGFloat? = expanded ? nil : CGFloat(tracks.count) * TrackListLayoutMetrics.defaultRowHeight
 
         return VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.md) {
             if resultSection == nil {
@@ -998,31 +1034,17 @@ public struct SearchView: View {
                 .padding(.horizontal)
             }
 
-            Group {
-                #if os(iOS)
-                    MediaTrackList(
-                        tracks: tracks,
-                        showArtwork: true,
-                        showTrackNumbers: false,
-                        groupByDisc: false,
-                        currentTrackId: currentTrackId,
-                        availabilityGeneration: availabilityGeneration,
-                        activeDownloadTrackIdentities: activeDownloadTrackIdentities,
-                        interactionModel: trackInteractionModel
-                    ) { track, _ in
-                        playSearchResult(track)
-                    }
-                #else
-                    SongsTrackListHost(
-                        tracks: tracks,
-                        currentTrackId: currentTrackId,
-                        availabilityGeneration: availabilityGeneration,
-                        activeDownloadTrackIdentities: activeDownloadTrackIdentities,
-                        interactionModel: trackInteractionModel
-                    ) { track, _ in
-                        playSearchResult(track)
-                    }
-                #endif
+            TrackListHost(
+                tracks: tracks,
+                configuration: NativeTrackListConfiguration(
+                    managesOwnScrolling: expanded,
+                    currentTrackId: currentTrackId,
+                    availabilityGeneration: availabilityGeneration,
+                    activeDownloadTrackIdentities: activeDownloadTrackIdentities,
+                    interactionModel: trackInteractionModel
+                )
+            ) { track, _ in
+                playSearchResult(track)
             }
             .frame(height: height)
         }
@@ -1076,16 +1098,16 @@ public struct SearchView: View {
             },
             customPinAction: { isPinned in
                 if isPinned {
-                    deps.pinMutationWorkflow.unpinAll(identities: Set(displayAlbum.albums.map(\.sourceScopedID)))
+                    deps.pinManager.unpinAll(identities: Set(displayAlbum.albums.map(\.sourceScopedID)))
                 } else {
-                    deps.pinMutationWorkflow.pinAll(items: displayAlbum.albums.map { album in
+                    deps.pinManager.pinAll(items: displayAlbum.albums.map { album in
                         (id: album.id, sourceKey: album.sourceCompositeKey ?? "", type: .album, title: displayAlbum.title)
                     })
                 }
             },
             customIsPinned: {
                 displayAlbum.albums.allSatisfy {
-                    deps.pinMutationWorkflow.isPinned(id: $0.id, sourceKey: $0.sourceCompositeKey ?? "")
+                    deps.pinManager.isPinned(id: $0.id, sourceKey: $0.sourceCompositeKey ?? "")
                 }
             }
         )
@@ -1099,7 +1121,8 @@ public struct SearchView: View {
                 nowPlayingVM: nowPlayingVM,
                 toastNamespace: "search-merged-playlist-menu",
                 context: .search,
-                onGetInfo: { libraryItemInfoRequest = .playlist(displayPlaylist.primaryPlaylist, sources: displayPlaylist.playlists) }
+                onGetInfo: { libraryItemInfoRequest = .playlist(displayPlaylist.primaryPlaylist, sources: displayPlaylist.playlists) },
+                presentPlaylistPicker: { playlistActionRequest = $0 }
             )
         } else {
             let playlist = displayPlaylist.primaryPlaylist
@@ -1109,7 +1132,8 @@ public struct SearchView: View {
                 toastNamespace: "search-playlist-menu",
                 onGetInfo: {
                     libraryItemInfoRequest = .playlist(playlist)
-                }
+                },
+                presentPlaylistPicker: { playlistActionRequest = $0 }
             )
         }
     }
@@ -1132,9 +1156,9 @@ public struct SearchView: View {
                 .padding(.horizontal)
             }
 
-            VStack(spacing: EnsembleDesign.Spacing.none) {
-                ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                    content(item)
+            LazyVStack(spacing: EnsembleDesign.Spacing.none) {
+                ForEach(items.indices, id: \.self) { index in
+                    content(items[index])
 
                     if index < items.count - 1 {
                         Divider()
@@ -1181,7 +1205,7 @@ public struct SearchView: View {
 
     @ViewBuilder
     private var noResultsView: some View {
-        if isRestoringCloudSources || !hasAnySources || usesLibrarySyncRecovery || !hasEnabledSearchLibrary {
+        if isRestoringCloudSources || !hasAnySources || usesLibrarySyncRecovery || !hasEnabledLibrariesState {
             EnsembleLibraryEmptyStateScaffold(
                 title: "No Results",
                 iconSystemName: EnsembleDesign.Icon.musicNote,
@@ -1209,20 +1233,10 @@ public struct SearchView: View {
         if usesLibrarySyncRecovery {
             return .syncing
         }
-        if !hasEnabledSearchLibrary {
+        if !hasEnabledLibrariesState {
             return .noEnabledLibraries
         }
         return .empty(message: "Try a different search term")
-    }
-
-    // MARK: - Grid Configuration
-
-    private var gridColumns: [GridItem] {
-        AlbumCardLayoutMetrics.compact.gridColumns
-    }
-
-    private var hasEnabledSearchLibrary: Bool {
-        hasAppleMusic || hasEnabledLibrariesState
     }
 
     private var usesLibrarySyncRecovery: Bool {

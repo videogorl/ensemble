@@ -1,6 +1,9 @@
 import Combine
+import EnsembleCloud
 import EnsemblePersistence
+import EnsembleSupport
 import Foundation
+import Observation
 
 public enum ResolvedHiddenMediaItem: Identifiable, Equatable {
     case playlist(Playlist)
@@ -28,30 +31,41 @@ public enum ResolvedHiddenMediaItem: Identifiable, Equatable {
 }
 
 @MainActor
-public final class HiddenMediaViewModel: ObservableObject {
-    @Published public private(set) var items: [ResolvedHiddenMediaItem] = []
-    @Published public private(set) var isLoading = false
+@Observable
+public final class HiddenMediaViewModel {
+    public private(set) var items: [ResolvedHiddenMediaItem] = []
+    public private(set) var isLoading = false
 
     public let store: HiddenMediaStore
     private let libraryRepository: LibraryRepositoryProtocol
     private let playlistRepository: PlaylistRepositoryProtocol
     private let accountManager: AccountManager
+    private let cloudPlaylistService: CloudPlaylistService?
     private var cancellables = Set<AnyCancellable>()
+    @ObservationIgnored private var subscriptions: [StreamSubscription] = []
+    @ObservationIgnored private var isStarted = false
 
     public init(
         store: HiddenMediaStore,
         libraryRepository: LibraryRepositoryProtocol,
         playlistRepository: PlaylistRepositoryProtocol,
-        accountManager: AccountManager
+        accountManager: AccountManager,
+        cloudPlaylistService: CloudPlaylistService? = nil
     ) {
         self.store = store
         self.libraryRepository = libraryRepository
         self.playlistRepository = playlistRepository
         self.accountManager = accountManager
+        self.cloudPlaylistService = cloudPlaylistService
+    }
 
-        store.$snapshot.dropFirst().sink { [weak self] _ in
-            Task { await self?.load() }
-        }.store(in: &cancellables)
+    /// Starts observing hidden-media changes. Safe to call on every appearance.
+    public func start() {
+        guard !isStarted else { return }
+        isStarted = true
+        subscriptions.append(store.snapshots().dropFirst().observe(self) { model, _ in
+            Task { await model.load() }
+        })
     }
 
     public func items(for kind: HiddenMediaKind) -> [ResolvedHiddenMediaItem] {
@@ -88,6 +102,8 @@ public final class HiddenMediaViewModel: ObservableObject {
                 sourceCompositeKey: identity.sourceCompositeKey
             ).lookupKey
             switch identity.kind {
+            case .playlist where identity.sourceCompositeKey == Playlist.cloudPlaylistKey:
+                return cloudPlaylistService?.playlistRows.first { $0.id == identity.itemID }.map { .playlist($0) }
             case .playlist: return playlists[lookupKey].map { .playlist(Playlist(from: $0)) }
             case .artist: return artists[lookupKey].map { .artist(Artist(from: $0)) }
             case .album: return albums[lookupKey].map { .album(Album(from: $0)) }
@@ -97,6 +113,7 @@ public final class HiddenMediaViewModel: ObservableObject {
     }
 
     private func sourceIsEnabled(_ identity: HiddenMediaIdentity) -> Bool {
+        if identity.sourceCompositeKey == Playlist.cloudPlaylistKey { return true }
         let enabledKeys = accountManager.sourceConfigurationSnapshot.enabledSourceKeys
         if enabledKeys.contains(identity.sourceCompositeKey) { return true }
         guard let parsed = MediaSourceIdentity.parse(identity.sourceCompositeKey), parsed.isServerScoped else {

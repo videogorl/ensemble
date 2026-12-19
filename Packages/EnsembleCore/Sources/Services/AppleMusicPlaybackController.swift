@@ -6,36 +6,7 @@ protocol AppleMusicStationPlaybackStarting: AnyObject {
     func play() async throws
 }
 
-struct AppleMusicPlaybackResolution: Equatable, Sendable {
-    let resolvedTracks: [Track]
-    let unresolvedPlaybackIdentities: Set<String>
-}
-
 enum AppleMusicPlaybackResolutionPolicy {
-    static func select(
-        requestedTracks: [Track],
-        resolvedPlaybackIdentities: Set<String>,
-        indeterminatePlaybackIdentities: Set<String> = []
-    ) -> AppleMusicPlaybackResolution? {
-        let retryIndex = requestedTracks.firstIndex {
-            indeterminatePlaybackIdentities.contains($0.playbackIdentity)
-        } ?? requestedTracks.endIndex
-        let decidableTracks = requestedTracks[..<retryIndex]
-        guard let first = decidableTracks.first,
-              resolvedPlaybackIdentities.contains(first.playbackIdentity) else {
-            return nil
-        }
-
-        let resolvedTracks = decidableTracks.filter {
-            resolvedPlaybackIdentities.contains($0.playbackIdentity)
-        }
-        return AppleMusicPlaybackResolution(
-            resolvedTracks: Array(resolvedTracks),
-            unresolvedPlaybackIdentities: Set(decidableTracks.map(\.playbackIdentity))
-                .subtracting(resolvedPlaybackIdentities)
-        )
-    }
-
     static func libraryFallbackID(
         for track: Track,
         resolvedCatalogIDs: Set<String>
@@ -43,6 +14,24 @@ enum AppleMusicPlaybackResolutionPolicy {
         guard let libraryID = track.appleMusicLibraryID else { return nil }
         guard let catalogID = track.appleMusicCatalogID else { return libraryID }
         return resolvedCatalogIDs.contains(catalogID) ? nil : libraryID
+    }
+}
+
+enum AppleMusicScanStep {
+    static func destination(
+        from position: TimeInterval,
+        duration: TimeInterval?,
+        direction: PlaybackScanDirection
+    ) -> TimeInterval? {
+        guard position.isFinite, position >= 0 else { return nil }
+        switch direction {
+        case .forward:
+            guard let duration else { return position + 1 }
+            guard duration.isFinite, duration - position > 2 else { return nil }
+            return min(position + 1, duration - 2)
+        case .backward:
+            return max(0, position - 1.25)
+        }
     }
 }
 
@@ -323,7 +312,7 @@ final class AppleMusicPlaybackOperationCoordinator: @unchecked Sendable {
     }
 }
 
-#if os(iOS)
+#if os(iOS) || os(tvOS)
 import Combine
 import MusicKit
 import UIKit
@@ -340,6 +329,8 @@ private struct AppleMusicPlaybackEndSnapshot {
 protocol AppleMusicPlaybackControlling: AnyObject {
     var isStationActive: Bool { get }
     var isRepeatOneEnabled: Bool { get }
+    var isSeeking: Bool { get }
+    var scanStatus: PlaybackScanStatus? { get }
     var hasQueuedSuccessor: Bool { get }
     var activeQueueGeneration: UInt64? { get }
     var onTrackChanged: ((String, UInt64) -> Void)? { get set }
@@ -351,14 +342,16 @@ protocol AppleMusicPlaybackControlling: AnyObject {
     var onTrackMetadataChanged: ((Track, UInt64) -> Void)? { get set }
     var onDynamicQueueChanged: (([Track], UInt64) -> Void)? { get set }
     func play(
-        tracks: [Track],
+        track: Track,
         startTime: TimeInterval?,
         repeatOneEnabled: Bool
-    ) async throws -> Set<String>
+    ) async throws
     func pause()
     func resume() async throws
     func stop()
     func seek(to time: TimeInterval)
+    func beginScanning(_ direction: PlaybackScanDirection) -> Bool
+    func endScanning()
     func setRepeatOneEnabled(_ enabled: Bool)
     func setInterruptionActive(_ isActive: Bool)
     func startStation(
@@ -383,9 +376,14 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
     private var trackByMusicID: [String: Track] = [:]
     private var submittedTracks: [Track] = []
     private var wasPlaying = false
+    private var scan: (direction: PlaybackScanDirection, entryID: MusicPlayer.Queue.Entry.ID)?
     private var hasReportedEnd = false
     private var endStallTracker = AppleMusicPlaybackEndStallTracker()
     private var pausedEndTask: Task<Void, Never>?
+    /// Our own pause has not landed: MusicKit can still publish `.playing` for a moment after `pause()`, which is not
+    /// a resume. Cleared when MusicKit reports paused or stopped, when we play again, or when `.playing` lasts.
+    private var pauseLandingTask: Task<Void, Never>?
+    private var isPauseLanding = false
     private var suppressPausedEndUntilPlaybackResumes = false
     private var isInterrupted = false
     private var isPreparingQueue = false
@@ -393,6 +391,8 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
     private var enrichedArtwork: (musicID: String, url: String)?
     private var lastPublishedEntryID: String?
     private let operations = AppleMusicPlaybackOperationCoordinator()
+    /// The track whose first `.playing` state is still owed to its playback journey.
+    private var journeyTrackIdAwaitingPlaying: String?
 
     private var currentEntry: MusicPlayer.Queue.Entry? {
         player.queue.currentEntry
@@ -400,6 +400,14 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
 
     private(set) var isStationActive = false
     private(set) var isRepeatOneEnabled = false
+    var isSeeking: Bool { scan != nil }
+    var scanStatus: PlaybackScanStatus? {
+        switch scan?.direction {
+        case .forward: .forward4x
+        case .backward: .rewinding
+        case nil: nil
+        }
+    }
     var hasQueuedSuccessor: Bool {
         guard let currentEntry else { return false }
         let entries = player.queue.entries
@@ -440,6 +448,10 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
         guard let queueGeneration = activeQueueGeneration else { return }
         publishCurrentEntry(allowsArtworkRetry: false)
         let playbackTime = player.playbackTime
+        if scan != nil {
+            advanceScan(from: playbackTime, queueGeneration: queueGeneration)
+            return
+        }
         let now = Date()
         if UIApplication.shared.applicationState != .active,
            now.timeIntervalSince(lastEndMonitorDiagnosticAt) >= 10 {
@@ -511,19 +523,19 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
     }
 
     func play(
-        tracks: [Track],
+        track: Track,
         startTime: TimeInterval?,
         repeatOneEnabled: Bool
-    ) async throws -> Set<String> {
+    ) async throws {
         try await runOperation(
-            staleResult: [],
+            staleResult: (),
             replacingQueue: true,
             onFailure: { generation in
                 self.failQueuePreparation(generation: generation)
             }
         ) { generation in
-            return try await self.performPlay(
-                tracks: tracks,
+            try await self.performPlay(
+                track: track,
                 startTime: startTime,
                 repeatOneEnabled: repeatOneEnabled,
                 generation: generation
@@ -533,50 +545,48 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
 
     @MainActor
     private func performPlay(
-        tracks: [Track],
+        track: Track,
         startTime: TimeInterval?,
         repeatOneEnabled: Bool,
         generation: UInt64
-    ) async throws -> Set<String> {
+    ) async throws {
         beginQueuePreparation()
-        let resolution = try await resolveSongs(for: tracks)
+        let journeyId = track.playbackIdentity
+        journeyTrackIdAwaitingPlaying = nil
+        PlaybackJourneyLogger.mark("songLookupStarted", trackId: journeyId)
+        let song = try await resolveSong(for: track)
+        PlaybackJourneyLogger.mark("songLookupCompleted", trackId: journeyId)
         try Task.checkCancellation()
-        guard acceptCompletion(for: generation) else { return [] }
-        let resolvedTracks = resolution.resolvedTracks
-        let songs = resolvedTracks.map(\.song)
-        guard let first = songs.first else { throw AppleMusicSourceError.musicKitPlaybackRequired }
+        guard acceptCompletion(for: generation) else { return }
 
-        var identities: [String: String] = [:]
-        var tracksByID: [String: Track] = [:]
-        for (track, song) in resolvedTracks {
-            for id in musicIDs(for: track, song: song) {
-                identities[id] = track.playbackIdentity
-                tracksByID[id] = track
-            }
-        }
-        trackIdentityByMusicID = identities
-        trackByMusicID = tracksByID
-        submittedTracks = resolvedTracks.map(\.track)
+        let ids = musicIDs(for: track, song: song)
+        trackIdentityByMusicID = Dictionary(uniqueKeysWithValues: ids.map { ($0, track.playbackIdentity) })
+        trackByMusicID = Dictionary(uniqueKeysWithValues: ids.map { ($0, track) })
+        submittedTracks = [track]
         isStationActive = false
         artworkRequestMusicID = nil
         enrichedArtwork = nil
         lastPublishedEntryID = nil
         activeQueueGeneration = generation
+        #if !os(tvOS)   // `transition` (crossfade) is unavailable in tvOS MusicKit.
         player.transition = .none
+        #endif
         isRepeatOneEnabled = repeatOneEnabled
         player.state.repeatMode = repeatOneEnabled ? .one : MusicPlayer.RepeatMode.none
         player.state.shuffleMode = .off
-        player.queue = ApplicationMusicPlayer.Queue(for: songs, startingAt: first)
-        if let current = resolvedTracks.first {
-            publishMetadata(for: current.song, track: current.track, queueGeneration: generation)
-        }
+        player.queue = ApplicationMusicPlayer.Queue(for: [song], startingAt: song)
+        publishMetadata(for: song, track: track, queueGeneration: generation)
+        PlaybackJourneyLogger.mark("prepareToPlayStarted", trackId: journeyId)
         try await player.prepareToPlay()
+        PlaybackJourneyLogger.mark("prepareToPlayCompleted", trackId: journeyId)
         try Task.checkCancellation()
-        guard acceptCompletion(for: generation) else { return [] }
+        guard acceptCompletion(for: generation) else { return }
         player.playbackTime = startTime ?? 0
+        journeyTrackIdAwaitingPlaying = journeyId
         try await player.play()
+        PlaybackJourneyLogger.mark("playCompleted", trackId: journeyId, detail: "status=\(player.state.playbackStatus)")
         try Task.checkCancellation()
-        guard acceptCompletion(for: generation) else { return [] }
+        guard acceptCompletion(for: generation) else { return }
         operations.markPlaying(generation)
         pausedEndTask?.cancel()
         pausedEndTask = nil
@@ -585,7 +595,6 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
         endStallTracker.reset()
         isPreparingQueue = false
         publishCurrentEntry()
-        return resolution.unresolvedPlaybackIdentities
     }
 
     private func musicIDs(for track: Track, song: Song) -> Set<String> {
@@ -606,134 +615,49 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
         )
     }
 
-    private func resolveSongs(for tracks: [Track]) async throws -> (
-        resolvedTracks: [(track: Track, song: Song)],
-        unresolvedPlaybackIdentities: Set<String>
-    ) {
-        let catalogIDs = tracks.compactMap { track -> String? in
-            guard case .catalog(let id) = track.appleMusicPlaybackIdentifier else { return nil }
-            return id
-        }
-        var catalogSongs: [String: Song] = [:]
-        var catalogLookupErrors: [String: Error] = [:]
-        for start in stride(from: 0, to: catalogIDs.count, by: 25) {
-            let end = min(start + 25, catalogIDs.count)
-            let batch = Array(catalogIDs[start..<end])
+    /// Finds the MusicKit song for a track: the catalog first, then the user's
+    /// library when the catalog has no match. A lookup error is thrown as is so
+    /// the caller can retry; a clean miss means the track cannot play.
+    private func resolveSong(for track: Track) async throws -> Song {
+        var lookupError: Error?
+        var catalogSong: Song?
+        if case .catalog(let id) = track.appleMusicPlaybackIdentifier {
             do {
-                var request = MusicCatalogResourceRequest<Song>(
-                    matching: \.id,
-                    memberOf: batch.map { MusicItemID($0) }
-                )
-                request.limit = batch.count
-                let response = try await request.response()
+                let request = MusicCatalogResourceRequest<Song>(matching: \.id, equalTo: MusicItemID(id))
+                catalogSong = try await request.response().items.first
+                PlaybackJourneyLogger.mark("catalogLookupCompleted", trackId: track.playbackIdentity, detail: "found=\(catalogSong != nil)")
                 try Task.checkCancellation()
-                for song in response.items {
-                    catalogSongs[String(describing: song.id)] = song
-                }
             } catch {
                 try Task.checkCancellation()
-                guard batch.count > 1 else {
-                    if let id = batch.first { catalogLookupErrors[id] = error }
-                    continue
-                }
-                for id in batch {
-                    do {
-                        let request = MusicCatalogResourceRequest<Song>(
-                            matching: \.id,
-                            equalTo: MusicItemID(id)
-                        )
-                        if let song = try await request.response().items.first {
-                            catalogSongs[id] = song
-                        }
-                    } catch {
-                        try Task.checkCancellation()
-                        catalogLookupErrors[id] = error
-                    }
-                    try Task.checkCancellation()
-                }
+                lookupError = error
             }
         }
+        if let catalogSong { return catalogSong }
 
-        var librarySongs: [String: Song] = [:]
-        var libraryLookupErrors: [String: Error] = [:]
-        for track in tracks {
-            guard let id = AppleMusicPlaybackResolutionPolicy.libraryFallbackID(
-                for: track,
-                resolvedCatalogIDs: Set(catalogSongs.keys)
-            ),
-                  librarySongs[id] == nil else { continue }
+        if let id = AppleMusicPlaybackResolutionPolicy.libraryFallbackID(for: track, resolvedCatalogIDs: []) {
             do {
                 var request = MusicLibraryRequest<Song>()
                 request.limit = 1
                 request.filter(matching: \.id, equalTo: MusicItemID(id))
                 let response = try await request.response()
+                PlaybackJourneyLogger.mark("libraryLookupCompleted", trackId: track.playbackIdentity, detail: "found=\(!response.items.isEmpty)")
                 try Task.checkCancellation()
                 if let song = response.items.first {
-                    librarySongs[id] = song
                     if track.appleMusicCatalogID != nil {
-                        EnsembleLogger.debug(
-                            "[MusicKitQueue] Resolved '\(track.title)' through library fallback"
-                        )
+                        EnsembleLogger.debug("[MusicKitQueue] Resolved '\(track.title)' through library fallback")
                     }
+                    return song
                 }
             } catch {
                 try Task.checkCancellation()
-                libraryLookupErrors[id] = error
+                lookupError = lookupError ?? error
             }
         }
-
-        var resolvedByPlaybackIdentity: [String: (track: Track, song: Song)] = [:]
-        for track in tracks {
-            let song = track.appleMusicCatalogID.flatMap { catalogSongs[$0] }
-                ?? track.appleMusicLibraryID.flatMap { librarySongs[$0] }
-            if let song {
-                resolvedByPlaybackIdentity[track.playbackIdentity] = (track, song)
-            }
-        }
-
-        let indeterminatePlaybackIdentities = Set(tracks.compactMap { track -> String? in
-            guard resolvedByPlaybackIdentity[track.playbackIdentity] == nil else { return nil }
-            let catalogFailed = track.appleMusicCatalogID.map {
-                catalogLookupErrors[$0] != nil
-            } == true
-            let libraryFailed = track.appleMusicLibraryID.map {
-                libraryLookupErrors[$0] != nil
-            } == true
-            return catalogFailed || libraryFailed ? track.playbackIdentity : nil
-        })
-
-        guard let resolution = AppleMusicPlaybackResolutionPolicy.select(
-            requestedTracks: tracks,
-            resolvedPlaybackIdentities: Set(resolvedByPlaybackIdentity.keys),
-            indeterminatePlaybackIdentities: indeterminatePlaybackIdentities
-        ) else {
-            if let first = tracks.first,
-               indeterminatePlaybackIdentities.contains(first.playbackIdentity),
-               let lookupError = first.appleMusicCatalogID.flatMap({ catalogLookupErrors[$0] })
-                   ?? first.appleMusicLibraryID.flatMap({ libraryLookupErrors[$0] }) {
-                throw lookupError
-            }
-            throw AppleMusicSourceError.musicKitPlaybackRequired
-        }
-        if !resolution.unresolvedPlaybackIdentities.isEmpty {
-            let identifiers = resolution.unresolvedPlaybackIdentities
-                .sorted()
-                .prefix(10)
-                .joined(separator: ",")
-            EnsembleLogger.info(
-                "🎵 Apple Music skipped \(resolution.unresolvedPlaybackIdentities.count) unresolved queue item(s) ids=\(identifiers)"
-            )
-        }
-        let resolved = resolution.resolvedTracks.compactMap { track in
-            resolvedByPlaybackIdentity[track.playbackIdentity]
-        }
-        return (
-            resolvedTracks: resolved,
-            unresolvedPlaybackIdentities: resolution.unresolvedPlaybackIdentities
-        )
+        throw lookupError ?? AppleMusicSourceError.musicKitPlaybackRequired
     }
 
     func pause() {
+        endScanning()
         let wasPreparingQueue = isPreparingQueue
         let wasAlreadyInactive = player.state.playbackStatus == .paused
             || player.state.playbackStatus == .stopped
@@ -755,6 +679,7 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
             wasPlaying = false
             endStallTracker.reset()
             if !wasAlreadyInactive { player.pause() }
+            isPauseLanding = !wasAlreadyInactive
         }
     }
     func resume() async throws {
@@ -771,6 +696,8 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
         }
     }
     func stop() {
+        endScanning()
+        endPauseLanding()
         operations.stop()
         pausedEndTask?.cancel()
         pausedEndTask = nil
@@ -795,12 +722,54 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
     func setInterruptionActive(_ isActive: Bool) {
         isInterrupted = isActive
         if isActive {
+            endScanning()
             suppressPausedEndUntilPlaybackResumes = true
             pausedEndTask?.cancel()
             pausedEndTask = nil
         }
     }
-    func seek(to time: TimeInterval) { player.playbackTime = time }
+    func seek(to time: TimeInterval) {
+        endScanning()
+        player.playbackTime = time
+    }
+
+    func beginScanning(_ direction: PlaybackScanDirection) -> Bool {
+        guard let queueGeneration = activeQueueGeneration, let currentEntry,
+            direction != scan?.direction || currentEntry.id != scan?.entryID
+        else { return false }
+        scan = (direction, currentEntry.id)
+        return advanceScan(from: player.playbackTime, queueGeneration: queueGeneration)
+    }
+
+    func endScanning() {
+        scan = nil
+    }
+
+    @discardableResult
+    private func advanceScan(from position: TimeInterval, queueGeneration: UInt64) -> Bool {
+        guard let scan, let currentEntry, currentEntry.id == scan.entryID,
+            player.state.playbackStatus == .playing
+        else {
+            endScanning()
+            return false
+        }
+        let duration = scan.direction == .forward ? resolvedOrTransientSong(from: currentEntry)?.duration : nil
+        guard
+            let destination = AppleMusicScanStep.destination(
+                from: position, duration: duration, direction: scan.direction)
+        else {
+            endScanning()
+            return false
+        }
+        lastPlayingEndSnapshot = nil
+        endStallTracker.reset()
+        if destination != position { player.playbackTime = destination }
+        if scan.direction == .forward, let duration, destination >= duration - 2 {
+            endScanning()
+        }
+        onTimeChanged?(destination, queueGeneration)
+        return true
+    }
 
     func setRepeatOneEnabled(_ enabled: Bool) {
         isRepeatOneEnabled = enabled
@@ -862,7 +831,9 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
         artworkRequestMusicID = nil
         enrichedArtwork = nil
         lastPublishedEntryID = nil
+        #if !os(tvOS)
         player.transition = smartMixEnabled ? .crossfade : .none
+        #endif
         isRepeatOneEnabled = repeatOneEnabled
         player.state.repeatMode = repeatOneEnabled ? .one : MusicPlayer.RepeatMode.none
         activeQueueGeneration = generation
@@ -884,6 +855,7 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
     }
 
     func skipToNextEntry() async throws {
+        endScanning()
         try await runOperation(staleResult: ()) { generation in
             try await self.player.skipToNextEntry()
             try Task.checkCancellation()
@@ -958,6 +930,7 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
     }
 
     private func beginQueuePreparation() {
+        endScanning()
         pausedEndTask?.cancel()
         pausedEndTask = nil
         lastPlayingEndSnapshot = nil
@@ -1031,6 +1004,7 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
             }
             return
         }
+        if scan?.entryID != currentEntry.id { endScanning() }
         lastPublishedEntryID = entryID
         if let identity = trackIdentityByMusicID[id] {
             onTrackChanged?(identity, queueGeneration)
@@ -1172,9 +1146,34 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
         )
     }
 
+    private func endPauseLanding() {
+        isPauseLanding = false
+        pauseLandingTask?.cancel()
+        pauseLandingTask = nil
+    }
+
+    /// A `.playing` while our pause lands is reported only if it is still `.playing` 300 ms later: a real resume.
+    private func confirmPlayingAfterPause() {
+        guard pauseLandingTask == nil else { return }
+        pauseLandingTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.pauseLandingTask = nil
+            guard self.isPauseLanding, self.player.state.playbackStatus == .playing else { return }
+            self.isPauseLanding = false
+            self.publishState()
+        }
+    }
+
     private func publishState() {
         guard !isPreparingQueue, activeQueueGeneration != nil else { return }
         let playbackStatus = player.state.playbackStatus
+        // Our own play since the pause (`wasPlaying`) means the pause is over, not landing.
+        if playbackStatus == .playing, isPauseLanding, !wasPlaying {
+            confirmPlayingAfterPause()
+            return
+        }
+        endPauseLanding()
         if (playbackStatus == .stopped || playbackStatus == .paused),
            AppleMusicPlaybackEndPolicy.shouldConfirmInactiveState(
                wasPlaying: wasPlaying,
@@ -1182,6 +1181,10 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
            ) {
             scheduleEndConfirmation()
         } else if playbackStatus == .playing {
+            if let journeyId = journeyTrackIdAwaitingPlaying {
+                journeyTrackIdAwaitingPlaying = nil
+                PlaybackJourneyLogger.mark("firstPlayingState", trackId: journeyId)
+            }
             let shouldReportResume = !wasPlaying && !hasReportedEnd
             pausedEndTask?.cancel()
             pausedEndTask = nil

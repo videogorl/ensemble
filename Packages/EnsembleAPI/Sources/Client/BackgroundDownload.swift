@@ -1,4 +1,5 @@
 import CryptoKit
+import EnsembleSupport
 import Foundation
 
 /// Native file transfers while the queue has execution time, with an OS-owned
@@ -66,7 +67,7 @@ public actor BackgroundDownload {
     }
 
     public init(directory: URL? = nil, configuration: URLSessionConfiguration? = nil) {
-        self.directory = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        self.directory = directory ?? EnsembleDirectories.applicationSupport
             .appendingPathComponent("EnsembleBackgroundDownloads", isDirectory: true)
         self.configuration = configuration ?? URLSessionConfiguration.background(withIdentifier: Self.sessionIdentifier)
         self.configuration.isDiscretionary = false

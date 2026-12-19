@@ -41,11 +41,9 @@ final class DisplayPlaylistResolvedTracksTests: XCTestCase {
         func findPlaylistsByTitle(_ title: String, sourceCompositeKeys: Set<String>?) async throws -> [CDPlaylist] { [] }
         func upsertPlaylist(ratingKey: String, key: String, title: String, summary: String?, compositePath: String?, isSmart: Bool, duration: Int?, trackCount: Int?, dateAdded: Date?, dateModified: Date?, lastPlayed: Date?, sourceCompositeKey: String?) async throws -> CDPlaylist { fatalError("Not implemented") }
         func setPlaylistTracks(_ trackRatingKeys: [String], forPlaylist playlistRatingKey: String, sourceCompositeKey: String?) async throws {}
-        func deletePlaylist(ratingKey: String) async throws {}
         func deletePlaylists(sourceCompositeKey: String) async throws {}
-        func removeDuplicatePlaylists() async throws {}
+        func deletePlaylist(ratingKey: String, sourceCompositeKey: String) async throws -> Bool { false }
         func removeOrphanedPlaylists(notIn validRatingKeys: Set<String>, forSource sourceKey: String) async throws -> Int { 0 }
-        func fetchPlaylistTimestamps(forSource sourceKey: String) async throws -> [String: Date] { [:] }
 
         static func lookupKey(ratingKey: String, sourceCompositeKey: String?) -> String {
             "\(sourceCompositeKey ?? "")|\(ratingKey)"
@@ -70,6 +68,34 @@ final class DisplayPlaylistResolvedTracksTests: XCTestCase {
             ["source-a|playlist-1", "source-b|playlist-2"]
         )
         XCTAssertTrue(repository.fetchPlaylistCalls.isEmpty)
+    }
+
+    /// The iPhone, iPad and Mac path must keep the original algorithm: `tracksArray` per playlist, then interleave.
+    /// `resolvedItems` (tvOS only) differs by keeping memberships with no synced track.
+    func testResolvedTracksMatchesTheOriginalAlgorithmAndDropsPlaceholders() async throws {
+        let context = CoreDataStack.inMemory().viewContext
+        let first = Playlist(id: "playlist-1", key: "/playlists/1", title: "Mix", sourceCompositeKey: "source-a")
+        let second = Playlist(id: "playlist-2", key: "/playlists/2", title: "Mix", sourceCompositeKey: "source-b")
+        let cachedFirst = makeCachedPlaylist(first, trackIDs: ["a1", "a2", "a3"], context: context)
+        let cachedSecond = makeCachedPlaylist(second, trackIDs: ["b1", "b2"], context: context)
+        // A membership whose track is not synced: no CDTrack behind it.
+        let orphan = CDPlaylistTrack(context: context)
+        orphan.order = 1
+        orphan.playlist = cachedFirst
+        orphan.trackRatingKey = "gone"
+        orphan.trackSourceCompositeKey = "source-a"
+        cachedFirst.playlistTracks = (cachedFirst.playlistTracks ?? []).adding(orphan) as NSSet
+        let repository = PlaylistRepositoryMock()
+        repository.playlists["source-a|playlist-1"] = cachedFirst
+        repository.playlists["source-b|playlist-2"] = cachedSecond
+
+        let expected = DisplayPlaylist.interleave([cachedFirst, cachedSecond].map { $0.tracksArray.map { Track(from: $0) } })
+        let tracks = try await DisplayPlaylist.resolvedTracks(for: [first, second], using: repository)
+        let items = try await DisplayPlaylist.resolvedItems(for: [first, second], using: repository)
+
+        XCTAssertEqual(tracks.map(\.id), expected.map(\.id))
+        XCTAssertFalse(tracks.contains { $0.id == "gone" })
+        XCTAssertTrue(items.contains { $0.track.id == "gone" }, "the TV list keeps the placeholder")
     }
 
     func testResolvedTracksSkipsLegacyUnscopedPlaylistInsteadOfFetchingAmbiguousID() async throws {

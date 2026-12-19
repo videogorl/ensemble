@@ -1,5 +1,5 @@
 import Foundation
-#if os(iOS)
+#if os(iOS) || os(tvOS)
 import MusicKit
 #endif
 
@@ -32,7 +32,7 @@ struct AppleMusicCatalogSearchClient: Sendable {
 
     static let live = Self(
         search: { term in
-            #if os(iOS)
+            #if os(iOS) || os(tvOS)
             guard #available(iOS 18, *) else {
                 throw AppleMusicCatalogSearchAvailabilityError.unavailable
             }
@@ -42,7 +42,7 @@ struct AppleMusicCatalogSearchClient: Sendable {
             #endif
         },
         albumTracks: { albumID in
-            #if os(iOS)
+            #if os(iOS) || os(tvOS)
             guard #available(iOS 18, *) else {
                 throw AppleMusicCatalogSearchAvailabilityError.unavailable
             }
@@ -138,7 +138,7 @@ private actor AppleMusicCatalogRequestRace<Value: Sendable> {
     }
 }
 
-#if os(iOS)
+#if os(iOS) || os(tvOS)
 @available(iOS 18, *)
 extension MusicKit.Artwork {
     func ensembleResolvableURL(size: Int = 1200) -> String? {
@@ -244,6 +244,24 @@ enum AppleMusicCatalogSearch {
             guard case .song(let song) = item else { return nil }
             return track(song, album: album)
         } ?? []
+    }
+
+    /// Catalog songs by id, in the order of `ids`; ids the catalog does not know are left out.
+    static func tracks(forSongIDs ids: [String]) async throws -> [Track] {
+        var byID: [String: Track] = [:]
+        for start in stride(from: 0, to: ids.count, by: 25) {
+            let request = MusicCatalogResourceRequest<Song>(
+                matching: \.id,
+                memberOf: ids[start..<min(start + 25, ids.count)].map { MusicItemID($0) }
+            )
+            let response = try await AppleMusicCatalogRequestBoundary.run(
+                timeoutNanoseconds: requestTimeoutNanoseconds
+            ) {
+                try await request.response()
+            }
+            for song in response.items { byID[String(describing: song.id)] = track(song, album: nil) }
+        }
+        return ids.compactMap { byID[$0] }
     }
 
     private static func track(

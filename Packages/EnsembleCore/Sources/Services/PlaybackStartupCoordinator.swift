@@ -1,19 +1,12 @@
 import Foundation
 
-enum PlaybackStartupPrebufferMode: Equatable {
-    case none
-    case immediateLocal
-    case deferredAfterDelay
-    case waitForHealthCheck
-}
-
 enum PlaybackStartupRestoreStatus: Equatable {
     case notAttempted
     case noSnapshot
     case readFailed
     case historyOnly(count: Int)
     case skippedBecausePlaybackAlreadyActive
-    case restored(trackID: String, time: TimeInterval, mode: PlaybackStartupPrebufferMode)
+    case restored(trackID: String, time: TimeInterval)
 }
 
 struct PlaybackStartupRestoreDecision: Equatable {
@@ -24,7 +17,6 @@ struct PlaybackStartupRestoreDecision: Equatable {
     let restoredTime: TimeInterval
     let removedAutoplayCount: Int
     let shuffleEnabled: Bool
-    let prebufferMode: PlaybackStartupPrebufferMode
 }
 
 /// Owns restored-startup decision making so PlaybackService can apply the plan
@@ -55,8 +47,7 @@ final class PlaybackStartupCoordinator {
         resolvedTrack: Track,
         playbackState: PlaybackState,
         existingQueueCount: Int,
-        isShuffleEnabled: Bool,
-        serverReady: Bool
+        isShuffleEnabled: Bool
     ) -> PlaybackStartupRestoreDecision? {
         guard !snapshot.queue.isEmpty,
               snapshot.currentIndex >= 0,
@@ -87,7 +78,6 @@ final class PlaybackStartupCoordinator {
             savedTime: snapshot.currentTime,
             duration: resolvedTrack.duration
         )
-        let prebufferMode = prebufferMode(for: resolvedTrack, serverReady: serverReady)
 
         return PlaybackStartupRestoreDecision(
             queue: restoredQueue,
@@ -96,18 +86,7 @@ final class PlaybackStartupCoordinator {
             currentIndex: snapshot.currentIndex,
             restoredTime: restoredTime,
             removedAutoplayCount: pruneResult.removedItemCount + originalPruneResult.removedItemCount,
-            shuffleEnabled: snapshot.shuffleEnabled ?? isShuffleEnabled,
-            prebufferMode: prebufferMode
+            shuffleEnabled: snapshot.shuffleEnabled ?? isShuffleEnabled
         )
-    }
-
-    func prebufferMode(for track: Track, serverReady: Bool) -> PlaybackStartupPrebufferMode {
-        if track.isAppleMusic {
-            return .none
-        }
-        if track.localFilePath != nil {
-            return .immediateLocal
-        }
-        return serverReady ? .deferredAfterDelay : .waitForHealthCheck
     }
 }

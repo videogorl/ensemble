@@ -9,20 +9,20 @@ public protocol KeychainServiceProtocol: Sendable {
     // iCloud Keychain sync (optional — default no-ops for test mocks)
     func saveSynchronizable(_ value: String, forKey key: String) throws
     func getSynchronizable(_ key: String) throws -> String?
-    func deleteSynchronizable(_ key: String) throws
 }
 
 /// Default no-op implementations for sync methods (mocks don't need them)
 public extension KeychainServiceProtocol {
     func saveSynchronizable(_ value: String, forKey key: String) throws {}
     func getSynchronizable(_ key: String) throws -> String? { nil }
-    func deleteSynchronizable(_ key: String) throws {}
 }
 
 public final class KeychainService: KeychainServiceProtocol, Sendable {
     private let keychain: Keychain
     /// Synchronizable keychain for iCloud Keychain sync (account credentials)
     private let syncKeychain: Keychain
+    /// Values that must stay on this device: not synced, and not restored onto another device.
+    private let deviceKeychain: Keychain
 
     public static let shared = KeychainService()
 
@@ -38,6 +38,8 @@ public final class KeychainService: KeychainServiceProtocol, Sendable {
 #else
         let syncKeychain = Keychain(service: "\(service).sync")
 #endif
+        self.deviceKeychain = Keychain(service: "\(service).device")
+            .accessibility(.afterFirstUnlockThisDeviceOnly)
         self.syncKeychain = syncKeychain
             .accessibility(.afterFirstUnlock)
             .synchronizable(true)
@@ -55,6 +57,15 @@ public final class KeychainService: KeychainServiceProtocol, Sendable {
         try keychain.remove(key)
     }
 
+    /// Stores a value that never leaves this device (not in iCloud Keychain, not in a backup restore).
+    public func saveThisDeviceOnly(_ value: String, forKey key: String) throws {
+        try deviceKeychain.set(value, key: key)
+    }
+
+    public func getThisDeviceOnly(_ key: String) throws -> String? {
+        try deviceKeychain.get(key)
+    }
+
     /// Save a value to the synchronizable (iCloud Keychain) store
     public func saveSynchronizable(_ value: String, forKey key: String) throws {
         try syncKeychain.set(value, key: key)
@@ -63,11 +74,6 @@ public final class KeychainService: KeychainServiceProtocol, Sendable {
     /// Read a value from the synchronizable (iCloud Keychain) store
     public func getSynchronizable(_ key: String) throws -> String? {
         try syncKeychain.get(key)
-    }
-
-    /// Delete a value from the synchronizable (iCloud Keychain) store
-    public func deleteSynchronizable(_ key: String) throws {
-        try syncKeychain.remove(key)
     }
 }
 

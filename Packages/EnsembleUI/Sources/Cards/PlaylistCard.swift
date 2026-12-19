@@ -2,48 +2,40 @@ import EnsembleDesignTokens
 import EnsembleCore
 import SwiftUI
 
-public struct PlaylistCard: View {
-    let playlist: Playlist
-    let onTap: (() -> Void)?
-    let allowsDragExport: Bool
-
-    public init(
-        playlist: Playlist,
-        onTap: (() -> Void)? = nil,
-        allowsDragExport: Bool = true
-    ) {
-        self.playlist = playlist
-        self.onTap = onTap
-        self.allowsDragExport = allowsDragExport
+extension View {
+    func sharedPlaylistMenu(_ playlist: Playlist, nowPlayingVM: NowPlayingViewModel) -> some View {
+        modifier(SharedPlaylistMenuModifier(playlist: playlist, nowPlayingVM: nowPlayingVM))
     }
+}
 
-    public var body: some View {
-        VStack(alignment: .leading, spacing: EnsembleScaffold.MediaCard.contentSpacing) {
-            ArtworkView(playlist: playlist, size: .thumbnail, isResponsive: true)
+private struct SharedPlaylistMenuModifier: ViewModifier {
+    let playlist: Playlist
+    let nowPlayingVM: NowPlayingViewModel
+    @State private var detailsTarget: PlaylistDetailsTarget?
+    @State private var deleting: SharedPlaylistActionTarget?
+    @State private var leaving: SharedPlaylistActionTarget?
+    @State private var playlistActionRequest: PlaylistActionPresentationRequest?
+    @State private var libraryItemInfoRequest: LibraryItemInfoRequest?
 
-            VStack(alignment: .leading, spacing: EnsembleScaffold.MediaCard.textSpacing) {
-                Text(playlist.title)
-                    .font(EnsembleDesign.Typography.cardTitle)
-                    .lineLimit(2)
-                    .foregroundColor(EnsembleDesign.Color.primaryText)
-
-                Text("\(playlist.trackCount) songs")
-                    .font(EnsembleDesign.Typography.cardSubtitle)
-                    .foregroundColor(EnsembleDesign.Color.secondaryText)
+    func body(content: Content) -> some View {
+        #if os(iOS) || os(macOS)
+        content.if(playlist.cloudPlaylistID != nil) { view in
+            view.contextMenu {
+                SharedPlaylistActionsMenu(
+                    playlist: playlist, nowPlayingVM: nowPlayingVM,
+                    editingDetails: $detailsTarget, deleting: $deleting, leaving: $leaving,
+                    presentPlaylistPicker: { playlistActionRequest = $0 },
+                    onGetInfo: { libraryItemInfoRequest = .playlist(playlist) }
+                )
             }
+            .sharedPlaylistEditing(deleting: $deleting, leaving: $leaving)
+            .playlistDetailsEditing($detailsTarget)
+            .playlistActionPresentation(request: $playlistActionRequest, nowPlayingVM: nowPlayingVM)
+            .libraryItemInfoPresentation(request: $libraryItemInfoRequest)
         }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .contentShape(Rectangle())
-        .if(onTap != nil) { view in
-            view.onTapGesture {
-                onTap?()
-            }
-        }
-        .if(allowsDragExport) { view in
-            view.onDrag {
-                MediaDragExportPolicy.itemProvider(for: MediaDragPayload.playlist(playlist))
-            }
-        }
+        #else
+        content
+        #endif
     }
 }
 
@@ -57,19 +49,22 @@ public struct PlaylistRow: View {
     let onTap: (() -> Void)?
     let isDisabled: Bool
     let statusText: String?
+    let showsKindGlyph: Bool
 
     public init(
         displayPlaylist: DisplayPlaylist,
         chipStyle: PlaylistRowChip.Style? = nil,
         onTap: (() -> Void)? = nil,
         isDisabled: Bool = false,
-        statusText: String? = nil
+        statusText: String? = nil,
+        showsKindGlyph: Bool = true
     ) {
         self.displayPlaylist = displayPlaylist
         self.chipStyle = chipStyle
         self.onTap = onTap
         self.isDisabled = isDisabled
         self.statusText = statusText
+        self.showsKindGlyph = showsKindGlyph
     }
 
     public var body: some View {
@@ -78,9 +73,21 @@ public struct PlaylistRow: View {
                 playlistRowContent
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier(rowIdentifier)
+            #if DEBUG
+            .if(AutomationLaunchOptions.current.isEnabled && displayPlaylist.cloudPlaylistID == nil) { row in
+                row.accessibilityValue(displayPlaylist.title)
+            }
+            #endif
         } else {
             playlistRowContent
+                .accessibilityIdentifier(rowIdentifier)
         }
+    }
+
+    private var rowIdentifier: String {
+        if displayPlaylist.cloudPlaylistID != nil { return "cloudPlaylist.row.\(displayPlaylist.primaryPlaylist.id)" }
+        return "sourcePlaylist.row.\(displayPlaylist.id)"
     }
 
     private var playlistRowContent: some View {
@@ -99,12 +106,17 @@ public struct PlaylistRow: View {
                     .foregroundColor(EnsembleDesign.Color.primaryText)
 
                 HStack(spacing: EnsembleDesign.Spacing.xs) {
-                    // Smart playlist icon always shows when applicable
-                    if displayPlaylist.isSmart {
+                    if showsKindGlyph && displayPlaylist.isSmart {
                         Image(systemName: EnsembleDesign.Icon.smartPlaylist)
                             .font(EnsembleDesign.Typography.cardMetadata)
+                            .accessibilityLabel("Smart Playlist")
                     }
-                    Text(statusText ?? "\(displayPlaylist.trackCount) songs")
+                    if showsKindGlyph && displayPlaylist.primaryPlaylist.cloudPlaylistID != nil {
+                        Image(systemName: EnsembleDesign.Icon.sharedPlaylist)
+                            .font(EnsembleDesign.Typography.cardMetadata)
+                            .accessibilityLabel("Shared Playlist")
+                    }
+                    Text(statusText ?? PlaylistActionService.songCount(displayPlaylist.trackCount))
                         .font(EnsembleDesign.Typography.rowSecondary)
                 }
                 .foregroundColor(EnsembleDesign.Color.secondaryText)
@@ -124,9 +136,13 @@ public struct PlaylistRow: View {
         }
         .contentShape(Rectangle())
         .opacity(isDisabled ? 0.55 : 1.0)
-        .onDrag {
-            MediaDragExportPolicy.itemProvider(for: MediaDragPayload.displayPlaylist(displayPlaylist))
+        #if !os(tvOS)
+        .if(displayPlaylist.primaryPlaylist.cloudPlaylistID == nil) { view in
+            view.onDrag {
+                MediaDragExportPolicy.itemProvider(for: MediaDragPayload.displayPlaylist(displayPlaylist))
+            }
         }
+        #endif
     }
 }
 
@@ -163,6 +179,7 @@ public struct PlaylistRowChip: View {
                     )
             case .merged:
                 Image(systemName: EnsembleDesign.Icon.merge)
+                    .accessibilityLabel("Merged")
                     .font(EnsembleDesign.Typography.cardMetadata)
                     .foregroundColor(EnsembleDesign.Color.accent)
                     .padding(.horizontal, EnsembleScaffold.Chip.iconBadgeHorizontalPadding)

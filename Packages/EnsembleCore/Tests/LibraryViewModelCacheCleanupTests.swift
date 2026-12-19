@@ -1,10 +1,31 @@
+import Observation
 import XCTest
+import Combine
 import EnsembleAPI
 import EnsemblePersistence
 @testable import EnsembleCore
 
 @MainActor
 final class LibraryViewModelCacheCleanupTests: XCTestCase {
+    private let libraryFlagModifiedAtKey = "sync.libraryFlagModifiedAt"
+    private var savedLibraryFlagTimestamps: Data?
+
+    override func setUp() {
+        super.setUp()
+        savedLibraryFlagTimestamps = UserDefaults.standard.data(forKey: libraryFlagModifiedAtKey)
+        UserDefaults.standard.removeObject(forKey: libraryFlagModifiedAtKey)
+    }
+
+    /// Per-harness artwork directories, so no test shares artwork files with another or with the app.
+    private var temporaryArtworkDirectories: [URL] = []
+
+    override func tearDown() {
+        temporaryArtworkDirectories.forEach { try? FileManager.default.removeItem(at: $0) }
+        temporaryArtworkDirectories = []
+        UserDefaults.standard.set(savedLibraryFlagTimestamps, forKey: libraryFlagModifiedAtKey)
+        super.tearDown()
+    }
+
     private struct FailingSourceCacheCleanup: SourceCacheCleaning {
         struct Failure: Error {}
 
@@ -58,7 +79,6 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
         await viewModel.loadLibrary()
 
         XCTAssertEqual(viewModel.tracks.map(\.sourceCompositeKey), [sourceKey])
-        try await Task.sleep(nanoseconds: 1_200_000_000)
 
         let persistedSources = try await harness.libraryRepository.fetchMusicSources()
         let persistedTracks = try await harness.libraryRepository.fetchTracks()
@@ -82,7 +102,6 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
         await viewModel.loadLibrary()
 
         XCTAssertTrue(viewModel.tracks.isEmpty)
-        try await Task.sleep(nanoseconds: 1_200_000_000)
 
         let sourceKeys = Set(try await harness.libraryRepository.fetchMusicSources().map(\.compositeKey))
         XCTAssertEqual(sourceKeys, [sourceKey])
@@ -159,8 +178,8 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
             expectedSourceKeys: [sourceKey],
             isShowingStaleSnapshot: false
         )
-        XCTAssertEqual(viewModel.trackBrowseSnapshot.tracks.compactMap(\.sourceCompositeKey), [sourceKey])
-        XCTAssertFalse(viewModel.trackBrowseSnapshot.isShowingStaleSnapshot)
+        XCTAssertEqual(viewModel.trackBrowse.snapshot.tracks.compactMap(\.sourceCompositeKey), [sourceKey])
+        XCTAssertFalse(viewModel.trackBrowse.snapshot.isShowingStaleSnapshot)
 
         XCTAssertTrue(harness.accountManager.setLibraryEnabled(
             accountId: "account-1",
@@ -177,8 +196,8 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
             isShowingStaleSnapshot: true
         )
         XCTAssertTrue(viewModel.tracks.isEmpty)
-        XCTAssertEqual(viewModel.trackBrowseSnapshot.tracks.compactMap(\.sourceCompositeKey), [sourceKey])
-        XCTAssertTrue(viewModel.trackBrowseSnapshot.isShowingStaleSnapshot)
+        XCTAssertEqual(viewModel.trackBrowse.snapshot.tracks.compactMap(\.sourceCompositeKey), [sourceKey])
+        XCTAssertTrue(viewModel.trackBrowse.snapshot.isShowingStaleSnapshot)
 
         readiness.markBootstrapSettled()
         await viewModel.loadLibrary()
@@ -188,8 +207,8 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
             isShowingStaleSnapshot: false
         )
 
-        XCTAssertTrue(viewModel.trackBrowseSnapshot.tracks.isEmpty)
-        XCTAssertFalse(viewModel.trackBrowseSnapshot.isShowingStaleSnapshot)
+        XCTAssertTrue(viewModel.trackBrowse.snapshot.tracks.isEmpty)
+        XCTAssertFalse(viewModel.trackBrowse.snapshot.isShowingStaleSnapshot)
     }
 
     func testLoadLibraryPreparesFirstBrowseSnapshotBeforeReturning() async throws {
@@ -200,17 +219,36 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
         )
         try await seedSourceAndTrack(repository: harness.libraryRepository, sourceKey: sourceKey)
 
+        let filterKey = "Ensemble.FilterOptions.Songs"
+        let savedFilters = UserDefaults.standard.data(forKey: filterKey)
+        defer { UserDefaults.standard.set(savedFilters, forKey: filterKey) }
         let viewModel = makeViewModel(harness: harness)
+        viewModel.tracksFilterOptions = FilterOptions()
         await viewModel.loadLibrary()
 
-        XCTAssertEqual(viewModel.trackBrowseSnapshot.tracks.compactMap(\.sourceCompositeKey), [sourceKey])
-        XCTAssertEqual(viewModel.trackBrowseSnapshot.sections.map(\.letter), ["T"])
+        XCTAssertEqual(viewModel.trackBrowse.snapshot.tracks.compactMap(\.sourceCompositeKey), [sourceKey])
+        XCTAssertEqual(viewModel.trackBrowse.snapshot.sections.map(\.letter), ["T"])
 
         try await waitForTrackSnapshot(
             viewModel: viewModel,
             expectedSourceKeys: [sourceKey],
             isShowingStaleSnapshot: false
         )
+
+        // A newly mounted screen receives committed rows immediately, then only
+        // its own section changes; unchanged values do not reload large lists.
+        XCTAssertEqual(viewModel.trackBrowse.snapshot.tracks.compactMap(\.sourceCompositeKey), [sourceKey])
+        var trackChanged = false
+        withObservationTracking { _ = viewModel.trackBrowse.snapshot } onChange: { trackChanged = true }
+        viewModel.trackBrowse.update(viewModel.trackBrowse.snapshot)
+        XCTAssertFalse(trackChanged)
+
+        var artistChanged = false
+        withObservationTracking { _ = viewModel.artistBrowse.snapshot } onChange: { artistChanged = true }
+        viewModel.tracksFilterOptions.searchText = "no matching track"
+        await waitUntil(timeout: 2) { viewModel.trackBrowse.snapshot.tracks.isEmpty }
+        XCTAssertTrue(trackChanged)
+        XCTAssertFalse(artistChanged)
     }
 
     func testLoadLibraryPublishesArtistMetadataChangesWithStableIdentity() async throws {
@@ -254,6 +292,140 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
         await viewModel.loadLibrary()
 
         try await waitForArtistName(viewModel: viewModel, expectedName: "Janelle Monáe")
+    }
+
+    func testEmptyArtistsAreExcludedWhenSourceHasAlbumsAndWhenLastAlbumIsHidden() async throws {
+        let harness = makeHarness()
+        let sourceKey = "appleMusic:device:system:library"
+        harness.accountManager.setAppleMusicEnabled(true)
+        _ = try await harness.libraryRepository.upsertMusicSource(
+            compositeKey: sourceKey,
+            type: "appleMusic",
+            accountId: "device",
+            serverId: "system",
+            libraryId: "library",
+            displayName: "Apple Music",
+            accountName: "This Device"
+        )
+        try await harness.libraryRepository.batchUpsertArtists(
+            [
+                ArtistUpsertInput(
+                    ratingKey: "artist-with-album",
+                    key: "artist-with-album",
+                    name: "Alison Krauss",
+                    summary: nil, thumbPath: nil, artPath: nil, dateAdded: nil, dateModified: nil
+                ),
+                ArtistUpsertInput(
+                    ratingKey: "artist-orphan",
+                    key: "artist-orphan",
+                    name: "Alison Krauss & Gillian Welch",
+                    summary: nil, thumbPath: nil, artPath: nil, dateAdded: nil, dateModified: nil
+                ),
+            ], sourceCompositeKey: sourceKey)
+        try await harness.libraryRepository.batchUpsertAlbums(
+            [
+                AlbumUpsertInput(
+                    ratingKey: "album-1",
+                    key: "album-1",
+                    title: "O Brother",
+                    artistName: "Alison Krauss",
+                    albumArtist: "Alison Krauss",
+                    artistRatingKey: "artist-with-album",
+                    summary: nil, thumbPath: nil, artPath: nil, year: 2000, trackCount: 1,
+                    dateAdded: nil, dateModified: nil, rating: nil
+                )
+            ], sourceCompositeKey: sourceKey)
+
+        let suiteName = "LibraryViewModelEmptyArtistTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let hiddenMediaStore = HiddenMediaStore(defaults: defaults)
+        let viewModel = makeViewModel(harness: harness, hiddenMediaStore: hiddenMediaStore)
+        await viewModel.loadLibrary()
+        await waitUntil(timeout: 3) {
+            viewModel.artistBrowse.snapshot.displayArtists.map(\.name) == ["Alison Krauss"]
+        }
+        XCTAssertEqual(viewModel.artistBrowse.snapshot.displayArtists.map(\.name), ["Alison Krauss"])
+
+        hiddenMediaStore.setHidden(
+            true,
+            identity: HiddenMediaIdentity(kind: .album, itemID: "album-1", sourceCompositeKey: sourceKey)
+        )
+        await waitUntil(timeout: 3) {
+            viewModel.artistBrowse.snapshot.displayArtists.isEmpty
+        }
+        XCTAssertTrue(viewModel.artistBrowse.snapshot.displayArtists.isEmpty)
+    }
+
+    func testArtistDownloadsFilterPreparesInitialSnapshotAndTracksDownloadChanges() async throws {
+        let filterKey = "Ensemble.FilterOptions.Artists"
+        let savedFilters = UserDefaults.standard.data(forKey: filterKey)
+        defer { UserDefaults.standard.set(savedFilters, forKey: filterKey) }
+        let harness = makeHarness()
+        let sources = ["plex:account-1:server-1:lib-1", "plex:account-1:server-1:lib-2"]
+        harness.accountManager.addPlexAccount(makeAccount(libraries: [
+            ("lib-1", "One", true), ("lib-2", "Two", true)
+        ]))
+        for source in sources {
+            try await seedSourceAndTrack(repository: harness.libraryRepository, sourceKey: source)
+            try await harness.libraryRepository.batchUpsertArtists([
+                ArtistUpsertInput(ratingKey: "artist", key: "artist", name: "Shared Artist",
+                                  summary: nil, thumbPath: nil, artPath: nil, dateAdded: nil, dateModified: nil)
+            ], sourceCompositeKey: source)
+        }
+        var options = FilterOptions()
+        options.showDownloadedOnly = true
+        FilterPersistence.save(options, for: "Artists")
+        let viewModel = makeViewModel(harness: harness)
+        await viewModel.loadLibrary()
+        XCTAssertTrue(viewModel.artistBrowse.snapshot.displayArtists.isEmpty,
+                      "The first snapshot must honor the persisted download filter")
+
+        func waitForSources(_ expected: Set<String>) async throws {
+            await waitUntil(timeout: 3) {
+                Set(viewModel.artistBrowse.snapshot.displayArtists.flatMap(\.artists).compactMap(\.sourceCompositeKey)) == expected
+            }
+        }
+        for enabled in [false, true, false, true] {
+            viewModel.artistsFilterOptions.showDownloadedOnly = enabled
+            try await waitForSources(enabled ? [] : Set(sources))
+        }
+
+        // Only track state changes below; artist and album metadata remain stable.
+        let filename = "artist-filter-test-\(UUID().uuidString).mp3"
+        let file = DownloadManager.downloadsDirectory.appendingPathComponent(filename)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let stack = harness.libraryRepository.backingCoreDataStack
+        try await stack.performViewContext { context in
+            let track = try XCTUnwrap(context.fetch(CDTrack.fetchRequest()).first { $0.sourceCompositeKey == sources[0] })
+            let artist = try XCTUnwrap(context.fetch(CDArtist.fetchRequest()).first { $0.sourceCompositeKey == sources[0] })
+            let album = CDAlbum(context: context)
+            album.ratingKey = "album"
+            album.key = "album"
+            album.title = "Album"
+            album.sourceCompositeKey = sources[0]
+            album.artist = artist
+            track.album = album
+            try context.save()
+        }
+        await viewModel.loadLibrary()
+        try await waitForSources([])
+        try await stack.performViewContext { context in
+            let track = try XCTUnwrap(context.fetch(CDTrack.fetchRequest()).first { $0.sourceCompositeKey == sources[0] })
+            track.localFilePath = filename
+            try context.save()
+        }
+        await viewModel.loadLibrary()
+        try await waitForSources([sources[0]])
+        try await stack.performViewContext { context in
+            let track = try XCTUnwrap(context.fetch(CDTrack.fetchRequest()).first { $0.sourceCompositeKey == sources[0] })
+            track.localFilePath = nil
+            try context.save()
+        }
+        await viewModel.loadLibrary()
+        try await waitForSources([])
     }
 
     func testHiddenItemUpdatesLoadedBrowseSnapshot() async throws {
@@ -304,7 +476,7 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
 
         let viewModel = makeViewModel(harness: harness)
         await viewModel.loadLibrary()
-        try await Task.sleep(nanoseconds: 1_200_000_000)
+        try await waitForTrackCount(viewModel: viewModel, expectedCount: 1)
 
         XCTAssertEqual(
             Set(viewModel.tracks.compactMap(\.sourceCompositeKey)),
@@ -358,7 +530,7 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
         )
 
         try await waitForTrackCount(viewModel: viewModel, expectedCount: 0)
-        XCTAssertTrue(viewModel.trackBrowseSnapshot.tracks.isEmpty)
+        XCTAssertTrue(viewModel.trackBrowse.snapshot.tracks.isEmpty)
         let cachedTracks = try await harness.libraryRepository.fetchTracks()
         XCTAssertTrue(cachedTracks.isEmpty)
     }
@@ -585,14 +757,14 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
             await cleanupRecorder.record("artwork")
         })
         let plexSourceKey = "plex:account-1:server-1:lib-1"
-        let plexArtworkURL = ArtworkDownloadManager.artworkDirectory.appendingPathComponent(
+        let plexArtworkURL = harness.artworkDirectory.appendingPathComponent(
             ArtworkDownloadManager.cacheFilename(
                 ratingKey: "plex-album",
                 type: .album,
                 sourceCompositeKey: plexSourceKey
             )
         )
-        let legacyArtworkURL = ArtworkDownloadManager.artworkDirectory.appendingPathComponent("legacy-apple_album.jpg")
+        let legacyArtworkURL = harness.artworkDirectory.appendingPathComponent("legacy-apple_album.jpg")
         defer {
             try? harness.artworkDownloadManager.deleteArtwork(forSourceCompositeKey: plexSourceKey)
             try? FileManager.default.removeItem(at: legacyArtworkURL)
@@ -725,14 +897,13 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
         harness.syncCoordinator.sourceCacheCleanupService = FailingSourceCacheCleanup()
         let notification = expectation(description: "source cleanup completion")
         notification.isInverted = true
-        let observer = NotificationCenter.default.addObserver(
-            forName: SyncCoordinator.sourceCleanupDidComplete,
-            object: harness.syncCoordinator,
-            queue: nil
-        ) { _ in
-            notification.fulfill()
+        let events = harness.syncCoordinator.events()
+        let listener = Task {
+            for await event in events {
+                if case .sourceCleanedUp = event { notification.fulfill() }
+            }
         }
-        defer { NotificationCenter.default.removeObserver(observer) }
+        defer { listener.cancel() }
 
         let succeeded = await harness.syncCoordinator.cleanupRemovedSource(
             MusicSourceIdentifier(
@@ -833,14 +1004,14 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
         let ratingKey = "shared-album-id"
         try await seedSourceAndTrack(repository: harness.libraryRepository, sourceKey: sourceA)
         try await seedSourceAndTrack(repository: harness.libraryRepository, sourceKey: sourceB)
-        let artworkURLA = ArtworkDownloadManager.artworkDirectory.appendingPathComponent(
+        let artworkURLA = harness.artworkDirectory.appendingPathComponent(
             ArtworkDownloadManager.cacheFilename(
                 ratingKey: ratingKey,
                 type: .album,
                 sourceCompositeKey: sourceA
             )
         )
-        let artworkURLB = ArtworkDownloadManager.artworkDirectory.appendingPathComponent(
+        let artworkURLB = harness.artworkDirectory.appendingPathComponent(
             ArtworkDownloadManager.cacheFilename(
                 ratingKey: ratingKey,
                 type: .album,
@@ -1010,6 +1181,11 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
             try? FileManager.default.removeItem(at: orphanSidecarURL)
         }
         try Data("orphan".utf8).write(to: orphanSidecarURL)
+        // The sweep leaves recently modified files to in-flight installs.
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date().addingTimeInterval(-2 * DownloadManager.orphanFileGracePeriod)],
+            ofItemAtPath: orphanSidecarURL.path
+        )
 
         let result = try await harness.sourceCacheCleanupService.cleanupSource(sourceKey)
 
@@ -1145,6 +1321,217 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
         XCTAssertEqual(trackSourceKeys, [enabledSourceKey])
     }
 
+    /// Forwards to the real cleanup worker, counting cleanup calls and running a hook inside the probe.
+    private final class SpyCleanup: SourceCacheCleaning, @unchecked Sendable {
+        private let base: SourceCacheCleaning
+        private let lock = NSLock()
+        private var calls = 0
+        var duringProbe: (@MainActor @Sendable () -> Void)?
+
+        init(base: SourceCacheCleaning) { self.base = base }
+
+        var cleanupCallCount: Int { lock.withLock { calls } }
+
+        func cleanupSource(_ sourceKey: String) async throws -> SourceCacheCleanupResult {
+            lock.withLock { calls += 1 }
+            return try await base.cleanupSource(sourceKey)
+        }
+
+        func cleanupAllLibraryData(cachedSourceKeys: Set<String>) async throws -> SourceCacheCleanupResult {
+            try await base.cleanupAllLibraryData(cachedSourceKeys: cachedSourceKeys)
+        }
+
+        func hasStoredData(forSource sourceKey: String) async throws -> Bool {
+            if let hook = duringProbe { await hook() }
+            return try await base.hasStoredData(forSource: sourceKey)
+        }
+    }
+
+    private struct ProbeFailure: Error {}
+
+    private let removedSource = MusicSourceIdentifier(
+        type: .plex, accountId: "account-1", serverId: "server-1", libraryId: "lib-1"
+    )
+
+    private func makeSpiedHarness(
+        hasLibraryData: SourceCacheCleanupService.SourceDataCheck? = nil,
+        hasLyricsCache: @escaping SourceCacheCleanupService.SourceDataCheck = { _ in false }
+    ) -> (harness: Harness, spy: SpyCleanup) {
+        let harness = makeHarness(hasLibraryData: hasLibraryData, hasLyricsCache: hasLyricsCache)
+        harness.accountManager.addPlexAccount(
+            makeAccount(libraries: [("lib-1", "Library One", false), ("lib-2", "Library Two", true)])
+        )
+        let spy = SpyCleanup(base: harness.sourceCacheCleanupService)
+        harness.syncCoordinator.sourceCacheCleanupService = spy
+        return (harness, spy)
+    }
+
+    func testCleanupIfPresentRunsCleanupExactlyWhenSomethingIsStored() async throws {
+        enum Seed: CaseIterable {
+            case nothing, trackRowOnly, sourceRowOnly, target, scopedMutation, unscopedMutation
+            case lyricsFiles, lyricsProbeFails, libraryProbeFails
+        }
+        let sourceKey = "plex:account-1:server-1:lib-1"
+
+        for seed in Seed.allCases {
+            let (harness, spy) = makeSpiedHarness(
+                hasLibraryData: seed == .libraryProbeFails ? { _ in throw ProbeFailure() } : nil,
+                hasLyricsCache: { _ in
+                    if seed == .lyricsProbeFails { throw ProbeFailure() }
+                    return seed == .lyricsFiles
+                }
+            )
+            switch seed {
+            case .trackRowOnly:
+                _ = try await harness.libraryRepository.upsertTrack(
+                    ratingKey: "track-lib-1", key: "track-lib-1", title: "Track", artistName: nil, albumName: nil,
+                    albumRatingKey: nil, trackNumber: nil, discNumber: nil, duration: 1, thumbPath: nil,
+                    streamKey: nil, dateAdded: nil, dateModified: nil, lastPlayed: nil, rating: nil,
+                    playCount: nil, sourceCompositeKey: sourceKey
+                )
+                let rows = try await harness.libraryRepository.fetchMusicSources()
+                XCTAssertTrue(rows.isEmpty, "trackRowOnly must not create a source row")
+            case .sourceRowOnly:
+                _ = try await harness.libraryRepository.upsertMusicSource(
+                    compositeKey: sourceKey, type: "plex", accountId: "account-1", serverId: "server-1",
+                    libraryId: "lib-1", displayName: nil, accountName: nil
+                )
+            case .target:
+                _ = try await harness.targetRepository.upsertTarget(
+                    key: "library:\(sourceKey)", kind: .library, ratingKey: nil,
+                    sourceCompositeKey: sourceKey, displayName: "Library"
+                )
+            case .scopedMutation, .unscopedMutation:
+                try await harness.pendingMutationRepository.enqueueMutation(
+                    id: "mutation", type: .trackRating, payload: Data(),
+                    sourceCompositeKey: seed == .scopedMutation ? sourceKey : nil
+                )
+            case .nothing, .lyricsFiles, .lyricsProbeFails, .libraryProbeFails:
+                break
+            }
+
+            await harness.syncCoordinator.cleanupRemovedSourcesIfPresent([removedSource])
+
+            XCTAssertEqual(spy.cleanupCallCount, seed == .nothing ? 0 : 1, "\(seed)")
+        }
+    }
+
+    func testCleanupIfPresentWaitsForOutstandingPersistenceLeaseBeforeDeciding() async throws {
+        let (harness, spy) = makeSpiedHarness()
+        harness.accountManager.setLibraryEnabled(
+            accountId: "account-1", serverId: "server-1", libraryKey: "lib-1", isEnabled: true
+        )
+        harness.syncCoordinator.refreshProviders()
+        let handle = try XCTUnwrap(
+            harness.syncCoordinator.beginCurrentSourcePersistenceWork(sourceKey: removedSource.compositeKey)
+        )
+        harness.accountManager.setLibraryEnabled(
+            accountId: "account-1", serverId: "server-1", libraryKey: "lib-1", isEnabled: false
+        )
+        harness.syncCoordinator.refreshProviders()
+
+        let probeEntered = LockedFlag()
+        spy.duringProbe = { probeEntered.set() }
+        let cleanup = Task { @MainActor in
+            await harness.syncCoordinator.cleanupRemovedSourcesIfPresent([removedSource])
+        }
+        // Handshake: cleanup has reached the fence once it rejects new work for the source. Until
+        // then `begin` hands out a lease, which is released at once. The bound only fails the test.
+        let deadline = Date().addingTimeInterval(5)
+        while let lease = harness.syncCoordinator.sourcePersistenceFence.begin(sourceKey: removedSource.compositeKey) {
+            harness.syncCoordinator.sourcePersistenceFence.finish(lease)
+            XCTAssertLessThan(Date(), deadline, "cleanup never reached the fence")
+            if Date() >= deadline { break }
+            await Task.yield()
+        }
+        XCTAssertFalse(probeEntered.value, "the probe must not run while a write is in flight")
+
+        // The in-flight write lands before the decision, so the source is no longer empty.
+        _ = try await harness.libraryRepository.upsertMusicSource(
+            compositeKey: removedSource.compositeKey, type: "plex", accountId: "account-1",
+            serverId: "server-1", libraryId: "lib-1", displayName: nil, accountName: nil
+        )
+        handle.leases.forEach(harness.syncCoordinator.finishSourcePersistenceWork)
+        await cleanup.value
+        XCTAssertTrue(probeEntered.value, "the probe runs once the write has drained")
+
+        XCTAssertEqual(spy.cleanupCallCount, 1)
+        let rows = try await harness.libraryRepository.fetchMusicSources()
+        XCTAssertTrue(rows.isEmpty)
+    }
+
+    func testCleanupIfPresentFallsThroughWhenConfigurationChangesDuringProbe() async throws {
+        let (harness, spy) = makeSpiedHarness()
+        let accountManager = harness.accountManager
+        // Enabled and disabled again while the probe runs: the end state matches the start state.
+        spy.duringProbe = {
+            accountManager.setLibraryEnabled(
+                accountId: "account-1", serverId: "server-1", libraryKey: "lib-1", isEnabled: true
+            )
+            accountManager.setLibraryEnabled(
+                accountId: "account-1", serverId: "server-1", libraryKey: "lib-1", isEnabled: false
+            )
+        }
+
+        await harness.syncCoordinator.cleanupRemovedSourcesIfPresent([removedSource])
+
+        XCTAssertEqual(spy.cleanupCallCount, 1)
+    }
+
+    private final class SuspendedFetchProvider: MusicSourceConnector, @unchecked Sendable {
+        let sourceIdentifier: MusicSourceIdentifier
+        let fetchStarted = LockedFlag()
+        let fetchCancelled = LockedFlag()
+
+        init(sourceIdentifier: MusicSourceIdentifier) { self.sourceIdentifier = sourceIdentifier }
+
+        func fetchLibrary(plan: LibrarySyncPlan) async throws -> LibraryBatch {
+            fetchStarted.set()
+            while !Task.isCancelled { try? await Task.sleep(nanoseconds: 5_000_000) }
+            fetchCancelled.set()
+            throw CancellationError()
+        }
+
+        func fetchPlaylistHeaders() async throws -> PlaylistHeaderList { .writing() }
+        func fetchPlaylistBodies(for headers: [PlaylistUpsertInput]) async throws -> [PlaylistEntry] { [] }
+        func getArtworkURL(path: String?, size: Int) async throws -> URL? { nil }
+    }
+
+    func testCleanupIfPresentCancelsActiveSyncInsteadOfWaitingForIt() async throws {
+        let (harness, spy) = makeSpiedHarness()
+        let provider = SuspendedFetchProvider(sourceIdentifier: removedSource)
+        harness.syncCoordinator.setSyncProvidersForTesting([removedSource.compositeKey: provider])
+        let sync = Task { @MainActor in await harness.syncCoordinator.sync(source: removedSource) }
+        try await waitForFlag(provider.fetchStarted, "the sync never reached its fetch")
+
+        let cleanup = Task { @MainActor in
+            await harness.syncCoordinator.cleanupRemovedSourcesIfPresent([removedSource])
+        }
+        try await waitForFlag(provider.fetchCancelled, "cleanup did not cancel the active sync")
+        await cleanup.value
+        _ = await sync.value
+
+        XCTAssertEqual(spy.cleanupCallCount, 1)
+    }
+
+    private func waitForFlag(_ flag: LockedFlag, _ message: String) async throws {
+        let deadline = Date().addingTimeInterval(5)
+        while !flag.value {
+            guard Date() < deadline else {
+                XCTFail(message)
+                throw ProbeFailure() // stop here: awaiting the stuck cleanup would hang the run
+            }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+    }
+
+    private final class LockedFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var flag = false
+        var value: Bool { lock.withLock { flag } }
+        func set() { lock.withLock { flag = true } }
+    }
+
     func testCacheManagerClearAllCachesUsesSourceCleanupWorker() async throws {
         let harness = makeHarness(clearAllLyricsCaches: { 3 })
         try await seedSourceAndTrack(repository: harness.libraryRepository, sourceKey: "plex:account-1:server-1:lib-1")
@@ -1200,22 +1587,21 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
     func testCacheManagerClearAllCachesPostsLibraryDataClearNotification() async throws {
         let harness = makeHarness()
         try await seedSourceAndTrack(repository: harness.libraryRepository, sourceKey: "plex:account-1:server-1:lib-1")
+        let libraryChanges = LibraryChanges()
         let cacheManager = CacheManager(
             libraryRepository: harness.libraryRepository,
             artworkDownloadManager: ArtworkDownloadManager(),
             downloadManager: harness.downloadManager,
-            lyricsService: LyricsService(syncCoordinator: harness.syncCoordinator)
+            lyricsService: LyricsService(syncCoordinator: harness.syncCoordinator),
+            libraryChanges: libraryChanges
         )
         cacheManager.sourceCacheCleanupService = harness.sourceCacheCleanupService
         let notification = expectation(description: "library data clear notification")
-        let observer = NotificationCenter.default.addObserver(
-            forName: CacheManager.libraryDataDidClear,
-            object: cacheManager,
-            queue: nil
-        ) { _ in
-            notification.fulfill()
+        let events = libraryChanges.events([.libraryDataCleared])
+        let listener = Task {
+            for await _ in events { notification.fulfill() }
         }
-        defer { NotificationCenter.default.removeObserver(observer) }
+        defer { listener.cancel() }
 
         try await cacheManager.clearAllCaches()
 
@@ -1228,11 +1614,13 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
         try await seedSourceAndTrack(repository: harness.libraryRepository, sourceKey: sourceKey)
         try await seedOfflineDownload(harness: harness, sourceKey: sourceKey, trackRatingKey: "track-lib-1")
         let artworkDownloadManager = RecordingArtworkDownloadManager()
+        let libraryChanges = LibraryChanges()
         let cacheManager = CacheManager(
             libraryRepository: harness.libraryRepository,
             artworkDownloadManager: artworkDownloadManager,
             downloadManager: harness.downloadManager,
-            lyricsService: LyricsService(syncCoordinator: harness.syncCoordinator)
+            lyricsService: LyricsService(syncCoordinator: harness.syncCoordinator),
+            libraryChanges: libraryChanges
         )
 
         let before = try await cacheManager.cleanupSnapshot()
@@ -1243,14 +1631,11 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
 
         let resetNotification = expectation(description: "artwork consumers reset once")
         resetNotification.assertForOverFulfill = true
-        let observer = NotificationCenter.default.addObserver(
-            forName: CacheManager.artworkCachesDidClear,
-            object: cacheManager,
-            queue: nil
-        ) { _ in
-            resetNotification.fulfill()
+        let events = libraryChanges.events([.artworkCachesCleared])
+        let listener = Task {
+            for await _ in events { resetNotification.fulfill() }
         }
-        defer { NotificationCenter.default.removeObserver(observer) }
+        defer { listener.cancel() }
 
         try await cacheManager.clearArtworkCaches()
         await fulfillment(of: [resetNotification], timeout: 1)
@@ -1270,22 +1655,21 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
         let harness = makeHarness()
         let sourceKey = "plex:account-1:server-1:lib-1"
         try await seedSourceAndTrack(repository: harness.libraryRepository, sourceKey: sourceKey)
+        let libraryChanges = LibraryChanges()
         let cacheManager = CacheManager(
             libraryRepository: harness.libraryRepository,
             artworkDownloadManager: RecordingArtworkDownloadManager(),
             downloadManager: harness.downloadManager,
-            lyricsService: LyricsService(syncCoordinator: harness.syncCoordinator)
+            lyricsService: LyricsService(syncCoordinator: harness.syncCoordinator),
+            libraryChanges: libraryChanges
         )
         let notification = expectation(description: "library data clear notification should not fire")
         notification.isInverted = true
-        let observer = NotificationCenter.default.addObserver(
-            forName: CacheManager.libraryDataDidClear,
-            object: cacheManager,
-            queue: nil
-        ) { _ in
-            notification.fulfill()
+        let events = libraryChanges.events([.libraryDataCleared])
+        let listener = Task {
+            for await _ in events { notification.fulfill() }
         }
-        defer { NotificationCenter.default.removeObserver(observer) }
+        defer { listener.cancel() }
 
         try await cacheManager.clearArtworkCaches()
 
@@ -1320,6 +1704,7 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
         let targetRepository: OfflineDownloadTargetRepository
         let pendingMutationRepository: PendingMutationRepository
         let artworkDownloadManager: ArtworkDownloadManager
+        let artworkDirectory: URL
         let sourceCacheCleanupService: SourceCacheCleaning
     }
 
@@ -1327,7 +1712,9 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
         credentialReadUnavailable: Bool = false,
         clearLyricsCache: @escaping SourceCacheCleanupService.LyricsCacheCleanup = { _ in 0 },
         clearAllLyricsCaches: @escaping SourceCacheCleanupService.AllLyricsCacheCleanup = { 0 },
-        clearSharedArtworkCaches: @escaping SourceCacheCleanupService.SharedArtworkCacheCleanup = {}
+        clearSharedArtworkCaches: @escaping SourceCacheCleanupService.SharedArtworkCacheCleanup = {},
+        hasLibraryData: SourceCacheCleanupService.SourceDataCheck? = nil,
+        hasLyricsCache: @escaping SourceCacheCleanupService.SourceDataCheck = { _ in false }
     ) -> Harness {
         let keychain = TestKeychain()
         if credentialReadUnavailable {
@@ -1341,8 +1728,12 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
         let downloadManager = DownloadManager(coreDataStack: stack)
         let targetRepository = OfflineDownloadTargetRepository(coreDataStack: stack)
         let pendingMutationRepository = PendingMutationRepository(coreDataStack: stack)
-        let artworkDownloadManager = ArtworkDownloadManager()
+        let artworkDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cache-cleanup-artwork-\(UUID().uuidString)", isDirectory: true)
+        temporaryArtworkDirectories.append(artworkDirectory)
+        let artworkDownloadManager = ArtworkDownloadManager(storageDirectory: artworkDirectory)
         let networkMonitor = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 1_000,
             monitorQueue: DispatchQueue(label: "test.library-cache-cleanup.network"),
             monitorFactory: { SystemNetworkPathMonitor() }
@@ -1382,7 +1773,11 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
             },
             clearLyricsCache: clearLyricsCache,
             clearAllLyricsCaches: clearAllLyricsCaches,
-            clearSharedArtworkCaches: clearSharedArtworkCaches
+            clearSharedArtworkCaches: clearSharedArtworkCaches,
+            hasLibraryData: hasLibraryData ?? { sourceKey in
+                try await libraryRepository.hasStoredData(forSourceCompositeKey: sourceKey)
+            },
+            hasLyricsCache: hasLyricsCache
         )
         syncCoordinator.sourceCacheCleanupService = sourceCacheCleanupService
 
@@ -1395,6 +1790,7 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
             targetRepository: targetRepository,
             pendingMutationRepository: pendingMutationRepository,
             artworkDownloadManager: artworkDownloadManager,
+            artworkDirectory: artworkDirectory,
             sourceCacheCleanupService: sourceCacheCleanupService
         )
     }
@@ -1455,28 +1851,28 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
     ) async throws {
         let deadline = Date().addingTimeInterval(2)
         while Date() < deadline {
-            let sourceKeys = viewModel.trackBrowseSnapshot.tracks.compactMap(\.sourceCompositeKey)
+            let sourceKeys = viewModel.trackBrowse.snapshot.tracks.compactMap(\.sourceCompositeKey)
             if sourceKeys == expectedSourceKeys,
-               viewModel.trackBrowseSnapshot.isShowingStaleSnapshot == isShowingStaleSnapshot {
+               viewModel.trackBrowse.snapshot.isShowingStaleSnapshot == isShowingStaleSnapshot {
                 return
             }
             try await Task.sleep(nanoseconds: 25_000_000)
         }
 
-        XCTAssertEqual(viewModel.trackBrowseSnapshot.tracks.compactMap(\.sourceCompositeKey), expectedSourceKeys)
-        XCTAssertEqual(viewModel.trackBrowseSnapshot.isShowingStaleSnapshot, isShowingStaleSnapshot)
+        XCTAssertEqual(viewModel.trackBrowse.snapshot.tracks.compactMap(\.sourceCompositeKey), expectedSourceKeys)
+        XCTAssertEqual(viewModel.trackBrowse.snapshot.isShowingStaleSnapshot, isShowingStaleSnapshot)
     }
 
     private func waitForArtistName(viewModel: LibraryViewModel, expectedName: String) async throws {
         let deadline = Date().addingTimeInterval(2)
         while Date() < deadline {
-            if viewModel.artistBrowseSnapshot.displayArtists.first?.name == expectedName {
+            if viewModel.artistBrowse.snapshot.displayArtists.first?.name == expectedName {
                 return
             }
             try await Task.sleep(nanoseconds: 25_000_000)
         }
 
-        XCTAssertEqual(viewModel.artistBrowseSnapshot.displayArtists.first?.name, expectedName)
+        XCTAssertEqual(viewModel.artistBrowse.snapshot.displayArtists.first?.name, expectedName)
     }
 
     private func makeViewModel(
@@ -1484,7 +1880,7 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
         hiddenMediaStore: HiddenMediaStore? = nil,
         appReadinessCoordinator: AppReadinessCoordinator? = nil
     ) -> LibraryViewModel {
-        LibraryViewModel(
+        let viewModel = LibraryViewModel(
             libraryRepository: harness.libraryRepository,
             syncCoordinator: harness.syncCoordinator,
             accountManager: harness.accountManager,
@@ -1493,6 +1889,8 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
             toastCenter: ToastCenter(),
             appReadinessCoordinator: appReadinessCoordinator
         )
+        viewModel.start()
+        return viewModel
     }
 
     private func makeAccount(

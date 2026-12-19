@@ -1,99 +1,44 @@
-# Ensemble Agent Guide
+# Ensemble
 
-Ensemble is a native Plex music player for iOS 15+, iPadOS 15+, macOS 12+,
-and watchOS 10+. Keep it reliable on 2 GB devices such as iPhone 6s and iPad
-Air 2.
+Native Plex and Apple Music player for iPhone, iPad, Mac, Apple TV and Apple Watch. Floors live in each
+`Package.swift` and the Xcode project. Your global instructions still apply; this file adds only what is
+specific to Ensemble.
 
-## Working Rules
+## Checks that run for you
 
-- Start with `git status --short`; preserve unrelated worktree changes.
-- Use `Ensemble.xcworkspace`, never `Ensemble.xcodeproj`.
-- Keep investigation and design requests read-only until implementation is
-  requested. Discussing a proposed fix is not approval to build it; once the
-  user approves that fix, proceed without asking again.
-- Preserve the requested solution boundary. Stabilizing a handoff does not
-  authorize replacing its engines, and a platform-specific request does not
-  expand to other platforms. Raise a necessary scope change before implementing it.
-- Prefer the smallest complete solution. Reuse existing code, native platform
-  behavior, standard libraries, and installed dependencies before adding an
-  abstraction or package.
-- Trace the shared owner and callers before fixing a symptom. Remove obsolete
-  paths instead of adding compatibility layers. Preserve supported OS versions
-  and protect persisted user data.
-- Handle missing, partial, and malformed remote data defensively. Never infer a
-  destructive deletion from an unavailable or incomplete response.
-- Keep concerns in their owning package; load `architecture` only when changing
-  ownership, adding a service, or crossing package boundaries.
-- Use structured privacy-safe `Logger` calls, never `print`, in production Swift.
-- Reproduce reported bugs first when feasible. Capture the specific UI state,
-  logs, database/network evidence, or runtime path that distinguishes the cause.
-- Commit the completed logical change before handoff.
+- `python3 scripts/lint.py` runs before every commit (`git config core.hooksPath .githooks` once per
+  clone). Each failure names its fix.
+- Global `xcodebuild`/`xcrun` shims enforce `ONLY_ACTIVE_ARCH=YES`, RAM-scaled `-jobs`, cross-worktree
+  compilation caching, warm per-worktree DerivedData, a 15-minute build timeout, and block unsafe simulator
+  shortcuts across every harness; a Claude hook also blocks bare `xcodebuild` and `simctl` driving. Build
+  with `python3 scripts/build_serial.py -workspace Ensemble.xcworkspace <arguments>` (which enforces
+  `-workspace`); drive simulators with Device MCP.
+- Package checks: `swift test --package-path Packages/<Package> --filter <Tests>`.
+- Simulator hot reload: `python3 scripts/hot_reload.py --help`.
 
-## Load Only What The Task Needs
+## Judgment
 
-Skills are opt-in context, not a checklist:
+- Never infer a deletion from a missing, failed, partial or malformed remote response; only a response
+  that proves it is complete may remove anything. Protect persisted user data.
+- Memory: no 2 GB device is a target, but keep reads paged and caches bounded.
+- Direct file streams and universal transcode are both valid Plex paths; never disable either as a broad
+  workaround.
+- Tests: add none by default. Add one focused regression test only for a reproduced bug or a new
+  non-trivial contract that existing coverage doesn't protect.
+- "Verified" means exercised on the physical iPhone. Proceed on simulator evidence and owe the rest in
+  `docs/reference/physical-device-backlog.md`. Before driving a physical device or a signed-in account,
+  read `docs/reference/device-and-account-rules.md`.
+- Runtime evidence counts only for the build you just made: on macOS launch the built `.app` and check
+  the process path and build version; on devices check the installed version.
+- Plex credentials come from 1Password or `request_secret`, never `.env`. On Minibar, if the saved server
+  address fails, try `127.0.0.1`.
+- Side findings go in `ON_DECK.md` (format at its top).
 
-- `code-style` for Swift edits.
-- `ui-conventions` for SwiftUI, navigation, presentation, or visual behavior.
-- `common-tasks` only for a matching recipe such as a new source, CoreData
-  entity, mutation flow, download target, or Siri integration.
-- `testing` when choosing verification or changing tests.
-- `app-policies` only when a durable product, safety, privacy, offline,
-  destructive-mutation, queue, or cross-provider contract may change.
-- `plex-api` for Plex endpoints, streaming, sync, playlists, hubs, or tracking.
-- `simulator-test`, `surface-sweep`, or `trace-analysis` only when that workflow
-  is actually requested or required.
-- `known-issues` only when the touched area matches a listed limitation.
+## Changelog
 
-Use `rg`/`rg --files` for ordinary discovery before loading a project map.
-
-## Durable Behavior Policy
-
-Policy documents contain invariants, not implementation history. Follow an
-existing invariant unless the user approves changing it. Update policy only
-when the delivered change creates, removes, or changes a durable contract.
-Do not update policy for a bug fix that restores the existing contract, a
-refactor, renamed owner, file move, test command, or implementation detail.
-
-Keep architecture in `architecture`, UI mechanics in `ui-conventions`, test
-selection in `testing`, active limitations in `known-issues`, and investigations
-in `docs/investigations/`.
-
-## Verification
-
-Search existing coverage first. Add no test by default. Add one focused
-regression test only for a new non-trivial contract or a reproduced bug that
-existing coverage does not protect. Prefer one table-driven test per behavior
-equivalence class; skip duplicate, speculative, boilerplate, layout-only, and
-one-test-per-input coverage.
-
-During iteration, run the narrowest relevant `swift test -q --filter ...` or
-build check. Run a whole affected package only when the change is broad, shared,
-or cannot be proven by a focused selection. User-visible changes also require
-direct inspection of the changed flow when feasible. Report blockers and
-residual risk instead of overstating verification.
-
-Before accepting runtime or UI evidence, prove the installed and running app is
-the build just produced. On macOS launch the explicit built `.app`, then verify
-the PID executable path and build version; display-name launches can select
-stale artifacts. Use installed-version/process evidence on devices.
-
-For simulator work, give each runner an exact UUID and unique DerivedData path.
-Use Ensemble's automation launch options, debug routes, stable accessibility
-identifiers, and journey logs before synthesizing input; extend those shared
-hooks when repeated setup would otherwise require fragile gestures. Never use
-`booted`, a device name, or a persisted MCP profile as the target when multiple
-simulators may run. Prefer XcodeBuildMCP snapshots plus low-level touch down/up,
-and verify the resulting UI or logs because an input command can succeed without
-being delivered. See `simulator-test` and
-`docs/reference/agent-runtime-testing.md`.
-
-Device Hub, Simulator.app Computer Use, and iPhone Mirroring compete for global
-Mac focus, and each app's windows share one process. Only one agent may drive
-them at a time. A stale device view does not authorize restarting Device Hub
-while another runner is active; verify the device independently, reopen only
-that view, or coordinate a global restart.
-
-For Plex streaming or transport changes, load `plex-api` and test the exact PMS
-endpoint with `.env` credentials. Direct file streams and universal transcode
-are both known-valid paths; never disable either as a broad workaround.
+After a user-facing fix or feature (not advice, investigations, agent guidance or tooling), add a short
+user-facing bullet to the page titled exactly `{{future}}` in the
+[Ensemble changelog](https://app.notion.com/p/videogorl/3351906996c0807780f8cbb9db0709f2?v=3ea1906996c080558d1f000c28aab9d0&source=copy_link),
+under `Bug fixes`, `Changes` or `New Features`, ending with `GitHub ↗` linked to the PR (or the commit
+until a PR exists). Update the same bullet as the work changes, then read the page back. If Notion is
+unavailable, report the pending entry.

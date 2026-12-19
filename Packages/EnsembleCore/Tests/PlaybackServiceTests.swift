@@ -1,8 +1,28 @@
 import AVFoundation
 @testable import EnsembleCore
+import EnsembleDomain
 import XCTest
 
 final class PlaybackServiceTests: XCTestCase {
+    func testQueueReplacementConfirmationRequiresActivePlaybackAndEditedNonemptyQueue() {
+        let states: [PlaybackState] = [.stopped, .loading, .buffering, .playing, .paused, .failed("Test")]
+        for state in states {
+            for edited in [false, true] {
+                for empty in [false, true] {
+                    XCTAssertEqual(
+                        PlaybackService.shouldConfirmQueueReplacement(
+                            playbackState: state,
+                            hasUserQueueEdits: edited,
+                            isQueueEmpty: empty
+                        ),
+                        state == .playing && edited && !empty,
+                        "state=\(state), edited=\(edited), empty=\(empty)"
+                    )
+                }
+            }
+        }
+    }
+
     private func sourceConfiguration(
         enabledSourceKeys: Set<String>,
         isAuthoritative: Bool = true
@@ -79,69 +99,6 @@ final class PlaybackServiceTests: XCTestCase {
         XCTAssertLessThan(AudioPlaybackEngine.standardPreferredIOBufferDuration, 0.03)
     }
 
-    func testSmartMixIncomingPositionUsesTempoRate() {
-        let position = AudioPlaybackEngine.smartMixIncomingPosition(
-            incomingStartTime: 10,
-            elapsed: 5,
-            incomingPlaybackRate: 0.98,
-            duration: 180
-        )
-
-        XCTAssertEqual(position, 14.9, accuracy: 0.0001)
-    }
-
-    func testSmartMixIncomingPositionClampsToDuration() {
-        let position = AudioPlaybackEngine.smartMixIncomingPosition(
-            incomingStartTime: 175,
-            elapsed: 10,
-            incomingPlaybackRate: 1.04,
-            duration: 180
-        )
-
-        XCTAssertEqual(position, 180, accuracy: 0.0001)
-    }
-
-    func testSmartMixHighPassFrequencyRampsAfterStartProgress() {
-        let sweep = SmartMixHighPassSweep(startFrequency: 80, endFrequency: 700, startProgress: 0.35)
-
-        XCTAssertEqual(
-            AudioPlaybackEngine.smartMixHighPassFrequency(progress: 0.2, sweep: sweep, sampleRate: 44100),
-            80,
-            accuracy: 0.001
-        )
-        XCTAssertEqual(
-            AudioPlaybackEngine.smartMixHighPassFrequency(progress: 1, sweep: sweep, sampleRate: 44100),
-            700,
-            accuracy: 0.001
-        )
-    }
-
-    func testSmartMixDefaultHighPassSweepIsStrongerAndEased() {
-        let sweep = SmartMixHighPassSweep.subtle
-
-        XCTAssertEqual(sweep.startFrequency, 90)
-        XCTAssertEqual(sweep.endFrequency, 1_400)
-        XCTAssertEqual(sweep.startProgress, 0.25)
-        XCTAssertEqual(
-            AudioPlaybackEngine.smartMixHighPassFrequency(progress: 0.625, sweep: sweep, sampleRate: 44100),
-            745,
-            accuracy: 0.001
-        )
-    }
-
-    func testSmartMixTempoRateEasesTowardTarget() {
-        XCTAssertEqual(
-            AudioPlaybackEngine.smartMixTempoRate(progress: 0.05, targetRate: 1.08),
-            1,
-            accuracy: 0.0001
-        )
-        XCTAssertEqual(
-            AudioPlaybackEngine.smartMixTempoRate(progress: 1, targetRate: 1.08),
-            1.08,
-            accuracy: 0.0001
-        )
-    }
-
     func testSmartMixFormatsMatchAllowsSampleRateConversionForEquivalentDeckFormats() {
         let stereo = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2)
         let stereoCopy = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2)
@@ -207,23 +164,26 @@ final class PlaybackServiceTests: XCTestCase {
         XCTAssertEqual(time, 75.3696, accuracy: 0.0001)
     }
 
-    func testRestoredPausedSeekTimeClampsExactTrackEnd() {
-        let restored = PlaybackService.restoredPausedSeekTime(
-            savedTime: 270.85061224489795,
-            duration: 270.85061224489795
-        )
-
-        XCTAssertEqual(restored, 270.8496122448979, accuracy: 0.0001)
+    func testRestoredPausedSeekTimeTable() {
+        // A restored position stays inside the track so the paused item can load.
+        let rows: [(saved: TimeInterval, duration: TimeInterval, expected: TimeInterval)] = [
+            (108.09313673675985, 289.1861224489796, 108.09313673675985),
+            (270.85061224489795, 270.85061224489795, 270.8496122448979),
+            (400, 270.85061224489795, 270.8496122448979),
+            (-5, 200, 0),
+            (42, 0, 42),
+            (42, .nan, 42),
+        ]
+        for row in rows {
+            XCTAssertEqual(
+                PlaybackService.restoredPausedSeekTime(savedTime: row.saved, duration: row.duration),
+                row.expected,
+                accuracy: 0.0001,
+                "saved \(row.saved), duration \(row.duration)"
+            )
+        }
     }
 
-    func testRestoredPausedSeekTimeLeavesInteriorPositionsUntouched() {
-        let restored = PlaybackService.restoredPausedSeekTime(
-            savedTime: 108.09313673675985,
-            duration: 289.1861224489796
-        )
-
-        XCTAssertEqual(restored, 108.09313673675985, accuracy: 0.0001)
-    }
 
     func testAudioEnginePreparationCreatesMissingEngineAfterStop() {
         let action = PlaybackService.audioEnginePreparation(
@@ -367,31 +327,29 @@ final class PlaybackServiceTests: XCTestCase {
         XCTAssertEqual(mode, .off)
     }
 
-    func testFeedbackRatingToggleForLikeCommand() {
-        XCTAssertEqual(PlaybackService.feedbackRating(from: 0, isLike: true), 10)
-        XCTAssertEqual(PlaybackService.feedbackRating(from: 10, isLike: true), 0)
-        XCTAssertEqual(PlaybackService.feedbackRating(from: 2, isLike: true), 10)
+    func testRemoteFeedbackTable() {
+        // Like toggles loved (10) and none; Dislike toggles disliked (2) and none.
+        let rows: [(current: Int, isLike: Bool, rating: Int, liked: Bool, disliked: Bool)] = [
+            (0, true, 10, true, false),
+            (10, true, 0, false, false),
+            (8, true, 0, false, false),
+            (2, true, 10, true, false),
+            (0, false, 2, false, true),
+            (2, false, 0, false, false),
+            (4, false, 0, false, false),
+            (10, false, 2, false, true),
+            (6, false, 2, false, true),
+        ]
+        for row in rows {
+            let rating = PlaybackService.feedbackRating(from: row.current, isLike: row.isLike)
+            let flags = PlaybackService.feedbackFlags(for: rating)
+            XCTAssertEqual(rating, row.rating, "from \(row.current), like \(row.isLike)")
+            XCTAssertEqual(flags.isLiked, row.liked, "rating \(rating)")
+            XCTAssertEqual(flags.isDisliked, row.disliked, "rating \(rating)")
+        }
     }
 
-    func testFeedbackRatingToggleForDislikeCommand() {
-        XCTAssertEqual(PlaybackService.feedbackRating(from: 0, isLike: false), 2)
-        XCTAssertEqual(PlaybackService.feedbackRating(from: 2, isLike: false), 0)
-        XCTAssertEqual(PlaybackService.feedbackRating(from: 10, isLike: false), 2)
-    }
 
-    func testFeedbackFlagsReflectRatingBuckets() {
-        let none = PlaybackService.feedbackFlags(for: 0)
-        XCTAssertFalse(none.isLiked)
-        XCTAssertFalse(none.isDisliked)
-
-        let liked = PlaybackService.feedbackFlags(for: 10)
-        XCTAssertTrue(liked.isLiked)
-        XCTAssertFalse(liked.isDisliked)
-
-        let disliked = PlaybackService.feedbackFlags(for: 2)
-        XCTAssertFalse(disliked.isLiked)
-        XCTAssertTrue(disliked.isDisliked)
-    }
 
     func testNetworkTransitionOnlineWifiToOnlineCellularTriggersAutoHeal() {
         let decision = PlaybackService.evaluateNetworkTransition(
@@ -400,7 +358,6 @@ final class PlaybackServiceTests: XCTestCase {
         )
 
         XCTAssertTrue(decision.isInterfaceSwitch)
-        XCTAssertTrue(decision.shouldRefreshConnection)
         XCTAssertTrue(decision.shouldAutoHealQueue)
         XCTAssertFalse(decision.shouldHandleReconnect)
         XCTAssertFalse(decision.shouldHandleDisconnect)
@@ -413,7 +370,6 @@ final class PlaybackServiceTests: XCTestCase {
         )
 
         XCTAssertFalse(decision.isInterfaceSwitch)
-        XCTAssertFalse(decision.shouldRefreshConnection)
         XCTAssertFalse(decision.shouldAutoHealQueue)
         XCTAssertFalse(decision.shouldHandleReconnect)
         XCTAssertFalse(decision.shouldHandleDisconnect)
@@ -426,7 +382,6 @@ final class PlaybackServiceTests: XCTestCase {
         )
 
         XCTAssertFalse(decision.isInterfaceSwitch)
-        XCTAssertTrue(decision.shouldRefreshConnection)
         XCTAssertTrue(decision.shouldAutoHealQueue)
         XCTAssertTrue(decision.shouldHandleReconnect)
         XCTAssertFalse(decision.shouldHandleDisconnect)
@@ -439,85 +394,37 @@ final class PlaybackServiceTests: XCTestCase {
         )
 
         XCTAssertFalse(decision.isInterfaceSwitch)
-        XCTAssertFalse(decision.shouldRefreshConnection)
         XCTAssertFalse(decision.shouldAutoHealQueue)
         XCTAssertFalse(decision.shouldHandleReconnect)
         XCTAssertTrue(decision.shouldHandleDisconnect)
     }
 
-    func testCompletionUsesPlayableSuccessorAndOnlyWrapsRepeatAll() {
-        for mode: RepeatMode in [.off, .one, .all] {
-            XCTAssertEqual(PlaybackService.completionQueueIndex(
-                nextPlayableIndex: 4, repeatMode: mode, firstPlayableIndex: { 1 }
-            ), 4)
-            XCTAssertEqual(PlaybackService.completionQueueIndex(
-                nextPlayableIndex: nil, repeatMode: mode, firstPlayableIndex: { 1 }
-            ), mode == .all ? 1 : nil)
-            XCTAssertNil(PlaybackService.completionQueueIndex(
-                nextPlayableIndex: nil, repeatMode: mode, firstPlayableIndex: { nil }
-            ))
+    func testPlaybackSnapshotPersistenceTable() {
+        // The position is written at the first observed time, then every 15 seconds.
+        let rows: [(observed: TimeInterval, lastSaved: TimeInterval, persists: Bool)] = [
+            (30, 10, true),
+            (25, 10, true),
+            (20, 10, false),
+            (5, 0, true),
+            (0, 0, false),
+            (0, 10, false),
+        ]
+        for row in rows {
+            XCTAssertEqual(
+                PlaybackService.shouldPersistPlaybackSnapshot(observedTime: row.observed, lastSavedTime: row.lastSaved),
+                row.persists,
+                "observed \(row.observed), last saved \(row.lastSaved)"
+            )
         }
     }
 
-    func testPlaybackSnapshotPersistsAfterInterval() {
-        XCTAssertTrue(
-            PlaybackService.shouldPersistPlaybackSnapshot(
-                observedTime: 30,
-                lastSavedTime: 10
-            )
-        )
-    }
-
-    func testPlaybackSnapshotSkipsFrequentWrites() {
-        XCTAssertFalse(
-            PlaybackService.shouldPersistPlaybackSnapshot(
-                observedTime: 20,
-                lastSavedTime: 10
-            )
-        )
-    }
-
-    func testEngineTrackReconciliationTriggersWhenEngineAndUIDiverge() {
-        XCTAssertTrue(
-            PlaybackService.shouldReconcileEngineTrack(
-                currentTrackID: "8877",
-                engineTrackID: "8878",
-                isSkipTransitionInProgress: false
-            )
-        )
-    }
-
-    func testEngineTrackReconciliationSkipsDuringManualTransitions() {
-        XCTAssertFalse(
-            PlaybackService.shouldReconcileEngineTrack(
-                currentTrackID: "8877",
-                engineTrackID: "8878",
-                isSkipTransitionInProgress: true
-            )
-        )
-    }
-
-    func testEngineTrackReconciliationSkipsDuringSmartMixTransition() {
-        XCTAssertFalse(
-            PlaybackService.shouldReconcileEngineTrack(
-                currentTrackID: "8877",
-                engineTrackID: "8878",
-                isSkipTransitionInProgress: false,
-                isSmartMixTransitionActive: true
-            )
-        )
-    }
 
     func testAutomaticAdvanceIsSuppressedDuringInterruption() {
         var coordinator = PlaybackHandoffCoordinator()
         _ = coordinator.handle(.interruptionBegan(now: Date()), playbackState: .playing)
 
         XCTAssertTrue(
-            PlaybackService.shouldSuppressAutomaticAdvanceDuringHandoff(
-                coordinator: coordinator,
-                isInterrupted: true,
-                isRouteChangeInProgress: false
-            )
+            coordinator.shouldSuppressAutomaticAdvance
         )
     }
 
@@ -529,11 +436,7 @@ final class PlaybackServiceTests: XCTestCase {
         )
 
         XCTAssertTrue(
-            PlaybackService.shouldSuppressAutomaticAdvanceDuringHandoff(
-                coordinator: coordinator,
-                isInterrupted: false,
-                isRouteChangeInProgress: true
-            )
+            coordinator.shouldSuppressAutomaticAdvance
         )
     }
 
@@ -541,39 +444,21 @@ final class PlaybackServiceTests: XCTestCase {
         let coordinator = PlaybackHandoffCoordinator()
 
         XCTAssertFalse(
-            PlaybackService.remoteSkipCommandsEnabled(
-                playbackState: .buffering,
-                isSkipTransitionInProgress: false,
-                coordinator: coordinator,
-                isInterrupted: false,
-                isRouteChangeInProgress: false
-            )
+            coordinator.remoteSkipCommandsEnabled(playbackState: .buffering)
         )
     }
 
-    func testRemoteSkipCommandsEnabledDuringManualSkipTransition() {
+    func testRemoteSkipCommandsEnabledWhileLoading() {
         var coordinator = PlaybackHandoffCoordinator()
 
         XCTAssertTrue(
-            PlaybackService.remoteSkipCommandsEnabled(
-                playbackState: .loading,
-                isSkipTransitionInProgress: true,
-                coordinator: coordinator,
-                isInterrupted: false,
-                isRouteChangeInProgress: false
-            )
+            coordinator.remoteSkipCommandsEnabled(playbackState: .loading)
         )
 
         _ = coordinator.handle(.interruptionBegan(now: Date()), playbackState: .loading)
 
         XCTAssertFalse(
-            PlaybackService.remoteSkipCommandsEnabled(
-                playbackState: .loading,
-                isSkipTransitionInProgress: true,
-                coordinator: coordinator,
-                isInterrupted: true,
-                isRouteChangeInProgress: false
-            )
+            coordinator.remoteSkipCommandsEnabled(playbackState: .loading)
         )
     }
 
@@ -582,13 +467,7 @@ final class PlaybackServiceTests: XCTestCase {
         _ = coordinator.handle(.interruptionBegan(now: Date()), playbackState: .playing)
 
         XCTAssertFalse(
-            PlaybackService.remoteSkipCommandsEnabled(
-                playbackState: .paused,
-                isSkipTransitionInProgress: false,
-                coordinator: coordinator,
-                isInterrupted: true,
-                isRouteChangeInProgress: false
-            )
+            coordinator.remoteSkipCommandsEnabled(playbackState: .paused)
         )
     }
 
@@ -597,13 +476,7 @@ final class PlaybackServiceTests: XCTestCase {
         _ = coordinator.handle(.pauseRequested(.user), playbackState: .playing)
 
         XCTAssertTrue(
-            PlaybackService.remoteSkipCommandsEnabled(
-                playbackState: .paused,
-                isSkipTransitionInProgress: false,
-                coordinator: coordinator,
-                isInterrupted: false,
-                isRouteChangeInProgress: false
-            )
+            coordinator.remoteSkipCommandsEnabled(playbackState: .paused)
         )
     }
 
@@ -1108,16 +981,6 @@ final class PlaybackServiceTests: XCTestCase {
         XCTAssertNotEqual(repaired, snapshot)
     }
 
-    func testAppleMusicSegmentStopsBeforeDuplicateQueueEntry() {
-        let apple = Track(
-            id: "apple-track",
-            key: "apple-catalog",
-            title: "Apple Track",
-            sourceCompositeKey: MusicSourceIdentifier.appleMusic.compositeKey
-        )
-
-        XCTAssertEqual(PlaybackService.appleMusicSegment(from: [apple, apple]).count, 1)
-    }
 
     func testAppleMusicPlaylistTrackKeyKeepsNumericItemsCatalogPlayable() {
         XCTAssertEqual(
@@ -1151,30 +1014,22 @@ final class PlaybackServiceTests: XCTestCase {
         XCTAssertNil(ownership.generation)
     }
 
-    func testSystemFeedbackAvailabilityMatchesProviderCapabilities() {
+    func testSystemFeedbackAvailabilityTable() {
+        // Plex supports both; Apple Music can add a favorite but has no dislike.
         let plex = makePlexTrack(id: "plex")
         let apple = makeAppleTrack(id: "apple")
-
-        XCTAssertTrue(PlaybackService.systemFeedbackAvailability(
-            for: plex,
-            isLiked: true
-        ).canLike)
-        XCTAssertTrue(PlaybackService.systemFeedbackAvailability(
-            for: plex,
-            isLiked: false
-        ).canDislike)
-        XCTAssertTrue(PlaybackService.systemFeedbackAvailability(
-            for: apple,
-            isLiked: false
-        ).canLike)
-        XCTAssertFalse(PlaybackService.systemFeedbackAvailability(
-            for: apple,
-            isLiked: false
-        ).canDislike)
-        XCTAssertFalse(PlaybackService.systemFeedbackAvailability(
-            for: apple,
-            isLiked: true
-        ).canLike)
+        let rows: [(track: Track?, isLiked: Bool, canLike: Bool, canDislike: Bool)] = [
+            (plex, false, true, true),
+            (plex, true, true, true),
+            (apple, false, true, false),
+            (apple, true, false, false),
+            (nil, false, false, false),
+        ]
+        for (index, row) in rows.enumerated() {
+            let availability = PlaybackService.systemFeedbackAvailability(for: row.track, isLiked: row.isLiked)
+            XCTAssertEqual(availability.canLike, row.canLike, "row \(index)")
+            XCTAssertEqual(availability.canDislike, row.canDislike, "row \(index)")
+        }
     }
 
     func testAppleMusicQueueMutationSynchronizationTargetsOnlyActiveApplePlayback() {
@@ -1215,32 +1070,30 @@ final class PlaybackServiceTests: XCTestCase {
         ))
     }
 
-    func testAppleMusicPreviousInferenceRequiresObservedRestart() {
-        XCTAssertTrue(PlaybackService.shouldInferAppleMusicPrevious(
-            previousTime: 1.2,
-            currentTime: 0,
-            restartWasObserved: true
-        ))
-        XCTAssertFalse(PlaybackService.shouldInferAppleMusicPrevious(
-            previousTime: 0.7,
-            currentTime: 0,
-            restartWasObserved: false
-        ))
-        XCTAssertFalse(PlaybackService.shouldInferAppleMusicPrevious(
-            previousTime: 1.2,
-            currentTime: 0,
-            restartWasObserved: false
-        ))
-        XCTAssertFalse(PlaybackService.shouldInferAppleMusicPrevious(
-            previousTime: 30,
-            currentTime: 0,
-            restartWasObserved: true
-        ))
-        XCTAssertFalse(PlaybackService.shouldInferAppleMusicPrevious(
-            previousTime: 1.2,
-            currentTime: 1.1,
-            restartWasObserved: true
-        ))
+    func testAppleMusicPreviousInferenceTable() {
+        // MusicKit consumes Previous; only a restart seen near the start counts as one.
+        let rows: [(previous: TimeInterval, current: TimeInterval, restartObserved: Bool, infers: Bool)] = [
+            (1.2, 0, true, true),
+            (3, 0.5, true, true),
+            (1.2, 0, false, false),
+            (0.7, 0, false, false),
+            (30, 0, true, false),
+            (3.1, 0, true, false),
+            (1.2, 1.1, true, false),
+            (1.2, 0.8, true, false),
+            (0.2, 0, true, false),
+        ]
+        for row in rows {
+            XCTAssertEqual(
+                PlaybackService.shouldInferAppleMusicPrevious(
+                    previousTime: row.previous,
+                    currentTime: row.current,
+                    restartWasObserved: row.restartObserved
+                ),
+                row.infers,
+                "previous \(row.previous), current \(row.current), restart \(row.restartObserved)"
+            )
+        }
     }
 
     func testEndTransitionLeaseStartsNearBoundaryAndReleasesAfterSeekBack() {
@@ -1275,122 +1128,64 @@ final class PlaybackServiceTests: XCTestCase {
         ))
     }
 
-    func testAppleMusicCallbackAcceptanceRequiresTheCurrentEnabledAppleQueue() {
-        for state in [PlaybackState.loading, .buffering, .playing] {
-            XCTAssertTrue(PlaybackService.shouldAcceptAppleMusicCallback(
-                queueGeneration: 42,
-                activeQueueGeneration: 42,
-                isAppleMusicEnabled: true,
-                currentTrackIsAppleMusic: true,
-                playbackState: state
-            ))
+    func testSystemNowPlayingStateDuringALoadFollowsIntent() {
+        XCTAssertEqual(PlaybackNowPlayingBridge.systemPlaybackState(for: .loading, intendsToPlay: true), .playing)
+        XCTAssertEqual(PlaybackNowPlayingBridge.systemPlaybackState(for: .loading, intendsToPlay: false), .paused)
+        XCTAssertEqual(PlaybackNowPlayingBridge.systemPlaybackState(for: .buffering, intendsToPlay: true), .playing)
+        XCTAssertEqual(PlaybackNowPlayingBridge.systemPlaybackState(for: .paused, intendsToPlay: true), .paused)
+        XCTAssertEqual(PlaybackNowPlayingBridge.systemPlaybackState(for: .failed("x"), intendsToPlay: true), .stopped)
+    }
+
+    func testItemFailureSkipsOnceThenHalts() {
+        let rows: [(intendsToPlay: Bool, reachedBySkip: Bool, expected: PlaybackService.ItemFailureResponse)] = [
+            (true, false, .skipToNext),   // G11: a failing item is skipped
+            (true, true, .halt),          // G11: the item reached by that skip fails too
+            (false, false, .halt),        // G12: a failure never starts playback
+            (false, true, .halt)
+        ]
+        for row in rows {
+            XCTAssertEqual(
+                PlaybackService.itemFailureResponse(
+                    intendsToPlay: row.intendsToPlay,
+                    reachedBySkippingFailure: row.reachedBySkip
+                ),
+                row.expected
+            )
         }
-
-        XCTAssertFalse(PlaybackService.shouldAcceptAppleMusicCallback(
-            queueGeneration: 41,
-            activeQueueGeneration: 42,
-            isAppleMusicEnabled: true,
-            currentTrackIsAppleMusic: true,
-            playbackState: .playing
-        ))
-        XCTAssertFalse(PlaybackService.shouldAcceptAppleMusicCallback(
-            queueGeneration: 42,
-            activeQueueGeneration: 42,
-            isAppleMusicEnabled: false,
-            currentTrackIsAppleMusic: true,
-            playbackState: .playing
-        ))
-        XCTAssertFalse(PlaybackService.shouldAcceptAppleMusicCallback(
-            queueGeneration: 42,
-            activeQueueGeneration: 42,
-            isAppleMusicEnabled: true,
-            currentTrackIsAppleMusic: false,
-            playbackState: .playing
-        ))
     }
 
-    func testAppleMusicCallbackAcceptanceRejectsInactivePlaybackStates() {
-        for state in [
-            PlaybackState.paused,
-            .stopped,
-            .failed("test")
-        ] {
-            XCTAssertFalse(PlaybackService.shouldAcceptAppleMusicCallback(
-                queueGeneration: 42,
-                activeQueueGeneration: 42,
-                isAppleMusicEnabled: true,
-                currentTrackIsAppleMusic: true,
-                playbackState: state
-            ))
+    #if DEBUG
+        func testFailureHookMatchesAnyListedTrack() {
+            let list = "1001, 2002"
+            XCTAssertEqual(PlaybackAutomationFailure.matchingTarget(for: "plex:a:b:3||2002", in: list), "2002")
+            XCTAssertEqual(PlaybackAutomationFailure.matchingTarget(for: "1001", in: list), "1001")
+            XCTAssertNil(PlaybackAutomationFailure.matchingTarget(for: "plex:a:b:3||12002", in: list))
+            XCTAssertNil(PlaybackAutomationFailure.matchingTarget(for: "3003", in: list))
         }
+    #endif
 
-        XCTAssertTrue(PlaybackService.shouldAcceptAppleMusicCallback(
-            queueGeneration: 42,
-            activeQueueGeneration: 42,
-            isAppleMusicEnabled: true,
-            currentTrackIsAppleMusic: true,
-            playbackState: .paused,
-            acceptsPausedPlayback: true
-        ))
+    func testEngineEventAcceptanceByPlaybackState() {
+        let inactive: [PlaybackState] = [.paused, .stopped, .failed("test")]
+        for engine in [PlaybackEngineKind.native, .appleMusic] {
+            for state in [PlaybackState.loading, .buffering, .playing] {
+                XCTAssertTrue(PlaybackService.acceptsEngineEvent(.progress(trackID: nil, position: 1), from: engine, playbackState: state))
+                XCTAssertTrue(PlaybackService.acceptsEngineEvent(.ended, from: engine, playbackState: state))
+            }
+            for state in inactive {
+                XCTAssertFalse(PlaybackService.acceptsEngineEvent(.progress(trackID: nil, position: 1), from: engine, playbackState: state))
+                XCTAssertFalse(PlaybackService.acceptsEngineEvent(.itemChanged(trackID: "a", via: .gapless), from: engine, playbackState: state))
+            }
+        }
+        // MusicKit reports its end paused at the last frame; a native end after a pause is late.
+        XCTAssertTrue(PlaybackService.acceptsEngineEvent(.ended, from: .appleMusic, playbackState: .paused))
+        XCTAssertFalse(PlaybackService.acceptsEngineEvent(.ended, from: .native, playbackState: .paused))
+        XCTAssertTrue(PlaybackService.acceptsEngineEvent(.externallyResumed, from: .appleMusic, playbackState: .paused))
+        XCTAssertFalse(PlaybackService.acceptsEngineEvent(.externallyResumed, from: .appleMusic, playbackState: .playing))
+        XCTAssertFalse(PlaybackService.acceptsEngineEvent(.externallyPaused, from: .appleMusic, playbackState: .paused))
     }
 
-    func testAppleMusicResolutionSkipsOnlyUnresolvedLaterItems() throws {
-        let first = makeAppleTrack(id: "first")
-        let unresolvedMiddle = makeAppleTrack(id: "unresolved-middle")
-        let resolvedLater = makeAppleTrack(id: "resolved-later")
-        let unresolvedTail = makeAppleTrack(id: "unresolved-tail")
 
-        let resolution = try XCTUnwrap(AppleMusicPlaybackResolutionPolicy.select(
-            requestedTracks: [first, unresolvedMiddle, resolvedLater, unresolvedTail],
-            resolvedPlaybackIdentities: [first.playbackIdentity, resolvedLater.playbackIdentity]
-        ))
 
-        XCTAssertEqual(resolution.resolvedTracks, [first, resolvedLater])
-        XCTAssertEqual(
-            resolution.unresolvedPlaybackIdentities,
-            [unresolvedMiddle.playbackIdentity, unresolvedTail.playbackIdentity]
-        )
-    }
-
-    func testAppleMusicResolutionRequiresTheSelectedFirstItem() {
-        let first = makeAppleTrack(id: "first")
-        let later = makeAppleTrack(id: "later")
-
-        XCTAssertNil(AppleMusicPlaybackResolutionPolicy.select(
-            requestedTracks: [first, later],
-            resolvedPlaybackIdentities: [later.playbackIdentity]
-        ))
-        XCTAssertNil(AppleMusicPlaybackResolutionPolicy.select(
-            requestedTracks: [first, later],
-            resolvedPlaybackIdentities: []
-        ))
-    }
-
-    func testAppleMusicResolutionStopsBeforeAnIndeterminateLookupWithoutPruningIt() throws {
-        let first = makeAppleTrack(id: "first")
-        let missing = makeAppleTrack(id: "missing")
-        let resolvedLater = makeAppleTrack(id: "resolved-later")
-        let retryLater = makeAppleTrack(id: "retry-later")
-        let resolvedAfterRetry = makeAppleTrack(id: "resolved-after-retry")
-
-        let resolution = try XCTUnwrap(AppleMusicPlaybackResolutionPolicy.select(
-            requestedTracks: [first, missing, resolvedLater, retryLater, resolvedAfterRetry],
-            resolvedPlaybackIdentities: [
-                first.playbackIdentity,
-                resolvedLater.playbackIdentity,
-                resolvedAfterRetry.playbackIdentity,
-            ],
-            indeterminatePlaybackIdentities: [retryLater.playbackIdentity]
-        ))
-
-        XCTAssertEqual(resolution.resolvedTracks, [first, resolvedLater])
-        XCTAssertEqual(resolution.unresolvedPlaybackIdentities, [missing.playbackIdentity])
-        XCTAssertNil(AppleMusicPlaybackResolutionPolicy.select(
-            requestedTracks: [retryLater, resolvedAfterRetry],
-            resolvedPlaybackIdentities: [resolvedAfterRetry.playbackIdentity],
-            indeterminatePlaybackIdentities: [retryLater.playbackIdentity]
-        ))
-    }
 
     func testAppleMusicResolutionFallsBackToLibraryWhenCatalogRelationshipIsStale() {
         let matchedLibraryTrack = Track(
@@ -1424,6 +1219,17 @@ final class PlaybackServiceTests: XCTestCase {
             ),
             "uploaded-id"
         )
+    }
+
+    func testAppleMusicScanStepsStayWithinTheCurrentTrack() {
+        XCTAssertEqual(AppleMusicScanStep.destination(from: 12, duration: 40, direction: .forward), 13)
+        XCTAssertEqual(AppleMusicScanStep.destination(from: 12, duration: 40, direction: .backward), 10.75)
+        XCTAssertEqual(AppleMusicScanStep.destination(from: 37.5, duration: 40, direction: .forward), 38)
+        XCTAssertNil(AppleMusicScanStep.destination(from: 38, duration: 40, direction: .forward))
+        XCTAssertNil(AppleMusicScanStep.destination(from: .nan, duration: 40, direction: .forward))
+        XCTAssertEqual(AppleMusicScanStep.destination(from: 12, duration: nil, direction: .forward), 13)
+        XCTAssertEqual(AppleMusicScanStep.destination(from: 12, duration: nil, direction: .backward), 10.75)
+        XCTAssertEqual(AppleMusicScanStep.destination(from: 0.5, duration: 40, direction: .backward), 0)
     }
 
     func testAppleMusicPlaybackEndPolicyReportsTheFinalEntryAtItsEnd() {
@@ -1664,26 +1470,6 @@ final class PlaybackServiceTests: XCTestCase {
         XCTAssertEqual(result.currentTime, 42)
     }
 
-    func testAppleMusicUnresolvedPruningPreservesDuplicateOutsideSubmittedSegment() {
-        let first = QueueItem(id: "first", track: makeAppleTrack(id: "first"))
-        let unresolved = QueueItem(id: "unresolved", track: makeAppleTrack(id: "duplicate"))
-        let duplicateBoundary = QueueItem(id: "duplicate-boundary", track: unresolved.track)
-        let plex = QueueItem(
-            id: "plex",
-            track: makeTrack(id: "plex", title: "Plex", artist: "Artist", duration: 180)
-        )
-
-        let result = PlaybackService.pruningUnresolvedAppleMusicItems(
-            queue: [first, unresolved, duplicateBoundary, plex],
-            originalQueue: [first, duplicateBoundary, unresolved, plex],
-            submittedItems: [first, unresolved],
-            unresolvedPlaybackIdentities: [unresolved.track.playbackIdentity]
-        )
-
-        XCTAssertEqual(result.queue.map(\.id), ["first", "duplicate-boundary", "plex"])
-        XCTAssertEqual(result.originalQueue.map(\.id), ["first", "duplicate-boundary", "plex"])
-        XCTAssertEqual(result.removedItemIDs, ["unresolved"])
-    }
 
     func testAppleMusicAutoplayReplacesAnExistingAutoplaySuffix() {
         let autoplay = QueueItem(
@@ -1697,25 +1483,13 @@ final class PlaybackServiceTests: XCTestCase {
             source: .continuePlaying
         )
 
-        XCTAssertTrue(PlaybackService.shouldStartAppleMusicAutoplay(nextItem: autoplay, isEnabled: true))
-        XCTAssertTrue(PlaybackService.shouldStartAppleMusicAutoplay(nextItem: nil, isEnabled: true))
-        XCTAssertFalse(PlaybackService.shouldStartAppleMusicAutoplay(nextItem: manual, isEnabled: true))
-        XCTAssertFalse(PlaybackService.shouldStartAppleMusicAutoplay(
-            nextItem: autoplay, isEnabled: true, isWrappingQueue: true
-        ))
-    }
+        let queue = [manual, autoplay]
 
-    func testQueueEndAutoplayOnlyAdvancesWhenRefreshAppendsATrack() {
-        XCTAssertNil(PlaybackService.autoplayAdvanceIndex(
-            previousQueueCount: 1,
-            currentQueueIndex: 0,
-            queueCount: 1
-        ))
-        XCTAssertEqual(PlaybackService.autoplayAdvanceIndex(
-            previousQueueCount: 1,
-            currentQueueIndex: 0,
-            queueCount: 2
-        ), 1)
+        XCTAssertTrue(PlaybackService.appleMusicStationReplacesAdvance(.item(index: 1, wrapped: false), in: queue))
+        XCTAssertTrue(PlaybackService.appleMusicStationReplacesAdvance(.continuation, in: queue))
+        XCTAssertFalse(PlaybackService.appleMusicStationReplacesAdvance(.item(index: 0, wrapped: false), in: queue))
+        XCTAssertFalse(PlaybackService.appleMusicStationReplacesAdvance(.item(index: 1, wrapped: true), in: queue))
+        XCTAssertFalse(PlaybackService.appleMusicStationReplacesAdvance(.endOfQueue, in: queue))
     }
 
     func testAppleMusicStationAdvancesPastSeedBeforePlaying() async throws {

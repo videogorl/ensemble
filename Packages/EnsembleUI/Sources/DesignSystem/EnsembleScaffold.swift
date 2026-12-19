@@ -21,48 +21,36 @@ public enum EnsembleScaffold {
     }
 
     public enum MediaCard {
+        public static let pageMargin = TrackListLayoutMetrics.rowHorizontalPadding
+        public static let shelfCardWidth: CGFloat = 140
+        public static let largeColumnWidth: ClosedRange<CGFloat> = 136...172
+        public static let compactColumnWidth: ClosedRange<CGFloat> = 100...140
         public static let textSpacing = EnsembleDesign.Spacing.cardTextGap
         public static let contentSpacing = EnsembleDesign.Spacing.sm
         public static let gridSpacing = EnsembleDesign.Spacing.cardGridGap
         public static let rowSpacing = EnsembleDesign.Spacing.cardRowGap
-        public static let albumGridRowSpacing = rowSpacing
-        public static let albumShelfSpacing = rowSpacing
-        public static let hubArtworkDimension: CGFloat = 140
-        public static let horizontalScrollMetadataHeight: CGFloat = 78
-        public static let metadataTextHeight: CGFloat = 66
-        public static let compactColumnMinimum: CGFloat = 100
-        public static let compactColumnMaximum: CGFloat = 140
-        public static let shelfColumnMinimum: CGFloat = 140
-        public static let shelfColumnMaximum: CGFloat = 180
-        public static let prominentColumnMinimum: CGFloat = 136
-        public static let prominentColumnMaximum: CGFloat = 172
-        public static let personColumnMaximum: CGFloat = 120
         public static let genreGradientTopOpacity = 0.8
         public static let genreGradientBottomOpacity = 0.4
-        public static let genreHashMultiplier = 31
-        public static let genrePalette: [Color] = [
+        private static let genreHashMultiplier = 31
+        private static let genrePalette: [Color] = [
             .blue, .purple, .pink, .red, .orange, .yellow, .green, .teal, .indigo
         ]
 
-        public static var personGridColumns: [GridItem] {
-            [
-                GridItem(
-                    .adaptive(minimum: compactColumnMinimum, maximum: personColumnMaximum),
-                    spacing: gridSpacing,
-                    alignment: .top
-                )
-            ]
+        public static func genreColor(for name: String) -> Color {
+            let hash = name.utf8.reduce(0) { ($0 &* genreHashMultiplier) &+ Int($1) }
+            return genrePalette[abs(hash) % genrePalette.count]
         }
     }
 
     public enum Toast {
-        public static let hiddenHostDimension = EnsembleDesign.Spacing.none
         public static let iconTextSpacing: CGFloat = 10
         public static let textSpacing = EnsembleDesign.Spacing.xxs
-        public static let trailingSpacerMinLength = EnsembleDesign.Spacing.sm
+        public static let actionLeadingSpacing = EnsembleDesign.Spacing.sm
         public static let hostHorizontalPadding = EnsembleDesign.Spacing.lg
         public static let hostBottomPadding = EnsembleDesign.Spacing.lg
+        public static let hostTopPadding = EnsembleDesign.Spacing.sm
         public static let globalHorizontalPadding = EnsembleDesign.Spacing.xl
+        public static let maxBannerWidth: CGFloat = 420
         public static let horizontalPadding: CGFloat = 14
         public static let verticalPadding = EnsembleDesign.Spacing.md
         public static let borderOpacity = 0.4
@@ -76,6 +64,7 @@ public enum EnsembleScaffold {
 
     public enum Waveform {
         public static let emptyBarHeightRatio = 0.2
+        public static let barWidth: CGFloat = 2
         public static let barSpacing: CGFloat = 1
         public static let barCornerRadius: CGFloat = 1
         public static let minimumBarHeight = EnsembleDesign.Spacing.xxs
@@ -123,38 +112,10 @@ public enum EnsembleScaffold {
         public static let fillColor = EnsembleDesign.Material.Role.selection.fallbackBackgroundColor
     }
 
-    public enum VirtualDetailHeader {
-        public static let heroIconSize: CGFloat = 80
-        public static let heroArtworkDimension: CGFloat = 140
-        public static let symbolBackgroundOpacity = 0.16
-    }
-
-    public enum Favorites {
-        public static let heroIconSize = EnsembleScaffold.VirtualDetailHeader.heroIconSize
-        public static let heroArtworkDimension = EnsembleScaffold.VirtualDetailHeader.heroArtworkDimension
-        public static let headerBottomPadding = EnsembleDesign.Spacing.xl
-        public static let metadataSpacing = EnsembleDesign.Spacing.xs
-    }
-
-    public enum MoodDetail {
-        public static let heroIconSize = EnsembleScaffold.VirtualDetailHeader.heroIconSize
-        public static let heroArtworkDimension = EnsembleScaffold.VirtualDetailHeader.heroArtworkDimension
-        public static let backgroundHeight: CGFloat = 400
-        public static let backgroundStrongOpacity = 0.6
-        public static let backgroundSoftOpacity = 0.3
-        public static let symbolBackgroundOpacity = EnsembleScaffold.VirtualDetailHeader.symbolBackgroundOpacity
-    }
-
-    public enum Genres {
-        public static let iconLaneWidth = EnsembleScaffold.UtilityRow.iconLaneWidth
-        public static let detailHeaderSpacing = EnsembleDesign.Spacing.xs
-    }
-
     public enum Discovery {
         public static let sectionSpacing = EnsembleDesign.Spacing.xxl
         public static let exploreSectionSpacing = EnsembleDesign.Spacing.xxxl
         public static let subsectionSpacing = EnsembleDesign.Spacing.md
-        public static let gridSpacing = EnsembleDesign.Spacing.lg
         public static let loadingPlaceholderHeight: CGFloat = 200
         public static let loadingVerticalPadding = EnsembleDesign.Spacing.xl
         public static let recentSearchRowHeight = EnsembleScaffold.UtilityRow.artworkDimension
@@ -190,11 +151,17 @@ public enum EnsembleScaffold {
     public enum AccountSetup {
         public static let macMinimumWidth: CGFloat = 720
         public static let macMinimumHeight: CGFloat = 560
+        #if os(tvOS)
+        public static let contentMaxWidth: CGFloat = 1400
+        public static let pinCodeMaxWidth: CGFloat = 640
+        public static let pinCodeFontSize: CGFloat = 110
+        #else
         public static let contentMaxWidth: CGFloat = 620
         public static let pinCodeMaxWidth: CGFloat = 320
+        public static let pinCodeFontSize: CGFloat = 48
+        #endif
         public static let rowIconWidth: CGFloat = 44
         public static let iconSize: CGFloat = 60
-        public static let pinCodeFontSize: CGFloat = 48
         public static let pinCodeTracking: CGFloat = 8
         public static let contentSpacing = EnsembleDesign.Spacing.xxl
         public static let sectionSpacing = EnsembleDesign.Spacing.lg
@@ -212,6 +179,7 @@ public enum EnsembleScaffold {
     public enum UtilityRow {
         public static let iconLaneWidth = EnsembleScaffold.AccountSetup.rowIconWidth
         public static let inlineIconWidth: CGFloat = 14
+        public static let sourceTileDimension: CGFloat = 30
         public static let chevronLaneWidth: CGFloat = 12
         public static let statusIconWidth: CGFloat = 24
         public static let compactArtworkDimension: CGFloat = 40
@@ -236,6 +204,8 @@ public enum EnsembleScaffold {
         public static var insetIconBackground: Color {
             #if os(iOS)
             return Color(UIColor.tertiarySystemGroupedBackground)
+            #elseif os(tvOS)
+            return Color.white.opacity(0.1)
             #else
             return Color(NSColor.controlBackgroundColor)
             #endif
@@ -274,7 +244,6 @@ public enum EnsembleScaffold {
 
     public enum TabEditor {
         public static let maximumTabBarItems = 4
-        public static let rowIconWidth = EnsembleScaffold.UtilityRow.statusIconWidth
         public static let addRemoveAnimationDuration = EnsembleDesign.Animation.quickDuration
     }
 
@@ -293,50 +262,10 @@ public enum EnsembleScaffold {
         public static let subtleSectionBackgroundOpacity = 0.1
     }
 
-    public enum BrowseSplit {
-        public struct Configuration: Equatable {
-            public let minimumSplitWidth: CGFloat
-            public let sidebarWidth: CGFloat
-            public let minimumSidebarWidth: CGFloat
-            public let maximumSidebarWidth: CGFloat
-            public let minimumDetailWidth: CGFloat
-            public let resizeHandleWidth: CGFloat
-
-            public init(
-                minimumSplitWidth: CGFloat = EnsembleDesign.Breakpoint.browseSplitMinimumWidth,
-                sidebarWidth: CGFloat = 340,
-                minimumSidebarWidth: CGFloat = 260,
-                maximumSidebarWidth: CGFloat = 460,
-                minimumDetailWidth: CGFloat = 420,
-                resizeHandleWidth: CGFloat = 12
-            ) {
-                self.minimumSplitWidth = minimumSplitWidth
-                self.sidebarWidth = sidebarWidth
-                self.minimumSidebarWidth = minimumSidebarWidth
-                self.maximumSidebarWidth = maximumSidebarWidth
-                self.minimumDetailWidth = minimumDetailWidth
-                self.resizeHandleWidth = resizeHandleWidth
-            }
-
-            public static let rootBrowse = Configuration(
-                minimumSplitWidth: 720,
-                sidebarWidth: 340,
-                minimumSidebarWidth: 280,
-                maximumSidebarWidth: 420,
-                minimumDetailWidth: 360
-            )
-        }
-
-        public static let coordinateSpaceName = "LargeScreenBrowseSplitView"
-        public static let resizeHandleBackingWidth: CGFloat = 10
-        public static let resizeHandleBackingHeight: CGFloat = 64
-        public static let resizeHandleThumbWidth: CGFloat = 3
-        public static let resizeHandleThumbHeight: CGFloat = 48
-        public static let resizeHandleThumbCornerRadius: CGFloat = 1.5
-        public static let placeholderIcon = EnsembleDesign.Typography.mediaPlaceholderIcon
-    }
-
     public enum DetailSurface {
+        public static let symbolIconSize: CGFloat = 80
+        public static let symbolArtworkDimension: CGFloat = 140
+        public static let symbolBackgroundOpacity = 0.16
         public static let wideHeaderThreshold = EnsembleDesign.Breakpoint.detailWideHeader
         public static let compactHeaderSpacing = EnsembleDesign.Spacing.lg
         public static let wideHeaderSpacing = EnsembleDesign.Spacing.xxl
@@ -352,7 +281,6 @@ public enum EnsembleScaffold {
         public static let compactActionCornerRadius = EnsembleDesign.Radius.compactControl
         public static let listCardCornerRadius = EnsembleDesign.Radius.card
         public static let listCardHorizontalPadding = EnsembleDesign.Spacing.lg
-        public static let loadingTopPadding = TrackListLayoutMetrics.detailHorizontalPadding
         public static let compactWideActionThreshold: CGFloat = 300
         public static let stackedWideActionThreshold: CGFloat = 420
         public static let compactWideActionHorizontalPadding: CGFloat = 18
@@ -361,77 +289,36 @@ public enum EnsembleScaffold {
         public static let darkLegibilityOverlayOpacity = 0.45
         public static let lightLegibilityOverlayOpacity = 0.7
 
-        public enum ArtworkShadow {
-            public static let color = EnsembleDesign.Effect.shadowColor
-            public static let radius = EnsembleDesign.Effect.shadowRadius
-            public static let x = EnsembleDesign.Effect.shadowX
-            public static let y = EnsembleDesign.Effect.shadowY
-        }
-
         public static var listCardBackground: Color {
             EnsembleDesign.Color.groupedSurface
         }
     }
 
     public enum DownloadDetail {
-        public static let headerSpacing = EnsembleDesign.Spacing.lg
-        public static let metadataSpacing = EnsembleDesign.Spacing.sm
         public static let progressSpacing = EnsembleDesign.Spacing.xs
         public static let bannerSpacing = EnsembleDesign.Spacing.sm
-        public static let actionVerticalPadding = EnsembleScaffold.DetailSurface.actionVerticalPadding
-        public static let actionCornerRadius = EnsembleScaffold.DetailSurface.actionCornerRadius
-        public static let headerIconDimension: CGFloat = 120
-        public static let headerIconSize = EnsembleDesign.Typography.emptyStateIcon
-        public static let backgroundHeight: CGFloat = 400
         public static let progressMaxWidth: CGFloat = 280
-        public static let backgroundAccentOpacity = 0.3
     }
 
     public enum NowPlaying {
-        public static let headerTopPadding = EnsembleDesign.Spacing.lg
-        public static let headerBottomPadding = EnsembleDesign.Spacing.md
-        public static let headerMinHeight: CGFloat = 36
-        public static let pageIndicatorReservedHeight: CGFloat = headerMinHeight
-        public static let cardBottomPadding = EnsembleDesign.Spacing.xl
-        public static let viewportContentPadding = EnsembleDesign.Spacing.xxl
-        public static let viewportInnerSpacing = EnsembleDesign.Spacing.xl
-        public static let viewportNarrowTrailingPadding = EnsembleDesign.Spacing.sm
-        public static let sectionTopPadding = EnsembleDesign.Spacing.lg
-        public static let compactSectionTopPadding = EnsembleDesign.Spacing.sm
-        public static let spaciousHeightThreshold: CGFloat = 700
-        public static let artworkMaxDimension: CGFloat = 400
-        public static let secondaryControlsSpacing: CGFloat = 30
-        public static let transportControlsSpacing: CGFloat = 40
-        public static let primaryControlsSpacing: CGFloat = 50
-        public static let secondaryControlsTopPadding = EnsembleDesign.Spacing.xxl
-        public static let secondaryControlsBottomPadding = EnsembleDesign.Spacing.md
         public static let secondaryControlsStackSpacing = EnsembleDesign.Spacing.sm
         public static let scrubIndicatorSpacing = EnsembleDesign.Spacing.xs
         public static let inactiveControlOpacity = 0.7
-        public static let activeControlOpacity = 0.9
         public static let unavailableControlOpacity = 0.4
-        public static let offlineControlOpacity = 0.25
         public static let backgroundDarkOverlayOpacity = 0.45
-        public static let backgroundLightOverlayOpacity = 0.7
+        public static let backgroundLightOverlayOpacity = 0.38
+        /// Light dim over the visualizer so controls stay legible.
+        public static let visualizerDimOpacity = 0.3
         public static let smallIconSize: CGFloat = 14
-        public static let menuIconSize: CGFloat = 16
         public static let routePickerSize: CGFloat = 24
-        public static let primaryControlIconSize: CGFloat = 32
-        public static let primaryControlButtonSize: CGFloat = 56
-        public static let playPauseControlIconSize: CGFloat = 85
-        public static let playPauseGlassControlSize: CGFloat = 85
-        public static let playPauseGlassIconSize: CGFloat = 45
         public static let loadingIndicatorScale: CGFloat = 1.5
         public static let emptyIconSize: CGFloat = 48
-        public static let emptyArtworkFillOpacity = 0.05
-        public static let emptyArtworkIconOpacity = 0.35
         public static let emptyVerticalPadding = TrackListLayoutMetrics.detailHorizontalPadding
         public static let emptyTextSpacing = TrackListLayoutMetrics.rowInterItemSpacing + EnsembleDesign.Spacing.xs
         public static let statusDotSize = EnsembleDesign.Spacing.sm
         public static let infoLabelWidth: CGFloat = 72
         public static let rowDisclosureTopPadding = EnsembleDesign.Spacing.xxs
         public static let disabledControlsOpacity = 0.5
-        public static let scrubberHeight: CGFloat = 24
         public static let waveformOpacity = 0.8
         public static let scrubFineDistance: CGFloat = 120
         public static let scrubFullSpeedDistance: CGFloat = 40
@@ -439,26 +326,10 @@ public enum EnsembleScaffold {
         public static let scrubHalfRate = 0.5
         public static let scrubQuarterRate = 0.25
         public static let scrubFineRate = 0.1
-        public static let controlsProgressRowMinHeight: CGFloat = 48
-        public static let controlsMetadataRowMinHeight: CGFloat = 88
-        public static let controlsPrimaryRowMinHeight = playPauseGlassControlSize
-        public static let controlsSecondaryRowMinHeight: CGFloat = 36
-        public static let loadingIndicatorDelayNanoseconds: UInt64 = 300_000_000
-        public static let auroraActiveContentMaxWidth: CGFloat = 900
-        public static let viewportContentMaxWidth: CGFloat = 1024
-        public static let viewportHeaderMaxWidth: CGFloat = 1120
-        public static let viewportContentMaxHeight: CGFloat = 768
-        public static let viewportSinglePanelMaxWidth: CGFloat = 560
-        public static let viewportDualPanelMinimumWidth: CGFloat = 920
-        public static let viewportDualPanelMinimumHeight: CGFloat = 620
-        public static let viewportSinglePickerWidth: CGFloat = 390
-        public static let viewportPickerWidth: CGFloat = 300
-        public static let viewportMinimumPanelWidth: CGFloat = 320
-        public static let viewportWideAspectMultiplier: CGFloat = 0.82
-        public static let dismissPillTopPadding: CGFloat = 28
+        public static let loadingIndicatorDelay = Duration.milliseconds(300)
+        public static let auroraActiveContentMaxWidth: CGFloat = 1080
         public static let dismissPillWidth: CGFloat = 36
         public static let dismissPillHeight: CGFloat = 5
-        public static let dismissPillOpacity = 0.3
         public static let lyricTimedLineSpacing: CGFloat = 24
         public static let lyricPlainLineSpacing = EnsembleDesign.Spacing.md
         public static let lyricTopSpacerHeight: CGFloat = 120
@@ -467,32 +338,12 @@ public enum EnsembleScaffold {
         public static let lyricIndicatorDotSize = EnsembleDesign.Spacing.sm
         public static let lyricIndicatorFilledOpacity = 0.6
         public static let lyricIndicatorEmptyOpacity = 0.15
-        public static let lyricActiveScale = 1.05
         public static let lyricPastOpacity = 0.5
         public static let lyricFutureOpacity = 0.3
         public static let lyricPlainOpacity = 0.9
-        public static let lyricBlurStartDistance = 2
+        public static let lyricBlurStartDistance = 1
         public static let lyricBlurStep: CGFloat = 1.5
         public static let lyricMaxBlur: CGFloat = 5
-
-        public enum FadeMask {
-            public static let topHeight: CGFloat = 50
-            public static let bottomHeight: CGFloat = 80
-            public static let topOpaqueLocation = 0.1
-            public static let bottomOpaqueLocation = 0.7
-            public static let infoTopHeight: CGFloat = 30
-            public static let infoBottomHeight: CGFloat = 50
-            public static let infoTopOpaqueLocation = 0.05
-            public static let infoBottomOpaqueLocation = 0.85
-        }
-
-        public enum PageIndicator {
-            public static let itemSize: CGFloat = 20
-            public static let activeDotSize = EnsembleDesign.Spacing.sm
-            public static let inactiveIconSize: CGFloat = 12
-            public static let inactiveOpacity = 0.4
-            public static let verticalPadding = EnsembleDesign.Spacing.sm
-        }
     }
 
     public enum ScrollIndex {
@@ -519,15 +370,11 @@ public enum EnsembleScaffold {
         public static let verticalSwipeRubberBandFactor: CGFloat = 0.5
         public static let verticalOpenThreshold: CGFloat = 50
         public static let artworkDimension: CGFloat = 32
-        public static let compactControlLaneWidth: CGFloat = 78
-        public static let expandedControlLaneWidth: CGFloat = 148
-        public static let trackLaneMinimumWidth: CGFloat = 120
-        public static let trackLaneMaximumWidth: CGFloat = 220
-        public static let trackLaneWidthRatio: CGFloat = 0.42
-        public static let waveformLaneMinimumWidth: CGFloat = 70
+        public static let trackLaneMaximumWidth: CGFloat = 180
         public static let waveformHeight: CGFloat = 18
         public static let waveformOpacity = 0.9
-        public static let largeRowMinimumHeight: CGFloat = 34
+        public static let waveformTouchSize: CGFloat = 44
+        public static let largeRowVerticalPadding: CGFloat = 3
         public static let horizontalSwipeFadeDistance: CGFloat = 200
         public static let horizontalSwipeMaximumFade = 0.5
         public static let horizontalSwipeThreshold: CGFloat = 80
@@ -538,7 +385,6 @@ public enum EnsembleScaffold {
         public static let popoverWidth: CGFloat = 240
         public static let popoverDividerVerticalPadding = EnsembleDesign.Spacing.chipVertical
         public static let macMenuYOffset = EnsembleDesign.Spacing.xs
-        public static let backgroundOpacity = 0.3
         public static let sheenDarkTopOpacity = 0.03
         public static let sheenDarkBottomOpacity = 0.02
         public static let sheenLightOpacity = 0.01
@@ -584,13 +430,18 @@ public enum EnsembleScaffold {
 /// Platform-aligned browse toolbar host that keeps the macOS search spacer pattern in one place.
 public struct EnsembleBrowseToolbar<Content: View>: ToolbarContent {
     let isVisible: Bool
+    /// False in a narrow split column, where the macOS leading spacer would
+    /// push the controls past the column's edge.
+    let pushesTrailing: Bool
     @ViewBuilder let content: () -> Content
 
     public init(
         isVisible: Bool = true,
+        pushesTrailing: Bool = true,
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.isVisible = isVisible
+        self.pushesTrailing = pushesTrailing
         self.content = content
     }
 
@@ -615,7 +466,9 @@ public struct EnsembleBrowseToolbar<Content: View>: ToolbarContent {
             }
         }
         #else
-        EnsembleToolbarLeadingSpacer()
+        if pushesTrailing {
+            EnsembleToolbarLeadingSpacer()
+        }
         ToolbarItem(placement: .primaryActionIfAvailable) {
             if isVisible {
                 HStack(spacing: EnsembleScaffold.BrowseToolbar.itemSpacing) {
@@ -652,7 +505,7 @@ public struct EnsembleDetailToolbarActions<Content: View>: ToolbarContent {
             }
         }
         #else
-        EnsembleDetailToolbarLeadingSpacer()
+        EnsembleToolbarLeadingSpacer()
         ToolbarItem(placement: .primaryActionIfAvailable) {
             HStack(spacing: EnsembleScaffold.BrowseToolbar.itemSpacing) {
                 content()
@@ -681,37 +534,18 @@ public extension View {
 /// SwiftUI's macOS toolbar layout can cluster primary actions near the title or
 /// search field unless a flexible toolbar item precedes the action group.
 public struct EnsembleToolbarLeadingSpacer: ToolbarContent {
-    @Environment(\.isInLargeScreenBrowseDetailPane) private var isInLargeScreenBrowseDetailPane
-    private let suppressesInLargeScreenBrowseDetailPane: Bool
-
-    public init(suppressesInLargeScreenBrowseDetailPane: Bool = false) {
-        self.suppressesInLargeScreenBrowseDetailPane = suppressesInLargeScreenBrowseDetailPane
-    }
+    public init() {}
 
     public var body: some ToolbarContent {
         #if os(macOS)
         ToolbarItem {
-            if !suppressesInLargeScreenBrowseDetailPane || !isInLargeScreenBrowseDetailPane {
-                Spacer()
-            }
+            Spacer()
         }
         #else
         ToolbarItem(placement: .navigationBarTrailing) {
             EmptyView()
         }
         #endif
-    }
-}
-
-/// Standalone detail views on macOS need a leading flexible toolbar item so
-/// actions align with the trailing edge instead of clustering near the title.
-/// Detail panes inside LargeScreenBrowseSplitView already participate in the
-/// split's shared toolbar geometry and should not add that spacer.
-public struct EnsembleDetailToolbarLeadingSpacer: ToolbarContent {
-    public init() {}
-
-    public var body: some ToolbarContent {
-        EnsembleToolbarLeadingSpacer(suppressesInLargeScreenBrowseDetailPane: true)
     }
 }
 
@@ -733,10 +567,22 @@ public struct EnsembleBrowseFilterButton: View {
 
     public var body: some View {
         Button(action: action) {
-            ZStack(alignment: .topTrailing) {
-                Image(systemName: EnsembleDesign.Icon.filter)
+            EnsembleFilterGlyph(isActive: hasActiveFilters)
+        }
+        .accessibilityLabel(title)
+        .accessibilityValue(hasActiveFilters ? EnsembleFilterGlyph.activeDescription : "")
+    }
+}
 
-                if hasActiveFilters {
+struct EnsembleFilterGlyph: View {
+    static let activeDescription = "Filters active"
+
+    let isActive: Bool
+
+    var body: some View {
+        Image(systemName: EnsembleDesign.Icon.filter(isActive: isActive))
+            .overlay(alignment: .topTrailing) {
+                if isActive {
                     Circle()
                         .fill(EnsembleDesign.Color.destructive)
                         .frame(
@@ -749,8 +595,6 @@ public struct EnsembleBrowseFilterButton: View {
                         )
                 }
             }
-        }
-        .accessibilityLabel(title)
     }
 }
 
@@ -780,13 +624,11 @@ public struct LibraryBrowseCountFooter: View {
     private let count: Int
     private let singular: String
     private let plural: String
-    private let bottomClearance: CGFloat
 
-    public init(count: Int, singular: String, plural: String, bottomClearance: CGFloat = EnsembleDesign.Spacing.none) {
+    public init(count: Int, singular: String, plural: String) {
         self.count = count
         self.singular = singular
         self.plural = plural
-        self.bottomClearance = bottomClearance
     }
 
     public var body: some View {
@@ -796,7 +638,6 @@ public struct LibraryBrowseCountFooter: View {
             .frame(maxWidth: .infinity)
             .padding(.horizontal, EnsembleDesign.Spacing.lg)
             .padding(.top, EnsembleDesign.Spacing.lg)
-            .padding(.bottom, EnsembleDesign.Spacing.xxl + bottomClearance)
             .accessibilityLabel(label)
     }
 
@@ -849,18 +690,20 @@ public struct EnsembleUtilitySectionHeader: View {
     }
 }
 
-/// Fixed-width icon lane used by profile/settings/downloads utility rows.
+/// Fixed-width icon lane used by profile/settings/downloads utility rows. The default lane
+/// scales with Dynamic Type; callers that pass an explicit width keep it fixed.
 public struct EnsembleUtilityIcon: View {
     private let systemName: String
     private let color: Color
     private let font: Font?
-    private let width: CGFloat
+    private let width: CGFloat?
+    @ScaledMetric(relativeTo: .body) private var scaledWidth = EnsembleScaffold.UtilityRow.iconLaneWidth
 
     public init(
         _ systemName: String,
         color: Color = EnsembleDesign.Color.accent,
         font: Font? = nil,
-        width: CGFloat = EnsembleScaffold.UtilityRow.iconLaneWidth
+        width: CGFloat? = nil
     ) {
         self.systemName = systemName
         self.color = color
@@ -872,7 +715,33 @@ public struct EnsembleUtilityIcon: View {
         Image(systemName: systemName)
             .font(font)
             .foregroundColor(color)
-            .frame(width: width)
+            .frame(width: width ?? scaledWidth)
+    }
+}
+
+/// A source brand tile centered in the same scaled icon lane as `EnsembleUtilityIcon`.
+public struct EnsembleUtilitySourceTile: View {
+    private let imageName: String
+    private let background: Color
+    private let inset: CGFloat
+    @ScaledMetric(relativeTo: .body) private var lane = EnsembleScaffold.UtilityRow.iconLaneWidth
+    @ScaledMetric(relativeTo: .body) private var tile = EnsembleScaffold.UtilityRow.sourceTileDimension
+
+    public init(imageName: String, background: Color = .clear, inset: CGFloat = 0) {
+        self.imageName = imageName
+        self.background = background
+        self.inset = inset
+    }
+
+    public var body: some View {
+        Image(imageName)
+            .resizable()
+            .scaledToFit()
+            .padding(inset)
+            .frame(width: tile, height: tile)
+            .background(background)
+            .clipShape(RoundedRectangle(cornerRadius: tile * 7 / 30, style: .continuous))
+            .frame(width: lane)
     }
 }
 
@@ -946,32 +815,43 @@ public struct EnsembleUtilityTextStack: View {
     }
 }
 
-/// Shared icon + title/subtitle row for lightweight settings and profile lists.
-public struct EnsembleUtilityRowLabel: View {
-    private let iconSystemName: String
+/// Shared icon + title/subtitle row for lightweight settings and profile lists. The icon is an
+/// SF Symbol by default; any view can fill the icon slot and is laid out in the same lane. On
+/// iOS lists the text column also anchors the row separator, so separators start at the label.
+public struct EnsembleUtilityRowLabel<Icon: View>: View {
+    private let icon: Icon
     private let title: String
     private let subtitle: String?
-    private let iconColor: Color
-    private let iconFont: Font?
 
-    public init(
+    public init(title: String, subtitle: String? = nil, @ViewBuilder icon: () -> Icon) {
+        self.icon = icon()
+        self.title = title
+        self.subtitle = subtitle
+    }
+
+    public var body: some View {
+        HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
+            // Icons stop growing at the largest standard size so accessibility sizes give the text the width.
+            icon
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            EnsembleUtilityTextStack(title, subtitle: subtitle)
+                #if !os(tvOS)
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+                #endif
+        }
+    }
+}
+
+public extension EnsembleUtilityRowLabel where Icon == EnsembleUtilityIcon {
+    init(
         iconSystemName: String,
         title: String,
         subtitle: String? = nil,
         iconColor: Color = EnsembleDesign.Color.accent,
         iconFont: Font? = nil
     ) {
-        self.iconSystemName = iconSystemName
-        self.title = title
-        self.subtitle = subtitle
-        self.iconColor = iconColor
-        self.iconFont = iconFont
-    }
-
-    public var body: some View {
-        HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
+        self.init(title: title, subtitle: subtitle) {
             EnsembleUtilityIcon(iconSystemName, color: iconColor, font: iconFont)
-            EnsembleUtilityTextStack(title, subtitle: subtitle)
         }
     }
 }

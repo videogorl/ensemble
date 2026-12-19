@@ -1,8 +1,11 @@
+import AsyncAlgorithms
 import Combine
 import CoreData
 import EnsembleAPI
 import EnsemblePersistence
+import EnsembleSupport
 import Foundation
+import Observation
 
 /// Per-track row model for the download target detail view
 public struct TrackDownloadRow: Identifiable {
@@ -138,16 +141,19 @@ extension OfflineDownloadService {
 
 /// ViewModel for the per-track download detail view of a single offline target
 @MainActor
-public final class DownloadTargetDetailViewModel: ObservableObject {
-    @Published public private(set) var tracks: [TrackDownloadRow] = [] {
+@Observable
+public final class DownloadTargetDetailViewModel {
+    public private(set) var tracks: [TrackDownloadRow] = [] {
         didSet { trackStats = TrackDownloadRowStats(rows: tracks) }
     }
-    @Published public private(set) var playableTracks: [Track] = []
-    @Published public private(set) var isLoading = false
+    public private(set) var playableTracks: [Track] = []
+    /// The playlist the songs of a playlist target came from.
+    public private(set) var playlistOrigins = PlaylistQueueOrigins()
+    public private(set) var isLoading = false
     /// Resolved thumb path for the target entity (album/artist/playlist artwork)
-    @Published public private(set) var thumbPath: String?
+    public private(set) var thumbPath: String?
     /// Why the download queue is currently paused (observed from OfflineDownloadService)
-    @Published public private(set) var queueStatusReason: QueueStatusReason = .idle
+    public private(set) var queueStatusReason: QueueStatusReason = .idle
 
     public let summary: DownloadedItemSummary
 
@@ -157,6 +163,8 @@ public final class DownloadTargetDetailViewModel: ObservableObject {
     private let playlistRepository: PlaylistRepositoryProtocol
     private let offlineDownloadService: OfflineDownloadService
     private var cancellables = Set<AnyCancellable>()
+    @ObservationIgnored private var subscriptions: [StreamSubscription] = []
+    @ObservationIgnored private var isStarted = false
     private var trackStats = TrackDownloadRowStats()
 
     public init(
@@ -173,11 +181,19 @@ public final class DownloadTargetDetailViewModel: ObservableObject {
         self.libraryRepository = libraryRepository
         self.playlistRepository = playlistRepository
         self.offlineDownloadService = offlineDownloadService
+        queueStatusReason = offlineDownloadService.queueStatusReason
+    }
+
+    /// Starts following queue status and download changes. Safe to call on
+    /// every appearance.
+    public func start() {
+        guard !isStarted else { return }
+        isStarted = true
 
         // Observe queue status reason from the download service
-        offlineDownloadService.$queueStatusReason
-            .receive(on: DispatchQueue.main)
-            .assign(to: &$queueStatusReason)
+        subscriptions.append(offlineDownloadService.snapshots().map(\.queueStatusReason).removeDuplicates().dropFirst().observe(self) { model, reason in
+            model.queueStatusReason = reason
+        })
 
         // Re-load track rows when the view context merges background download changes.
         // This fires AFTER CoreData merges background saves to the view context, ensuring
@@ -198,6 +214,8 @@ public final class DownloadTargetDetailViewModel: ObservableObject {
         isLoading = true
         defer { isLoading = false }
         await resolveHeaderThumb()
+        // Not on every download change: the list is long, and removal checks the stored one again.
+        playlistOrigins = await loadPlaylistOrigins()
         await loadTrackRows()
     }
 
@@ -334,6 +352,16 @@ public final class DownloadTargetDetailViewModel: ObservableObject {
         } catch {
             EnsembleLogger.debug("❌ DownloadTargetDetailViewModel: Failed to load tracks: \(error)")
         }
+    }
+
+    private func loadPlaylistOrigins() async -> PlaylistQueueOrigins {
+        guard summary.kind == .playlist, let ratingKey = summary.ratingKey,
+              let cached = try? await playlistRepository.fetchPlaylist(ratingKey: ratingKey, sourceCompositeKey: summary.sourceCompositeKey)
+        else { return PlaylistQueueOrigins() }
+        let playlist = Playlist(from: cached)
+        // Every stored row counts, including those whose track is not downloaded or not in a synced library.
+        let items = cached.playlistItemsArray.map(PlaylistItem.init(from:))
+        return PlaylistQueueOrigins(title: playlist.title, playlists: [(playlist, items)])
     }
 
     /// Sort by metadata order: playlist targets use index, album/artist use disc+track number

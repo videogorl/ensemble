@@ -91,6 +91,19 @@ public struct ArtistSyncMetadata: Sendable, Equatable {
     }
 }
 
+/// A stored track's change-detection fields: the date and rating the server sync compares, and its album.
+public struct TrackSyncSummary: Sendable, Equatable {
+    public let dateModified: Date
+    public let rating: Int16
+    public let albumRatingKey: String?
+
+    public init(dateModified: Date, rating: Int16, albumRatingKey: String?) {
+        self.dateModified = dateModified
+        self.rating = rating
+        self.albumRatingKey = albumRatingKey
+    }
+}
+
 /// Source-scoped album fields used to skip unchanged persistence work.
 public struct AlbumSyncMetadata: Sendable, Equatable {
     public let key: String
@@ -561,12 +574,81 @@ public struct TrackSourceStats: Sendable, Equatable {
     }
 }
 
+/// One song to look up without loading the library: rows with its track and disc numbers and a duration in
+/// range, or rows a hint names within the hint's sources. Callers check the rows they get; this only bounds them.
+public struct TrackCandidateRequest: Sendable, Hashable {
+    /// An exact row: a rating key, a key, or both, limited to the given sources.
+    public struct Hint: Sendable, Hashable {
+        public let sourceCompositeKeys: Set<String>
+        public let ratingKey: String?
+        public let key: String?
+
+        public init(sourceCompositeKeys: Set<String>, ratingKey: String? = nil, key: String? = nil) {
+            self.sourceCompositeKeys = sourceCompositeKeys
+            self.ratingKey = ratingKey
+            self.key = key
+        }
+    }
+
+    /// Requests per fetch, so the predicate and the rows held at once stay small however long the playlist is.
+    static let maxPerFetch = 50
+
+    static func chunks(of requests: [TrackCandidateRequest]) -> [Range<Int>] {
+        stride(from: 0, to: requests.count, by: maxPerFetch).map { $0 ..< min($0 + maxPerFetch, requests.count) }
+    }
+
+    public let trackNumber: Int?
+    public let discNumber: Int?
+    /// Milliseconds.
+    public let durationRange: ClosedRange<Int64>?
+    public let hints: [Hint]
+
+    public init(trackNumber: Int?, discNumber: Int?, durationRange: ClosedRange<Int64>?, hints: [Hint] = []) {
+        self.trackNumber = trackNumber
+        self.discNumber = discNumber
+        self.durationRange = durationRange
+        self.hints = hints
+    }
+
+    /// Nil when nothing could match: missing or zero numbers never match by metadata.
+    var predicate: NSPredicate? {
+        var alternatives: [NSPredicate] = []
+        if let trackNumber, trackNumber > 0, let discNumber, discNumber > 0, let durationRange {
+            alternatives.append(NSPredicate(
+                format: "trackNumber == %@ AND discNumber == %@ AND duration BETWEEN {%@, %@}",
+                NSNumber(value: trackNumber),
+                NSNumber(value: discNumber),
+                NSNumber(value: durationRange.lowerBound),
+                NSNumber(value: durationRange.upperBound)
+            ))
+        }
+        for hint in hints where !hint.sourceCompositeKeys.isEmpty && (hint.ratingKey != nil || hint.key != nil) {
+            var parts = [NSPredicate(format: "sourceCompositeKey IN %@", Array(hint.sourceCompositeKeys))]
+            if let ratingKey = hint.ratingKey { parts.append(NSPredicate(format: "ratingKey == %@", ratingKey)) }
+            if let key = hint.key { parts.append(NSPredicate(format: "key == %@", key)) }
+            alternatives.append(NSCompoundPredicate(andPredicateWithSubpredicates: parts))
+        }
+        return alternatives.isEmpty ? nil : NSCompoundPredicate(orPredicateWithSubpredicates: alternatives)
+    }
+
+    static func predicate(for requests: [TrackCandidateRequest], inSources sourceCompositeKeys: Set<String>) -> NSPredicate? {
+        let alternatives = requests.compactMap(\.predicate)
+        guard !alternatives.isEmpty, !sourceCompositeKeys.isEmpty else { return nil }
+        return NSCompoundPredicate(andPredicateWithSubpredicates: [
+            NSPredicate(format: "sourceCompositeKey IN %@", Array(sourceCompositeKeys)),
+            NSCompoundPredicate(orPredicateWithSubpredicates: alternatives)
+        ])
+    }
+}
+
 public protocol LibraryRepositoryProtocol: Sendable {
     /// Refresh the context to ensure fresh data from the store
     func refreshContext() async
 
     // Artists
     func fetchArtists() async throws -> [CDArtist]
+    /// `fetchArtists()` in the same order, reduced to what the Siri index reads.
+    func fetchSiriArtistRows() async throws -> [SiriArtistRow]
     func fetchArtists(forSource sourceCompositeKey: String) async throws -> [CDArtist]
     func countArtists(sourceCompositeKeys: Set<String>?) async throws -> Int
     func fetchArtist(ratingKey: String) async throws -> CDArtist?
@@ -577,6 +659,8 @@ public protocol LibraryRepositoryProtocol: Sendable {
 
     // Albums
     func fetchAlbums() async throws -> [CDAlbum]
+    /// `fetchAlbums()` in the same order, reduced to what the Siri index reads.
+    func fetchSiriAlbumRows() async throws -> [SiriAlbumRow]
     func fetchAlbums(forSource sourceCompositeKey: String) async throws -> [CDAlbum]
     func countAlbums(sourceCompositeKeys: Set<String>?) async throws -> Int
     func fetchAlbum(ratingKey: String) async throws -> CDAlbum?
@@ -591,25 +675,32 @@ public protocol LibraryRepositoryProtocol: Sendable {
     // Tracks
     func fetchTracks() async throws -> [CDTrack]
     func fetchTracks(forSource sourceCompositeKey: String) async throws -> [CDTrack]
+    /// Maps the tracks of the given sources to values in bounded batches, so the managed objects are
+    /// released as they are read. Rows the transform maps to nil are dropped within their batch.
+    func mapTracks<Value: Sendable>(
+        forSources sourceCompositeKeys: Set<String>,
+        batchSize: Int,
+        _ transform: @escaping @Sendable (CDTrack) -> Value?
+    ) async throws -> [Value]
+    /// Maps the rows in `sourceCompositeKeys` that any request could match, reading requests
+    /// `TrackCandidateRequest.maxPerFetch` at a time and hydrating `batchSize` rows at a time, so neither the
+    /// input nor the result loads the library. The transform gets the indices of the requests the row was read
+    /// for and decides which really match; a row read for two chunks is passed once per chunk.
+    func mapTrackCandidates<Value: Sendable>(
+        for requests: [TrackCandidateRequest],
+        inSources sourceCompositeKeys: Set<String>,
+        batchSize: Int,
+        _ transform: @escaping @Sendable (CDTrack, Range<Int>) -> Value?
+    ) async throws -> [Value]
     func fetchTracksBatch(forReferences references: [OfflineTrackReference]) async throws -> [String: CDTrack]
     func fetchTrackStatsBySource(sourceCompositeKeys: Set<String>) async throws -> [String: TrackSourceStats]
     func countTracks(sourceCompositeKeys: Set<String>?) async throws -> Int
     func countTracks(forSource sourceCompositeKey: String) async throws -> Int
     func fetchSiriEligibleTracks() async throws -> [CDTrack]
-    func fetchTracks(forAlbum albumRatingKey: String) async throws -> [CDTrack]
     func fetchTracks(forAlbum albumRatingKey: String, sourceCompositeKey: String) async throws -> [CDTrack]
-    func fetchTracks(forArtist artistRatingKey: String) async throws -> [CDTrack]
     func fetchTracks(forArtist artistRatingKey: String, sourceCompositeKey: String) async throws -> [CDTrack]
     func fetchFavoriteTracks() async throws -> [CDTrack]
-    func fetchTrack(ratingKey: String) async throws -> CDTrack?
     func fetchTrack(ratingKey: String, sourceCompositeKey: String?) async throws -> CDTrack?
-    func fetchTrackArtworkFallback(
-        title: String,
-        albumName: String?,
-        artistName: String?,
-        excludingRatingKey: String,
-        excludingSourceCompositeKey: String?
-    ) async throws -> TrackArtworkMetadata?
     func updateTrackTitle(ratingKey: String, sourceCompositeKey: String?, title: String) async throws
     func deleteTrack(ratingKey: String, sourceCompositeKey: String?) async throws
     func upsertTrack(
@@ -646,6 +737,11 @@ public protocol LibraryRepositoryProtocol: Sendable {
     func findTracksByTitle(_ title: String, sourceCompositeKeys: Set<String>?) async throws -> [CDTrack]
     func findArtistsByName(_ name: String, sourceCompositeKeys: Set<String>?) async throws -> [CDArtist]
     func findAlbumsByTitle(_ title: String, sourceCompositeKeys: Set<String>?) async throws -> [CDAlbum]
+    /// The same lookups keeping at most `limit` rows `isEligible` accepts: exact matches first, then prefix, contains,
+    /// then every word of `normalizedWords`. Rejected rows do not count toward the limit.
+    func findTracksByTitle(_ title: String, sourceCompositeKeys: Set<String>?, limit: Int, normalizedWords: [String], isEligible: @escaping @Sendable (CDTrack) -> Bool) async throws -> [CDTrack]
+    func findArtistsByName(_ name: String, sourceCompositeKeys: Set<String>?, limit: Int, normalizedWords: [String], isEligible: @escaping @Sendable (CDArtist) -> Bool) async throws -> [CDArtist]
+    func findAlbumsByTitle(_ title: String, sourceCompositeKeys: Set<String>?, limit: Int, normalizedWords: [String], isEligible: @escaping @Sendable (CDAlbum) -> Bool) async throws -> [CDAlbum]
 
     // Source management
     func fetchMusicSources() async throws -> [CDMusicSource]
@@ -680,10 +776,7 @@ public protocol LibraryRepositoryProtocol: Sendable {
     func fetchArtistSyncMetadata(forSource sourceKey: String, ratingKeys: Set<String>) async throws -> [String: ArtistSyncMetadata]
     func fetchAlbumSyncMetadata(forSource sourceKey: String, ratingKeys: Set<String>) async throws -> [String: AlbumSyncMetadata]
     func fetchTrackSyncMetadata(forSource sourceKey: String, ratingKeys: Set<String>) async throws -> [String: TrackSyncMetadata]
-    func fetchArtistTimestamps(forSource sourceKey: String) async throws -> [String: Date]
-    func fetchAlbumTimestamps(forSource sourceKey: String) async throws -> [String: Date]
-    func fetchTrackTimestamps(forSource sourceKey: String) async throws -> [String: Date]
-    func fetchTrackRatings(forSource sourceKey: String) async throws -> [String: Int16]
+    func fetchTrackSummaries(forSource sourceKey: String) async throws -> [String: TrackSyncSummary]
     func fetchGenreCoverageStats(forSource sourceKey: String) async throws -> GenreCoverageStats?
     func removeOrphanedGenres(notIn validRatingKeys: Set<String>, forSource sourceKey: String) async throws -> Int
 
@@ -691,6 +784,9 @@ public protocol LibraryRepositoryProtocol: Sendable {
     func batchUpsertArtists(_ inputs: [ArtistUpsertInput], sourceCompositeKey: String) async throws
     func batchUpsertAlbums(_ inputs: [AlbumUpsertInput], sourceCompositeKey: String) async throws
     func batchUpsertTracks(_ inputs: [TrackUpsertInput], sourceCompositeKey: String) async throws
+
+    /// Updates only supplied album counts in the exact source, returning the number changed.
+    func batchUpdateAlbumTrackCounts(_ counts: [String: Int], forSource sourceKey: String) async throws -> Int
 
     /// Returns and clears any track reparent events accumulated during upsert operations.
     /// Called after sync to trigger artwork invalidation for tracks whose album changed.
@@ -704,6 +800,37 @@ public protocol LibraryRepositoryProtocol: Sendable {
 }
 
 public extension LibraryRepositoryProtocol {
+    func fetchSiriArtistRows() async throws -> [SiriArtistRow] {
+        try await fetchArtists().map(SiriArtistRow.init(from:))
+    }
+
+    func fetchSiriAlbumRows() async throws -> [SiriAlbumRow] {
+        try await fetchAlbums().map(SiriAlbumRow.init(from:))
+    }
+
+    // Conformers without a bounded read (test doubles) trim the unbounded one.
+    func findTracksByTitle(_ title: String, sourceCompositeKeys: Set<String>?, limit: Int, normalizedWords: [String], isEligible: @escaping @Sendable (CDTrack) -> Bool) async throws -> [CDTrack] {
+        Array(try await findTracksByTitle(title, sourceCompositeKeys: sourceCompositeKeys).filter(isEligible).prefix(limit))
+    }
+
+    func findArtistsByName(_ name: String, sourceCompositeKeys: Set<String>?, limit: Int, normalizedWords: [String], isEligible: @escaping @Sendable (CDArtist) -> Bool) async throws -> [CDArtist] {
+        Array(try await findArtistsByName(name, sourceCompositeKeys: sourceCompositeKeys).filter(isEligible).prefix(limit))
+    }
+
+    func findAlbumsByTitle(_ title: String, sourceCompositeKeys: Set<String>?, limit: Int, normalizedWords: [String], isEligible: @escaping @Sendable (CDAlbum) -> Bool) async throws -> [CDAlbum] {
+        Array(try await findAlbumsByTitle(title, sourceCompositeKeys: sourceCompositeKeys).filter(isEligible).prefix(limit))
+    }
+
+    func fetchTrackSummaries(forSource sourceKey: String) async throws -> [String: TrackSyncSummary] {
+        try await fetchTrackSyncMetadata(forSource: sourceKey).mapValues {
+            TrackSyncSummary(
+                dateModified: $0.dateModified ?? .distantPast,
+                rating: Int16($0.rating),
+                albumRatingKey: $0.albumRatingKey
+            )
+        }
+    }
+
     func fetchArtists(forSource sourceCompositeKey: String) async throws -> [CDArtist] {
         try await fetchArtists().filter { $0.sourceCompositeKey == sourceCompositeKey }
     }
@@ -876,13 +1003,6 @@ public extension LibraryRepositoryProtocol {
     func deleteAlbum(ratingKey: String, sourceCompositeKey: String?) async throws {}
     func updateTrackTitle(ratingKey: String, sourceCompositeKey: String?, title: String) async throws {}
     func deleteTrack(ratingKey: String, sourceCompositeKey: String?) async throws {}
-    func fetchTrackArtworkFallback(
-        title _: String,
-        albumName _: String?,
-        artistName _: String?,
-        excludingRatingKey _: String,
-        excludingSourceCompositeKey _: String?
-    ) async throws -> TrackArtworkMetadata? { nil }
     func fetchGenreCoverageStats(forSource sourceKey: String) async throws -> GenreCoverageStats? { nil }
     func fetchArtistSyncMetadata(forSource sourceKey: String) async throws -> [String: ArtistSyncMetadata] { [:] }
     func fetchAlbumSyncMetadata(forSource sourceKey: String) async throws -> [String: AlbumSyncMetadata] { [:] }
@@ -896,6 +1016,7 @@ public extension LibraryRepositoryProtocol {
     func fetchTrackSyncMetadata(forSource sourceKey: String, ratingKeys: Set<String>) async throws -> [String: TrackSyncMetadata] {
         try await fetchTrackSyncMetadata(forSource: sourceKey).filter { ratingKeys.contains($0.key) }
     }
+    func batchUpdateAlbumTrackCounts(_ counts: [String: Int], forSource sourceKey: String) async throws -> Int { 0 }
     func batchUpsertGenres(_ inputs: [GenreUpsertInput], sourceCompositeKey: String) async throws {
         for input in inputs {
             _ = try await upsertGenre(
@@ -908,6 +1029,42 @@ public extension LibraryRepositoryProtocol {
     }
     func drainArtworkInvalidationInfo() -> [ArtworkInvalidationInfo] { [] }
     func discardArtworkInvalidations(forSourceCompositeKey sourceCompositeKey: String) {}
+}
+
+public extension LibraryRepositoryProtocol {
+    func mapTracks<Value: Sendable>(
+        forSources sourceCompositeKeys: Set<String>,
+        batchSize: Int,
+        _ transform: @escaping @Sendable (CDTrack) -> Value?
+    ) async throws -> [Value] {
+        var values: [Value] = []
+        for key in sourceCompositeKeys.sorted() {
+            values += try await fetchTracks(forSource: key).compactMap(transform)
+        }
+        return values
+    }
+
+    /// For test doubles: filters every row of the sources in memory with each chunk's predicate.
+    func mapTrackCandidates<Value: Sendable>(
+        for requests: [TrackCandidateRequest],
+        inSources sourceCompositeKeys: Set<String>,
+        batchSize: Int,
+        _ transform: @escaping @Sendable (CDTrack, Range<Int>) -> Value?
+    ) async throws -> [Value] {
+        var values: [Value] = []
+        for chunk in TrackCandidateRequest.chunks(of: requests) {
+            // Immutable once built, so evaluating it from the read's context is safe.
+            nonisolated(unsafe) let predicate = TrackCandidateRequest.predicate(
+                for: Array(requests[chunk]),
+                inSources: sourceCompositeKeys
+            )
+            guard predicate != nil else { continue }
+            values += try await mapTracks(forSources: sourceCompositeKeys, batchSize: batchSize) {
+                predicate?.evaluate(with: $0) == true ? transform($0, chunk) : nil
+            }
+        }
+        return values
+    }
 }
 
 public final class LibraryRepository: LibraryRepositoryProtocol, @unchecked Sendable {
@@ -1018,7 +1175,9 @@ extension LibraryRepository {
 
         let request = CDPlaylistTrack.fetchRequest()
         request.predicate = NSPredicate(
-            format: "track == nil AND trackSourceCompositeKey == %@ AND trackRatingKey IN %@",
+            // Rows still missing their keys wait for the membership backfill: saving a
+            // change to one lets the constraint treat unrelated nil-key rows as equal.
+            format: "track == nil AND playlistRatingKey != nil AND trackSourceCompositeKey == %@ AND trackRatingKey IN %@",
             sourceCompositeKey,
             Array(tracksByRatingKey.keys)
         )

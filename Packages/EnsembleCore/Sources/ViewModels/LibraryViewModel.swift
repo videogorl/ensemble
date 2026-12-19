@@ -1,7 +1,10 @@
+import AsyncAlgorithms
 import Combine
 import EnsembleDomain
 import EnsemblePersistence
+import EnsembleSupport
 import Foundation
+import Observation
 
 protocol LibraryRepositoryBackingStoreProviding: Sendable {
     var backingCoreDataStack: CoreDataStack { get }
@@ -10,7 +13,8 @@ protocol LibraryRepositoryBackingStoreProviding: Sendable {
 extension LibraryRepository: LibraryRepositoryBackingStoreProviding {}
 
 @MainActor
-public final class LibraryViewModel: ObservableObject {
+@Observable
+public final class LibraryViewModel {
     private struct TrackComputation: Equatable, Sendable {
         let rawCount: Int
         let tracks: [Track]
@@ -36,6 +40,11 @@ public final class LibraryViewModel: ObservableObject {
         let genres: [DisplayGenre]
     }
 
+    private struct DownloadedBrowseMembership: Equatable, Sendable {
+        var artistIDs: Set<String> = []
+        var albumIDs: Set<String> = []
+    }
+
     private typealias LibraryContents = (artists: [Artist], albums: [Album], tracks: [Track], genres: [Genre])
 
     private struct InitialBrowseConfiguration: Equatable, Sendable {
@@ -47,74 +56,154 @@ public final class LibraryViewModel: ObservableObject {
         let albumFilter: FilterOptions
         let genreFilter: FilterOptions
         let preferences: EnsembleMergingPreferences
-        let sourceConfiguration: SourceConfigurationSnapshot?
-        let hiddenSourceKeys: Set<String>
-        let hiddenMedia: HiddenMediaSnapshot
+        let visibility: LibraryVisibilitySnapshot
+        let availabilityGeneration: UInt64
     }
 
     private var hasPreparedInitialBrowse = false
 
-    @Published public private(set) var artists: [Artist] = []
-    @Published public private(set) var albums: [Album] = []
-    @Published public private(set) var tracks: [Track] = []
-    @Published public private(set) var genres: [Genre] = []
-    @Published public private(set) var isLoading = false
-    @Published public private(set) var error: String?
-    @Published public private(set) var isSyncing = false
-    @Published public private(set) var hasAnySources = false
-    @Published public private(set) var hasEnabledLibraries = false
-    @Published public private(set) var isRestoringCloudSources = false
+    /// Reuses committed library values for detail resolution, independent of browse filters.
+    public var cachedArtistsForDetailResolution: [Artist]? {
+        hasPreparedInitialBrowse ? allArtists : nil
+    }
+
+    public private(set) var artists: [Artist] = []
+    public private(set) var albums: [Album] = []
+    public private(set) var tracks: [Track] = []
+    private var trackMutationIndex: MergingProjection.TrackMutationIndex?
+    public private(set) var genres: [Genre] = []
+    public private(set) var isLoading = false
+    public private(set) var error: String?
+    public private(set) var isSyncing = false
+    public private(set) var hasAnySources = false
+    public private(set) var hasEnabledLibraries = false
+    public private(set) var isRestoringCloudSources = false
     
     // Sort preferences
-    @Published public var trackSortOption: TrackSortOption = .title {
+    public var trackSortOption: TrackSortOption = .title {
         didSet { tracksFilterOptions.sortBy = trackSortOption.rawValue }
     }
-    @Published public var artistSortOption: ArtistSortOption = .name {
+    public var artistSortOption: ArtistSortOption = .name {
         didSet { artistsFilterOptions.sortBy = artistSortOption.rawValue }
     }
-    @Published public var albumSortOption: AlbumSortOption = .title {
+    public var albumSortOption: AlbumSortOption = .title {
         didSet { albumsFilterOptions.sortBy = albumSortOption.rawValue }
     }
-    @Published public var genreSortOption: GenreSortOption = .title {
+    public var genreSortOption: GenreSortOption = .title {
         didSet { genresFilterOptions.sortBy = genreSortOption.rawValue }
     }
-    @Published public var genreDetailAlbumSortOption: AlbumSortOption = .title {
+    public var genreDetailAlbumSortOption: AlbumSortOption = .title {
         didSet { genreDetailAlbumFilterOptions.sortBy = genreDetailAlbumSortOption.rawValue }
     }
 
     // Filter options
-    @Published public var tracksFilterOptions: FilterOptions
-    @Published public var artistsFilterOptions: FilterOptions
-    @Published public var albumsFilterOptions: FilterOptions
-    @Published public var genresFilterOptions: FilterOptions
-    @Published public var genreDetailAlbumFilterOptions: FilterOptions
+    public var tracksFilterOptions: FilterOptions {
+        didSet {
+            FilterPersistence.save(tracksFilterOptions, for: "Songs")
+            scheduleTracks()
+        }
+    }
+    public var artistsFilterOptions: FilterOptions {
+        didSet {
+            FilterPersistence.save(artistsFilterOptions, for: "Artists")
+            scheduleArtists()
+            scheduleDownloadedMembership()
+        }
+    }
+    public var albumsFilterOptions: FilterOptions {
+        didSet {
+            FilterPersistence.save(albumsFilterOptions, for: "Albums")
+            scheduleAlbums()
+            scheduleAlbumAvailableGenres()
+            scheduleDownloadedMembership()
+        }
+    }
+    public var genresFilterOptions: FilterOptions {
+        didSet {
+            FilterPersistence.save(genresFilterOptions, for: "Genres")
+            scheduleGenres()
+        }
+    }
+    public var genreDetailAlbumFilterOptions: FilterOptions {
+        didSet { FilterPersistence.save(genreDetailAlbumFilterOptions, for: "GenreDetailAlbums") }
+    }
 
-    // Cached computed collections — updated by Combine pipelines, not on every render
-    @Published public private(set) var filteredTracks: [Track] = []
-    @Published public private(set) var filteredArtists: [Artist] = []
-    @Published public private(set) var displayArtists: [DisplayArtist] = []
-    @Published public private(set) var filteredAlbums: [DisplayAlbum] = []
-    @Published public private(set) var filteredGenres: [DisplayGenre] = []
-    @Published public private(set) var trackSections: [TrackSection] = []
-    @Published public private(set) var artistSections: [ArtistSection] = []
-    @Published public private(set) var albumSections: [AlbumSection] = []
-    @Published public private(set) var trackBrowseSnapshot: TrackBrowseSnapshot = .empty
-    @Published public private(set) var artistBrowseSnapshot: ArtistBrowseSnapshot = .empty
-    @Published public private(set) var albumBrowseSnapshot: AlbumBrowseSnapshot = .empty
-    @Published public private(set) var genreBrowseSnapshot: GenreBrowseSnapshot = .empty
+    // Each browse screen observes only its committed snapshot.
+    public let trackBrowse = BrowseSnapshotCache(TrackBrowseSnapshot.empty)
+    public let artistBrowse = BrowseSnapshotCache(ArtistBrowseSnapshot.empty)
+    public let albumBrowse = BrowseSnapshotCache(AlbumBrowseSnapshot.empty)
+    public let genreBrowse = BrowseSnapshotCache(GenreBrowseSnapshot.empty)
+
+    public func hasPlaybackTracks(for albums: [DisplayAlbum]) -> Bool {
+        let albumIDs = Set(albums.flatMap { $0.albums.map(\.sourceScopedID) })
+        return tracks.contains { track in
+            guard let albumID = track.albumRatingKey else { return false }
+            return albumIDs.contains(sourceScopedIdentity(ratingKey: albumID, sourceCompositeKey: track.sourceCompositeKey))
+        }
+    }
+
+    /// Resolve the displayed album order only when playback is requested.
+    public func playbackTracks(for albums: [DisplayAlbum]) async -> [Track] {
+        let tracks = tracks
+        let preferences = settingsManager.mergingPreferences
+        let playability = trackAvailabilityResolver?.makePlayabilitySnapshot()
+        let work = Task.detached(priority: .userInitiated) {
+            Self.albumPlaybackTracks(albums, tracks: tracks, preferences: preferences, playability: playability)
+        }
+        let result = await withTaskCancellationHandler {
+            await work.value
+        } onCancel: {
+            work.cancel()
+        }
+        guard !Task.isCancelled,
+              tracks == self.tracks,
+              preferences == settingsManager.mergingPreferences else { return [] }
+        return result
+    }
+
+    nonisolated static func albumPlaybackTracks(
+        _ albums: [DisplayAlbum],
+        tracks: [Track],
+        preferences: EnsembleMergingPreferences,
+        playability: TrackAvailabilityResolver.PlayabilitySnapshot? = nil
+    ) -> [Track] {
+        let albumIDs = Set(albums.flatMap { $0.albums.map(\.sourceScopedID) })
+        var tracksByAlbum: [String: [Track]] = [:]
+        for track in tracks {
+            guard let albumID = track.albumRatingKey else { continue }
+            let key = sourceScopedIdentity(ratingKey: albumID, sourceCompositeKey: track.sourceCompositeKey)
+            guard albumIDs.contains(key) else { continue }
+            tracksByAlbum[key, default: []].append(track)
+        }
+        for key in tracksByAlbum.keys {
+            tracksByAlbum[key]?.sort {
+                if $0.discNumber != $1.discNumber { return $0.discNumber < $1.discNumber }
+                if $0.trackNumber != $1.trackNumber { return $0.trackNumber < $1.trackNumber }
+                return $0.title.localizedStandardCompare($1.title) == .orderedAscending
+            }
+        }
+        let canPlay: ((Track) -> Bool)? = playability.map { snapshot in { snapshot.canPlay($0) } }
+        return albums.flatMap { album in
+            guard !Task.isCancelled else { return [Track]() }
+            return MergingProjection.albumTracks(
+                album.albums.flatMap { tracksByAlbum[$0.sourceScopedID] ?? [] },
+                preferences: preferences,
+                canPlay: canPlay
+            )
+        }
+    }
 
     public func mutationCandidates(for track: Track) -> [Track] {
-        MergingProjection.mutationCandidates(
+        if let trackMutationIndex,
+           trackMutationIndex.matches(tracks: tracks, preferences: settingsManager.mergingPreferences) {
+            return trackMutationIndex.candidates(for: track)
+        }
+        return MergingProjection.mutationCandidates(
             for: track,
             in: tracks,
             preferences: settingsManager.mergingPreferences
         )
     }
-
-    // Available genres for chip bar filtering (derived from albums/tracks)
-    @Published public private(set) var availableAlbumGenres: [String] = []
-    @Published public private(set) var availableTrackGenres: [String] = []
-    @Published public private(set) var availableArtistGenres: [String] = []
 
     private let libraryRepository: LibraryRepositoryProtocol
     private let syncCoordinator: SyncCoordinator
@@ -124,7 +213,28 @@ public final class LibraryViewModel: ObservableObject {
     private let visibilityStore: LibraryVisibilityStore
     private let hiddenMediaStore: HiddenMediaStore
     private let appReadinessCoordinator: AppReadinessCoordinator?
+    @ObservationIgnored private let trackAvailabilityResolver: TrackAvailabilityResolver?
     private var cancellables = Set<AnyCancellable>()
+    @ObservationIgnored private var subscriptions: [StreamSubscription] = []
+    private var isStarted = false
+    // Scheduled browse computations, each debounced, computed off the main
+    // actor, and committed only when the result changed.
+    private var trackComputationTask: Task<Void, Never>?
+    private var trackMutationIndexTask: Task<Void, Never>?
+    private var membershipTask: Task<Void, Never>?
+    private var artistComputationTask: Task<Void, Never>?
+    private var albumComputationTask: Task<Void, Never>?
+    private var genreComputationTask: Task<Void, Never>?
+    private var albumGenresTask: Task<Void, Never>?
+    private var artistGenresTask: Task<Void, Never>?
+    private var lastTrackComputation: TrackComputation?
+    private var lastArtistComputation: ArtistComputation?
+    private var lastAlbumComputation: AlbumComputation?
+    private var lastGenreComputation: GenreComputation?
+    private var lastAlbumAvailableGenres: [String]?
+    private var lastArtistGenres: [String]?
+    private var downloadedMembership = DownloadedBrowseMembership()
+    private var lastSourcesWithAlbums = Set<String>()
     private var allArtists: [Artist] = []
     private var allAlbums: [Album] = []
     private var allTracks: [Track] = []
@@ -132,6 +242,9 @@ public final class LibraryViewModel: ObservableObject {
     private var loadGeneration: UInt64 = 0
     private var libraryLoadTask: Task<Void, Never>?
     private var libraryLoadRequestedAgain = false
+    private var lastMappedChange: SyncContentChange?
+
+    @ObservationIgnored private let libraryChanges: LibraryChanges?
 
     public init(
         libraryRepository: LibraryRepositoryProtocol,
@@ -141,8 +254,12 @@ public final class LibraryViewModel: ObservableObject {
         visibilityStore: LibraryVisibilityStore? = nil,
         hiddenMediaStore: HiddenMediaStore? = nil,
         toastCenter: ToastCenter,
-        appReadinessCoordinator: AppReadinessCoordinator? = nil
+        appReadinessCoordinator: AppReadinessCoordinator? = nil,
+        libraryChanges: LibraryChanges? = nil,
+        trackAvailabilityResolver: TrackAvailabilityResolver? = nil
     ) {
+        self.libraryChanges = libraryChanges
+        self.trackAvailabilityResolver = trackAvailabilityResolver
         self.libraryRepository = libraryRepository
         self.syncCoordinator = syncCoordinator
         self.accountManager = accountManager
@@ -173,236 +290,271 @@ public final class LibraryViewModel: ObservableObject {
         if let saved = GenreSortOption(rawValue: savedGenres.sortBy) { self.genreSortOption = saved }
         if let saved = AlbumSortOption(rawValue: savedGenreDetailAlbums.sortBy) { self.genreDetailAlbumSortOption = saved }
 
+        let sourceConfiguration = accountManager.sourceConfigurationSnapshot
+        self.isSyncing = syncCoordinator.isSyncing
+        self.hasAnySources = sourceConfiguration.hasAnySources
+        self.hasEnabledLibraries = !sourceConfiguration.enabledSources.isEmpty
+    }
+
+    /// Starts sync, source, visibility, merging, and reload observation, and
+    /// computes the browse collections. Safe to call on every appearance.
+    public func start() {
+        guard !isStarted else { return }
+        isStarted = true
         // Observe sync state
-        syncCoordinator.$isSyncing
-            .receive(on: DispatchQueue.main)
-            .assign(to: &$isSyncing)
+        subscriptions.append(syncCoordinator.snapshots().map(\.isSyncing).removeDuplicates().dropFirst().observe(self) { model, syncing in
+            model.isSyncing = syncing
+        })
 
         // Observe provider-neutral source state.
-        accountManager.sourceConfigurationPublisher
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] configuration in
-                guard let self else { return }
-                self.hasAnySources = configuration.hasAnySources
-                self.hasEnabledLibraries = !configuration.enabledSources.isEmpty
-            }
-            .store(in: &cancellables)
+        subscriptions.append(accountManager.sourceConfigurations().dropFirst().observe(self) { model, configuration in
+            model.hasAnySources = configuration.hasAnySources
+            model.hasEnabledLibraries = !configuration.enabledSources.isEmpty
+            // Reflect account/library enablement changes immediately in cached browse surfaces.
+            model.applyVisibilityToPublishedCollections()
+            Task { await model.loadLibrary() }
+        })
 
-        self.hiddenMediaStore.$snapshot
-            .dropFirst()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.applyVisibilityToPublishedCollections() }
-            .store(in: &cancellables)
+        subscriptions.append(hiddenMediaStore.snapshots().dropFirst().observe(self) { model, _ in
+            model.applyVisibilityToPublishedCollections()
+        })
 
-        accountManager.$isAwaitingCloudSources
-            .receive(on: DispatchQueue.main)
-            .dropFirst()
-            .sink { [weak self] awaiting in
-                guard let self else { return }
-                self.isRestoringCloudSources = awaiting
-                guard !awaiting else { return }
-
-                Task { @MainActor in
-                    await self.loadLibrary()
-                }
-            }
-            .store(in: &cancellables)
-
-        // Reflect account/library enablement changes immediately in cached browse surfaces.
-        accountManager.sourceConfigurationPublisher
-            .receive(on: DispatchQueue.main)
-            .dropFirst()
-            .sink { [weak self] _ in
-                self?.applyVisibilityToPublishedCollections()
-                Task { @MainActor in
-                    await self?.loadLibrary()
-                }
-            }
-            .store(in: &cancellables)
+        subscriptions.append(accountManager.snapshots().map(\.isAwaitingCloudSources).removeDuplicates().dropFirst().observe(self) { model, awaiting in
+            model.isRestoringCloudSources = awaiting
+            guard !awaiting else { return }
+            Task { await model.loadLibrary() }
+        })
 
         // Auto-reload only when sync reports a material library change.
         // Connection/progress churn stays on sourceStatuses and should not trigger full browse reloads.
-        syncCoordinator.$lastContentChange
-            .receive(on: DispatchQueue.main)
-            .compactMap { $0 }
-            .filter(\.affectsLibraryBrowse)
-            .debounce(for: .seconds(1), scheduler: DispatchQueue.main)
-            .sink { [weak self] change in
-                EnsembleLogger.debug("📚 LibraryViewModel: reloading after content change for \(change.source.compositeKey)")
-                Task { @MainActor in
-                    await self?.loadLibrary()
-                }
-            }
-            .store(in: &cancellables)
+        let browseChanges = syncCoordinator.contentChanges().filter(\.affectsLibraryBrowse)
+        let syncActivity = syncCoordinator.snapshots().map(\.isSyncing).removeDuplicates()
+        subscriptions.append(
+            combineLatest(browseChanges, syncActivity)
+                .debounce(for: .seconds(1))
+                .observe(self) { model, update in
+                    let (change, isSyncing) = update
+                    let libraryIsEmpty = model.tracks.isEmpty && model.albums.isEmpty
+                    guard !isSyncing || libraryIsEmpty else { return }
+                    guard change != model.lastMappedChange else { return }
+                    await model.loadLibrary()
+                })
 
-        // Startup sync can repair restored metadata before the UI has a chance to
-        // subscribe to granular change events. Force one post-startup reload so
-        // the first launch reflects repaired genres, artwork metadata, and counts.
-        syncCoordinator.$lastStartupSyncCompletion
-            .receive(on: DispatchQueue.main)
-            .compactMap { $0 }
-            .sink { [weak self] _ in
-                Task { @MainActor in
-                    await self?.loadLibrary()
-                }
-            }
-            .store(in: &cancellables)
-
-        // Save filter options when they change
-        setupFilterPersistence()
-
-        // Keep cached filtered collections in sync with their inputs
-        setupComputedPipelines()
+        // Recompute merge-aware collections when merging preferences change.
+        subscriptions.append(settingsManager.snapshots().map(\.mergingPreferences).removeDuplicates().dropFirst().observe(self) { model, _ in
+            model.scheduleTracks()
+            model.scheduleTrackMutationIndex()
+            model.scheduleArtists()
+            model.scheduleAlbums()
+                model.scheduleGenres()
+        })
+        if let trackAvailabilityResolver {
+            subscriptions.append(
+                trackAvailabilityResolver.availabilityGenerations().dropFirst().observe(self) { model, _ in
+                    guard model.settingsManager.mergingPreferences.isEnabled,
+                        model.settingsManager.mergingPreferences.mergeTracks
+                    else { return }
+                    model.scheduleTracks()
+                })
+        }
         setupVisibilityObservation()
 
         // Re-fetch library when download or metadata state changes so derived rows stay accurate.
         observeReloadTriggers()
+
+        if hasPreparedInitialBrowse {
+            scheduleDownloadedMembership()
+            scheduleTracks()
+            scheduleTrackMutationIndex()
+            scheduleAlbumDerivedCollections()
+        }
     }
 
-    /// Background queue for sort/filter computation so the main thread stays responsive
-    private static let computeQueue = DispatchQueue(label: "com.ensemble.library-compute", qos: .userInitiated)
+    /// Runs `compute` off the main actor 100 ms after the last request, so
+    /// filter typing and sync bursts coalesce without delaying tab switches
+    /// (heavy SwiftUI re-renders cause audio stutter with AUSoundIsolation).
+    private func scheduleComputation<Result: Sendable>(
+        _ task: inout Task<Void, Never>?,
+        delay: Duration = .milliseconds(100),
+        compute: @escaping @Sendable () -> Result,
+        commit: @escaping @MainActor (LibraryViewModel, Result) -> Void
+    ) {
+        guard isStarted else { return }
+        task?.cancel()
+        task = Task { [weak self] in
+            if delay > .zero {
+                try? await Task.sleep(for: delay)
+            }
+            guard !Task.isCancelled else { return }
+            let result = await Task.detached(priority: .userInitiated, operation: compute).value
+            guard !Task.isCancelled, let self else { return }
+            commit(self, result)
+        }
+    }
 
-    /// Wires Combine pipelines that keep the cached filtered collections up to date.
-    /// Each collection is recomputed only when its relevant inputs change (not on every SwiftUI render).
-    /// Sort/filter work runs on a background queue; results are delivered on main.
-    private func setupComputedPipelines() {
-        // Tracks: recompute when the raw list, sort option, or filter options change.
-        // Debounce by 100ms to coalesce search/filter typing without making tab switches feel delayed
-        // (heavy SwiftUI re-renders cause audio stutter with AUSoundIsolation).
-        // removeDuplicates prevents no-op publishes during sync.
-        Publishers.CombineLatest4($tracks, $trackSortOption, $tracksFilterOptions, settingsManager.$mergingPreferences)
-            .debounce(for: .milliseconds(100), scheduler: Self.computeQueue)
-            .map { tracks, sortOption, filterOptions, preferences -> TrackComputation in
-                Self.computeTracks(tracks, sortOption: sortOption, filterOptions: filterOptions, preferences: preferences)
-            }
-            .removeDuplicates()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] result in
-                guard let self, self.tracks.count == result.rawCount else { return }
-                self.commitTrackSnapshot(
-                    tracks: result.tracks,
-                    sections: result.sections,
-                    rawTrackCount: result.rawCount,
-                    availableGenres: result.availableGenres
-                )
-            }
-            .store(in: &cancellables)
+    private func scheduleTracks() {
+        let tracks = tracks
+        let sortOption = trackSortOption
+        let filterOptions = tracksFilterOptions
+        let preferences = settingsManager.mergingPreferences
+        let playability = trackAvailabilityResolver?.makePlayabilitySnapshot()
+        scheduleComputation(&trackComputationTask) {
+            Self.computeTracks(
+                tracks,
+                sortOption: sortOption,
+                filterOptions: filterOptions,
+                preferences: preferences,
+                playability: playability
+            )
+        } commit: { model, result in
+            guard model.lastTrackComputation != result else { return }
+            model.lastTrackComputation = result
+            guard model.tracks.count == result.rawCount else { return }
+            model.commitTrackSnapshot(
+                tracks: result.tracks,
+                sections: result.sections,
+                rawTrackCount: result.rawCount,
+                availableGenres: result.availableGenres
+            )
+        }
+    }
 
-        // Artists — include albums for genre filtering (artist genres derived from album genres)
-        Publishers.CombineLatest4(
-            Publishers.CombineLatest($artists, settingsManager.$mergingPreferences),
-            $artistSortOption,
-            $artistsFilterOptions,
-            $albums
-        )
-            .debounce(for: .milliseconds(100), scheduler: Self.computeQueue)
-            .map { artistsAndPreferences, sortOption, filterOptions, albums -> ArtistComputation in
-                let (artists, preferences) = artistsAndPreferences
-                return Self.computeArtists(artists, albums: albums, sortOption: sortOption, filterOptions: filterOptions, preferences: preferences)
-            }
-            .removeDuplicates()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] result in
-                guard let self, self.artists.count == result.rawCount else { return }
-                self.commitArtistSnapshot(
-                    artists: result.artists,
-                    displayArtists: result.displayArtists,
-                    sections: result.sections,
-                    rawArtistCount: result.rawCount
-                )
-            }
-            .store(in: &cancellables)
+    private func scheduleTrackMutationIndex() {
+        let tracks = tracks
+        let preferences = settingsManager.mergingPreferences
+        scheduleComputation(&trackMutationIndexTask) {
+            MergingProjection.TrackMutationIndex(tracks: tracks, preferences: preferences)
+        } commit: { model, index in
+            guard index.matches(tracks: model.tracks, preferences: model.settingsManager.mergingPreferences) else { return }
+            model.trackMutationIndex = index
+        }
+    }
 
-        // Albums — debounce 100ms to coalesce search/filter typing without making tab switches feel delayed
-        // (heavy SwiftUI re-renders cause audio stutter with AUSoundIsolation).
-        // removeDuplicates prevents no-op publishes during sync.
-        Publishers.CombineLatest4(
-            Publishers.CombineLatest($albums, settingsManager.$mergingPreferences),
-            $albumSortOption,
-            $albumsFilterOptions,
-            $tracks
-        )
-            .debounce(for: .milliseconds(100), scheduler: Self.computeQueue)
-            .map { albumsAndPreferences, sortOption, filterOptions, tracks -> AlbumComputation in
-                let (albums, preferences) = albumsAndPreferences
-                return Self.computeAlbums(albums, tracks: tracks, sortOption: sortOption, filterOptions: filterOptions, preferences: preferences)
+    /// Track metadata only affects artists and albums through downloaded
+    /// membership, so those recompute only when membership changes.
+    private func scheduleDownloadedMembership() {
+        let tracks = tracks
+        let includeArtists = artistsFilterOptions.showDownloadedOnly
+        let includeAlbums = albumsFilterOptions.showDownloadedOnly
+        scheduleComputation(&membershipTask, delay: .zero) {
+            Self.downloadedBrowseMembership(tracks: tracks, includeArtists: includeArtists, includeAlbums: includeAlbums)
+        } commit: { model, membership in
+            let previous = model.downloadedMembership
+            model.downloadedMembership = membership
+            if membership.artistIDs != previous.artistIDs { model.scheduleArtists() }
+            if membership.albumIDs != previous.albumIDs {
+                model.scheduleAlbums()
+                model.scheduleAlbumAvailableGenres()
             }
-            .removeDuplicates()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] result in
-                guard let self, self.albums.count == result.rawCount else { return }
-                self.commitAlbumSnapshot(
-                    albums: result.albums,
-                    sections: result.sections,
-                    rawAlbumCount: result.rawCount
-                )
-            }
-            .store(in: &cancellables)
+        }
+    }
 
-        // Genres (no sort option — always alphabetical) — removeDuplicates prevents no-op publishes during sync
-        Publishers.CombineLatest3($genres, $albums, $genresFilterOptions)
-            .debounce(for: .milliseconds(100), scheduler: Self.computeQueue)
-            .map { genres, albums, filterOptions -> GenreComputation in
-                GenreComputation(rawCount: genres.count, genres: Self.displayGenres(from: genres, albums: albums, with: filterOptions))
-            }
-            .removeDuplicates()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] result in
-                guard let self, self.genres.count == result.rawCount else { return }
-                self.commitGenreSnapshot(displayGenres: result.genres, rawGenreCount: result.rawCount)
-            }
-            .store(in: &cancellables)
+    private func scheduleArtists() {
+        let artists = artists
+        let albums = albums
+        let sourcesWithAlbums = Set(allAlbums.compactMap(\.sourceCompositeKey))
+        let downloadedIDs = downloadedMembership.artistIDs
+        let sortOption = artistSortOption
+        let filterOptions = artistsFilterOptions
+        let preferences = settingsManager.mergingPreferences
+        scheduleComputation(&artistComputationTask) {
+            Self.computeArtists(
+                artists,
+                albums: albums,
+                sourcesWithAlbums: sourcesWithAlbums,
+                downloadedArtistIDs: downloadedIDs,
+                sortOption: sortOption,
+                filterOptions: filterOptions,
+                preferences: preferences
+            )
+        } commit: { model, result in
+            guard model.lastArtistComputation != result else { return }
+            model.lastArtistComputation = result
+            guard model.artists.count == result.rawCount else { return }
+            model.commitArtistSnapshot(
+                artists: result.artists,
+                displayArtists: result.displayArtists,
+                sections: result.sections,
+                rawArtistCount: result.rawCount
+            )
+        }
+    }
 
-        // Available genres for chip bar filtering.
-        // Derived from items that pass all NON-genre filters, so only genres
-        // that will produce results are shown (e.g. singles excluded by hideSingles
-        // won't contribute their genres to the chip bar).
-        Publishers.CombineLatest3($albums, $albumsFilterOptions, $tracks)
-            .debounce(for: .milliseconds(100), scheduler: Self.computeQueue)
-            .map { albums, filterOptions, tracks -> [String] in
-                var nonGenreOptions = filterOptions
-                nonGenreOptions.selectedGenres.removeAll()
-                nonGenreOptions.excludedGenres.removeAll()
-                let preFiltered = Self.filterAlbums(albums, with: nonGenreOptions, tracks: tracks)
-                return Self.extractUniqueGenres(from: preFiltered.flatMap(\.genres))
-            }
-            .removeDuplicates()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] genres in
-                guard let self else { return }
-                if self.availableAlbumGenres != genres {
-                    self.availableAlbumGenres = genres
-                }
-                let next = self.albumBrowseSnapshot.updating(availableGenres: genres)
-                if self.albumBrowseSnapshot != next {
-                    self.albumBrowseSnapshot = next
-                }
-            }
-            .store(in: &cancellables)
+    private func scheduleAlbums() {
+        let albums = albums
+        let downloadedIDs = downloadedMembership.albumIDs
+        let sortOption = albumSortOption
+        let filterOptions = albumsFilterOptions
+        let preferences = settingsManager.mergingPreferences
+        scheduleComputation(&albumComputationTask) {
+            Self.computeAlbums(albums, downloadedAlbumIDs: downloadedIDs, sortOption: sortOption, filterOptions: filterOptions, preferences: preferences)
+        } commit: { model, result in
+            guard model.lastAlbumComputation != result else { return }
+            model.lastAlbumComputation = result
+            guard model.albums.count == result.rawCount else { return }
+            model.commitAlbumSnapshot(albums: result.albums, sections: result.sections, rawAlbumCount: result.rawCount)
+        }
+    }
 
-        // Artist genres: derived from albums that pass non-genre filters
-        $albums
-            .debounce(for: .milliseconds(100), scheduler: Self.computeQueue)
-            .map { albums -> [String] in
-                var allGenres = Set<String>()
-                for album in albums where !album.genres.isEmpty {
-                    album.genres.forEach { allGenres.insert($0) }
-                }
-                return allGenres.sorted()
+    private func scheduleGenres() {
+        let genres = genres
+        let albums = albums
+        let filterOptions = genresFilterOptions
+        let preferences = settingsManager.mergingPreferences
+        scheduleComputation(&genreComputationTask) {
+            GenreComputation(
+                rawCount: genres.count,
+                genres: Self.displayGenres(from: genres, albums: albums, with: filterOptions, preferences: preferences)
+            )
+        } commit: { model, result in
+            guard model.lastGenreComputation != result else { return }
+            model.lastGenreComputation = result
+            guard model.genres.count == result.rawCount else { return }
+            model.commitGenreSnapshot(displayGenres: result.genres, rawGenreCount: result.rawCount)
+        }
+    }
+
+    /// Available genres for chip bar filtering, derived from items that pass
+    /// all non-genre filters, so only genres that will produce results show.
+    private func scheduleAlbumAvailableGenres() {
+        let albums = albums
+        let filterOptions = albumsFilterOptions
+        let downloadedIDs = downloadedMembership.albumIDs
+        scheduleComputation(&albumGenresTask) {
+            var nonGenreOptions = filterOptions
+            nonGenreOptions.selectedGenres.removeAll()
+            nonGenreOptions.excludedGenres.removeAll()
+            let preFiltered = Self.filterAlbums(albums, with: nonGenreOptions, downloadedAlbumIDs: downloadedIDs)
+            return Self.extractUniqueGenres(from: preFiltered.flatMap(\.genres))
+        } commit: { model, genres in
+            guard model.lastAlbumAvailableGenres != genres else { return }
+            model.lastAlbumAvailableGenres = genres
+            model.albumBrowse.update(model.albumBrowse.snapshot.updating(availableGenres: genres))
+        }
+    }
+
+    /// Artist genres, derived from album genres.
+    private func scheduleArtistGenres() {
+        let albums = albums
+        scheduleComputation(&artistGenresTask) {
+            var allGenres = Set<String>()
+            for album in albums where !album.genres.isEmpty {
+                album.genres.forEach { allGenres.insert($0) }
             }
-            .removeDuplicates()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] genres in
-                guard let self else { return }
-                if self.availableArtistGenres != genres {
-                    self.availableArtistGenres = genres
-                }
-                let next = self.artistBrowseSnapshot.updating(availableGenres: genres)
-                if self.artistBrowseSnapshot != next {
-                    self.artistBrowseSnapshot = next
-                }
-            }
-            .store(in: &cancellables)
+            return allGenres.sorted()
+        } commit: { model, genres in
+            guard model.lastArtistGenres != genres else { return }
+            model.lastArtistGenres = genres
+            model.artistBrowse.update(model.artistBrowse.snapshot.updating(availableGenres: genres))
+        }
+    }
+
+    private func scheduleAlbumDerivedCollections() {
+        scheduleArtists()
+        scheduleAlbums()
+        scheduleGenres()
+        scheduleAlbumAvailableGenres()
+        scheduleArtistGenres()
     }
 
     private nonisolated static func computeTrackSections(from tracks: [Track]) -> [TrackSection] {
@@ -441,38 +593,22 @@ public final class LibraryViewModel: ObservableObject {
         return left < right
     }
 
-    private func setupFilterPersistence() {
-        FilterPersistence.observe($tracksFilterOptions, key: "Songs", storingIn: &cancellables)
-        FilterPersistence.observe($artistsFilterOptions, key: "Artists", storingIn: &cancellables)
-        FilterPersistence.observe($albumsFilterOptions, key: "Albums", storingIn: &cancellables)
-        FilterPersistence.observe($genresFilterOptions, key: "Genres", storingIn: &cancellables)
-        FilterPersistence.observe($genreDetailAlbumFilterOptions, key: "GenreDetailAlbums", storingIn: &cancellables)
-    }
-
     private func observeReloadTriggers() {
-        ViewModelNotificationObserver.observeDownloadAndMetadataChanges(storingIn: &cancellables) { [weak self] in
-            await self?.loadLibrary()
+        subscriptions += ViewModelChangeObserver.observeDownloadAndMetadataChanges(from: libraryChanges, for: self) { model in
+            await model.loadLibrary()
         }
-        ViewModelNotificationObserver.observeLibraryDataCleared(storingIn: &cancellables) { [weak self] in
-            self?.handleLibraryDataCleared()
+        subscriptions += ViewModelChangeObserver.observeLibraryDataCleared(from: libraryChanges, for: self) { model in
+            model.handleLibraryDataCleared()
         }
-        ViewModelNotificationObserver.observeSourceCleanupCompleted(storingIn: &cancellables) { [weak self] in
-            await self?.loadLibrary()
-        }
+        subscriptions.append(ViewModelChangeObserver.observeSourceCleanupCompleted(from: syncCoordinator, for: self) { model in
+            await model.loadLibrary()
+        })
     }
 
     private func setupVisibilityObservation() {
-        Publishers.CombineLatest3(
-            self.visibilityStore.$profiles,
-            self.visibilityStore.$activeProfileID,
-            self.visibilityStore.$focusFilter
-        )
-            .dropFirst()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                self?.applyVisibilityToPublishedCollections()
-            }
-            .store(in: &cancellables)
+        subscriptions.append(visibilityStore.snapshots().dropFirst().observe(self) { model, _ in
+            model.applyVisibilityToPublishedCollections()
+        })
     }
 
     public func loadLibrary() async {
@@ -516,10 +652,6 @@ public final class LibraryViewModel: ObservableObject {
         }
 
         do {
-            // Refresh view context to ensure merge state is current
-            await libraryRepository.refreshContext()
-            guard generation == loadGeneration else { return }
-
             let sourceConfiguration = accountManager.sourceConfigurationSnapshot
             guard let browseSourceKeys = try await reconcileCachedSourcesBeforeLoad(
                 sourceConfiguration: sourceConfiguration,
@@ -528,22 +660,36 @@ public final class LibraryViewModel: ObservableObject {
                 return
             }
 
+            guard sourceConfiguration == accountManager.sourceConfigurationSnapshot else {
+                libraryLoadRequestedAgain = true
+                return
+            }
+
             // Fetch and map on a background context to keep the main thread free.
             // Domain model structs (Artist, Album, Track, Genre) are value types
             // and safe to pass across threads.
+            let contentChange = syncCoordinator.lastContentChange
+            let mappingStartedAt = ProcessInfo.processInfo.systemUptime
             let result = try await Self.fetchAndMapInBackground(
                 coreDataStack: Self.coreDataStack(for: libraryRepository),
                 sourceCompositeKeys: browseSourceKeys
             )
+            EnsembleLogger.debug(
+                "[Performance] libraryMap generation=\(generation) artists=\(result.artists.count) albums=\(result.albums.count) tracks=\(result.tracks.count) genres=\(result.genres.count) elapsedMs=\(Int((ProcessInfo.processInfo.systemUptime - mappingStartedAt) * 1_000))"
+            )
             guard generation == loadGeneration else { return }
 
-            guard await prepareInitialBrowseSnapshots(result, generation: generation) else { return }
+            let initial = !hasPreparedInitialBrowse
+            if initial {
+                guard await prepareInitialBrowseSnapshots(result, generation: generation) else { return }
+            }
 
+            lastMappedChange = contentChange
             allArtists = result.artists
             allAlbums = result.albums
             allTracks = result.tracks
             allGenres = result.genres
-            applyVisibilityToPublishedCollections()
+            if !initial { applyVisibilityToPublishedCollections() }
         } catch {
             if generation == loadGeneration {
                 self.error = error.localizedDescription
@@ -552,41 +698,66 @@ public final class LibraryViewModel: ObservableObject {
     }
 
     private var initialBrowseConfiguration: InitialBrowseConfiguration {
-        let source = accountManager.sourceConfigurationSnapshot
-        return InitialBrowseConfiguration(
+        InitialBrowseConfiguration(
             trackSort: trackSortOption, artistSort: artistSortOption, albumSort: albumSortOption,
             trackFilter: tracksFilterOptions, artistFilter: artistsFilterOptions,
             albumFilter: albumsFilterOptions, genreFilter: genresFilterOptions,
             preferences: settingsManager.mergingPreferences,
-            sourceConfiguration: source.hasAnySources || !source.isAuthoritative ? source : nil,
-            hiddenSourceKeys: visibilityStore.effectiveHiddenSourceCompositeKeys(enabledSourceCompositeKeys: source.enabledSourceKeys),
-            hiddenMedia: hiddenMediaStore.snapshot
+            visibility: LibraryVisibilitySnapshot.capture(
+                accountManager: accountManager,
+                visibilityStore: visibilityStore,
+                hiddenMediaStore: hiddenMediaStore
+            ),
+            availabilityGeneration: trackAvailabilityResolver?.availabilityGeneration ?? 0
         )
     }
 
     /// Prepare the first committed snapshots before exposing raw cache rows to views.
     private func prepareInitialBrowseSnapshots(_ contents: LibraryContents, generation: UInt64) async -> Bool {
-        while !hasPreparedInitialBrowse {
+        while !Task.isCancelled && generation == loadGeneration {
             let configuration = initialBrowseConfiguration
+            let playability = trackAvailabilityResolver?.makePlayabilitySnapshot()
             let work = Task.detached(priority: .userInitiated) {
-                func visible<Item: LibraryVisibilitySourceIdentifiable>(_ items: [Item]) -> [Item] {
-                    LibraryVisibilityFiltering.visibleItems(
-                        items, hiddenSourceCompositeKeys: configuration.hiddenSourceKeys,
-                        sourceConfiguration: configuration.sourceConfiguration, hiddenMedia: configuration.hiddenMedia
-                    )
-                }
-                let tracks = visible(contents.tracks)
-                let artists = visible(contents.artists)
-                let albums = visible(contents.albums)
+                let tracks = LibraryVisibilityFiltering.visibleItems(
+                    contents.tracks, snapshot: configuration.visibility)
+                let artists = LibraryVisibilityFiltering.visibleItems(
+                    contents.artists, snapshot: configuration.visibility)
+                let albums = LibraryVisibilityFiltering.visibleItems(
+                    contents.albums, snapshot: configuration.visibility)
                 let genres = LibraryVisibilityFiltering.visibleItems(
-                    contents.genres, hiddenSourceCompositeKeys: configuration.hiddenSourceKeys,
-                    sourceConfiguration: configuration.sourceConfiguration
+                    contents.genres, snapshot: configuration.visibility)
+                let downloadedMembership = Self.downloadedBrowseMembership(
+                    tracks: tracks,
+                    includeArtists: configuration.artistFilter.showDownloadedOnly,
+                    includeAlbums: configuration.albumFilter.showDownloadedOnly
                 )
+                let sourcesWithAlbums = Set(contents.albums.compactMap(\.sourceCompositeKey))
                 return (
-                    tracks: Self.computeTracks(tracks, sortOption: configuration.trackSort, filterOptions: configuration.trackFilter, preferences: configuration.preferences),
-                    artists: Self.computeArtists(artists, albums: albums, sortOption: configuration.artistSort, filterOptions: configuration.artistFilter, preferences: configuration.preferences),
-                    albums: Self.computeAlbums(albums, tracks: tracks, sortOption: configuration.albumSort, filterOptions: configuration.albumFilter, preferences: configuration.preferences),
-                    genres: Self.displayGenres(from: genres, albums: albums, with: configuration.genreFilter),
+                    visible: (artists: artists, albums: albums, tracks: tracks, genres: genres),
+                    membership: downloadedMembership,
+                    tracks: Self.computeTracks(
+                        tracks,
+                        sortOption: configuration.trackSort,
+                        filterOptions: configuration.trackFilter,
+                        preferences: configuration.preferences,
+                        playability: playability
+                    ),
+                    artists: Self.computeArtists(
+                        artists,
+                        albums: albums,
+                        sourcesWithAlbums: sourcesWithAlbums,
+                        downloadedArtistIDs: downloadedMembership.artistIDs,
+                        sortOption: configuration.artistSort,
+                        filterOptions: configuration.artistFilter,
+                        preferences: configuration.preferences
+                    ),
+                    albums: Self.computeAlbums(albums, downloadedAlbumIDs: downloadedMembership.albumIDs, sortOption: configuration.albumSort, filterOptions: configuration.albumFilter, preferences: configuration.preferences),
+                    genres: Self.displayGenres(
+                        from: genres,
+                        albums: albums,
+                        with: configuration.genreFilter,
+                        preferences: configuration.preferences
+                    ),
                     rawGenreCount: genres.count
                 )
             }
@@ -598,13 +769,33 @@ public final class LibraryViewModel: ObservableObject {
             guard !Task.isCancelled, generation == loadGeneration else { return false }
             // Settings/source visibility may change while computation is off the main actor.
             guard configuration == initialBrowseConfiguration else { continue }
+            trackComputationTask?.cancel()
+            artistComputationTask?.cancel()
+            albumComputationTask?.cancel()
+            genreComputationTask?.cancel()
+            membershipTask?.cancel()
+            downloadedMembership = prepared.membership
+            lastSourcesWithAlbums = Set(contents.albums.compactMap(\.sourceCompositeKey))
+            lastTrackComputation = prepared.tracks
+            lastArtistComputation = prepared.artists
+            lastAlbumComputation = prepared.albums
+            lastGenreComputation = GenreComputation(rawCount: prepared.rawGenreCount, genres: prepared.genres)
+            artists = prepared.visible.artists
+            albums = prepared.visible.albums
+            tracks = prepared.visible.tracks
+            genres = prepared.visible.genres
+            scheduleTrackMutationIndex()
+            scheduleAlbumAvailableGenres()
+            scheduleArtistGenres()
+            updateLibraryReadiness()
             commitTrackSnapshot(tracks: prepared.tracks.tracks, sections: prepared.tracks.sections, rawTrackCount: prepared.tracks.rawCount, availableGenres: prepared.tracks.availableGenres)
             commitArtistSnapshot(artists: prepared.artists.artists, displayArtists: prepared.artists.displayArtists, sections: prepared.artists.sections, rawArtistCount: prepared.artists.rawCount)
             commitAlbumSnapshot(albums: prepared.albums.albums, sections: prepared.albums.sections, rawAlbumCount: prepared.albums.rawCount)
             commitGenreSnapshot(displayGenres: prepared.genres, rawGenreCount: prepared.rawGenreCount)
             hasPreparedInitialBrowse = true
+            return true
         }
-        return generation == loadGeneration && !Task.isCancelled
+        return false
     }
 
     /// Resolves the source keys that may be published without treating transient credentials as deletion intent.
@@ -652,21 +843,7 @@ public final class LibraryViewModel: ObservableObject {
         allTracks = []
         allGenres = []
 
-        if !artists.isEmpty { artists = [] }
-        if !albums.isEmpty { albums = [] }
-        if !tracks.isEmpty { tracks = [] }
-        if !genres.isEmpty { genres = [] }
-        if !filteredArtists.isEmpty { filteredArtists = [] }
-        if !displayArtists.isEmpty { displayArtists = [] }
-        if !filteredAlbums.isEmpty { filteredAlbums = [] }
-        if !filteredTracks.isEmpty { filteredTracks = [] }
-        if !filteredGenres.isEmpty { filteredGenres = [] }
-        if !trackSections.isEmpty { trackSections = [] }
-        if !artistSections.isEmpty { artistSections = [] }
-        if !albumSections.isEmpty { albumSections = [] }
-        if !availableAlbumGenres.isEmpty { availableAlbumGenres = [] }
-        if !availableTrackGenres.isEmpty { availableTrackGenres = [] }
-        if !availableArtistGenres.isEmpty { availableArtistGenres = [] }
+        publishVisibleCollections(artists: [], albums: [], tracks: [], genres: [])
         commitEmptyBrowseSnapshots()
     }
 
@@ -691,25 +868,12 @@ public final class LibraryViewModel: ObservableObject {
         artists: [Artist], albums: [Album], tracks: [Track], genres: [Genre]
     ) {
         let context = coreDataStack.newBackgroundContext()
-        context.stalenessInterval = 0  // Always fresh for this one-shot fetch
 
         return try await context.perform {
-            // Pre-compute downloaded filenames once (single directory listing
-            // instead of 1400+ individual FileManager.fileExists calls)
-            let downloadedFilenames: Set<String>
-            do {
-                let contents = try FileManager.default.contentsOfDirectory(
-                    at: DownloadManager.downloadsDirectory,
-                    includingPropertiesForKeys: nil
-                )
-                downloadedFilenames = Set(contents.map { $0.lastPathComponent })
-            } catch {
-                downloadedFilenames = []
-            }
-
+            let sourcePredicate = NSPredicate(format: "sourceCompositeKey IN %@", Array(sourceCompositeKeys))
             // Fetch artists with prefetched albums
             let artistRequest = CDArtist.fetchRequest()
-            artistRequest.predicate = NSPredicate(format: "sourceCompositeKey IN %@", Array(sourceCompositeKeys))
+            artistRequest.predicate = sourcePredicate
             artistRequest.sortDescriptors = [
                 NSSortDescriptor(key: "name", ascending: true, selector: #selector(NSString.localizedCaseInsensitiveCompare(_:)))
             ]
@@ -720,7 +884,7 @@ public final class LibraryViewModel: ObservableObject {
 
             // Fetch albums with prefetched artist
             let albumRequest = CDAlbum.fetchRequest()
-            albumRequest.predicate = NSPredicate(format: "sourceCompositeKey IN %@", Array(sourceCompositeKeys))
+            albumRequest.predicate = sourcePredicate
             albumRequest.sortDescriptors = [
                 NSSortDescriptor(key: "artistName", ascending: true, selector: #selector(NSString.localizedCaseInsensitiveCompare(_:))),
                 NSSortDescriptor(key: "year", ascending: false)
@@ -731,20 +895,18 @@ public final class LibraryViewModel: ObservableObject {
 
             // Fetch tracks with prefetched album and artist
             let trackRequest = CDTrack.fetchRequest()
-            trackRequest.predicate = NSPredicate(format: "sourceCompositeKey IN %@", Array(sourceCompositeKeys))
-            trackRequest.sortDescriptors = [
-                NSSortDescriptor(key: "title", ascending: true, selector: #selector(NSString.localizedCaseInsensitiveCompare(_:)))
-            ]
-            trackRequest.relationshipKeyPathsForPrefetching = ["album", "album.artist"]
-            trackRequest.fetchBatchSize = 100
-            let cdTracks = try context.fetch(trackRequest)
-            let tracks = cdTracks.map { Track(from: $0, downloadedFilenames: downloadedFilenames) }
+            trackRequest.predicate = sourcePredicate
+            trackRequest.relationshipKeyPathsForPrefetching = ["album", "album.artist", "download"]
+            trackRequest.fetchBatchSize = 512
+            trackRequest.returnsObjectsAsFaults = false
+            let mapper = TrackBatchMapper()
             var trackCountsByAlbumID: [NSManagedObjectID: Int] = [:]
             trackCountsByAlbumID.reserveCapacity(cdAlbums.count)
-            for track in cdTracks {
+            let tracks = try context.fetch(trackRequest).map { track in
                 if let albumID = track.album?.objectID {
                     trackCountsByAlbumID[albumID, default: 0] += 1
                 }
+                return mapper.track(track)
             }
             let albums = cdAlbums.map {
                 Album(
@@ -755,7 +917,7 @@ public final class LibraryViewModel: ObservableObject {
 
             // Fetch genres
             let genreRequest = CDGenre.fetchRequest()
-            genreRequest.predicate = NSPredicate(format: "sourceCompositeKey IN %@", Array(sourceCompositeKeys))
+            genreRequest.predicate = sourcePredicate
             genreRequest.sortDescriptors = [NSSortDescriptor(key: "title", ascending: true)]
             genreRequest.fetchBatchSize = 100
             let cdGenres = try context.fetch(genreRequest)
@@ -809,12 +971,9 @@ public final class LibraryViewModel: ObservableObject {
         // SwiftUI can cancel the refreshable task when the view updates, but we want
         // the sync to complete regardless
         EnsembleLogger.debug("🔄 Starting incremental sync (detached)...")
-        await withCheckedContinuation { continuation in
-            Task.detached { [syncCoordinator] in
-                await syncCoordinator.syncAllIncremental()
-                continuation.resume()
-            }
-        }
+        await Task.detached { [syncCoordinator] in
+            await syncCoordinator.syncAllIncremental()
+        }.value
         EnsembleLogger.debug("✅ Incremental sync complete")
 
         // Reload from updated cache
@@ -823,62 +982,63 @@ public final class LibraryViewModel: ObservableObject {
     
     // MARK: - Sorted Collections (instance accessors for callers that need them)
 
-    public var sortedTracks: [Track] { LibraryViewModel.sortTracks(tracks, by: trackSortOption, direction: tracksFilterOptions.sortDirection) }
-    public var sortedArtists: [Artist] { LibraryViewModel.sortArtists(artists, by: artistSortOption, direction: artistsFilterOptions.sortDirection) }
-    public var sortedAlbums: [Album] { LibraryViewModel.sortAlbums(albums, by: albumSortOption, direction: albumsFilterOptions.sortDirection) }
     public var sortedGenres: [Genre] {
         genres.sortedByCachedStringKey({ $0.title.sortingKey }, ascending: true)
     }
 
-    /// Applies visibility filtering and assigns to @Published properties.
-    /// Guards each assignment to avoid firing objectWillChange when content hasn't changed,
+    /// Applies visibility filtering and assigns to properties.
+    /// Guards each assignment to avoid notifying observers when content hasn't changed,
     /// which would cause spurious body re-evaluations in all subscribing views.
     private func applyVisibilityToPublishedCollections() {
-        let sourceConfiguration = accountManager.sourceConfigurationSnapshot
-        let hiddenSourceCompositeKeys = visibilityStore.effectiveHiddenSourceCompositeKeys(
-            enabledSourceCompositeKeys: sourceConfiguration.enabledSourceKeys
+        let snapshot = LibraryVisibilitySnapshot.capture(
+            accountManager: accountManager,
+            visibilityStore: visibilityStore,
+            hiddenMediaStore: hiddenMediaStore
         )
-        let cachedSourceFilter = sourceConfiguration.hasAnySources || !sourceConfiguration.isAuthoritative
-            ? sourceConfiguration
-            : nil
-        let newArtists = LibraryVisibilityFiltering.visibleItems(
-            allArtists,
-            hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
-            sourceConfiguration: cachedSourceFilter,
-            hiddenMedia: hiddenMediaStore.snapshot
-        )
-        let newAlbums = LibraryVisibilityFiltering.visibleItems(
-            allAlbums,
-            hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
-            sourceConfiguration: cachedSourceFilter,
-            hiddenMedia: hiddenMediaStore.snapshot
-        )
-        let newTracks = LibraryVisibilityFiltering.visibleItems(
-            allTracks,
-            hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
-            sourceConfiguration: cachedSourceFilter,
-            hiddenMedia: hiddenMediaStore.snapshot
-        )
-        let newGenres = LibraryVisibilityFiltering.visibleItems(
-            allGenres,
-            hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
-            sourceConfiguration: cachedSourceFilter
-        )
+        let newArtists = LibraryVisibilityFiltering.visibleItems(allArtists, snapshot: snapshot)
+        let newAlbums = LibraryVisibilityFiltering.visibleItems(allAlbums, snapshot: snapshot)
+        let newTracks = LibraryVisibilityFiltering.visibleItems(allTracks, snapshot: snapshot)
+        let newGenres = LibraryVisibilityFiltering.visibleItems(allGenres, snapshot: snapshot)
 
-        if artists != newArtists { artists = newArtists }
-        if albums != newAlbums { albums = newAlbums }
-        if tracks != newTracks { tracks = newTracks }
-        if genres != newGenres { genres = newGenres }
+        publishVisibleCollections(artists: newArtists, albums: newAlbums, tracks: newTracks, genres: newGenres)
+        updateLibraryReadiness()
+    }
+
+    private func publishVisibleCollections(artists: [Artist], albums: [Album], tracks: [Track], genres: [Genre]) {
+        let artistsChanged = self.artists != artists
+        let genresChanged = self.genres != genres
+        let currentSourcesWithAlbums = Set(allAlbums.compactMap(\.sourceCompositeKey))
+        let sourcesWithAlbumsChanged = currentSourcesWithAlbums != lastSourcesWithAlbums
+        if sourcesWithAlbumsChanged { lastSourcesWithAlbums = currentSourcesWithAlbums }
+        if artistsChanged { self.artists = artists }
+        if genresChanged { self.genres = genres }
+        if self.tracks != tracks {
+            self.tracks = tracks
+            trackMutationIndex = nil
+            scheduleTracks()
+            scheduleTrackMutationIndex()
+            scheduleDownloadedMembership()
+        }
+        if self.albums != albums {
+            self.albums = albums
+            scheduleAlbumDerivedCollections()
+        } else {
+            if artistsChanged || sourcesWithAlbumsChanged { scheduleArtists() }
+            if genresChanged { scheduleGenres() }
+        }
+    }
+
+    private func updateLibraryReadiness() {
         appReadinessCoordinator?.updateCachedLibraryReadiness(
-            hasContent: !newArtists.isEmpty || !newAlbums.isEmpty || !newTracks.isEmpty || !newGenres.isEmpty
+            hasContent: !artists.isEmpty || !albums.isEmpty || !tracks.isEmpty || !genres.isEmpty
         )
     }
 
     private var hasAnyVisibleBrowseSnapshot: Bool {
-        trackBrowseSnapshot.hasVisibleContent ||
-            artistBrowseSnapshot.hasVisibleContent ||
-            albumBrowseSnapshot.hasVisibleContent ||
-            genreBrowseSnapshot.hasVisibleContent
+        trackBrowse.snapshot.hasVisibleContent ||
+            artistBrowse.snapshot.hasVisibleContent ||
+            albumBrowse.snapshot.hasVisibleContent ||
+            genreBrowse.snapshot.hasVisibleContent
     }
 
     private var canCommitAuthoritativeEmptyBrowseSnapshot: Bool {
@@ -891,18 +1051,10 @@ public final class LibraryViewModel: ObservableObject {
     }
 
     private func setBrowsePhase(_ phase: LibraryBrowseRefreshPhase) {
-        if trackBrowseSnapshot.phase != phase {
-            trackBrowseSnapshot = trackBrowseSnapshot.updating(phase: phase)
-        }
-        if artistBrowseSnapshot.phase != phase {
-            artistBrowseSnapshot = artistBrowseSnapshot.updating(phase: phase)
-        }
-        if albumBrowseSnapshot.phase != phase {
-            albumBrowseSnapshot = albumBrowseSnapshot.updating(phase: phase)
-        }
-        if genreBrowseSnapshot.phase != phase {
-            genreBrowseSnapshot = genreBrowseSnapshot.updating(phase: phase)
-        }
+        trackBrowse.update(trackBrowse.snapshot.updating(phase: phase))
+        artistBrowse.update(artistBrowse.snapshot.updating(phase: phase))
+        albumBrowse.update(albumBrowse.snapshot.updating(phase: phase))
+        genreBrowse.update(genreBrowse.snapshot.updating(phase: phase))
     }
 
     private func commitTrackSnapshot(
@@ -911,21 +1063,17 @@ public final class LibraryViewModel: ObservableObject {
         rawTrackCount: Int,
         availableGenres: [String]
     ) {
-        guard rawTrackCount > 0 || !trackBrowseSnapshot.hasVisibleContent || canCommitAuthoritativeEmptyBrowseSnapshot else {
-            updateTrackBrowseSnapshot(trackBrowseSnapshot.updating(isShowingStaleSnapshot: true))
+        guard rawTrackCount > 0 || !trackBrowse.snapshot.hasVisibleContent || canCommitAuthoritativeEmptyBrowseSnapshot else {
+            trackBrowse.update(trackBrowse.snapshot.updating(isShowingStaleSnapshot: true))
             return
         }
 
-        if availableTrackGenres != availableGenres { availableTrackGenres = availableGenres }
-        if filteredTracks != tracks { filteredTracks = tracks }
-        if trackSections != sections { trackSections = sections }
-
-        updateTrackBrowseSnapshot(
+        trackBrowse.update(
             TrackBrowseSnapshot(
                 tracks: tracks,
                 sections: sections,
-                availableGenres: availableTrackGenres,
-                phase: trackBrowseSnapshot.phase,
+                availableGenres: availableGenres,
+                phase: trackBrowse.snapshot.phase,
                 isShowingStaleSnapshot: false
             )
         )
@@ -937,22 +1085,18 @@ public final class LibraryViewModel: ObservableObject {
         sections: [ArtistSection],
         rawArtistCount: Int
     ) {
-        guard rawArtistCount > 0 || !artistBrowseSnapshot.hasVisibleContent || canCommitAuthoritativeEmptyBrowseSnapshot else {
-            updateArtistBrowseSnapshot(artistBrowseSnapshot.updating(isShowingStaleSnapshot: true))
+        guard rawArtistCount > 0 || !artistBrowse.snapshot.hasVisibleContent || canCommitAuthoritativeEmptyBrowseSnapshot else {
+            artistBrowse.update(artistBrowse.snapshot.updating(isShowingStaleSnapshot: true))
             return
         }
 
-        if filteredArtists != artists { filteredArtists = artists }
-        if self.displayArtists != displayArtists { self.displayArtists = displayArtists }
-        if artistSections != sections { artistSections = sections }
-
-        updateArtistBrowseSnapshot(
+        artistBrowse.update(
             ArtistBrowseSnapshot(
                 artists: artists,
                 displayArtists: displayArtists,
                 sections: sections,
-                availableGenres: availableArtistGenres,
-                phase: artistBrowseSnapshot.phase,
+                availableGenres: artistBrowse.snapshot.availableGenres,
+                phase: artistBrowse.snapshot.phase,
                 isShowingStaleSnapshot: false
             )
         )
@@ -963,36 +1107,32 @@ public final class LibraryViewModel: ObservableObject {
         sections: [AlbumSection],
         rawAlbumCount: Int
     ) {
-        guard rawAlbumCount > 0 || !albumBrowseSnapshot.hasVisibleContent || canCommitAuthoritativeEmptyBrowseSnapshot else {
-            updateAlbumBrowseSnapshot(albumBrowseSnapshot.updating(isShowingStaleSnapshot: true))
+        guard rawAlbumCount > 0 || !albumBrowse.snapshot.hasVisibleContent || canCommitAuthoritativeEmptyBrowseSnapshot else {
+            albumBrowse.update(albumBrowse.snapshot.updating(isShowingStaleSnapshot: true))
             return
         }
 
-        if filteredAlbums != albums { filteredAlbums = albums }
-        if albumSections != sections { albumSections = sections }
-
-        updateAlbumBrowseSnapshot(
+        albumBrowse.update(
             AlbumBrowseSnapshot(
                 albums: albums,
                 sections: sections,
-                availableGenres: availableAlbumGenres,
-                phase: albumBrowseSnapshot.phase,
+                availableGenres: albumBrowse.snapshot.availableGenres,
+                phase: albumBrowse.snapshot.phase,
                 isShowingStaleSnapshot: false
             )
         )
     }
 
     private func commitGenreSnapshot(displayGenres: [DisplayGenre], rawGenreCount: Int) {
-        guard rawGenreCount > 0 || !genreBrowseSnapshot.hasVisibleContent || canCommitAuthoritativeEmptyBrowseSnapshot else {
-            updateGenreBrowseSnapshot(genreBrowseSnapshot.updating(isShowingStaleSnapshot: true))
+        guard rawGenreCount > 0 || !genreBrowse.snapshot.hasVisibleContent || canCommitAuthoritativeEmptyBrowseSnapshot else {
+            genreBrowse.update(genreBrowse.snapshot.updating(isShowingStaleSnapshot: true))
             return
         }
 
-        if filteredGenres != displayGenres { filteredGenres = displayGenres }
-        updateGenreBrowseSnapshot(
+        genreBrowse.update(
             GenreBrowseSnapshot(
                 displayGenres: displayGenres,
-                phase: genreBrowseSnapshot.phase,
+                phase: genreBrowse.snapshot.phase,
                 isShowingStaleSnapshot: false
             )
         )
@@ -1004,48 +1144,44 @@ public final class LibraryViewModel: ObservableObject {
             return
         }
 
-        updateTrackBrowseSnapshot(.empty.updating(availableGenres: availableTrackGenres, phase: trackBrowseSnapshot.phase))
-        updateArtistBrowseSnapshot(.empty.updating(availableGenres: availableArtistGenres, phase: artistBrowseSnapshot.phase))
-        updateAlbumBrowseSnapshot(.empty.updating(availableGenres: availableAlbumGenres, phase: albumBrowseSnapshot.phase))
-        updateGenreBrowseSnapshot(.empty.updating(phase: genreBrowseSnapshot.phase))
+        trackBrowse.update(.empty.updating(phase: trackBrowse.snapshot.phase))
+        artistBrowse.update(.empty.updating(phase: artistBrowse.snapshot.phase))
+        albumBrowse.update(.empty.updating(phase: albumBrowse.snapshot.phase))
+        genreBrowse.update(.empty.updating(phase: genreBrowse.snapshot.phase))
     }
 
-    private func updateTrackBrowseSnapshot(_ snapshot: TrackBrowseSnapshot) {
-        if trackBrowseSnapshot != snapshot {
-            trackBrowseSnapshot = snapshot
-        }
-    }
-
-    private func updateArtistBrowseSnapshot(_ snapshot: ArtistBrowseSnapshot) {
-        if artistBrowseSnapshot != snapshot {
-            artistBrowseSnapshot = snapshot
-        }
-    }
-
-    private func updateAlbumBrowseSnapshot(_ snapshot: AlbumBrowseSnapshot) {
-        if albumBrowseSnapshot != snapshot {
-            albumBrowseSnapshot = snapshot
-        }
-    }
-
-    private func updateGenreBrowseSnapshot(_ snapshot: GenreBrowseSnapshot) {
-        if genreBrowseSnapshot != snapshot {
-            genreBrowseSnapshot = snapshot
-        }
-    }
-
-    private nonisolated static func computeTracks(_ tracks: [Track], sortOption: TrackSortOption, filterOptions: FilterOptions, preferences: EnsembleMergingPreferences) -> TrackComputation {
+    private nonisolated static func computeTracks(
+        _ tracks: [Track],
+        sortOption: TrackSortOption,
+        filterOptions: FilterOptions,
+        preferences: EnsembleMergingPreferences,
+        playability: TrackAvailabilityResolver.PlayabilitySnapshot? = nil
+    ) -> TrackComputation {
         let base = MediaFilterEngine.filterTracksWithoutGenres(tracks, with: filterOptions)
         let availableGenres = Self.extractUniqueGenres(from: base.flatMap(\.genres))
         let filtered = MediaFilterEngine.filterTrackGenres(base, with: filterOptions)
         let sorted = LibraryViewModel.sortTracks(filtered, by: sortOption, direction: filterOptions.sortDirection)
-        let projected = MergingProjection.tracks(sorted, preferences: preferences)
+        let projected = MergingProjection.tracks(
+            sorted,
+            preferences: preferences,
+            canPlay: playability.map { snapshot in { snapshot.canPlay($0) } }
+        )
         let sections = LibraryViewModel.computeTrackSections(from: projected)
         return TrackComputation(rawCount: tracks.count, tracks: projected, sections: sections, availableGenres: availableGenres)
     }
 
-    private nonisolated static func computeArtists(_ artists: [Artist], albums: [Album], sortOption: ArtistSortOption, filterOptions: FilterOptions, preferences: EnsembleMergingPreferences) -> ArtistComputation {
-        let filtered = LibraryViewModel.filterArtists(artists, with: filterOptions, albums: albums)
+    private nonisolated static func computeArtists(
+        _ artists: [Artist],
+        albums: [Album],
+        sourcesWithAlbums: Set<String>,
+        downloadedArtistIDs: Set<String>,
+        sortOption: ArtistSortOption,
+        filterOptions: FilterOptions,
+        preferences: EnsembleMergingPreferences
+    ) -> ArtistComputation {
+        let albumBacked = albumBackedArtists(artists, visibleAlbums: albums, sourcesWithAlbums: sourcesWithAlbums)
+        let filtered = MediaFilterEngine.filterArtists(
+            albumBacked, with: filterOptions, albums: albums, downloadedArtistIDs: downloadedArtistIDs)
         let sorted = LibraryViewModel.sortArtists(filtered, by: sortOption, direction: filterOptions.sortDirection)
         let display = LibraryViewModel.sortDisplayArtists(
             DisplayArtist.group(filtered, preferences: preferences),
@@ -1056,8 +1192,27 @@ public final class LibraryViewModel: ObservableObject {
         return ArtistComputation(rawCount: artists.count, artists: sorted, displayArtists: display, sections: sections)
     }
 
-    private nonisolated static func computeAlbums(_ albums: [Album], tracks: [Track], sortOption: AlbumSortOption, filterOptions: FilterOptions, preferences: EnsembleMergingPreferences) -> AlbumComputation {
-        let filtered = LibraryViewModel.filterAlbums(albums, with: filterOptions, tracks: tracks)
+    private nonisolated static func albumBackedArtists(
+        _ artists: [Artist],
+        visibleAlbums: [Album],
+        sourcesWithAlbums: Set<String>
+    ) -> [Artist] {
+        guard !sourcesWithAlbums.isEmpty else { return artists }
+        let visibleAlbumArtistIDs = Set(
+            visibleAlbums.compactMap { album -> String? in
+                guard let artistID = album.artistRatingKey else { return nil }
+                return sourceScopedIdentity(ratingKey: artistID, sourceCompositeKey: album.sourceCompositeKey)
+            })
+        return artists.filter { artist in
+            guard let sourceKey = artist.sourceCompositeKey, sourcesWithAlbums.contains(sourceKey) else {
+                return true
+            }
+            return visibleAlbumArtistIDs.contains(artist.sourceScopedID)
+        }
+    }
+
+    private nonisolated static func computeAlbums(_ albums: [Album], downloadedAlbumIDs: Set<String>, sortOption: AlbumSortOption, filterOptions: FilterOptions, preferences: EnsembleMergingPreferences) -> AlbumComputation {
+        let filtered = LibraryViewModel.filterAlbums(albums, with: filterOptions, downloadedAlbumIDs: downloadedAlbumIDs)
         let sorted = LibraryViewModel.sortAlbums(filtered, by: sortOption, direction: filterOptions.sortDirection)
         let projected = MergingProjection.albums(sorted, preferences: preferences)
         let sections = LibraryViewModel.computeAlbumSections(from: projected, sortOption: sortOption)
@@ -1167,21 +1322,23 @@ public final class LibraryViewModel: ObservableObject {
         return Array(Set(filtered)).sorted()
     }
 
-    private nonisolated static func filterArtists(_ artists: [Artist], with options: FilterOptions, albums: [Album] = []) -> [Artist] {
-        MediaFilterEngine.filterArtists(artists, with: options, albums: albums)
+    private nonisolated static func downloadedBrowseMembership(
+        tracks: [Track], includeArtists: Bool, includeAlbums: Bool
+    ) -> DownloadedBrowseMembership {
+        var membership = DownloadedBrowseMembership()
+        guard includeArtists || includeAlbums else { return membership }
+        for track in tracks where track.isDownloaded {
+            if includeArtists, let artistID = track.artistRatingKey {
+                membership.artistIDs.insert(sourceScopedIdentity(ratingKey: artistID, sourceCompositeKey: track.sourceCompositeKey))
+            }
+            if includeAlbums, let albumID = track.albumRatingKey {
+                membership.albumIDs.insert(sourceScopedIdentity(ratingKey: albumID, sourceCompositeKey: track.sourceCompositeKey))
+            }
+        }
+        return membership
     }
 
-    private nonisolated static func filterAlbums(_ albums: [Album], with options: FilterOptions, tracks: [Track]) -> [Album] {
-        let downloadedAlbumIDs: Set<String>?
-        if options.showDownloadedOnly {
-            downloadedAlbumIDs = Set(tracks.compactMap { track in
-                guard track.isDownloaded, let albumID = track.albumRatingKey else { return nil }
-                return sourceScopedIdentity(ratingKey: albumID, sourceCompositeKey: track.sourceCompositeKey)
-            })
-        } else {
-            downloadedAlbumIDs = nil
-        }
-
+    private nonisolated static func filterAlbums(_ albums: [Album], with options: FilterOptions, downloadedAlbumIDs: Set<String>) -> [Album] {
         return MediaFilterEngine.filterAlbums(
             albums,
             with: options,
@@ -1194,11 +1351,16 @@ public final class LibraryViewModel: ObservableObject {
         MediaFilterEngine.filterGenres(genres, with: options)
     }
 
-    nonisolated static func displayGenres(from genres: [Genre], albums: [Album], with options: FilterOptions) -> [DisplayGenre] {
+    nonisolated static func displayGenres(
+        from genres: [Genre],
+        albums: [Album],
+        with options: FilterOptions,
+        preferences: EnsembleMergingPreferences = .default
+    ) -> [DisplayGenre] {
         let albumGenreTitles = Set(albums.flatMap(\.genres).map(DisplayGenre.normalizedTitle))
         let sorted = genres.sortedByCachedStringKey({ $0.title.sortingKey }, ascending: true)
         let albumBacked = sorted.filter { albumGenreTitles.contains(DisplayGenre.normalizedTitle($0.title)) }
         let filtered = Self.filterGenres(albumBacked, with: options)
-        return DisplayGenre.group(filtered)
+        return DisplayGenre.group(filtered, preferences: preferences)
     }
 }

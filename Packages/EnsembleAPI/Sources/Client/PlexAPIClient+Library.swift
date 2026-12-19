@@ -13,6 +13,7 @@ extension PlexAPIClient {
         var expectedTotalSize: Int?
 
         while true {
+            try Task.checkCancellation()
             var query = baseQuery
             query["X-Plex-Container-Start"] = String(start)
             query["X-Plex-Container-Size"] = String(pageSize)
@@ -21,6 +22,7 @@ extension PlexAPIClient {
                 path: "/library/sections/\(sectionKey)/all",
                 query: query
             )
+            try Task.checkCancellation()
             let container = try JSONDecoder().decode(
                 PlexMediaContainer<T>.self,
                 from: data
@@ -57,22 +59,22 @@ extension PlexAPIClient {
 
     /// Get library sections
     public func getLibrarySections() async throws -> [PlexLibrarySection] {
-        try await mediaContainerItems(path: "/library/sections")
-    }
-
-    /// Get music library section - uses selected library if available, otherwise first music library
-    public func getMusicLibrarySection() async throws -> PlexLibrarySection? {
-        let sections = try await getLibrarySections()
-        let musicSections = sections.filter { $0.isMusicLibrary }
-
-        // If we have a selected library, try to find it
-        if let selected = getLibrarySelection(),
-           let match = musicSections.first(where: { $0.key == selected.key }) {
-            return match
+        let data = try await serverRequest(path: "/library/sections")
+        let container = try JSONDecoder().decode(PlexMediaContainer<PlexLibrarySection>.self, from: data).mediaContainer
+        let sections = container.directory ?? []
+        let size = container.size ?? sections.count
+        guard size == sections.count, (container.totalSize ?? size) == size, (container.offset ?? 0) == 0,
+              container.directory != nil || container.size == 0,
+              (container.metadata ?? []).isEmpty, (container.playlist ?? []).isEmpty, (container.hub ?? []).isEmpty,
+              Set(sections.map(\.key)).count == sections.count,
+              sections.allSatisfy({ section in
+                  !section.key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                  !section.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                  !section.type.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+              }) else {
+            throw PlexAPIError.invalidResponse
         }
-
-        // Fallback to first music library
-        return musicSections.first
+        return sections
     }
 
     /// Get all artists in a library section
@@ -92,24 +94,6 @@ extension PlexAPIClient {
         query["X-Plex-Container-Start"] = "0"
         query["X-Plex-Container-Size"] = String(limit)
         return try await mediaContainerItems(path: "/library/sections/\(sectionKey)/all", query: query)
-    }
-
-    /// Get artists added or updated after a specific timestamp (incremental sync)
-    public func getArtists(sectionKey: String, addedAfter timestamp: TimeInterval) async throws -> [PlexArtist] {
-        let unixTime = Int(timestamp)
-        return try await mediaContainerItems(
-            path: "/library/sections/\(sectionKey)/all",
-            query: ["type": "8", "addedAt>": String(unixTime)]
-        )
-    }
-
-    /// Get artists updated after a specific timestamp (incremental sync)
-    public func getArtists(sectionKey: String, updatedAfter timestamp: TimeInterval) async throws -> [PlexArtist] {
-        let unixTime = Int(timestamp)
-        return try await mediaContainerItems(
-            path: "/library/sections/\(sectionKey)/all",
-            query: ["type": "8", "updatedAt>": String(unixTime)]
-        )
     }
 
     /// Get all albums in a library section
@@ -257,20 +241,6 @@ extension PlexAPIClient {
         )
     }
 
-    /// Get tracks rated after a specific timestamp (for syncing rating changes from other devices)
-    public func getTracks(sectionKey: String, ratedAfter timestamp: TimeInterval) async throws -> [PlexTrack] {
-        let unixTime = Int(timestamp)
-        return try await getPagedSectionItems(
-            sectionKey: sectionKey,
-            baseQuery: [
-                "type": "10",
-                "includeMedia": "1",
-                "includeElements": "Media",
-                "lastRatedAt>": String(unixTime)
-            ]
-        )
-    }
-
     /// Get tracks in an album
     public func getAlbumTracks(albumKey: String) async throws -> [PlexTrack] {
         return try await mediaContainerItems(
@@ -298,17 +268,57 @@ extension PlexAPIClient {
         try await mediaContainerItems(path: "/library/sections/\(sectionKey)/genre")
     }
 
-    /// Get all artist ratingKeys in a library section (minimal response)
-    /// Uses includeFields=ratingKey to reduce response size significantly
-    public func getArtistInventory(sectionKey: String) async throws -> [PlexInventoryItem] {
-        return try await getPagedSectionItems(
-            sectionKey: sectionKey,
-            baseQuery: [
-                "type": "8",
-                "includeFields": "ratingKey",
-                "excludeElements": "Media,Genre,Country,Guid,Rating,Collection,Director,Writer,Role"
-            ]
-        )
+    private struct GenreEntry: Codable, Sendable {
+        let genre: PlexGenre?
+
+        init(from decoder: Decoder) {
+            genre = try? PlexGenre(from: decoder)
+        }
+    }
+
+    public func getGenreInventory(sectionKey: String) async throws -> (items: [PlexGenre], ids: Set<String>?) {
+        var genres: [PlexGenre] = []
+        var ids = Set<String>()
+        var keys = Set<String>()
+        var expectedTotal: Int?
+        while true {
+            try Task.checkCancellation()
+            let start = genres.count
+            let response: PlexMediaContainer<GenreEntry>
+            do {
+                let data = try await serverRequest(
+                    path: "/library/sections/\(sectionKey)/genre",
+                    query: [
+                        "X-Plex-Container-Start": String(start), "X-Plex-Container-Size": String(Self.libraryPageSize),
+                    ]
+                )
+                response = try JSONDecoder().decode(PlexMediaContainer<GenreEntry>.self, from: data)
+            } catch {
+                try Task.checkCancellation()
+                return (genres, nil)
+            }
+            let page = response.mediaContainer
+            let items = page.directory ?? page.metadata ?? []
+            for entry in items {
+                guard let genre = entry.genre,
+                    !genre.key.isEmpty, genre.key == genre.key.trimmingCharacters(in: .whitespacesAndNewlines),
+                    !genre.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                    keys.insert(genre.key).inserted
+                else { continue }
+                if let id = genre.ratingKey {
+                    guard !id.isEmpty, id == id.trimmingCharacters(in: .whitespacesAndNewlines) else { continue }
+                    ids.insert(id)
+                }
+                genres.append(genre)
+            }
+            guard !items.isEmpty, page.offset == start, page.size == items.count,
+                page.directory == nil || page.metadata == nil, page.playlist == nil, page.hub == nil,
+                let total = page.totalSize, expectedTotal == nil || expectedTotal == total,
+                genres.count == start + items.count, genres.count <= total
+            else { return (genres, nil) }
+            if genres.count == total { return (genres, ids.count == total ? ids : nil) }
+            expectedTotal = total
+        }
     }
 
     /// Get all album ratingKeys in a library section (minimal response)
@@ -323,13 +333,13 @@ extension PlexAPIClient {
         )
     }
 
-    /// Get all track ratingKeys in a library section (minimal response)
+    /// Get all track identities and album relationships in a library section.
     public func getTrackInventory(sectionKey: String) async throws -> [PlexInventoryItem] {
         return try await getPagedSectionItems(
             sectionKey: sectionKey,
             baseQuery: [
                 "type": "10",
-                "includeFields": "ratingKey",
+                "includeFields": "ratingKey,parentRatingKey",
                 "excludeElements": "Media,Genre,Mood,Guid,Rating"
             ]
         )
@@ -337,7 +347,16 @@ extension PlexAPIClient {
 
     /// Get moods in a library section
     public func getMoods(sectionKey: String) async throws -> [PlexMood] {
-        try await mediaContainerItems(path: "/library/sections/\(sectionKey)/mood")
+        let data = try await serverRequest(path: "/library/sections/\(sectionKey)/mood", query: [:])
+        let container = try JSONDecoder().decode(PlexMediaContainer<PlexMood>.self, from: data).mediaContainer
+        let moods = container.directory ?? container.metadata ?? []
+        let size = container.size ?? moods.count
+        guard size == moods.count, (container.totalSize ?? size) == size, (container.offset ?? 0) == 0,
+              container.directory != nil || container.metadata != nil || container.size == 0,
+              moods.allSatisfy({ !$0.key.isEmpty && !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+            throw PlexAPIError.invalidResponse
+        }
+        return moods
     }
 
     /// Get tracks by genre
@@ -379,39 +398,11 @@ extension PlexAPIClient {
         return hubs
     }
 
-    /// Get global hubs (across all libraries)
-    public func getGlobalHubs() async throws -> [PlexHub] {
-        let data = try await serverRequest(
-            path: "/hubs",
-            query: [
-                "count": "12",
-                "includeLibrary": "1",
-                "includeExternalMedia": "1",
-                "excludeFields": "summary"
-            ]
-        )
-
-        EnsembleLogger.debug("🏠 Received global hubs payload: \(data.count) bytes")
-
-        let container = try JSONDecoder().decode(
-            PlexMediaContainer<PlexHub>.self,
-            from: data
-        )
-        let hubs = container.mediaContainer.items
-        EnsembleLogger.debug("🏠 Decoded \(hubs.count) global hubs")
-        return hubs
-    }
-
-    /// Get items for a specific hub
-    public func getHubItems(hubKey: String) async throws -> [PlexHubMetadata] {
-        try await mediaContainerItems(path: hubKey)
-    }
-
-    /// Search library
-    public func search(query: String, sectionKey: String) async throws -> [PlexTrack] {
-        return try await mediaContainerItems(
+    /// Look up albums in one library without waiting for its local sync.
+    public func searchAlbums(query: String, sectionKey: String) async throws -> [PlexAlbum] {
+        try await mediaContainerItems(
             path: "/library/sections/\(sectionKey)/search",
-            query: ["type": "10", "query": query]
+            query: ["type": "9", "query": query]
         )
     }
 

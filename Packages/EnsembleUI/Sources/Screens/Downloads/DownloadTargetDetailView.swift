@@ -1,3 +1,4 @@
+#if !os(tvOS)
 import EnsembleDesignTokens
 import EnsembleCore
 import EnsemblePersistence
@@ -6,9 +7,9 @@ import SwiftUI
 /// Detail view for a single offline download target showing per-track download status.
 /// Styled after MediaDetailView with blurred artwork background, Play/Shuffle buttons.
 public struct DownloadTargetDetailView: View {
-    @StateObject private var viewModel: DownloadTargetDetailViewModel
+    @State private var viewModel: DownloadTargetDetailViewModel
     let nowPlayingVM: NowPlayingViewModel
-    @Environment(\.dependencies) private var deps
+    @Environment(DependencyContainer.self) private var deps
     @Environment(\.dismiss) private var dismiss
     @State private var artworkImage: PlatformImage?
     @State private var currentArtworkPath: String?
@@ -18,10 +19,15 @@ public struct DownloadTargetDetailView: View {
     @AppStorage(AudioQualityPreference.downloadQualityKey)
     private var downloadQuality = AudioQualityPreference.defaultDownloadQuality
 
-    public init(summary: DownloadedItemSummary, nowPlayingVM: NowPlayingViewModel) {
-        _viewModel = StateObject(
-            wrappedValue: DependencyContainer.shared.makeDownloadTargetDetailViewModel(summary: summary)
-        )
+    public init(summary: DownloadedItemSummary, nowPlayingVM: NowPlayingViewModel, dependencies: DependencyContainer) {
+        _viewModel = State(initialValue: DownloadTargetDetailViewModel(
+            summary: summary,
+            offlineDownloadTargetRepository: dependencies.offlineDownloadTargetRepository,
+            downloadManager: dependencies.downloadManager,
+            libraryRepository: dependencies.libraryRepository,
+            playlistRepository: dependencies.playlistRepository,
+            offlineDownloadService: dependencies.offlineDownloadService
+        ))
         self.nowPlayingVM = nowPlayingVM
     }
 
@@ -34,23 +40,21 @@ public struct DownloadTargetDetailView: View {
                 }
             }
         }
-        .navigationTitle(viewModel.summary.title)
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .collapsingDetailHeaderTitle(viewModel.summary.title)
             .toolbar {
                 #if os(iOS)
                     ToolbarItem(placement: .navigationBarTrailing) {
                         downloadActionsToolbarItem
                     }
                 #else
-                    EnsembleDetailToolbarLeadingSpacer()
+                    EnsembleToolbarLeadingSpacer()
                     ToolbarItem(placement: .primaryActionIfAvailable) {
                         downloadActionsToolbarItem
                     }
                 #endif
             }
             .task {
+                viewModel.start()
                 await viewModel.refresh()
                 if let path = viewModel.thumbPath {
                     await loadArtworkImage(path: path)
@@ -71,11 +75,12 @@ public struct DownloadTargetDetailView: View {
     // MARK: - Header
 
     private var detailHeader: some View {
-        MediaDetailSurface<EmptyView>.Header(
+        MediaDetailSurface<EmptyView>.PlaybackHeader(
+            title: viewModel.summary.title,
+            subtitle: headerSubtitle,
+            titleDestination: canLinkToOriginalItem ? AnyView(originalItemDestination()) : nil,
             artworkWidth: ArtworkSize.medium.cgSize.width,
-            topContent: {
-                EmptyView()
-            },
+            isDisabled: viewModel.playableTracks.isEmpty,
             artwork: {
                 ArtworkView(
                     path: viewModel.thumbPath,
@@ -85,81 +90,23 @@ public struct DownloadTargetDetailView: View {
                     size: .medium,
                     cornerRadius: ArtworkCornerRadius.square(for: ArtworkSize.medium)
                 )
-                .mediaDetailArtworkShadow()
+                .elevation(.resting)
             },
-            metadata: { alignment in
-                headerMetadata(alignment: alignment)
-            },
-            compactActions: {
-                actionButtons(horizontalPadding: true)
-            },
-            wideActions: { _ in
-                actionButtons(horizontalPadding: false)
-            }
-        )
-    }
-
-    private func headerMetadata(alignment: HorizontalAlignment) -> some View {
-        VStack(alignment: alignment, spacing: EnsembleScaffold.DownloadDetail.metadataSpacing) {
-            if canLinkToOriginalItem {
-                NavigationLink {
-                    originalItemDestination()
-                } label: {
-                    HStack(spacing: EnsembleScaffold.DownloadDetail.progressSpacing) {
-                        Text(viewModel.summary.title)
-                            .font(EnsembleDesign.Typography.stateTitle)
-                            .multilineTextAlignment(alignment == .center ? .center : .leading)
-                            .foregroundColor(EnsembleDesign.Color.accent)
-                        Image(systemName: EnsembleDesign.Icon.externalLink)
-                            .font(EnsembleDesign.Typography.rowSecondary)
-                            .foregroundColor(EnsembleDesign.Color.accent)
-                    }
-                    .frame(maxWidth: alignment == .center ? .infinity : nil, alignment: alignment == .center ? .center : .leading)
-                }
-                .buttonStyle(.plain)
-            } else {
-                Text(viewModel.summary.title)
-                    .font(EnsembleDesign.Typography.stateTitle)
-                    .multilineTextAlignment(alignment == .center ? .center : .leading)
-            }
-
-            Text(headerSubtitle)
-                .font(EnsembleDesign.Typography.stateMessage)
-                .foregroundColor(EnsembleDesign.Color.secondaryText)
-                .multilineTextAlignment(alignment == .center ? .center : .leading)
-
-            if viewModel.liveStatus != .completed && viewModel.liveTotalCount > 0 {
-                VStack(alignment: alignment, spacing: EnsembleScaffold.DownloadDetail.progressSpacing) {
-                    ProgressView(value: Double(viewModel.liveProgress))
-                        .progressViewStyle(.linear)
-                        .frame(maxWidth: EnsembleScaffold.DownloadDetail.progressMaxWidth)
-
-                    Text("\(viewModel.liveCompletedCount) of \(viewModel.liveTotalCount) tracks • \(viewModel.liveStatus.downloadStatusLabel)")
-                        .font(EnsembleDesign.Typography.rowSecondary)
-                        .foregroundColor(viewModel.liveStatus.downloadStatusColor)
-                        .multilineTextAlignment(alignment == .center ? .center : .leading)
-                }
-                .frame(maxWidth: alignment == .center ? .infinity : nil, alignment: alignment == .center ? .center : .leading)
-            }
-        }
-    }
-
-    // MARK: - Action Buttons
-
-    private func actionButtons(horizontalPadding: Bool) -> some View {
-        MediaDetailSurface<EmptyView>.PlaybackActionRow(
-            horizontalPadding: horizontalPadding ? TrackListLayoutMetrics.rowHorizontalPadding : EnsembleDesign.Spacing.none,
-            bottomPadding: EnsembleDesign.Spacing.lg,
-            isDisabled: viewModel.playableTracks.isEmpty,
             play: {
-                nowPlayingVM.play(tracks: viewModel.playableTracks)
+                nowPlayingVM.play(tracks: viewModel.playableTracks, context: PlaybackStartContext(playlistOrigins: viewModel.playlistOrigins))
             },
             shuffle: {
-                nowPlayingVM.shufflePlay(tracks: viewModel.playableTracks)
+                nowPlayingVM.shufflePlay(tracks: viewModel.playableTracks, context: PlaybackStartContext(playlistOrigins: viewModel.playlistOrigins))
+            },
+            extraContent: {
+                DownloadDetailProgress(
+                    completedCount: viewModel.liveCompletedCount,
+                    totalCount: viewModel.liveTotalCount,
+                    progress: viewModel.liveProgress,
+                    status: viewModel.liveStatus
+                )
             }
-        ) {
-            EmptyView()
-        }
+        )
     }
 
     // MARK: - Track List
@@ -192,11 +139,10 @@ public struct DownloadTargetDetailView: View {
                     currentQuality: downloadQuality,
                     retryDownload: { row in await viewModel.retryDownload(row: row) },
                     playTracks: { tracks, index in
-                        nowPlayingVM.play(tracks: tracks, startingAt: index)
+                        nowPlayingVM.play(tracks: tracks, startingAt: index, context: PlaybackStartContext(playlistOrigins: viewModel.playlistOrigins))
                     }
                 )
             }
-            .padding(.bottom, TrackListLayoutMetrics.miniPlayerBottomSpacing)
         }
     }
 
@@ -304,7 +250,7 @@ public struct DownloadTargetDetailView: View {
         guard !isRemovingDownload else { return }
         isRemovingDownload = true
         isShowingRemoveDownloadConfirmation = false
-        await deps.downloadMutationWorkflow.removeTarget(key: viewModel.summary.key)
+        await deps.offlineDownloadService.removeTarget(key: viewModel.summary.key)
         isRemovingDownload = false
         deps.toastCenter.show(
             ToastPayload(
@@ -383,14 +329,17 @@ public struct DownloadTargetDetailView: View {
                 AlbumDetailLoader(
                     albumId: ratingKey,
                     albumSourceKey: viewModel.summary.sourceCompositeKey,
-                    nowPlayingVM: nowPlayingVM
+                    nowPlayingVM: nowPlayingVM,
+                    exactSource: true
                 )
+                .hiddenPlaybackScope(nowPlayingVM, isEnabled: true)
             case .artist:
                 ArtistDetailLoader(
-                    artistId: ratingKey,
-                    artistSourceKey: viewModel.summary.sourceCompositeKey,
-                    nowPlayingVM: nowPlayingVM
+                    request: .reference(id: ratingKey, name: nil, sourceKey: viewModel.summary.sourceCompositeKey),
+                    nowPlayingVM: nowPlayingVM,
+                    exactSource: true
                 )
+                .hiddenPlaybackScope(nowPlayingVM, isEnabled: true)
             case .playlist:
                 PlaylistDetailLoader(
                     playlistId: ratingKey,
@@ -417,6 +366,27 @@ public struct DownloadTargetDetailView: View {
 
 }
 
+struct DownloadDetailProgress: View {
+    let completedCount: Int
+    let totalCount: Int
+    let progress: Float
+    let status: CDOfflineDownloadTarget.Status
+
+    var body: some View {
+        if status != .completed && totalCount > 0 {
+            VStack(spacing: EnsembleScaffold.DownloadDetail.progressSpacing) {
+                ProgressView(value: Double(progress))
+                    .progressViewStyle(.linear)
+                    .frame(maxWidth: EnsembleScaffold.DownloadDetail.progressMaxWidth)
+
+                Text("\(completedCount) of \(totalCount) tracks • \(status.downloadStatusLabel)")
+                    .font(EnsembleDesign.Typography.rowSecondary)
+                    .foregroundStyle(status.downloadStatusColor)
+            }
+        }
+    }
+}
+
 extension CDOfflineDownloadTarget.Status {
     var downloadStatusLabel: String {
         switch self {
@@ -437,3 +407,4 @@ extension CDOfflineDownloadTarget.Status {
         }
     }
 }
+#endif

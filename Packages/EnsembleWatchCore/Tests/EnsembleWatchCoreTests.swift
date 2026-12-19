@@ -1,12 +1,32 @@
+import AVFoundation
 import XCTest
 import Combine
+import EnsembleCloud
 import EnsembleDomain
 import EnsemblePersistence
-import EnsemblePlex
+@testable import EnsemblePlex
 import MediaPlayer
 @testable import EnsembleWatchCore
 
 final class EnsembleWatchCoreTests: XCTestCase {
+    /// The Songs list's sections are the shared Watch order split into runs of one index letter, so the list, its
+    /// letters and the queue a tapped song starts all agree.
+    func testSongSectionsSplitTheSharedOrderByIndexLetter() {
+        let titles = ["beta", "The Alpha", "12 Bars", "Ångström", "alpha two", "Bravo"]
+        let tracks = titles.enumerated().map { EnsembleTrack(id: "\($0.offset)", title: $0.element, sourceKey: "plex:a:s:l") }
+        for order in [EnsembleCompanionCollection.Order.indexedTitleAscending, .indexedTitleDescending] {
+            let sections = WatchSongSection.sections(tracks, order: order)
+            let arranged = EnsembleCompanionCollection.arranged(
+                tracks, order: order, favoritesOnly: false, id: \.id, title: \.title, artist: \.artistName, isFavorite: { _ in false }
+            )
+            XCTAssertEqual(sections.flatMap(\.tracks).map(\.title), arranged.map(\.title), "\(order)")
+            XCTAssertEqual(Set(sections.map(\.letter)).count, sections.count, "each letter is one section (\(order))")
+            XCTAssertTrue(sections.allSatisfy { section in
+                section.tracks.allSatisfy { $0.title.ensembleIndexingLetter == section.letter }
+            })
+        }
+    }
+
     func testLibraryFlagEntryDecodesFromAppKVSShape() throws {
         let data = """
         [{"key":"account:server:3","isEnabled":true,"updatedAt":42}]
@@ -89,6 +109,49 @@ final class EnsembleWatchCoreTests: XCTestCase {
         XCTAssertEqual(home?.recentlyAdded, [album])
         XCTAssertEqual(home?.albums, [])
         XCTAssertEqual(home?.tracks, [])
+    }
+
+    func testWatchCatalogKeepsUnreportedRowsUntilTheSourceIsComplete() async throws {
+        let store = WatchCatalogStore(defaults: .standard, coreDataStack: .inMemory())
+        let server = "plex:a:s"
+        let library = server + ":1"
+        let other = server + ":2"
+        var playlists = [
+            EnsembleMediaSummary(id: "p", kind: .playlist, title: "Old", sourceKey: server),
+            EnsembleMediaSummary(id: "q", kind: .playlist, title: "Keep", sourceKey: server),
+        ]
+        var genres = [library, other].map { EnsembleGenreSummary(id: "g", title: "Rock", sourceKey: $0) }
+        func saveAndReload() async throws -> EnsemblePlexCatalogSnapshot {
+            try await store.saveSnapshot(
+                EnsemblePlexCatalogSnapshot(
+                    libraries: [], pins: [], albums: [], artists: [], playlists: playlists, recentlyAdded: [],
+                    genres: genres
+                ))
+            let loaded = try await store.loadSnapshot()
+            return try XCTUnwrap(loaded)
+        }
+
+        let cached = try await saveAndReload()
+        playlists = cached.playlists
+        genres = cached.genres
+        let renamed = EnsembleMediaSummary(id: "p", kind: .playlist, title: "New", sourceKey: server)
+        EnsemblePlexCatalogService.mergeCatalogRows(&playlists, updates: [renamed], complete: false) {
+            $0.sourceKey == server
+        }
+        EnsemblePlexCatalogService.mergeCatalogRows(&genres, updates: [], complete: false) { $0.sourceKey == library }
+        let partial = try await saveAndReload()
+        XCTAssertEqual(partial.playlists.map(\.title), ["Keep", "New"])
+        XCTAssertEqual(Set(partial.genres.map(\.sourceKey)), [library, other])
+
+        EnsemblePlexCatalogService.mergeCatalogRows(&playlists, updates: [], complete: true) { $0.sourceKey == server }
+        let jazz = EnsembleGenreSummary(id: "j", title: "Jazz", sourceKey: library)
+        EnsemblePlexCatalogService.mergeCatalogRows(&genres, updates: [jazz], complete: true) {
+            $0.sourceKey == library
+        }
+        let complete = try await saveAndReload()
+        XCTAssertTrue(complete.playlists.isEmpty)
+        XCTAssertEqual(complete.genres.filter { $0.sourceKey == library }, [jazz])
+        XCTAssertEqual(complete.genres.filter { $0.sourceKey == other }.map(\.id), ["g"])
     }
 
     func testWatchPlaybackQueueStoreRoundTripsAllQueueState() {
@@ -400,11 +463,16 @@ final class EnsembleWatchCoreTests: XCTestCase {
     }
 
     @MainActor
-    func testWatchPlaybackControllerAutomaticallyAdvancesToPreloadedTrack() async {
+    func testWatchPlaybackControllerAutomaticallyAdvancesToPreloadedTrack() async throws {
         let playback = WatchPlaybackController()
         let first = makeTrack(id: "first")
         let second = makeTrack(id: "second")
-        let audioURL = URL(fileURLWithPath: "/System/Library/Sounds/Glass.aiff")
+        let audioURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).caf")
+        defer { try? FileManager.default.removeItem(at: audioURL) }
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 8_000, channels: 1))
+        let silence = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 800))
+        silence.frameLength = 800
+        try AVAudioFile(forWriting: audioURL, settings: format.settings).write(from: silence)
         let advanced = expectation(description: "Preloaded track became current")
         playback.playbackAdvancedHandler = { track in
             if track.id == second.id { advanced.fulfill() }
@@ -475,6 +543,18 @@ final class EnsembleWatchCoreTests: XCTestCase {
         XCTAssertEqual(groups.map { $0.playlists.map(\.id) }, [["a", "b"], ["c"]])
         XCTAssertEqual(WatchExperienceModel.mergedPinnedItems(playlists).map(\.id), ["a", "c"])
         XCTAssertEqual(WatchExperienceModel.trackLoadStatus(trackCount: 4, failureCount: 1), "Some sources unavailable.")
+    }
+
+    func testWatchArtistGroupsUseTheSharedTypographicIdentity() {
+        for names in [["Guns N’ Roses", "GUNS N' ROSES"], ["half•alive", "half·alive", "half-alive"]] {
+            let artists = names.enumerated().map { index, name in
+                EnsembleMediaSummary(id: "\(index)", kind: .artist, title: name, sourceKey: "plex:a:s:\(index)")
+            }
+            let groups = WatchMediaGroup.grouped(artists)
+            XCTAssertEqual(groups.map { $0.items.map(\.id) }, [artists.map(\.id)])
+            XCTAssertEqual(groups.first?.id, "merged:artist:\(EnsembleMergeIdentity.normalizedArtist(names[0])!)")
+            XCTAssertEqual(WatchExperienceModel.mergedPinnedItems(artists).map(\.id), ["0"])
+        }
     }
 
     func testWatchAlbumGroupsUseSyncedIdentityAndSourceOrder() {
@@ -677,13 +757,13 @@ final class EnsembleWatchCoreTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("hidden.json")
-        let store = WatchHiddenMediaCloudStore(cacheURL: url)
+        let store = WatchHiddenMediaCloudStore(settings: SettingsCloudStore(directory: directory, isEnabled: false), cacheURL: url)
         let identities: Set<HiddenMediaIdentity> = [.init(kind: .album, itemID: "album", sourceCompositeKey: "plex:a:s:3")]
         try await store.save(identities)
-        let restored = await WatchHiddenMediaCloudStore(cacheURL: url).cachedIdentities()
+        let restored = await WatchHiddenMediaCloudStore(settings: SettingsCloudStore(directory: directory, isEnabled: false), cacheURL: url).cachedIdentities()
         XCTAssertEqual(restored, identities)
         try await store.save([])
-        let empty = await WatchHiddenMediaCloudStore(cacheURL: url).cachedIdentities()
+        let empty = await WatchHiddenMediaCloudStore(settings: SettingsCloudStore(directory: directory, isEnabled: false), cacheURL: url).cachedIdentities()
         XCTAssertTrue(empty.isEmpty)
     }
 

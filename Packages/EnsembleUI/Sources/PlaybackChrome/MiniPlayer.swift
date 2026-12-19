@@ -1,3 +1,4 @@
+#if !os(tvOS)
 import EnsembleDesignTokens
 import EnsembleCore
 import SwiftUI
@@ -12,13 +13,15 @@ import SwiftUI
 public struct MiniPlayer: View {
     public enum SurfaceStyle {
         case automatic
-        case stableMaterial
     }
 
     let viewModel: NowPlayingViewModel
     let onTap: () -> Void
 
-    @EnvironmentObject private var navigationCoordinator: NavigationCoordinator
+    @Environment(NavigationCoordinator.self) private var navigationCoordinator
+    #if os(iOS)
+    @Environment(\.miniPlayerSurfaceFrameChanged) private var surfaceFrameChanged
+    #endif
     @State private var verticalOffset: CGFloat = 0
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
 
@@ -27,12 +30,7 @@ public struct MiniPlayer: View {
     private let waveformColor: Color
     private let horizontalPadding: CGFloat
     private let surfaceStyle: SurfaceStyle
-    private let usesGlassEffectIdentity: Bool
     private let pillCornerRadius: CGFloat = EnsembleScaffold.MiniPlayer.cornerRadius
-
-    private let namespace: Namespace.ID?
-    private let animationID: String?
-    private let materialRole = EnsembleScaffold.MiniPlayer.materialRole
 
     public init(
         viewModel: NowPlayingViewModel,
@@ -41,9 +39,6 @@ public struct MiniPlayer: View {
         waveformColor: Color = .primary,
         horizontalPadding: CGFloat? = nil,
         surfaceStyle: SurfaceStyle = .automatic,
-        usesGlassEffectIdentity: Bool = true,
-        namespace: Namespace.ID? = nil,
-        animationID: String? = nil,
         onTap: @escaping () -> Void
     ) {
         self.viewModel = viewModel
@@ -56,30 +51,39 @@ public struct MiniPlayer: View {
                 : EnsembleScaffold.MiniPlayer.inlineHorizontalPadding
         )
         self.surfaceStyle = surfaceStyle
-        self.usesGlassEffectIdentity = usesGlassEffectIdentity
-        self.namespace = namespace
-        self.animationID = animationID
         self.onTap = onTap
     }
 
     public var body: some View {
         // Branch on OS version for surface treatment, then apply shared interaction modifiers.
-        Group {
-            if surfaceStyle == .automatic, #available(iOS 26, macOS 26, *) {
-                // Native Liquid Glass — the real material, handles blur/lighting/elevation itself.
-                liquidGlassPillContent
-            } else {
-                // iOS 15–25 fallback: low-cost system material stack.
-                stableMaterialPillContent
-            }
-        }
+        pillContent
+            .frame(maxWidth: .infinity)
+            .modifier(MiniPlayerSurface(style: surfaceStyle, cornerRadius: pillCornerRadius))
         .contentShape(RoundedRectangle(cornerRadius: pillCornerRadius))
-        .onTapGesture(perform: onTap)
+        #if os(iOS)
+        .onGeometryChange(for: CGRect.self) {
+            $0.frame(in: .global)
+        } action: { frame in
+            surfaceFrameChanged?(frame.isEmpty ? nil : frame, showsWaveform)
+        }
+        #endif
+        .background {
+            Color.clear
+                .contentShape(RoundedRectangle(cornerRadius: pillCornerRadius))
+                .onTapGesture(perform: onTap)
+        }
         .modifier(
-            MiniPlayerVerticalSwipeModifier(
-                isEnabled: supportsCustomMiniPlayerSwipeGestures,
-                verticalOffset: $verticalOffset,
-                onOpen: onTap
+            MiniPlayerSwipeModifier(
+                animation: .spring(),
+                onChange: { translation in
+                    if translation.height < 0 {
+                        verticalOffset = translation.height * EnsembleScaffold.MiniPlayer.verticalSwipeRubberBandFactor
+                    }
+                },
+                onCommit: { translation in
+                    if translation.height < -EnsembleScaffold.MiniPlayer.verticalOpenThreshold { onTap() }
+                },
+                reset: { verticalOffset = 0 }
             )
         )
         .padding(.horizontal, horizontalPadding)
@@ -109,7 +113,8 @@ public struct MiniPlayer: View {
                                 to: .artist(id: artistId, sourceKey: track.sourceCompositeKey)
                             )
                         }
-                    }
+                    },
+                        playlistRemoval: viewModel.currentPlaylistRemoval
                 )
 
                 Section {
@@ -126,36 +131,6 @@ public struct MiniPlayer: View {
 
     // MARK: - Pill Content
 
-    @available(iOS 26, macOS 26, *)
-    @ViewBuilder
-    private var liquidGlassPillContent: some View {
-        let glassContent = pillContent
-            .frame(maxWidth: .infinity)
-            .clipShape(RoundedRectangle(cornerRadius: pillCornerRadius, style: .continuous))
-            .glassEffect(in: .rect(cornerRadius: pillCornerRadius))
-
-        if usesGlassEffectIdentity {
-            glassContent
-                .ifLet(namespace, animationID) { view, ns, id in
-                    view.glassEffectID("mini-player-glass-\(id)", in: ns)
-                }
-        } else {
-            glassContent
-        }
-    }
-
-    private var stableMaterialPillContent: some View {
-        pillContent
-            .frame(maxWidth: .infinity)
-            .background(MiniPlayerBackground(pillCornerRadius: pillCornerRadius))
-            .clipShape(RoundedRectangle(cornerRadius: pillCornerRadius, style: .continuous))
-            .shadow(
-                color: materialRole.shadowColor,
-                radius: materialRole.shadowRadius,
-                y: materialRole.shadowY
-            )
-    }
-
     /// Composed of scoped sub-views so observation stays local.
     /// The parent body (above) doesn't re-evaluate when NVM publishes.
     private var pillContent: some View {
@@ -165,8 +140,6 @@ public struct MiniPlayer: View {
             viewModel: viewModel,
             showsWaveform: showsWaveform,
             waveformColor: waveformColor,
-            namespace: namespace,
-            animationID: animationID,
             onOpen: onTap
         )
     }
@@ -174,27 +147,23 @@ public struct MiniPlayer: View {
 
 // MARK: - Track Info Sub-View
 
-/// Handles track display (artwork + text + swipe gesture), error banner, and
+/// Handles track display (artwork + text + swipe gesture) and
 /// the "Nothing Playing" empty state. Owns @ObservedObject so only this slice
 /// re-renders on NVM changes — the parent MiniPlayer body (gestures, background,
 /// context menu) stays untouched.
-private struct MiniPlayerTrackInfo: View {
-    @ObservedObject var playbackProjection: NowPlayingPlaybackProjection
-    @ObservedObject var artworkProjection: NowPlayingArtworkProjection
+struct MiniPlayerTrackInfo: View {
+    let playbackProjection: NowPlayingPlaybackProjection
+    let artworkProjection: NowPlayingArtworkProjection
     let viewModel: NowPlayingViewModel
     let showsWaveform: Bool
     let waveformColor: Color
-    let namespace: Namespace.ID?
-    let animationID: String?
     let onOpen: () -> Void
+    var showsArtwork = true
 
     @State private var dragOffset: CGFloat = 0
     @State private var opacity: Double = 1.0
 
     private let artworkDimension: CGFloat = EnsembleScaffold.MiniPlayer.artworkDimension
-    private let expandedControlMinimumWidth: CGFloat = EnsembleDesign.Breakpoint.compactControlMinimumWidth
-    private let compactControlLaneWidth: CGFloat = EnsembleScaffold.MiniPlayer.compactControlLaneWidth
-    private let expandedControlLaneWidth: CGFloat = EnsembleScaffold.MiniPlayer.expandedControlLaneWidth
 
     private var artworkCornerRadius: CGFloat {
         ArtworkCornerRadius.square(for: artworkDimension)
@@ -202,32 +171,6 @@ private struct MiniPlayerTrackInfo: View {
 
     var body: some View {
         VStack(spacing: EnsembleDesign.Spacing.none) {
-            // Error banner (if playback failed)
-            if case let .failed(errorMessage) = playbackProjection.playbackState {
-                HStack(spacing: EnsembleDesign.Spacing.sm) {
-                    Image(systemName: EnsembleDesign.Icon.error)
-                        .font(EnsembleDesign.Typography.rowSecondary)
-
-                    Text(errorMessage)
-                        .font(EnsembleDesign.Typography.rowSecondary)
-                        .lineLimit(1)
-
-                    Spacer()
-
-                    Button("Retry") {
-                        Task {
-                            await viewModel.retryCurrentTrack()
-                        }
-                    }
-                    .font(EnsembleDesign.Typography.rowSecondary.weight(.semibold))
-                    .foregroundColor(EnsembleDesign.Color.onAccent)
-                }
-                .foregroundColor(EnsembleDesign.Color.onAccent)
-                .padding(.horizontal, EnsembleDesign.Spacing.md)
-                .padding(.vertical, EnsembleDesign.Spacing.chipVertical)
-                .background(EnsembleDesign.Color.warning)
-            }
-
             if let track = playbackProjection.currentTrack {
                 Group {
                     if showsWaveform {
@@ -237,11 +180,16 @@ private struct MiniPlayerTrackInfo: View {
                     }
                 }
                 .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
-                .padding(.vertical, TrackListLayoutMetrics.rowVerticalPadding)
+                .padding(
+                    .vertical,
+                    showsWaveform
+                        ? EnsembleScaffold.MiniPlayer.largeRowVerticalPadding
+                        : TrackListLayoutMetrics.rowVerticalPadding
+                )
             } else {
                 // Nothing Playing state
                 HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
-                    emptyTrackInfoLane
+                    openNowPlayingButton { emptyTrackInfoLane }
 
                     Spacer()
 
@@ -265,13 +213,7 @@ private struct MiniPlayerTrackInfo: View {
 
     private var emptyTrackInfoLane: some View {
         HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
-            RoundedRectangle(cornerRadius: artworkCornerRadius, style: .continuous)
-                .fill(EnsembleDesign.Color.placeholderArtwork)
-                .frame(width: artworkDimension, height: artworkDimension)
-                .overlay(
-                    Image(systemName: EnsembleDesign.Icon.musicNote)
-                        .foregroundColor(EnsembleDesign.Color.mutedPrimaryText)
-                )
+            trackArtwork(image: nil)
 
             Text("Nothing Playing")
                 .font(EnsembleDesign.Typography.miniPlayerTitle)
@@ -299,72 +241,57 @@ private struct MiniPlayerTrackInfo: View {
     }
 
     private func largeScreenTrackRow(for track: Track) -> some View {
-        GeometryReader { geometry in
-            let laneSpacing = TrackListLayoutMetrics.rowInterItemSpacing
-            let showsExpandedControls = geometry.size.width >= expandedControlMinimumWidth
-            let controlLaneWidth = showsExpandedControls ? expandedControlLaneWidth : compactControlLaneWidth
-            let availableWidth = max(geometry.size.width - controlLaneWidth - (laneSpacing * 2), 0)
-            let trackLaneWidth = min(
-                max(
-                    availableWidth * EnsembleScaffold.MiniPlayer.trackLaneWidthRatio,
-                    EnsembleScaffold.MiniPlayer.trackLaneMinimumWidth
-                ),
-                EnsembleScaffold.MiniPlayer.trackLaneMaximumWidth
-            )
-            let waveformLaneWidth = max(
-                availableWidth - trackLaneWidth,
-                EnsembleScaffold.MiniPlayer.waveformLaneMinimumWidth
-            )
-
-            HStack(spacing: laneSpacing) {
-                openNowPlayingButton {
-                    trackInfoLane(for: track)
-                }
-                    .frame(width: trackLaneWidth, alignment: .leading)
-
-                MiniPlayerWaveform(
-                    playbackProjection: playbackProjection,
-                    waveformColor: waveformColor
-                )
-                .frame(width: waveformLaneWidth, height: EnsembleScaffold.MiniPlayer.waveformHeight)
-
-                MiniPlayerControls(
-                    playbackProjection: playbackProjection,
-                    viewModel: viewModel,
-                    showsPreviousButton: showsExpandedControls,
-                    showsActionsMenu: showsExpandedControls
-                )
-                .frame(width: controlLaneWidth, alignment: .trailing)
+        HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
+            openNowPlayingButton {
+                trackInfoLane(for: track)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .frame(maxWidth: EnsembleScaffold.MiniPlayer.trackLaneMaximumWidth, alignment: .leading)
+            .layoutPriority(1)
+
+            PlaybackScrubber(
+                viewModel: viewModel,
+                style: .waveformOnly(color: waveformColor, opacity: EnsembleScaffold.MiniPlayer.waveformOpacity)
+            )
+            .frame(minWidth: EnsembleScaffold.MiniPlayer.waveformTouchSize, maxWidth: .infinity)
+
+            MiniPlayerControls(
+                playbackProjection: playbackProjection,
+                viewModel: viewModel,
+                showsPreviousButton: true,
+                showsActionsMenu: true
+            )
         }
-        .frame(height: max(artworkDimension, EnsembleScaffold.MiniPlayer.largeRowMinimumHeight))
     }
 
     private func openNowPlayingButton<Content: View>(
         @ViewBuilder content: () -> Content
     ) -> some View {
-        content()
-            .contentShape(Rectangle())
-            .onTapGesture(perform: onOpen)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityHint("Show Now Playing")
+        Button(action: onOpen) {
+            content()
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(MiniPlayerOpenButtonStyle())
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Show Now Playing")
+        .accessibilityIdentifier("miniPlayer.open")
+    }
+
+    private func trackArtwork(image: PlatformImage?) -> some View {
+        let artwork = ResolvedArtworkImageView(image: image)
+            .frame(width: artworkDimension, height: artworkDimension)
+            .clipShape(RoundedRectangle(cornerRadius: artworkCornerRadius, style: .continuous))
+            .opacity(showsArtwork ? 1 : 0)
+
+        #if os(iOS)
+        return artwork.modifier(MiniPlayerArtworkSource())
+        #else
+        return artwork
+        #endif
     }
 
     private func trackInfoLane(for track: Track) -> some View {
         HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
-            // Artwork
-            ZStack {
-                ResolvedArtworkImageView(image: artworkProjection.artworkImage)
-                .frame(width: artworkDimension, height: artworkDimension)
-                .aspectRatio(1, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: artworkCornerRadius, style: .continuous))
-                .ifLet(namespace, animationID) { view, ns, id in
-                    view.matchedGeometryEffect(id: id, in: ns, isSource: true)
-                }
-            }
-            .frame(width: artworkDimension, height: artworkDimension)
+            trackArtwork(image: artworkProjection.artworkImage)
 
             // Track info (swipable)
             VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.cardTextGap) {
@@ -388,46 +315,60 @@ private struct MiniPlayerTrackInfo: View {
         .opacity(opacity)
         .contentShape(Rectangle())
         .modifier(
-            MiniPlayerHorizontalSwipeModifier(
-                isEnabled: supportsCustomMiniPlayerSwipeGestures,
-                dragOffset: $dragOffset,
-                opacity: $opacity,
-                onPrevious: viewModel.previous,
-                onNext: viewModel.next
+            MiniPlayerSwipeModifier(
+                animation: .spring(response: 0.3),
+                onChange: { translation in
+                    if abs(translation.width) > abs(translation.height) {
+                        dragOffset = translation.width
+                        opacity = 1.0 - min(
+                            abs(translation.width) / EnsembleScaffold.MiniPlayer.horizontalSwipeFadeDistance,
+                            EnsembleScaffold.MiniPlayer.horizontalSwipeMaximumFade
+                        )
+                    }
+                },
+                onCommit: { translation in
+                    let threshold = EnsembleScaffold.MiniPlayer.horizontalSwipeThreshold
+                    if translation.width > threshold {
+                        viewModel.previous()
+                    } else if translation.width < -threshold {
+                        viewModel.next()
+                    }
+                },
+                reset: {
+                    dragOffset = 0
+                    opacity = 1
+                }
             )
         )
     }
 }
 
-private struct MiniPlayerWaveform: View {
-    let playbackProjection: NowPlayingPlaybackProjection
-    let waveformColor: Color
-    @State private var waveformHeights: [Double] = []
-    @State private var playbackProgress: Double = 0
-    @State private var bufferedProgress: Double = 0
-
-    var body: some View {
-        WaveformView(
-            progress: playbackProgress,
-            bufferedProgress: bufferedProgress,
-            color: waveformColor,
-            heights: waveformHeights
-        )
-        .opacity(EnsembleScaffold.MiniPlayer.waveformOpacity)
-        .onAppear {
-            playbackProgress = playbackProjection.progress
-            bufferedProgress = playbackProjection.bufferedProgress
-        }
-        .onReceive(playbackProjection.waveformPublisher) { heights in
-            waveformHeights = heights
-        }
-        .onReceive(playbackProjection.progressPublisher) { progress in
-            playbackProgress = progress
-        }
-        .onReceive(playbackProjection.bufferedProgressPublisher) { progress in
-            bufferedProgress = progress
-        }
+private struct MiniPlayerOpenButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.modifier(MiniPlayerOpenHover())
     }
+}
+
+private struct MiniPlayerOpenHover: ViewModifier {
+    #if os(macOS)
+    @State private var isHovering = false
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                RoundedRectangle(cornerRadius: EnsembleDesign.Radius.compactControl, style: .continuous)
+                    .fill(Color.primary.opacity(isHovering ? 0.08 : 0))
+                    .padding(-EnsembleDesign.Spacing.xs)
+            }
+            .animation(.easeOut(duration: 0.12), value: isHovering)
+            .onHover { isHovering = $0 }
+            .pointerStyle(.link)
+    }
+    #else
+    func body(content: Content) -> some View {
+        content.hoverEffect(.highlight)
+    }
+    #endif
 }
 
 // MARK: - Controls Sub-View
@@ -436,7 +377,7 @@ private struct MiniPlayerWaveform: View {
 /// playbackState/isPlaying/isCurrentTrackPlayable — only these small controls
 /// re-render on state changes, not the entire MiniPlayer body.
 private struct MiniPlayerControls: View {
-    @ObservedObject var playbackProjection: NowPlayingPlaybackProjection
+    let playbackProjection: NowPlayingPlaybackProjection
     let viewModel: NowPlayingViewModel
     var showsPreviousButton = false
     var showsActionsMenu = false
@@ -492,3 +433,23 @@ private struct MiniPlayerControls: View {
         .fixedSize(horizontal: true, vertical: false)
     }
 }
+#if os(iOS)
+extension EnvironmentValues {
+    @Entry var miniPlayerArtworkFrameChanged: ((CGRect?) -> Void)? = nil
+    @Entry var miniPlayerSurfaceFrameChanged: ((CGRect?, Bool) -> Void)? = nil
+}
+
+private struct MiniPlayerArtworkSource: ViewModifier {
+    @Environment(\.miniPlayerArtworkFrameChanged) private var frameChanged
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGRect.self) {
+                $0.frame(in: .global)
+            } action: { frame in
+                frameChanged?(frame.isEmpty ? nil : frame)
+            }
+    }
+}
+#endif
+#endif

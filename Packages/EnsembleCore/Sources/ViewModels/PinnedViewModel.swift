@@ -1,7 +1,11 @@
+import AsyncAlgorithms
 import Combine
+import EnsembleAPI
 import EnsembleDomain
 import EnsemblePersistence
+import EnsembleSupport
 import Foundation
+import Observation
 
 /// Resolved pinned item ready for display, wrapping the domain object with its pin metadata
 public enum ResolvedPin: Identifiable {
@@ -58,6 +62,11 @@ public enum ResolvedPin: Identifiable {
         case let .mergedPlaylist(_, pins): return pins.map(\.sourceScopedID)
         }
     }
+
+    /// A Shared Playlist has no source, so source visibility and merging pass it by.
+    var isSharedPlaylist: Bool {
+        if case let .playlist(playlist, _) = self { playlist.cloudPlaylistID != nil } else { false }
+    }
 }
 
 extension ResolvedPin: LibraryVisibilitySourceIdentifiable {
@@ -95,83 +104,91 @@ enum PinnedReorderPlan {
 
 /// Resolves pin references into domain objects for display
 @MainActor
-public final class PinnedViewModel: ObservableObject {
-    @Published public private(set) var resolvedPins: [ResolvedPin] = []
-    @Published public private(set) var isLoading = false
-    @Published public var draggingPin: ResolvedPin?
-    @Published public var draggingPinId: String?
+@Observable
+public final class PinnedViewModel {
+    public private(set) var resolvedPins: [ResolvedPin] = []
+    public private(set) var isLoading = false
+    public var draggingPin: ResolvedPin?
+    public var draggingPinId: String?
 
     private let pinManager: PinManager
-    private let pinMutationWorkflow: PinMutationWorkflow
     private let libraryRepository: LibraryRepositoryProtocol
     private let playlistRepository: PlaylistRepositoryProtocol
     private let accountManager: AccountManager
     private let visibilityStore: LibraryVisibilityStore
     private let hiddenMediaStore: HiddenMediaStore
+    private let settingsManager: SettingsManager
+    private let cloudPlaylistService: CloudPlaylistService?
     private var cancellables = Set<AnyCancellable>()
+    @ObservationIgnored private var isStarted = false
+    @ObservationIgnored private var subscriptions: [StreamSubscription] = []
     private var isMoving = false
     private var hasLoadedPinnedItems = false
 
     public init(
         pinManager: PinManager,
-        pinMutationWorkflow: PinMutationWorkflow? = nil,
         libraryRepository: LibraryRepositoryProtocol,
         playlistRepository: PlaylistRepositoryProtocol,
         accountManager: AccountManager,
         visibilityStore: LibraryVisibilityStore,
-        hiddenMediaStore: HiddenMediaStore? = nil
+        hiddenMediaStore: HiddenMediaStore? = nil,
+        settingsManager: SettingsManager? = nil,
+        cloudPlaylistService: CloudPlaylistService? = nil
     ) {
+        self.settingsManager = settingsManager ?? SettingsManager()
+        self.cloudPlaylistService = cloudPlaylistService
         self.pinManager = pinManager
-        self.pinMutationWorkflow = pinMutationWorkflow ?? PinMutationWorkflow(pinManager: pinManager)
         self.libraryRepository = libraryRepository
         self.playlistRepository = playlistRepository
         self.accountManager = accountManager
         self.visibilityStore = visibilityStore
         self.hiddenMediaStore = hiddenMediaStore ?? .shared
+    }
 
+    /// Starts refreshing on pin, merging, hidden-media, visibility, and source
+    /// changes. Safe to call on every appearance.
+    public func start() {
+        guard !isStarted else { return }
+        isStarted = true
         // Refresh when pins change (unless we are currently moving/reordering)
-        pinManager.objectWillChange
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                guard let self = self, !self.isMoving else { return }
-                Task { @MainActor in
-                    await self.loadPinnedItems()
-                }
+        subscriptions.append(pinManager.pinnedItemUpdates().dropFirst().observe(self) { model, _ in
+                guard !model.isMoving else { return }
+                Task { await model.loadPinnedItems() }
+        })
+
+        subscriptions.append(settingsManager.snapshots().map(\.mergingPreferences).removeDuplicates().dropFirst().observe(self) { model, _ in
+            guard !model.isMoving else { return }
+            Task { await model.loadPinnedItems() }
+        })
+
+        subscriptions.append(hiddenMediaStore.snapshots().dropFirst().observe(self) { model, _ in
+            Task { await model.loadPinnedItems() }
+        })
+
+        subscriptions.append(visibilityStore.snapshots().dropFirst().observe(self) { model, _ in
+            Task {
+                await model.loadPinnedItems()
             }
-            .store(in: &cancellables)
+        })
+        subscriptions.append(accountManager.sourceConfigurations().dropFirst().observe(self) { model, _ in
+            Task { await model.loadPinnedItems() }
+        })
+        observeSharedPlaylists()
+    }
 
-        NotificationCenter.default.publisher(
-            for: SettingsManager.mergingPreferencesDidChange,
-            object: UserDefaults.standard
-        )
-        .receive(on: DispatchQueue.main)
-        .sink { [weak self] _ in
-            guard let self, !self.isMoving else { return }
-            Task { @MainActor in
-                await self.loadPinnedItems()
-            }
-        }
-        .store(in: &cancellables)
-
-        self.hiddenMediaStore.$snapshot.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
-            Task { await self?.loadPinnedItems() }
-        }.store(in: &cancellables)
-
-        Publishers.CombineLatest3(
-            visibilityStore.$profiles,
-            visibilityStore.$activeProfileID,
-            visibilityStore.$focusFilter
-        )
-        .dropFirst()
-        .map { _ in () }
-        .merge(with: accountManager.sourceConfigurationPublisher.dropFirst().map { _ in () })
-        .receive(on: DispatchQueue.main)
-        .sink { [weak self] _ in
-            Task { @MainActor in
-                await self?.loadPinnedItems()
+    /// Follows the Shared Playlist list, so a pin shows once its playlist arrives and takes renames.
+    private func observeSharedPlaylists() {
+        guard let cloudPlaylistService else { return }
+        withObservationTracking {
+            _ = cloudPlaylistService.playlists
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                observeSharedPlaylists()
+                guard !isMoving else { return }
+                await loadPinnedItems()
             }
         }
-        .store(in: &cancellables)
     }
 
     /// Fetch pinned items from Core Data by ratingKey, preserving pin order.
@@ -198,6 +215,10 @@ public final class PinnedViewModel: ObservableObject {
         let albumsByKey = (try? await libraryRepository.fetchAlbums(forReferences: albumReferences)) ?? [:]
         let artistsByKey = (try? await libraryRepository.fetchArtists(forReferences: artistReferences)) ?? [:]
         let playlistsByKey = (try? await playlistRepository.fetchPlaylistHeaders(forReferences: playlistReferences)) ?? [:]
+        // A Shared Playlist pin has the row's ID and no source key. One the list doesn't hold stays saved, unshown.
+        let sharedPlaylists = Dictionary(
+            (cloudPlaylistService?.playlistRows ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
+        )
 
         var resolved: [ResolvedPin] = []
         resolved.reserveCapacity(pins.count)
@@ -215,13 +236,17 @@ public final class PinnedViewModel: ObservableObject {
                 guard let cd = artistsByKey[lookupKey] else { continue }
                 resolved.append(.artist(Artist(from: cd), pin))
             case .playlist:
+                if PinnedItem.normalizedSourceKey(pin.sourceCompositeKey) == nil, let playlist = sharedPlaylists[pin.id] {
+                    resolved.append(.playlist(playlist, pin))
+                    continue
+                }
                 guard let cd = playlistsByKey[lookupKey] else { continue }
                 resolved.append(.playlist(Playlist(from: cd), pin))
             }
         }
 
         let sourceConfiguration = accountManager.sourceConfigurationSnapshot
-        resolved = LibraryVisibilityFiltering.visibleItems(
+        let visibleIDs = Set(LibraryVisibilityFiltering.visibleItems(
             resolved,
             hiddenSourceCompositeKeys: visibilityStore.effectiveHiddenSourceCompositeKeys(
                 enabledSourceCompositeKeys: sourceConfiguration.enabledSourceKeys
@@ -230,15 +255,16 @@ public final class PinnedViewModel: ObservableObject {
                 ? sourceConfiguration
                 : nil,
             hiddenMedia: hiddenMediaStore.snapshot
-        )
+        ).map(\.id))
+        resolved = resolved.filter {
+            ($0.isSharedPlaylist && !$0.isHidden(in: hiddenMediaStore.snapshot)) || visibleIDs.contains($0.id)
+        }
 
-        let preferences = SettingsManager.storedMergingPreferences()
+        let preferences = settingsManager.mergingPreferences
         if preferences.isEnabled && preferences.mergeAlbums {
             resolved = mergeAlbumPins(resolved, preferences: preferences)
         }
-        if preferences.isEnabled && preferences.mergeArtists {
-            resolved = mergeArtistPins(resolved, preferences: preferences)
-        }
+        resolved = mergeArtistPins(resolved, preferences: preferences)
         if preferences.isEnabled && preferences.mergePlaylists {
             resolved = mergePlaylistPins(resolved, preferences: preferences)
         }
@@ -339,68 +365,33 @@ public final class PinnedViewModel: ObservableObject {
         }
     }
 
-    /// Groups resolved playlist pins with the same normalized title and semantic kind.
-    /// Non-playlist pins pass through unchanged. The first occurrence of each group key
-    /// determines the merged entry's position in the output.
     private func mergePlaylistPins(
         _ pins: [ResolvedPin],
         preferences: EnsembleMergingPreferences
     ) -> [ResolvedPin] {
-        struct GroupKey: Hashable {
-            let normalizedTitle: String
-            let isSmart: Bool
-        }
-
-        var output: [ResolvedPin] = []
-        // Track playlist groups: key -> index in output where the group lives
-        var groupIndex: [GroupKey: Int] = [:]
-        // Accumulate playlists and pin metadata per group
-        var groupPlaylists: [GroupKey: [Playlist]] = [:]
-        var groupPins: [GroupKey: [PinnedItem]] = [:]
-
-        for pin in pins {
-            switch pin {
-            case let .playlist(playlist, pinnedItem):
-                let key = GroupKey(
-                    normalizedTitle: DisplayPlaylist.normalizedTitle(playlist.title),
+        mergePins(
+            pins,
+            preferences: preferences,
+            value: { pin in
+                guard case let .playlist(playlist, pinnedItem) = pin, !pin.isSharedPlaylist else { return nil }
+                let identity = PlexPlaylistMergeRules.key(
+                    title: playlist.title,
                     isSmart: playlist.isSmartForPlaylistGrouping
                 )
-                if groupIndex[key] == nil {
-                    // First occurrence — reserve a slot in the output
-                    groupIndex[key] = output.count
-                    output.append(pin) // Placeholder, will be replaced if merged
-                    groupPlaylists[key] = [playlist]
-                    groupPins[key] = [pinnedItem]
-                } else {
-                    // Additional occurrence — accumulate into the group
-                    groupPlaylists[key, default: []].append(playlist)
-                    groupPins[key, default: []].append(pinnedItem)
-                }
-            default:
-                output.append(pin)
-            }
-        }
-
-        // Replace single-playlist placeholders with merged entries where applicable
-        for (key, index) in groupIndex {
-            let playlists = groupPlaylists[key] ?? []
-            let pinnedItems = groupPins[key] ?? []
-            if playlists.count > 1 {
-                let ordered = preferences.ordered(
-                    Array(zip(playlists, pinnedItems)),
-                    sourceKey: { $0.0.sourceCompositeKey }
+                return (identity, playlist, pinnedItem)
+            },
+            sourceKey: { $0.sourceCompositeKey },
+            merged: { values, pinnedItems in
+                .mergedPlaylist(
+                    DisplayPlaylist.merged(
+                        title: values[0].value.title,
+                        isSmart: values.contains { $0.value.isSmart },
+                        playlists: values.map(\.value)
+                    ),
+                    pinnedItems
                 )
-                let dp = DisplayPlaylist.merged(
-                    title: ordered[0].0.title,
-                    isSmart: playlists.contains(where: \.isSmart),
-                    playlists: ordered.map(\.0)
-                )
-                output[index] = .mergedPlaylist(dp, ordered.map(\.1))
             }
-            // If only 1 playlist, the original .playlist entry is already in place
-        }
-
-        return output
+        )
     }
 
     /// Move a resolved pin from one position to another
@@ -409,7 +400,7 @@ public final class PinnedViewModel: ObservableObject {
         resolvedPins.move(fromOffsets: source, toOffset: destination)
         // Persist the new order to PinManager
         let identities = resolvedPins.flatMap(\.reorderIdentities)
-        pinMutationWorkflow.reorder(identities: identities)
+        pinManager.reorder(identities: identities)
         isMoving = false
     }
 
@@ -444,22 +435,17 @@ public final class PinnedViewModel: ObservableObject {
     public func persistOrder() {
         isMoving = true
         let identities = resolvedPins.flatMap(\.reorderIdentities)
-        pinMutationWorkflow.reorder(identities: identities)
+        pinManager.reorder(identities: identities)
         isMoving = false
     }
 
     /// Unpin an item by its persisted rating key and source key.
     public func unpin(id: String, sourceKey: String) {
-        pinMutationWorkflow.unpin(id: id, sourceKey: sourceKey)
+        pinManager.unpin(id: id, sourceKey: sourceKey)
     }
 
     /// Unpin all items in a resolved pin (handles merged playlists with multiple identities)
     public func unpinAll(_ pin: ResolvedPin) {
-        let identities = pin.allPinnedIdentities
-        if identities.count > 1 {
-            pinMutationWorkflow.unpinAll(identities: identities)
-        } else if let identity = identities.first {
-            pinMutationWorkflow.unpinAll(identities: [identity])
-        }
+        pinManager.unpinAll(identities: pin.allPinnedIdentities)
     }
 }

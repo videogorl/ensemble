@@ -77,6 +77,7 @@ public struct GenreChipBar: View {
     @Binding var excludedGenres: Set<String>
     @Binding var favoriteFilter: FavoriteFilter?
     let reservesEmptySpace: Bool
+    @Environment(\.isBrowseListColumn) private var isBrowseListColumn
 
     public init(
         availableGenres: [String],
@@ -115,6 +116,9 @@ public struct GenreChipBar: View {
             }
             .genreChipScrollClipping()
             .frame(height: GenreChipBarLayout.barHeight)
+            // A narrow list column cuts chips mid-capsule; fading its edges
+            // shows the row continues instead of looking clipped.
+            .if(isBrowseListColumn) { $0.mask(GenreChipBarLayout.edgeFade) }
         } else if reservesEmptySpace {
             Color.clear
                 .frame(height: GenreChipBarLayout.barHeight)
@@ -122,38 +126,56 @@ public struct GenreChipBar: View {
     }
 
     private var chipRow: some View {
-        HStack(spacing: EnsembleScaffold.Chip.rowSpacing) {
-            // Clear button — animates width to/from zero so it doesn't
-            // cause a jarring shift when chips are toggled mid-scroll
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    selectedGenres.removeAll()
-                    excludedGenres.removeAll()
-                    favoriteFilter = nil
+        Group {
+            #if os(macOS)
+            LazyHStack(spacing: EnsembleScaffold.Chip.rowSpacing) {
+                chipRowContent
+            }
+            .accessibilityRepresentation {
+                HStack(spacing: EnsembleScaffold.Chip.rowSpacing) {
+                    chipRowContent
                 }
-            } label: {
-                Image(systemName: EnsembleDesign.Icon.closeCircle)
-                    .font(.system(size: EnsembleScaffold.Chip.clearButtonIconSize, weight: .medium))
-                    .foregroundColor(EnsembleDesign.Color.secondaryText)
             }
-            .buttonStyle(.plain)
-            .frame(width: hasActiveChips ? nil : 0)
-            .clipped()
-            .opacity(hasActiveChips ? 1 : 0)
-            .disabled(!hasActiveChips)
-            .animation(.easeInOut(duration: 0.2), value: hasActiveChips)
-
-            favoriteButton
-
-            ForEach(availableGenres, id: \.self) { genre in
-                GenreChip(
-                    title: genre,
-                    state: chipState(for: genre),
-                    onTap: { cycleState(for: genre) }
-                )
+            #else
+            HStack(spacing: EnsembleScaffold.Chip.rowSpacing) {
+                chipRowContent
             }
+            #endif
         }
         .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
+    }
+
+    @ViewBuilder
+    private var chipRowContent: some View {
+        // Clear button — animates width to/from zero so it doesn't
+        // cause a jarring shift when chips are toggled mid-scroll
+        Button {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                selectedGenres.removeAll()
+                excludedGenres.removeAll()
+                favoriteFilter = nil
+            }
+        } label: {
+            Image(systemName: EnsembleDesign.Icon.closeCircle)
+                .font(.system(size: EnsembleScaffold.Chip.clearButtonIconSize, weight: .medium))
+                .foregroundColor(EnsembleDesign.Color.secondaryText)
+        }
+        .buttonStyle(.plain)
+        .frame(width: hasActiveChips ? nil : 0)
+        .clipped()
+        .opacity(hasActiveChips ? 1 : 0)
+        .disabled(!hasActiveChips)
+        .animation(.easeInOut(duration: 0.2), value: hasActiveChips)
+
+        favoriteButton
+
+        ForEach(availableGenres, id: \.self) { genre in
+            GenreChip(
+                title: genre,
+                state: chipState(for: genre),
+                onTap: { cycleState(for: genre) }
+            )
+        }
     }
 
     private var favoriteButton: some View {
@@ -223,6 +245,17 @@ public struct GenreChipBar: View {
 private enum GenreChipBarLayout {
     static let materialBleed = EnsembleDesign.Spacing.lg
     static let barHeight = EnsembleScaffold.Chip.barHeight + (materialBleed * 2)
+
+    /// Fades over the row's own inset, so chips at rest stay fully opaque.
+    static var edgeFade: some View {
+        HStack(spacing: 0) {
+            LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                .frame(width: TrackListLayoutMetrics.rowHorizontalPadding)
+            Color.black
+            LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                .frame(width: TrackListLayoutMetrics.rowHorizontalPadding)
+        }
+    }
 }
 
 // MARK: - Genre Chip State
@@ -291,11 +324,7 @@ private struct GenreChip: View {
 private extension View {
     @ViewBuilder
     func genreChipScrollClipping() -> some View {
-        if #available(iOS 17, macOS 14, *) {
-            scrollClipDisabled()
-        } else {
-            self
-        }
+        scrollClipDisabled()
     }
 
     @ViewBuilder

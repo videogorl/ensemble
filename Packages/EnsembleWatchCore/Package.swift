@@ -1,12 +1,12 @@
-// swift-tools-version: 5.7
+// swift-tools-version: 5.9
 
 import PackageDescription
 
 let package = Package(
     name: "EnsembleWatchCore",
     platforms: [
-        .watchOS(.v8),
-        .macOS(.v12)
+        .watchOS(.v10),
+        .macOS("15.0")
     ],
     products: [
         .library(
@@ -16,6 +16,7 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../EnsembleAPI"),
+        .package(path: "../EnsembleCloud"),
         .package(path: "../EnsembleDomain"),
         .package(path: "../EnsemblePersistence"),
         .package(path: "../EnsemblePlex"),
@@ -25,6 +26,7 @@ let package = Package(
             name: "EnsembleWatchCore",
             dependencies: [
                 "EnsembleAPI",
+                "EnsembleCloud",
                 "EnsembleDomain",
                 "EnsemblePersistence",
                 "EnsemblePlex",
@@ -33,7 +35,7 @@ let package = Package(
         ),
         .testTarget(
             name: "EnsembleWatchCoreTests",
-            dependencies: ["EnsembleWatchCore"],
+            dependencies: ["EnsembleWatchCore", "EnsembleCloud"],
             path: "Tests"
         ),
     ]

@@ -1,3 +1,4 @@
+import EnsembleSupport
 import Foundation
 
 /// Manages connection testing and automatic failover between multiple server connections
@@ -14,9 +15,10 @@ public actor ConnectionFailoverManager {
 
     // TLS failure cooldown tracking - deprioritize endpoints with persistent TLS errors
     private var tlsFailureCooldowns: [String: Date] = [:]  // URL -> cooldown expiry
+    private var isRetired = false
     private let tlsCooldownDuration: TimeInterval = 300     // 5 minutes
     
-    public init(timeout: TimeInterval = 5.0) {
+    public init(timeout: TimeInterval = 5.0, urlSession: URLSession? = nil) {
         self.timeout = timeout
 
         let config = URLSessionConfiguration.default
@@ -26,7 +28,7 @@ public actor ConnectionFailoverManager {
         // overriding it.
         config.timeoutIntervalForRequest = timeout
         config.timeoutIntervalForResource = timeout + 2
-        let session = URLSession(configuration: config)
+        let session = urlSession ?? URLSession(configuration: config)
         self.requestPerformer = { request in
             try await session.data(for: request)
         }
@@ -45,20 +47,6 @@ public actor ConnectionFailoverManager {
         let endpoint = PlexEndpointDescriptor(url: url, local: false, relay: false)
         let result = await probeConnection(endpoint: endpoint, token: token)
         return result.success
-    }
-    
-    /// Test multiple connections and return the first working one
-    public func findWorkingConnection(
-        urls: [String],
-        token: String
-    ) async -> String? {
-        // Test connections in order
-        for url in urls {
-            if await testConnection(url: url, token: token) {
-                return url
-            }
-        }
-        return nil
     }
     
     /// Test connections in parallel and return the best one based on protocol and speed
@@ -91,6 +79,9 @@ public actor ConnectionFailoverManager {
         allowInsecure: AllowInsecureConnectionsPolicy,
         networkContext: NetworkReachabilityContext = .unknown
     ) async -> ConnectionSelectionResult {
+        guard !isRetired, !Task.isCancelled else {
+            return ConnectionSelectionResult(selected: nil, probes: [], reusedPreferredPath: false, skippedInsecureCount: 0)
+        }
         let key = ConnectionSelectionKey(
             endpoints: endpoints,
             token: token,
@@ -119,6 +110,16 @@ public actor ConnectionFailoverManager {
         let result = await task.value
         inFlightSelections[key] = nil
         return result
+    }
+
+    @MainActor
+    private static func waitForProbeDeadline(_ delay: Duration, clock: any Clock<Duration>) async {
+        let timer = Debouncer(delay: delay, clock: clock)
+        let (deadline, signal) = AsyncStream.makeStream(of: Void.self)
+        timer.schedule { signal.finish() }
+        defer { timer.cancel() }
+        var iterator = deadline.makeAsyncIterator()
+        _ = await iterator.next()
     }
 
     private func performFindBestConnection(
@@ -155,7 +156,7 @@ public actor ConnectionFailoverManager {
             selectionPolicy: selectionPolicy,
             allowInsecure: allowInsecure
         )
-        var candidates = ordering.candidates
+        let candidates = ordering.candidates
 
         // Compute adaptive timeout based on network context
         let adaptiveTimeout = probeTimeout(for: networkContext)
@@ -164,115 +165,77 @@ public actor ConnectionFailoverManager {
             "🌐 ConnectionFailover: Selection start endpoints=\(endpoints.count) reachable=\(reachableEndpoints.count) active=\(activeCandidates.count) candidates=\(candidates.count) context=\(networkContext.logDescription) timeoutMs=\(Int(adaptiveTimeout * 1000)) skippedInsecure=\(ordering.skippedInsecureCount)"
         )
 
-        if let preferred = preferredRecentHealthyEndpoint(from: candidates) {
-            EnsembleLogger.debug("⚡️ ConnectionFailover: Trying preferred recent endpoint \(probeLogDescription(for: preferred))")
-
-            // Use a tighter timeout for the preferred endpoint — it recently worked,
-            // so if it doesn't respond quickly, something changed and we should fall
-            // through to parallel probing rather than waiting the full timeout.
-            let preferredTimeout = preferred.local ? min(1.5, adaptiveTimeout) : min(3.0, adaptiveTimeout)
-            let probe = await probeConnection(endpoint: preferred, token: token, probeTimeout: preferredTimeout)
-            if probe.success {
-                EnsembleLogger.debug("⚡️ ConnectionFailover: Reused preferred endpoint \(probeLogDescription(for: preferred))")
-                let result = ConnectionSelectionResult(
-                    selected: preferred,
-                    probes: [probe],
-                    reusedPreferredPath: true,
-                    skippedInsecureCount: ordering.skippedInsecureCount
-                )
-                logSelectionCompleted(result, startedAt: selectionStart, originalCount: endpoints.count, networkContext: networkContext)
-                return result
-            }
-
-            candidates.removeAll { $0.url == preferred.url }
-            EnsembleLogger.debug("⚡️ ConnectionFailover: Preferred endpoint failed, probing remaining candidates")
+        enum Event {
+            case probe(ConnectionProbeResult)
+            case headStartExpired
+            case graceExpired
         }
 
-        guard !candidates.isEmpty else {
-            let result = ConnectionSelectionResult(
-                selected: nil,
-                probes: [],
-                reusedPreferredPath: false,
-                skippedInsecureCount: ordering.skippedInsecureCount
-            )
-            logSelectionCompleted(result, startedAt: selectionStart, originalCount: endpoints.count, networkContext: networkContext)
-            return result
-        }
-
-        // Determine the best possible endpoint class among candidates so we know
-        // when an early exit is safe (no remaining probe could beat the current best).
-        let bestPossibleClass = candidates.map(\.endpointClass).min() ?? .relay
-
-        // Use Optional to distinguish real probe results from the grace-period
-        // deadline sentinel (nil). When a working endpoint is found but higher-priority
-        // probes are still pending, we inject a deadline task that fires after 0.25s.
-        // If nothing better arrives by then, we cancel remaining probes and return.
-        let gracePeriodNs: UInt64 = 250_000_000  // 0.25s
-
-        let (selected, probes) = await withTaskGroup(of: ConnectionProbeResult?.self) { group -> (PlexEndpointDescriptor?, [ConnectionProbeResult]) in
-            for endpoint in candidates {
-                // Local endpoints respond in <100ms when reachable; use a shorter
-                // timeout so unreachable LAN/IPv6 addresses fail fast.
-                let localTimeout = endpoint.local ? min(1.5, adaptiveTimeout) : adaptiveTimeout
-                group.addTask {
-                    await self.probeConnection(endpoint: endpoint, token: token, probeTimeout: localTimeout)
-                }
-            }
-
+        let preferred = preferredRecentHealthyEndpoint(from: candidates)
+        let (selected, probes) = await withTaskGroup(of: Event.self) {
+            group -> (PlexEndpointDescriptor?, [ConnectionProbeResult]) in
+            var remaining = Set(candidates)
+            var deferred: [PlexEndpointDescriptor] = []
             var collected: [ConnectionProbeResult] = []
-            var bestSoFar: ConnectionProbeResult?
-            var graceTaskAdded = false
+            var best: ConnectionProbeResult?
+            var graceStarted = false
 
-            for await optionalProbe in group {
-                // nil = grace period deadline expired
-                guard let probe = optionalProbe else {
-                    if let bestSoFar {
-                        EnsembleLogger.debug(
-                            "⚡️ ConnectionFailover: Grace period expired — using class-\(bestSoFar.endpoint.endpointClass.rawValue) endpoint, cancelling remaining probe(s)"
-                        )
-                        group.cancelAll()
-                        break
-                    }
-                    continue
-                }
-
-                collected.append(probe)
-
-                if probe.success {
-                    // Keep the best successful probe (lowest class, then fastest)
-                    if let current = bestSoFar {
-                        if probe.endpoint.endpointClass < current.endpoint.endpointClass
-                            || (probe.endpoint.endpointClass == current.endpoint.endpointClass
-                                && probe.duration < current.duration) {
-                            bestSoFar = probe
-                        }
-                    } else {
-                        bestSoFar = probe
-                    }
-
-                    // Early exit: we already have the highest-priority class possible,
-                    // so no remaining probe can beat it. Cancel the rest immediately.
-                    if bestSoFar?.endpoint.endpointClass == bestPossibleClass {
-                        EnsembleLogger.debug(
-                            "⚡️ ConnectionFailover: Early exit — best-class endpoint found (\(bestPossibleClass.rawValue)), cancelling \(candidates.count - collected.count) remaining probe(s)"
-                        )
-                        group.cancelAll()
-                        break
-                    }
-
-                    // Inject a deadline task so we don't wait indefinitely for
-                    // higher-priority probes that may be timing out on unreachable hosts.
-                    if !graceTaskAdded {
-                        graceTaskAdded = true
-                        group.addTask {
-                            try? await Task.sleep(nanoseconds: gracePeriodNs)
-                            return nil  // Sentinel: grace period expired
-                        }
-                    }
+            func start(_ endpoint: PlexEndpointDescriptor) {
+                let limit = probeTimeout(for: endpoint, context: networkContext)
+                group.addTask {
+                    .probe(await self.probeConnection(endpoint: endpoint, token: token, probeTimeout: limit))
                 }
             }
 
-            return (bestSoFar?.endpoint, collected)
+            if let preferred {
+                start(preferred)
+                deferred = candidates.filter { $0 != preferred }
+                if !deferred.isEmpty {
+                    group.addTask {
+                        await Self.waitForProbeDeadline(.milliseconds(200), clock: ContinuousClock())
+                        return .headStartExpired
+                    }
+                }
+            } else {
+                for endpoint in candidates { start(endpoint) }
+            }
+
+            defer { group.cancelAll() }
+            while let event = await group.next() {
+                switch event {
+                case .graceExpired:
+                    return (best?.endpoint, collected)
+                case .headStartExpired:
+                    break
+                case .probe(let probe):
+                    remaining.remove(probe.endpoint)
+                    if probe.failureCategory != .cancelled { collected.append(probe) }
+                    if probe.success {
+                        if let current = best {
+                            let rank = (probe.endpoint.endpointClass, probe.duration)
+                            if rank < (current.endpoint.endpointClass, current.duration) { best = probe }
+                        } else {
+                            best = probe
+                        }
+                    }
+                    if let best {
+                        guard remaining.contains(where: { $0.endpointClass < best.endpoint.endpointClass }) else {
+                            return (best.endpoint, collected)
+                        }
+                        if !graceStarted {
+                            graceStarted = true
+                            group.addTask {
+                                await Self.waitForProbeDeadline(.milliseconds(250), clock: ContinuousClock())
+                                return .graceExpired
+                            }
+                        }
+                    }
+                }
+                if remaining.isEmpty { break }
+                for endpoint in deferred { start(endpoint) }
+                deferred.removeAll()
+            }
+            return (best?.endpoint, collected)
         }
 
         guard let selected else {
@@ -294,7 +257,7 @@ public actor ConnectionFailoverManager {
         let result = ConnectionSelectionResult(
             selected: selected,
             probes: probes,
-            reusedPreferredPath: false,
+            reusedPreferredPath: selected == preferred,
             skippedInsecureCount: ordering.skippedInsecureCount
         )
         logSelectionCompleted(result, startedAt: selectionStart, originalCount: endpoints.count, networkContext: networkContext)
@@ -311,49 +274,24 @@ public actor ConnectionFailoverManager {
         lastProbeResultsByURL[url]
     }
 
-    /// Records a failed endpoint observation so immediate failover does not reprobe a recently broken candidate.
-    public func recordConnectionFailure(endpoint: PlexEndpointDescriptor, error: Error) {
-        let category = failureCategory(for: error)
-        let result = ConnectionProbeResult(
-            endpoint: endpoint,
-            success: false,
-            duration: 0,
-            failureCategory: category
-        )
-        lastProbeResultsByURL[endpoint.url] = result
-
-        if category != .cancelled {
-            updateConnectionHealth(url: endpoint.url, success: false)
-        }
-
-        if category == .tls {
-            recordTLSFailure(endpoint.url)
-        }
+    /// Older failures must not overwrite a newer successful request or probe.
+    public func recordConnectionFailure(endpoint: PlexEndpointDescriptor, error: Error, startedAt: UInt64 = DispatchTime.now().uptimeNanoseconds) {
+        recordObservation(ConnectionProbeResult(endpoint: endpoint, success: false, duration: 0,
+            failureCategory: failureCategory(for: error)), startedAt: startedAt)
     }
 
-    /// Records an externally verified healthy endpoint so future selections can use the preferred fast path.
-    public func recordConnectionSuccess(endpoint: PlexEndpointDescriptor) {
-        let result = ConnectionProbeResult(
-            endpoint: endpoint,
-            success: true,
-            duration: 0,
-            failureCategory: nil
-        )
-        lastProbeResultsByURL[endpoint.url] = result
-        updateConnectionHealth(url: endpoint.url, success: true)
+    public func recordConnectionSuccess(endpoint: PlexEndpointDescriptor, startedAt: UInt64 = DispatchTime.now().uptimeNanoseconds) {
+        recordObservation(ConnectionProbeResult(endpoint: endpoint, success: true, duration: 0,
+            failureCategory: nil), startedAt: startedAt)
     }
-    
-    /// Reset connection health tracking
-    public func resetHealthTracking() {
-        connectionHealth.removeAll()
-        lastProbeResultsByURL.removeAll()
-        for task in inFlightSelections.values {
-            task.cancel()
-        }
+
+    /// A replacement owns fresh history; old callbacks can only reach this retired helper.
+    func retire() {
+        isRetired = true
+        for task in inFlightSelections.values { task.cancel() }
         inFlightSelections.removeAll()
-        tlsFailureCooldowns.removeAll()
     }
-    
+
     // MARK: - Private Methods
 
     /// Filter endpoints by network reachability context.
@@ -377,15 +315,20 @@ public actor ConnectionFailoverManager {
         }
     }
 
-    /// Compute probe timeout based on network context.
-    /// Uses shorter timeout on cellular to reduce worst-case probe time.
+    private func probeTimeout(for endpoint: PlexEndpointDescriptor, context: NetworkReachabilityContext) -> TimeInterval
+    {
+        let limit = probeTimeout(for: context)
+        if endpoint.local { return min(1.5, limit) }
+        guard context == .localNetwork,
+            lastProbeResultsByURL[endpoint.url]?.failureCategory == .timeout,
+            let lastAttempt = connectionHealth[endpoint.url]?.lastAttempt,
+            Date().timeIntervalSince(lastAttempt) < 10
+        else { return limit }
+        return min(3, limit)
+    }
+
     private func probeTimeout(for context: NetworkReachabilityContext) -> TimeInterval {
-        switch context {
-        case .remoteNetwork:
-            return 4.0  // Shorter timeout on cellular
-        case .localNetwork, .unknown:
-            return timeout  // Use default timeout on local network
-        }
+        context == .remoteNetwork ? 4 : timeout
     }
 
     /// Check if a URL is in TLS cooldown (had recent TLS failures)
@@ -455,15 +398,16 @@ public actor ConnectionFailoverManager {
         }
     }
 
-    private func updateConnectionHealth(url: String, success: Bool) {
-        if var health = connectionHealth[url] {
-            health.recordAttempt(success: success)
-            connectionHealth[url] = health
-        } else {
-            var health = ConnectionHealth()
-            health.recordAttempt(success: success)
-            connectionHealth[url] = health
-        }
+    private func recordObservation(_ result: ConnectionProbeResult, startedAt: UInt64) {
+        guard !isRetired, !Task.isCancelled, result.failureCategory != .cancelled else { return }
+        var health = connectionHealth[result.endpoint.url] ?? ConnectionHealth()
+        guard startedAt >= health.lastEvidenceStartedAt else { return }
+        health.lastEvidenceStartedAt = startedAt
+        health.recordAttempt(success: result.success)
+        connectionHealth[result.endpoint.url] = health
+        lastProbeResultsByURL[result.endpoint.url] = result
+        if result.success { tlsFailureCooldowns.removeValue(forKey: result.endpoint.url) }
+        if result.failureCategory == .tls { recordTLSFailure(result.endpoint.url) }
     }
 
     private func preferredRecentHealthyEndpoint(from endpoints: [PlexEndpointDescriptor]) -> PlexEndpointDescriptor? {
@@ -492,6 +436,7 @@ public actor ConnectionFailoverManager {
         token: String,
         probeTimeout: TimeInterval? = nil
     ) async -> ConnectionProbeResult {
+        let startedAt = DispatchTime.now().uptimeNanoseconds
         let url = endpoint.url
         let logDescription = probeLogDescription(for: endpoint)
         guard URL(string: url) != nil else {
@@ -502,7 +447,7 @@ public actor ConnectionFailoverManager {
                 duration: 0,
                 failureCategory: .other
             )
-            lastProbeResultsByURL[url] = result
+            recordObservation(result, startedAt: startedAt)
             return result
         }
 
@@ -518,7 +463,7 @@ public actor ConnectionFailoverManager {
                 duration: 0,
                 failureCategory: .other
             )
-            lastProbeResultsByURL[url] = result
+            recordObservation(result, startedAt: startedAt)
             return result
         }
 
@@ -527,16 +472,17 @@ public actor ConnectionFailoverManager {
         request.setValue(token, forHTTPHeaderField: "X-Plex-Token")
         request.timeoutInterval = probeTimeout ?? timeout
 
-        EnsembleLogger.debug("🔄 ConnectionTest \(logDescription): Testing...")
+        EnsembleLogger.debug(
+            "🔄 ConnectionTest \(logDescription): Testing timeoutMs=\(Int(request.timeoutInterval * 1000))")
 
-        if Task.isCancelled {
+        if Task.isCancelled || isRetired {
             let result = ConnectionProbeResult(
                 endpoint: endpoint,
                 success: false,
                 duration: 0,
                 failureCategory: .cancelled
             )
-            lastProbeResultsByURL[url] = result
+            recordObservation(result, startedAt: startedAt)
             EnsembleLogger.debug("ℹ️ ConnectionTest \(logDescription): Cancelled before test (hedged probe)")
             return result
         }
@@ -545,6 +491,9 @@ public actor ConnectionFailoverManager {
         do {
             let (_, response) = try await requestPerformer(request)
             let duration = Date().timeIntervalSince(startTime)
+            if Task.isCancelled || isRetired {
+                return ConnectionProbeResult(endpoint: endpoint, success: false, duration: duration, failureCategory: .cancelled)
+            }
 
             guard let httpResponse = response as? HTTPURLResponse else {
                 let result = ConnectionProbeResult(
@@ -553,8 +502,7 @@ public actor ConnectionFailoverManager {
                     duration: duration,
                     failureCategory: .other
                 )
-                lastProbeResultsByURL[url] = result
-                updateConnectionHealth(url: url, success: false)
+                recordObservation(result, startedAt: startedAt)
                 EnsembleLogger.debug("❌ ConnectionTest \(logDescription): Invalid response after \(String(format: "%.1f", duration))s")
                 return result
             }
@@ -566,8 +514,7 @@ public actor ConnectionFailoverManager {
                 duration: duration,
                 failureCategory: isSuccessful ? nil : .other
             )
-            lastProbeResultsByURL[url] = result
-            updateConnectionHealth(url: url, success: isSuccessful)
+            recordObservation(result, startedAt: startedAt)
 
             if isSuccessful {
                 EnsembleLogger.debug("✅ ConnectionTest \(logDescription): Success in \(String(format: "%.1f", duration))s")
@@ -585,17 +532,7 @@ public actor ConnectionFailoverManager {
                 duration: duration,
                 failureCategory: category
             )
-            lastProbeResultsByURL[url] = result
-
-            // Cancellation is expected in hedged probes and should not poison health scoring.
-            if category != .cancelled {
-                updateConnectionHealth(url: url, success: false)
-            }
-
-            // Record TLS failures for cooldown tracking
-            if category == .tls {
-                recordTLSFailure(url)
-            }
+            recordObservation(result, startedAt: startedAt)
 
             EnsembleLogger.debug("❌ ConnectionTest \(logDescription): Failed category=\(category.rawValue)")
             return result
@@ -700,6 +637,7 @@ private extension NetworkReachabilityContext {
 
 /// Tracks the health of a connection over time
 public struct ConnectionHealth: Sendable {
+    var lastEvidenceStartedAt: UInt64 = 0
     public private(set) var successCount: Int = 0
     public private(set) var failureCount: Int = 0
     public private(set) var lastAttempt: Date?

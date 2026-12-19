@@ -1,5 +1,6 @@
 import Combine
 import EnsemblePersistence
+import EnsembleSupport
 import XCTest
 @testable import EnsembleCore
 
@@ -66,8 +67,8 @@ final class SearchViewModelResponseTests: XCTestCase {
         XCTAssertFalse(harness.viewModel.isSearching)
         XCTAssertFalse(harness.viewModel.playlistResults.isEmpty)
 
-        for playlistID in ["10425", "26898", "p.1YeW3rpCkzaPXR"] {
-            try await harness.playlistRepository.deletePlaylist(ratingKey: playlistID)
+        for source in [Self.plexSourceOne, Self.plexSourceTwo, Self.appleMusicSource] {
+            try await harness.playlistRepository.deletePlaylists(sourceCompositeKey: source)
         }
 
         harness.viewModel.searchQuery = ""
@@ -122,6 +123,54 @@ final class SearchViewModelResponseTests: XCTestCase {
         XCTAssertFalse(harness.viewModel.isSearching)
         XCTAssertNil(harness.viewModel.searchError)
         XCTAssertEqual(harness.viewModel.trackResults.map(\.id), ["apple-espresso"])
+    }
+
+    func testHidingAppleMusicRemovesItsScopeAndReturnsToLibrary() async throws {
+        let accountManager = AccountManager(keychain: TestKeychain())
+        let wasAppleMusicEnabled = accountManager.isAppleMusicEnabled
+        accountManager.setAppleMusicEnabled(true)
+        defer { accountManager.setAppleMusicEnabled(wasAppleMusicEnabled) }
+        let harness = makeHarness(
+            accountManager: accountManager,
+            appleMusicCatalogSearch: AppleMusicCatalogSearchClient { _ in
+                AppleMusicCatalogSearchResults(tracks: [], artists: [], albums: [], playlists: [])
+            }
+        )
+        let viewModel = harness.viewModel
+        let store = harness.visibilityStore
+        let appleMusicKey = MusicSourceIdentifier.appleMusic.compositeKey
+        let changes: [(name: String, hide: () -> Void, show: () -> Void)] = [
+            (
+                "profile",
+                { store.setSourceVisibility(sourceCompositeKey: appleMusicKey, isVisible: false) },
+                { store.setSourceVisibility(sourceCompositeKey: appleMusicKey, isVisible: true) }
+            ),
+            (
+                "Focus",
+                { store.setFocusVisibleSourceCompositeKeys([Self.plexSourceOne]) },
+                { store.setFocusVisibleSourceCompositeKeys(nil) }
+            ),
+            (
+                "source",
+                { accountManager.setAppleMusicEnabled(false) },
+                { accountManager.setAppleMusicEnabled(true) }
+            )
+        ]
+
+        for change in changes {
+            XCTAssertTrue(viewModel.isAppleMusicScopeAvailable, change.name)
+            viewModel.scope = .appleMusic
+
+            change.hide()
+            XCTAssertFalse(viewModel.isAppleMusicScopeAvailable, change.name)
+            let deadline = Date().addingTimeInterval(2)
+            while viewModel.scope != .library && Date() < deadline {
+                try await Task.sleep(nanoseconds: 25_000_000)
+            }
+            XCTAssertEqual(viewModel.scope, .library, change.name)
+
+            change.show()
+        }
     }
     #endif
 
@@ -249,21 +298,27 @@ final class SearchViewModelResponseTests: XCTestCase {
         await harness.viewModel.search(query: "Ambient Electric")
         XCTAssertEqual(harness.viewModel.displayPlaylistResults.count, 1)
 
-        let resultsUpdated = expectation(description: "Retained playlist results reprojected")
-        let update = harness.viewModel.$displayPlaylistResults
-            .dropFirst()
-            .first(where: { $0.count == 2 })
-            .sink { _ in resultsUpdated.fulfill() }
+        harness.settings.setMergingPreferences(EnsembleMergingPreferences(isEnabled: false))
 
-        SettingsManager.setStoredMergingPreferences(
-            EnsembleMergingPreferences(isEnabled: false),
-            in: harness.defaults
-        )
-
-        await fulfillment(of: [resultsUpdated], timeout: 1)
-        withExtendedLifetime(update) {}
+        await waitUntil { harness.viewModel.displayPlaylistResults.count == 2 }
         XCTAssertEqual(harness.viewModel.playlistResults.count, 2)
         XCTAssertTrue(harness.viewModel.displayPlaylistResults.allSatisfy { !$0.isMerged })
+    }
+
+    /// Switching only the Playlists switch off and back on re-projects retained results each time.
+    func testPlaylistMergeSwitchOffThenOnReprojectsSearchResults() async throws {
+        let harness = makeHarness(mergeEnabled: true)
+        try await seedAmbientElectric(in: harness.playlistRepository)
+        await harness.viewModel.search(query: "Ambient Electric")
+        XCTAssertEqual(harness.viewModel.displayPlaylistResults.count, 1)
+
+        harness.settings.updateMergingPreferences { $0.mergePlaylists = false }
+        await waitUntil { harness.viewModel.displayPlaylistResults.count == 2 }
+        XCTAssertEqual(harness.viewModel.displayPlaylistResults.count, 2)
+
+        harness.settings.updateMergingPreferences { $0.mergePlaylists = true }
+        await waitUntil { harness.viewModel.displayPlaylistResults.count == 1 }
+        XCTAssertEqual(harness.viewModel.displayPlaylistResults.count, 1)
     }
 
     func testPlaylistProjectionKeepsSmartAndRegularPlaylistsSeparate() {
@@ -411,11 +466,7 @@ final class SearchViewModelResponseTests: XCTestCase {
         XCTAssertEqual(harness.viewModel.trackResults.map(\.id), ["espresso"])
 
         try await harness.libraryRepository.deleteAllData(forSourceCompositeKey: sourceKey)
-        NotificationCenter.default.post(
-            name: SyncCoordinator.sourceCleanupDidComplete,
-            object: nil,
-            userInfo: ["sourceCompositeKey": sourceKey]
-        )
+        harness.syncCoordinator.emit(.sourceCleanedUp(sourceKey: sourceKey))
 
         let deadline = Date().addingTimeInterval(2)
         while !harness.viewModel.trackResults.isEmpty && Date() < deadline {
@@ -587,7 +638,7 @@ final class SearchViewModelResponseTests: XCTestCase {
         )
         let staleWrite = Task {
             await gate.wait()
-            try await harness.moodRepository.saveMoods([staleMood])
+            try await harness.moodRepository.saveMoods([staleMood], replacingSources: [Self.plexSourceOne])
         }
         await gate.waitUntilBlocked()
 
@@ -603,6 +654,51 @@ final class SearchViewModelResponseTests: XCTestCase {
         }
         let cachedMoods = try await harness.moodRepository.fetchMoods()
         XCTAssertTrue(cachedMoods.isEmpty)
+    }
+
+    func testMoodRefreshPreservesFailedSourceReferencesAndAppliesSuccessfulEmptyResults() async throws {
+        let sourceA = Self.plexSourceOne
+        let sourceB = Self.plexSourceTwo
+        let refreshed = [
+            Mood(id: "mood:ambient", key: "a-new", title: "Ambient",
+                 sourceCompositeKey: Mood.sourceReference(sourceCompositeKey: sourceA, moodKey: "a-new")),
+            Mood(id: "mood:warm", key: "warm", title: "Warm",
+                 sourceCompositeKey: Mood.sourceReference(sourceCompositeKey: sourceA, moodKey: "warm"))
+        ]
+        for replacement in [refreshed, []] {
+            let stack = CoreDataStack.inMemory()
+            let repository = MoodRepository(coreDataStack: stack)
+            try await repository.saveMoods([
+                Mood(id: "mood:ambient", key: "a-old", title: "Ambient", sourceCompositeKey: [
+                    Mood.sourceReference(sourceCompositeKey: sourceA, moodKey: "a-old"),
+                    Mood.sourceReference(sourceCompositeKey: sourceB, moodKey: "b")
+                ].joined(separator: "|")),
+                Mood(id: "stale-a", key: "stale-a", title: "Stale A", sourceCompositeKey: sourceA),
+                Mood(id: "only-b", key: "only-b", title: "Only B", sourceCompositeKey: sourceB)
+            ], replacingSources: [sourceA, sourceB])
+
+            try await repository.saveMoods(replacement, replacingSources: [sourceA])
+            let cached = try await repository.fetchMoods()
+            let displayed = SearchViewModel.mergeMoodsForDisplay(cached)
+            XCTAssertEqual(Set(displayed.map(\.title)), replacement.isEmpty ? ["Ambient", "Only B"] : ["Ambient", "Only B", "Warm"])
+            let ambient = try XCTUnwrap(displayed.first { $0.title == "Ambient" })
+            let references = Dictionary(uniqueKeysWithValues: Mood.sourceReferences(from: ambient.sourceCompositeKey).map {
+                ($0.sourceCompositeKey, $0.moodKey)
+            })
+            XCTAssertEqual(references[sourceB], "b")
+            if replacement.isEmpty {
+                XCTAssertFalse(references.keys.contains(sourceA))
+                XCTAssertEqual(ambient.key, "b")
+            } else {
+                XCTAssertEqual(references[sourceA], "a-new")
+            }
+            XCTAssertEqual(cached.first { $0.title == "Only B" }?.key, "only-b")
+
+            let objectIDs = Set(try stack.viewContext.fetch(CDMood.fetchRequest()).map(\.objectID))
+            try await repository.saveMoods(replacement, replacingSources: [sourceA])
+            XCTAssertEqual(Set(try stack.viewContext.fetch(CDMood.fetchRequest()).map(\.objectID)), objectIDs,
+                           "Unchanged source response should not replace cache rows")
+        }
     }
 
     private func makeViewModel() -> SearchViewModel {
@@ -626,6 +722,16 @@ final class SearchViewModelResponseTests: XCTestCase {
         let hubRepository = HubRepository(coreDataStack: stack)
         let moodRepository = MoodRepository(coreDataStack: stack)
         let visibilityStore = LibraryVisibilityStore(userDefaults: defaults)
+        let settings = SettingsManager(defaults: defaults)
+        let networkMonitor = NetworkMonitor(defaults: .isolated())
+        let syncCoordinator = SyncCoordinator(
+            accountManager: accountManager,
+            libraryRepository: libraryRepository,
+            playlistRepository: playlistRepository,
+            artworkDownloadManager: EmptyArtworkDownloadManager(),
+            networkMonitor: networkMonitor,
+            serverHealthChecker: ServerHealthChecker(accountManager: accountManager, networkMonitor: networkMonitor)
+        )
         let viewModel = SearchViewModel(
             libraryRepository: libraryRepository,
             playlistRepository: playlistRepository,
@@ -633,9 +739,12 @@ final class SearchViewModelResponseTests: XCTestCase {
             moodRepository: moodRepository,
             accountManager: accountManager,
             visibilityStore: visibilityStore,
-            playlistMergeDefaults: defaults,
-            appleMusicCatalogSearch: appleMusicCatalogSearch
+            settingsManager: settings,
+            syncCoordinator: syncCoordinator,
+            appleMusicCatalogSearch: appleMusicCatalogSearch,
+            clock: ImmediateClock()
         )
+        viewModel.start()
         return SearchHarness(
             viewModel: viewModel,
             libraryRepository: libraryRepository,
@@ -643,7 +752,9 @@ final class SearchViewModelResponseTests: XCTestCase {
             hubRepository: hubRepository,
             moodRepository: moodRepository,
             visibilityStore: visibilityStore,
-            defaults: defaults
+            defaults: defaults,
+            settings: settings,
+            syncCoordinator: syncCoordinator
         )
     }
 
@@ -732,6 +843,8 @@ final class SearchViewModelResponseTests: XCTestCase {
         let moodRepository: MoodRepository
         let visibilityStore: LibraryVisibilityStore
         let defaults: UserDefaults
+        let settings: SettingsManager
+        let syncCoordinator: SyncCoordinator
     }
 
     private static let plexSourceOne = "plex:account:server-one"

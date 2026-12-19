@@ -37,9 +37,7 @@ public enum EnsembleDesign {
         public static let compactControl: CGFloat = 8
         public static let card: CGFloat = 12
         public static let sheet: CGFloat = 20
-        public static let chip: CGFloat = 20
         public static let miniPlayer: CGFloat = 28
-        public static let toolbarPill: CGFloat = 28
 
         public static func artworkSquare(for dimension: CGFloat) -> CGFloat {
             guard dimension > 0 else { return 4 }
@@ -103,7 +101,6 @@ public enum EnsembleDesign {
         public static let download = "arrow.down.circle"
         public static let downloaded = "arrow.down.circle.fill"
         public static let dragReorder = "line.3.horizontal"
-        public static let dragHandle = "circle.grid.2x3.fill"
         public static let edit = "pencil"
         public static let editPlaylist = "slider.horizontal.3"
         public static let error = "exclamationmark.triangle.fill"
@@ -115,9 +112,13 @@ public enum EnsembleDesign {
         public static let favoriteFilled = "heart.fill"
         public static let favoriteRemove = "heart.slash"
         public static let favoriteRemoveFilled = "heart.slash.fill"
-        public static let filter = "line.3.horizontal.decrease"
         public static let filterCircle = "line.3.horizontal.decrease.circle"
         public static let filterCircleFilled = "line.3.horizontal.decrease.circle.fill"
+
+        public static func filter(isActive: Bool) -> String {
+            isActive ? filterCircleFilled : filterCircle
+        }
+
         public static let forward = "forward.fill"
         public static let generatedBadge = "sparkles"
         public static let genre = "music.note.list"
@@ -140,7 +141,8 @@ public enum EnsembleDesign {
         public static let removeCircle = "minus.circle"
         public static let selectionCircle = "circle"
         public static let server = "server.rack"
-        public static let pin = "pin.fill"
+        public static let stats = "chart.bar.xaxis"
+        public static let pin = "pin"
         public static let playLast = "text.append"
         public static let playNext = "text.insert"
         public static let play = "play.fill"
@@ -163,10 +165,13 @@ public enum EnsembleDesign {
         public static let shareLink = "link"
         public static let shuffle = "shuffle"
         public static let smartPlaylist = "gearshape.fill"
+        public static let sharedPlaylist = "person.2.fill"
         public static let sort = "arrow.up.arrow.down"
+        public static let sortCircle = "arrow.up.arrow.down.circle"
         public static let speakerPlaying = "speaker.wave.3.fill"
         public static let unpin = "pin.slash"
         public static let aurora = "sparkles"
+        public static let visualizer = "music.note.tv"
         public static let scrobble = "checkmark.circle"
         public static let waveform = "waveform"
         public static let secureConnection = "lock.shield"
@@ -181,6 +186,7 @@ public enum EnsembleDesign {
         public static let paintPalette = "paintpalette"
         public static let tapGesture = "hand.tap"
         public static let saveQueue = "square.and.arrow.down"
+        public static let clearQueue = "trash"
         public static let instrumentalOn = "mic.slash.circle"
         public static let instrumentalOff = "mic.circle"
         public static let lyricsUnavailable = "text.quote"
@@ -204,14 +210,7 @@ public enum EnsembleDesign {
 
 public extension AppAccentColor {
     var color: SwiftUI.Color {
-        switch self {
-        case .purple: return .purple
-        case .blue: return .blue
-        case .pink: return SwiftUI.Color(red: 1, green: 0, blue: 1)
-        case .red: return .red
-        case .orange: return .orange
-        case .yellow: return .yellow
-        case .green: return .green
-        }
+        let rgb = rgb
+        return SwiftUI.Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
     }
 }

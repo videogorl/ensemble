@@ -1,23 +1,22 @@
+#if !os(tvOS)
 import EnsembleDesignTokens
 import EnsembleCore
 import SwiftUI
 
 public struct DownloadsView: View {
-    @StateObject private var viewModel: DownloadsViewModel
-    @ObservedObject private var settingsManager = DependencyContainer.shared.settingsManager
+    @Environment(DependencyContainer.self) private var dependencies
+    @State private var viewModel: DownloadsViewModel
+    private var settingsManager: SettingsManager { dependencies.settingsManager }
     @State private var showTemporaryResumeConfirmation = false
     @State private var temporaryResumeReason: QueueStatusReason = .idle
     let nowPlayingVM: NowPlayingViewModel
 
-    public init(nowPlayingVM: NowPlayingViewModel) {
-        self.init(
-            nowPlayingVM: nowPlayingVM,
-            viewModel: DependencyContainer.shared.makeDownloadsViewModel()
-        )
+    public init(nowPlayingVM: NowPlayingViewModel, dependencies: DependencyContainer) {
+        self.init(nowPlayingVM: nowPlayingVM, viewModel: DownloadsViewModel(dependencies: dependencies))
     }
 
     init(nowPlayingVM: NowPlayingViewModel, viewModel: DownloadsViewModel) {
-        self._viewModel = StateObject(wrappedValue: viewModel)
+        self._viewModel = State(initialValue: viewModel)
         self.nowPlayingVM = nowPlayingVM
     }
 
@@ -31,34 +30,17 @@ public struct DownloadsView: View {
         }
         .navigationTitle("Downloads")
         .toolbar {
-            #if os(iOS)
-            ToolbarItem(placement: .navigationBarTrailing) {
+            EnsembleBrowseToolbar {
                 NavigationLink {
-                    DownloadManagerSettingsView()
-                } label: {
-                    Image(systemName: EnsembleDesign.Icon.editPlaylist)
-                }
-            }
-
-            ToolbarItem(placement: .navigationBarTrailing) {
-                queueControlButton
-            }
-            #else
-            EnsembleToolbarLeadingSpacer()
-            ToolbarItem(placement: .primaryActionIfAvailable) {
-                NavigationLink {
-                    DownloadManagerSettingsView()
+                    DownloadManagerSettingsView(dependencies: dependencies)
                 } label: {
                     Label("Settings", systemImage: EnsembleDesign.Icon.editPlaylist)
                 }
-            }
-
-            ToolbarItem(placement: .primaryActionIfAvailable) {
                 queueControlButton
             }
-            #endif
         }
         .task {
+            viewModel.start()
             await viewModel.refresh()
         }
         .refreshable {
@@ -108,7 +90,7 @@ public struct DownloadsView: View {
             if viewModel.pendingMutationCount > 0 {
                 Section {
                     NavigationLink {
-                        PendingMutationsView()
+                        PendingMutationsView(dependencies: dependencies)
                     } label: {
                         PendingChangesRow(count: viewModel.pendingMutationCount)
                     }
@@ -145,7 +127,6 @@ public struct DownloadsView: View {
         #else
         .listStyle(.inset)
         #endif
-        .miniPlayerBottomSpacing()
     }
 
     #if os(macOS)
@@ -170,7 +151,7 @@ public struct DownloadsView: View {
             if viewModel.pendingMutationCount > 0 {
                 EnsembleUtilityCardSection {
                     macNavigationRow {
-                        PendingMutationsView()
+                        PendingMutationsView(dependencies: dependencies)
                     } label: {
                         PendingChangesRow(count: viewModel.pendingMutationCount)
                     }
@@ -199,7 +180,6 @@ public struct DownloadsView: View {
                 }
             }
         }
-        .miniPlayerBottomSpacing()
     }
 
     private func macOSLibraryRow(for library: LibraryDownloadSummary) -> some View {
@@ -209,7 +189,8 @@ public struct DownloadsView: View {
                     LibraryDownloadDetailView(
                         sourceCompositeKey: library.sourceCompositeKey,
                         title: displayLibraryTitle(for: library),
-                        nowPlayingVM: nowPlayingVM
+                        nowPlayingVM: nowPlayingVM,
+                        dependencies: dependencies
                     )
                 } label: {
                     HStack {
@@ -316,7 +297,8 @@ public struct DownloadsView: View {
                 LibraryDownloadDetailView(
                     sourceCompositeKey: library.sourceCompositeKey,
                     title: displayLibraryTitle(for: library),
-                    nowPlayingVM: nowPlayingVM
+                    nowPlayingVM: nowPlayingVM,
+                    dependencies: dependencies
                 )
             } label: {
                 EmptyView()
@@ -495,7 +477,7 @@ public struct DownloadsView: View {
 
     @ViewBuilder
     private func destinationView(for item: DownloadedItemSummary) -> some View {
-        DownloadTargetDetailView(summary: item, nowPlayingVM: nowPlayingVM)
+        DownloadTargetDetailView(summary: item, nowPlayingVM: nowPlayingVM, dependencies: dependencies)
     }
 
     private var hasDownloadTargets: Bool {
@@ -555,6 +537,7 @@ public struct DownloadsView: View {
 // MARK: - Supporting Row Views
 
 private struct DownloadedItemRow: View {
+    @Environment(DependencyContainer.self) private var dependencies
     let item: DownloadedItemSummary
     let demoModeEnabled: Bool
 
@@ -611,7 +594,7 @@ private struct DownloadedItemRow: View {
     }
 
     private var sourceDisplayText: String? {
-        guard let context = DependencyContainer.shared.accountManager.sourceLibraryContext(for: item.sourceCompositeKey) else {
+        guard let context = dependencies.accountManager.sourceLibraryContext(for: item.sourceCompositeKey) else {
             return item.sourceDisplayText
         }
         return DemoModeRedaction.sourceDisplaySubtitle(
@@ -709,3 +692,4 @@ private struct RemovalProgressRow: View {
         .padding(.vertical, EnsembleScaffold.UtilityRow.halfRowVerticalPadding)
     }
 }
+#endif

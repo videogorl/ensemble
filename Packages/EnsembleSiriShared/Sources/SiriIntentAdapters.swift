@@ -18,8 +18,34 @@ extension INPlayMediaIntent {
             searchMoodName: search?.moodNames?.first,
             searchMediaIdentifier: search?.mediaIdentifier,
             searchKind: search?.mediaType.ensembleSiriKindHint ?? .unknown,
-            playShuffled: playShuffled
+            playShuffled: playShuffled,
+            queueLocation: playbackQueueLocation.ensembleSiriQueueLocation,
+            repeatMode: playbackRepeatMode.ensembleSiriRepeat
         )
+    }
+}
+
+extension INPlaybackQueueLocation {
+    /// `nil` when Siri named no location; callers treat that as `now`.
+    public var ensembleSiriQueueLocation: SiriPlaybackQueueLocation? {
+        switch self {
+        case .now: return .now
+        case .next: return .next
+        case .later: return .later
+        default: return nil
+        }
+    }
+}
+
+extension INPlaybackRepeatMode {
+    /// `nil` when Siri asked for no repeat change.
+    public var ensembleSiriRepeat: SiriPlaybackRepeat? {
+        switch self {
+        case .none: return .off
+        case .all: return .all
+        case .one: return .one
+        default: return nil
+        }
     }
 }
 

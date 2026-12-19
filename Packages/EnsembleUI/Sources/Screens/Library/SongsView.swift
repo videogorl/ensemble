@@ -9,24 +9,25 @@ import SwiftUI
 #endif
 
 public struct SongsView: View {
-    @Environment(\.dependencies) private var deps
+    @Environment(DependencyContainer.self) private var deps
     @Environment(\.isStageFlowActive) private var isStageFlowActive
-    @EnvironmentObject private var navigationCoordinator: NavigationCoordinator
-    @EnvironmentObject private var sourceActionPresenter: MediaSourceActionPresenter
+    @Environment(NavigationCoordinator.self) private var navigationCoordinator
+    @Environment(MediaSourceActionPresenter.self) private var sourceActionPresenter
     let libraryVM: LibraryViewModel
     let nowPlayingVM: NowPlayingViewModel
-    @State private var showFilterSheet = false
+    @State private var currentTrackId: String?
+    @State private var recentPlaylistTitle: String?
     @State private var selectedAlbum: SongsStageFlowAlbum?
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
     @State private var libraryItemInfoRequest: LibraryItemInfoRequest?
     @State private var cachedStageFlowAlbums: [SongsStageFlowAlbum] = []
     @State private var cachedNativeTrackSections: [NativeTrackListSection] = []
-    @StateObject private var trackSnapshotCache = BrowseSnapshotCache(TrackBrowseSnapshot.empty)
+    private let trackSnapshotCache: BrowseSnapshotCache<TrackBrowseSnapshot>
     @State private var trackContentRevision: UInt64 = 0
     // Targeted observation: only re-evaluate when these specific values change,
-    // not when any of offlineDownloadService's 5+ @Published props update
-    @State private var activeDownloadTrackIdentities: Set<String> = DependencyContainer.shared.offlineDownloadService.activeDownloadTrackIdentities
-    @State private var availabilityGeneration: UInt64 = DependencyContainer.shared.trackAvailabilityResolver.availabilityGeneration
+    // not on every other download-state change
+    private var activeDownloadTrackIdentities: Set<String> { deps.offlineDownloadService.activeDownloadTrackIdentities }
+    private var availabilityGeneration: UInt64 { deps.trackAvailabilityResolver.availabilityGeneration }
     private var canShowLargeScreenSongBrowser: Bool {
         #if os(iOS)
             return UIDevice.current.userInterfaceIdiom != .phone
@@ -42,40 +43,25 @@ public struct SongsView: View {
         )
     }
 
-    private var songsFilterButton: some View {
-        EnsembleBrowseFilterButton(
+    @ViewBuilder
+    private var songsControls: some View {
+        LibraryFilterButton(
             title: "Filter Songs",
             hasActiveFilters: libraryVM.tracksFilterOptions.hasActiveFilters
         ) {
-            showFilterSheet = true
+            FilterSheet(
+                filterOptions: trackFilterOptions,
+                availableGenres: trackSnapshot.availableGenres,
+                showGenreFilter: true
+            )
         }
-    }
-
-    private var songsMoreMenu: some View {
         Menu {
-            Menu {
-                ForEach(TrackSortOption.allCases, id: \.self) { option in
-                    Button {
-                        if libraryVM.trackSortOption == option {
-                            libraryVM.tracksFilterOptions.sortDirection =
-                                libraryVM.tracksFilterOptions.sortDirection == .ascending ? .descending : .ascending
-                        } else {
-                            libraryVM.trackSortOption = option
-                            libraryVM.tracksFilterOptions.sortDirection = option.defaultDirection
-                        }
-                    } label: {
-                        HStack {
-                            Text(option.rawValue)
-                            if libraryVM.trackSortOption == option {
-                                Image(systemName: libraryVM.tracksFilterOptions.sortDirection == .ascending
-                                    ? EnsembleDesign.Icon.chevronUp : EnsembleDesign.Icon.chevronDown)
-                            }
-                        }
-                    }
-                }
-            } label: {
-                Label("Sort By", systemImage: EnsembleDesign.Icon.sort)
-            }
+            EnsembleBrowseSortMenu(
+                model: libraryVM,
+                options: TrackSortOption.allCases,
+                option: \.trackSortOption,
+                filterOptions: \.tracksFilterOptions
+            )
         } label: {
             Image(systemName: EnsembleDesign.Icon.trackActionsCircle)
         }
@@ -85,72 +71,66 @@ public struct SongsView: View {
     public init(libraryVM: LibraryViewModel, nowPlayingVM: NowPlayingViewModel) {
         self.libraryVM = libraryVM
         self.nowPlayingVM = nowPlayingVM
+        self._currentTrackId = State(initialValue: nowPlayingVM.currentTrack?.playbackIdentity)
+        self._recentPlaylistTitle = State(initialValue: nowPlayingVM.lastPlaylistTarget?.title)
+        self.trackSnapshotCache = libraryVM.trackBrowse
+        #if os(macOS)
+        // The first table already displays this snapshot; receiving it must not reload it.
+        let snapshot = libraryVM.trackBrowse.snapshot
+        self._cachedNativeTrackSections = State(initialValue: Self.nativeTrackSections(from: snapshot, sortOption: libraryVM.trackSortOption))
+        #endif
     }
 
     public var body: some View {
-        Group {
-            if trackSnapshot.phase != .idle && !hasLibraryContent {
-                loadingView.refreshable {
-                    await refreshLibrary()
+        LibraryBrowseScreen(
+            title: "Songs",
+            loadingTitle: "Loading songs…",
+            state: LibraryBrowseState(isLoading: trackSnapshot.phase != .idle, hasContent: hasLibraryContent),
+            empty: LibraryBrowseEmptyState(
+                title: "No Songs",
+                icon: EnsembleDesign.Icon.musicNote,
+                recovery: libraryVM.emptyStateRecovery(message: "No songs found in enabled libraries")
+            ),
+            search: LibraryBrowseSearch(
+                text: trackFilterOptions.searchText,
+                prompt: "Filter songs",
+                isVisible: !isStageFlowActive
+            ),
+            hidesChrome: isStageFlowActive,
+            usesToolbarMaterial: !isStageFlowActive,
+            refreshesContent: false,
+            controlsVisible: !isStageFlowActive,
+            refresh: refreshLibrary,
+            controls: { songsControls },
+            content: {
+                if isStageFlowActive {
+                    landscapeAlbumStageFlowView
+                } else {
+                    trackListView
                 }
-            } else if !hasLibraryContent {
-                emptyView.refreshable {
-                    await refreshLibrary()
-                }
-            } else if isStageFlowActive {
-                landscapeAlbumStageFlowView
-            } else {
-                trackListView
             }
-        }
-        #if os(iOS)
-        .navigationBarHidden(isStageFlowActive)
-        .statusBar(hidden: isStageFlowActive)
-        #endif
-        .navigationTitle(isStageFlowActive ? "" : "Songs")
-        .if(!isStageFlowActive) { view in
-            view.searchable(text: trackFilterOptions.searchText, prompt: "Filter songs")
-        }
-        .refreshCommand {
-            await refreshLibrary()
-        }
-        .toolbar {
-            EnsembleBrowseToolbar(isVisible: hasLibraryContent && !isStageFlowActive) {
-                songsFilterButton
-                songsMoreMenu
-            }
-        }
-        .ensembleBrowseToolbarMinimization()
-        .if(!isStageFlowActive) { view in
-            view.toolbarMaterialBackground()
-        }
-        .trackListRuntimeObservation(
-            activeDownloadTrackIdentities: $activeDownloadTrackIdentities,
-            availabilityGeneration: $availabilityGeneration
         )
-        .onReceive(libraryVM.$trackBrowseSnapshot) { snapshot in
-            cacheTrackSnapshot(snapshot)
-            updateNativeTrackSections(from: snapshot.sections)
+        .nowPlayingTrackListObservation(
+            nowPlayingVM: nowPlayingVM,
+            currentTrackId: $currentTrackId,
+            recentPlaylistTitle: $recentPlaylistTitle
+        )
+        .onChange(of: trackSnapshotCache.snapshot, initial: true) { _, snapshot in
+            updateNativeTrackSections(from: snapshot, sortOption: libraryVM.trackSortOption)
             guard isStageFlowActive else { return }
             rebuildCachedStageFlowAlbums(from: snapshot.tracks)
+        }
+        .onChange(of: libraryVM.trackSortOption, initial: true) { _, sortOption in
+            updateNativeTrackSections(from: trackSnapshot, sortOption: sortOption)
         }
         .onChange(of: isStageFlowActive) { isActive in
             guard isActive else { return }
             rebuildCachedStageFlowAlbums(from: trackSnapshot.tracks)
         }
         .onAppear {
-            let snapshot = libraryVM.trackBrowseSnapshot
-            cacheTrackSnapshot(snapshot)
-            updateNativeTrackSections(from: trackSnapshot.sections)
+            updateNativeTrackSections(from: trackSnapshot, sortOption: libraryVM.trackSortOption)
             guard isStageFlowActive else { return }
             rebuildCachedStageFlowAlbums(from: trackSnapshot.tracks)
-        }
-        .sheet(isPresented: $showFilterSheet) {
-            FilterSheet(
-                filterOptions: trackFilterOptions,
-                availableGenres: trackSnapshot.availableGenres,
-                showGenreFilter: true
-            )
         }
     }
 
@@ -161,32 +141,25 @@ public struct SongsView: View {
         }
     }
 
-    private func cacheTrackSnapshot(_ snapshot: TrackBrowseSnapshot) {
-        let previous = trackSnapshotCache.snapshot
-        if !arraysShareStorage(previous.tracks, snapshot.tracks) ||
-            !arraysShareStorage(previous.sections, snapshot.sections) {
-            trackContentRevision &+= 1
-        }
-        trackSnapshotCache.snapshot = snapshot
-    }
-
-    private func updateNativeTrackSections(from sections: [LibraryViewModel.TrackSection]) {
-        let nextSections = nativeTrackSections(from: sections)
+    private func updateNativeTrackSections(from snapshot: TrackBrowseSnapshot, sortOption: TrackSortOption) {
+        let nextSections = Self.nativeTrackSections(from: snapshot, sortOption: sortOption)
         if nextSections != cachedNativeTrackSections {
             cachedNativeTrackSections = nextSections
+            trackContentRevision &+= 1
         }
     }
 
-    private func nativeTrackSections(from sections: [LibraryViewModel.TrackSection]) -> [NativeTrackListSection] {
-        sections.map {
+    static func nativeTrackSections(from snapshot: TrackBrowseSnapshot, sortOption: TrackSortOption) -> [NativeTrackListSection] {
+        if sortOption != .title {
+            return snapshot.tracks.isEmpty ? [] : [NativeTrackListSection(id: "all", title: "", tracks: snapshot.tracks)]
+        }
+        return snapshot.sections.map {
             NativeTrackListSection(id: $0.letter, title: $0.letter, tracks: $0.tracks)
         }
     }
 
     private var trackSnapshot: TrackBrowseSnapshot {
-        trackSnapshotCache.snapshot.hasVisibleContent || trackSnapshotCache.snapshot.phase != .idle
-            ? trackSnapshotCache.snapshot
-            : libraryVM.trackBrowseSnapshot
+        trackSnapshotCache.snapshot
     }
 
     /// StageFlow carousel for landscape mode. MainTabView owns rotation and
@@ -195,101 +168,58 @@ public struct SongsView: View {
         albumStageFlowView
     }
 
-    private var loadingView: some View {
-        EnsembleStateScaffold(kind: .loading, title: "Loading songs…")
-    }
-
     private var hasLibraryContent: Bool {
         trackSnapshot.hasVisibleContent || !libraryVM.tracks.isEmpty
     }
 
-    private var emptyView: some View {
-        EnsembleLibraryEmptyStateScaffold(
-            title: "No Songs",
-            iconSystemName: EnsembleDesign.Icon.musicNote,
-            recovery: libraryVM.emptyStateRecovery(message: "No songs found in enabled libraries"),
-            addSource: { navigationCoordinator.showingAddAccount = true },
-            manageSources: { navigationCoordinator.openProfile() }
-        )
-    }
-
     private var trackListView: some View {
         GeometryReader { geometry in
+            #if os(macOS) || os(tvOS)
+            largeScreenSongBrowserView(width: geometry.size.width)
+            #else
             if usesLargeScreenSongBrowser(for: geometry.size) {
                 largeScreenSongBrowserView(width: geometry.size.width)
             } else {
                 compactTrackListView(width: geometry.size.width)
             }
+            #endif
         }
     }
 
+    #if os(iOS)
     private func compactTrackListView(width: CGFloat) -> some View {
         Group {
             if libraryVM.trackSortOption == .title {
-                #if os(iOS)
-                    SongsTrackListHost(
-                        sections: largeScreenTrackSections,
-                        currentTrackId: nowPlayingVM.currentTrack?.playbackIdentity,
-                        contentRevision: trackContentRevision,
-                        availabilityGeneration: availabilityGeneration,
-                        activeDownloadTrackIdentities: activeDownloadTrackIdentities,
-                        bottomContentInset: TrackListLayoutMetrics.compactMiniPlayerBottomSpacing,
-                        supplementalMetadataWidth: width,
-                        showsSectionIndex: ScrollIndex.isVisible(forContainerWidth: width),
-                        interactionModel: largeScreenTrackInteractionModel,
-                        tableHeaderContent: songsTableHeaderContent,
-                        tableFooterContent: songsCountFooterContent,
-                        onRefresh: refreshLibrary
-                    ) { track, _ in
-                        playAvailableTrack(track)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                #else
-                    SongsTrackListHost(
-                        sections: largeScreenTrackSections,
-                        currentTrackId: nowPlayingVM.currentTrack?.playbackIdentity,
-                        contentRevision: trackContentRevision,
-                        availabilityGeneration: availabilityGeneration,
-                        activeDownloadTrackIdentities: activeDownloadTrackIdentities,
-                        bottomContentInset: TrackListLayoutMetrics.compactMiniPlayerBottomSpacing,
-                        usesDynamicTableHeaderHeight: true,
-                        supplementalMetadataWidth: width,
-                        showsSectionIndex: ScrollIndex.isVisible(forContainerWidth: width),
-                        interactionModel: largeScreenTrackInteractionModel,
-                        tableHeaderContent: songsTableHeaderContent,
-                        tableFooterContent: songsCountFooterContent,
-                        onRefresh: refreshLibrary
-                    ) { track, _ in
-                        playTrack(track)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                #endif
+                TrackListHost(
+                    sections: trackSections,
+                    configuration: songsTrackListConfiguration(
+                        width: width,
+                        showsSectionIndex: ScrollIndex.isVisible(forContainerWidth: width)
+                    ),
+                    tableHeaderContent: songsTableHeaderContent,
+                    tableFooterContent: songsCountFooterContent,
+                    onRefresh: refreshLibrary
+                ) { track, index in
+                    playAvailableTrack(track, index: index)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                #if os(iOS)
-                    SongsTrackListHost(
-                        tracks: trackSnapshot.tracks,
-                        currentTrackId: nowPlayingVM.currentTrack?.playbackIdentity,
-                        contentRevision: trackContentRevision,
-                        availabilityGeneration: availabilityGeneration,
-                        activeDownloadTrackIdentities: activeDownloadTrackIdentities,
-                        bottomContentInset: TrackListLayoutMetrics.compactMiniPlayerBottomSpacing,
-                        supplementalMetadataWidth: width,
-                        interactionModel: largeScreenTrackInteractionModel,
-                        tableHeaderContent: songsTableHeaderContent,
-                        tableFooterContent: songsCountFooterContent,
-                        onRefresh: refreshLibrary
-                    ) { track, index in
-                        playAvailableTrack(track, index: index)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                #else
-                    unsortedTrackListContent(width: width)
-                #endif
+                TrackListHost(
+                    sections: trackSections,
+                    configuration: songsTrackListConfiguration(width: width),
+                    tableHeaderContent: songsTableHeaderContent,
+                    tableFooterContent: songsCountFooterContent,
+                    onRefresh: refreshLibrary
+                ) { track, index in
+                    playAvailableTrack(track, index: index)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .playlistActionPresentation(request: $playlistActionRequest, nowPlayingVM: nowPlayingVM)
         .libraryItemInfoPresentation(request: $libraryItemInfoRequest)
     }
+    #endif
 
     private var songsGenreChipBar: some View {
         GenreFilterHeader(
@@ -363,55 +293,56 @@ public struct SongsView: View {
     }
 
     private func largeScreenIndexedSongList(width: CGFloat, tableHeaderContent: AnyView? = nil) -> some View {
-        SongsTrackListHost(
-            sections: largeScreenTrackSections,
-            currentTrackId: nowPlayingVM.currentTrack?.playbackIdentity,
-            contentRevision: trackContentRevision,
-            availabilityGeneration: availabilityGeneration,
-            activeDownloadTrackIdentities: activeDownloadTrackIdentities,
-            bottomContentInset: largeScreenSongListBottomInset,
-            usesDynamicTableHeaderHeight: tableHeaderContent != nil,
-            supplementalMetadataWidth: width,
-            showsSectionIndex: ScrollIndex.isVisible(forContainerWidth: width),
-            interactionModel: largeScreenTrackInteractionModel,
+        TrackListHost(
+            sections: trackSections,
+            configuration: songsTrackListConfiguration(
+                width: width,
+                showsSectionIndex: ScrollIndex.isVisible(forContainerWidth: width),
+                usesDynamicTableHeaderHeight: tableHeaderContent != nil
+            ),
             tableHeaderContent: tableHeaderContent,
             tableFooterContent: songsCountFooterContent,
             onRefresh: refreshLibrary
-        ) { track, _ in
-            playTrack(track)
+        ) { track, index in
+            playTrack(track, index: index)
         }
     }
 
     private func largeScreenFlatSongList(width: CGFloat, tableHeaderContent: AnyView? = nil) -> some View {
-        SongsTrackListHost(
-            tracks: trackSnapshot.tracks,
-            currentTrackId: nowPlayingVM.currentTrack?.playbackIdentity,
-            contentRevision: trackContentRevision,
-            availabilityGeneration: availabilityGeneration,
-            activeDownloadTrackIdentities: activeDownloadTrackIdentities,
-            bottomContentInset: largeScreenSongListBottomInset,
-            usesDynamicTableHeaderHeight: tableHeaderContent != nil,
-            supplementalMetadataWidth: width,
-            interactionModel: largeScreenTrackInteractionModel,
+        TrackListHost(
+            sections: trackSections,
+            configuration: songsTrackListConfiguration(
+                width: width,
+                usesDynamicTableHeaderHeight: tableHeaderContent != nil
+            ),
             tableHeaderContent: tableHeaderContent,
             tableFooterContent: songsCountFooterContent,
             onRefresh: refreshLibrary
-        ) { track, _ in
-            playTrack(track)
+        ) { track, index in
+            playTrack(track, index: index)
         }
     }
 
-    private var largeScreenSongListBottomInset: CGFloat {
-        #if os(macOS)
-            return TrackListLayoutMetrics.compactMiniPlayerBottomSpacing
-        #else
-            return TrackListLayoutMetrics.miniPlayerBottomSpacing
-        #endif
+    private func songsTrackListConfiguration(
+        width: CGFloat,
+        showsSectionIndex: Bool = false,
+        usesDynamicTableHeaderHeight: Bool = false
+    ) -> NativeTrackListConfiguration {
+        NativeTrackListConfiguration(
+            showsSectionIndex: showsSectionIndex,
+            usesDynamicTableHeaderHeight: usesDynamicTableHeaderHeight,
+            supplementalMetadataWidth: width,
+            currentTrackId: currentTrackId,
+            contentRevision: trackContentRevision,
+            availabilityGeneration: availabilityGeneration,
+            activeDownloadTrackIdentities: activeDownloadTrackIdentities,
+            interactionModel: largeScreenTrackInteractionModel
+        )
     }
 
-    private var largeScreenTrackSections: [NativeTrackListSection] {
+    private var trackSections: [NativeTrackListSection] {
         cachedNativeTrackSections.isEmpty && !trackSnapshot.sections.isEmpty
-            ? nativeTrackSections(from: trackSnapshot.sections)
+            ? Self.nativeTrackSections(from: trackSnapshot, sortOption: libraryVM.trackSortOption)
             : cachedNativeTrackSections
     }
 
@@ -420,7 +351,7 @@ public struct SongsView: View {
             nowPlayingVM: nowPlayingVM,
             deps: deps,
             navigationCoordinator: navigationCoordinator,
-            recentPlaylistTitle: nowPlayingVM.lastPlaylistTarget?.title,
+            recentPlaylistTitle: recentPlaylistTitle,
             mutationCandidates: libraryVM.mutationCandidates(for:),
             sourceActionPresenter: sourceActionPresenter
         ) { tracks in
@@ -430,22 +361,21 @@ public struct SongsView: View {
         }
     }
 
-    private func playTrack(_ track: Track) {
+    private func playbackIndex(for track: Track, proposed index: Int, matching identity: KeyPath<Track, String>) -> Int?
+    {
         let tracks = trackSnapshot.tracks
-        if let globalIndex = tracks.firstIndex(where: { $0.playbackIdentity == track.playbackIdentity }) {
-            nowPlayingVM.play(tracks: tracks, startingAt: globalIndex)
-        }
+        let id = track[keyPath: identity]
+        if tracks.indices.contains(index), tracks[index][keyPath: identity] == id { return index }
+        return tracks.firstIndex { $0[keyPath: identity] == id }
     }
 
-    private func playAvailableTrack(_ track: Track) {
-        guard let globalIndex = trackSnapshot.tracks.firstIndex(where: { $0.sourceScopedID == track.sourceScopedID }) else {
-            return
-        }
-
-        playAvailableTrack(track, index: globalIndex)
+    private func playTrack(_ track: Track, index: Int) {
+        guard let index = playbackIndex(for: track, proposed: index, matching: \.playbackIdentity) else { return }
+        nowPlayingVM.play(tracks: trackSnapshot.tracks, startingAt: index)
     }
 
     private func playAvailableTrack(_ track: Track, index: Int) {
+        guard let index = playbackIndex(for: track, proposed: index, matching: \.sourceScopedID) else { return }
         let availability = deps.trackAvailabilityResolver.availability(for: track)
         guard availability.canPlay else {
             deps.toastCenter.show(
@@ -461,30 +391,6 @@ public struct SongsView: View {
         }
 
         nowPlayingVM.play(tracks: trackSnapshot.tracks, startingAt: index)
-    }
-
-    /// Non-indexed table backend used by non-phone platforms.
-    private func unsortedTrackListContent(width: CGFloat? = nil) -> some View {
-        #if os(iOS)
-            EmptyView()
-        #else
-            SongsTrackListHost(
-                tracks: trackSnapshot.tracks,
-                currentTrackId: nowPlayingVM.currentTrack?.playbackIdentity,
-                contentRevision: trackContentRevision,
-                availabilityGeneration: availabilityGeneration,
-                activeDownloadTrackIdentities: activeDownloadTrackIdentities,
-                bottomContentInset: TrackListLayoutMetrics.compactMiniPlayerBottomSpacing,
-                usesDynamicTableHeaderHeight: true,
-                supplementalMetadataWidth: width,
-                interactionModel: largeScreenTrackInteractionModel,
-                tableHeaderContent: songsTableHeaderContent,
-                tableFooterContent: songsCountFooterContent,
-                onRefresh: refreshLibrary
-            ) { track, _ in
-                playTrack(track)
-            }
-        #endif
     }
 
     private func presentPlaylistPicker(with tracks: [Track]) {
@@ -510,8 +416,8 @@ public struct SongsView: View {
             },
             titleContent: { $0.title },
             subtitleContent: { $0.artistName },
-            resolvePlaybackTracks: { album in
-                await resolveStageFlowTracks(for: album)
+            resolvePlayback: { album in
+                (await resolveStageFlowTracks(for: album), PlaylistQueueOrigins())
             },
             selectedItem: $selectedAlbum
         )

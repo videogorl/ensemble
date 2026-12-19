@@ -1,37 +1,34 @@
+import AsyncAlgorithms
 import Combine
+import EnsembleCloud
+import EnsembleSupport
 import Foundation
 import SwiftUI
 
-/// Rating states for the three-state heart button
-public enum TrackRating: Equatable {
-    case none // No rating (empty heart)
-    case disliked // 1 star (broken heart)
-    case loved // 5 stars (filled heart)
+public enum NowPlayingDrawer: String, CaseIterable, Sendable {
+    case queue, lyrics, info
 
-    public var icon: String {
+    public var title: String {
         switch self {
-        case .none: return "heart"
-        case .disliked: return "heart.slash"
-        case .loved: return "heart.fill"
+        case .queue: return "Queue"
+        case .lyrics: return "Lyrics"
+        case .info: return "Info"
         }
     }
 
-    var plexRating: Int? {
-        switch self {
-        case .none: return nil // 0 removes rating
-        case .disliked: return 2 // 1 star = 2
-        case .loved: return 10 // 5 stars = 10
+    public init?(_ page: NowPlayingAutomationRequest.Page) {
+        switch page {
+        case .queue: self = .queue
+        case .lyrics: self = .lyrics
+        case .info: self = .info
+        case .controls: return nil
         }
     }
+}
 
-    static func from(rating: Int) -> TrackRating {
-        switch rating {
-        case 0: return .none
-        case 1 ... 4: return .disliked
-        case 5 ... 10: return .loved
-        default: return .none
-        }
-    }
+public struct NowPlayingDrawerPull: Equatable, Sendable {
+    public let drawer: NowPlayingDrawer
+    public let progress: Double
 }
 
 public struct PlaylistServerOption: Identifiable, Equatable {
@@ -48,6 +45,11 @@ public struct LastPlaylistTarget: Equatable, Sendable, Codable {
     public let id: String
     public let title: String
     public let sourceCompositeKey: String?
+
+    /// A Shared Playlist target is kept as pins keep one: its row ID and no source key.
+    public var cloudPlaylistID: CloudPlaylistID? {
+        sourceCompositeKey == nil ? Playlist(id: id, key: Playlist.cloudPlaylistKey, title: title).cloudPlaylistID : nil
+    }
 }
 
 public enum PlaylistActionError: LocalizedError {
@@ -62,32 +64,27 @@ public enum PlaylistActionError: LocalizedError {
 }
 
 @MainActor
-public final class NowPlayingViewModel: ObservableObject {
-    @Published public private(set) var currentTrack: Track?
-    @Published public private(set) var playbackState: PlaybackState = .stopped
-    @Published public private(set) var duration: TimeInterval = 0
-    @Published public private(set) var queue: [QueueItem] = []
-    @Published public private(set) var currentQueueIndex: Int = -1
-
-    /// The QueueItem currently playing (includes queued streaming quality)
-    public var currentQueueItem: QueueItem? {
-        guard currentQueueIndex >= 0, currentQueueIndex < queue.count else { return nil }
-        return queue[currentQueueIndex]
+@Observable
+public final class NowPlayingViewModel {
+    public private(set) var currentTrack: Track? {
+        didSet { handleCurrentTrackSet() }
     }
-
-    @Published public private(set) var playbackHistory: [QueueItem] = []
-    @Published public private(set) var isShuffleEnabled = false
-    @Published public private(set) var repeatMode: RepeatMode = .off
+    public private(set) var playbackState: PlaybackState = .stopped {
+        didSet { playbackProjection.updatePlaybackState(playbackState) }
+    }
+    public private(set) var duration: TimeInterval = 0
+    public private(set) var isShuffleEnabled = false {
+        didSet { playbackProjection.updateShuffle(isShuffleEnabled) }
+    }
+    public private(set) var repeatMode: RepeatMode = .off {
+        didSet { playbackProjection.updateRepeatMode(repeatMode) }
+    }
     // waveformHeights uses CurrentValueSubject to avoid firing objectWillChange
     // at ~10Hz — only ControlsCard needs this, not all 4 NP cards.
     private let _waveformHeights = CurrentValueSubject<[Double], Never>([])
     public var waveformHeights: [Double] {
         get { _waveformHeights.value }
         set { _waveformHeights.send(newValue) }
-    }
-
-    public var waveformHeightsPublisher: AnyPublisher<[Double], Never> {
-        _waveformHeights.eraseToAnyPublisher()
     }
 
     /// Playback progress is high-frequency like waveform heights. The published
@@ -97,33 +94,64 @@ public final class NowPlayingViewModel: ObservableObject {
         playbackProjection.progressPublisher
     }
 
-    @Published public var currentRating: TrackRating = .none
-    @Published public private(set) var isAutoplayEnabled = false
-    @Published public private(set) var isSmartMixEnabled = false
-    @Published public private(set) var autoplayTracks: [Track] = []
-    @Published public private(set) var isAutoplayActive = false
-    @Published public private(set) var radioMode: RadioMode = .off
-    @Published public private(set) var recommendationsExhausted = false
-    @Published public var showHistory: Bool = false
-    /// Persists the selected card page (0: Queue, 1: Controls, 2: Lyrics, 3: Info) across sheet dismiss/reopen
-    @Published public var currentPage: Int = 1
-    @Published public private(set) var isPlaylistMutationInProgress = false
-    @Published public private(set) var isQueueReplacementConfirmationPresented = false
-    @Published public var lastPlaylistTarget: LastPlaylistTarget?
-    public var lastPlaylistTargetPublisher: AnyPublisher<LastPlaylistTarget?, Never> {
-        $lastPlaylistTarget.eraseToAnyPublisher()
+    public var currentRating: MediaRating = .unrated {
+        didSet { ratingProjection.updateCurrentRating(currentRating) }
+    }
+    public private(set) var isAutoplayEnabled = false {
+        didSet { queueProjection.updateAutoplayEnabled(isAutoplayEnabled) }
+    }
+    public private(set) var isSmartMixEnabled = false {
+        didSet { queueProjection.updateSmartMixEnabled(isSmartMixEnabled) }
+    }
+    public private(set) var autoplayTracks: [Track] = []
+    public private(set) var radioMode: RadioMode = .off
+    public private(set) var recommendationsExhausted = false {
+        didSet { queueProjection.updateRecommendationsExhausted(recommendationsExhausted) }
+    }
+    public var showHistory: Bool = false {
+        didSet { queueProjection.updateShowHistory(showHistory) }
+    }
+    public private(set) var drawer: NowPlayingDrawer?
+    public private(set) var drawerPull: NowPlayingDrawerPull?
+
+    public func setDrawer(_ drawer: NowPlayingDrawer?) {
+        drawerPull = nil
+        self.drawer = drawer
     }
 
-    @Published private var optimisticTrackRatingsByIdentity: [String: Int] = [:]
+    public func updateDrawerPull(for drawer: NowPlayingDrawer, progress: Double) {
+        guard drawer != self.drawer, progress.isFinite else { return }
+        drawerPull = NowPlayingDrawerPull(drawer: drawer, progress: min(max(progress, 0), 1))
+    }
+
+    public func finishDrawerPull(open: Bool) {
+        if open, let drawerPull { drawer = drawerPull.drawer }
+        drawerPull = nil
+    }
+
+    public private(set) var isPlaylistMutationInProgress = false
+    public private(set) var isQueueReplacementConfirmationPresented = false
+    public var lastPlaylistTarget: LastPlaylistTarget?
+
+    private var optimisticTrackRatingsByIdentity: [String: Int] = [:] {
+        didSet { ratingProjection.updateDisplayRatings(optimisticTrackRatingsByIdentity) }
+    }
     private var optimisticTrackFavoritesByIdentity: [String: Bool] = [:]
-    @Published private var acceptedSourceLibraryCatalogIDs = Set<String>()
-    @Published private var sourceLibraryCatalogIDsInFlight = Set<String>()
+    private var acceptedSourceLibraryCatalogIDs = Set<String>()
+    private var sourceLibraryCatalogIDsInFlight = Set<String>()
+    private var playlistRemovalsInFlight = Set<String>()
     /// Mirrors TrackAvailabilityResolver generation to drive isCurrentTrackPlayable re-evaluation
-    @Published private var availabilityGeneration: UInt64 = 0
+    private var availabilityGeneration: UInt64 = 0 {
+        didSet { publishCurrentTrackAvailability() }
+    }
 
     // Lyrics state driven by LyricsService
-    @Published public private(set) var lyricsState: LyricsState = .notAvailable
-    @Published public private(set) var lyricsSource: LyricsSource = .none
+    public private(set) var lyricsState: LyricsState = .notAvailable {
+        didSet { lyricsProjection.updateLyricsState(lyricsState) }
+    }
+    public private(set) var lyricsSource: LyricsSource = .none {
+        didSet { lyricsProjection.updateLyricsSource(lyricsSource) }
+    }
     // High-frequency lyrics properties use CurrentValueSubject to avoid firing
     // objectWillChange every ~0.5s — only LyricsCard needs these, not all 4 NP cards.
     private let _currentLyricsLineIndex = CurrentValueSubject<Int?, Never>(nil)
@@ -168,32 +196,51 @@ public final class NowPlayingViewModel: ObservableObject {
     }
 
     /// Pre-computed set of line indices that have an instrumental gap AFTER them
-    @Published public private(set) var instrumentalGapAfterIndices: Set<Int> = []
+    public private(set) var instrumentalGapAfterIndices: Set<Int> = [] {
+        didSet { lyricsProjection.updateInstrumentalGapAfterIndices(instrumentalGapAfterIndices) }
+    }
     /// Whether there's an instrumental gap before the first lyric
-    @Published public private(set) var hasIntroInstrumentalGap: Bool = false
+    public private(set) var hasIntroInstrumentalGap: Bool = false {
+        didSet { lyricsProjection.updateHasIntroInstrumentalGap(hasIntroInstrumentalGap) }
+    }
     /// Whether there's an instrumental gap after the last lyric (outro)
-    @Published public private(set) var hasOutroInstrumentalGap: Bool = false
+    public private(set) var hasOutroInstrumentalGap: Bool = false {
+        didSet { lyricsProjection.updateHasOutroInstrumentalGap(hasOutroInstrumentalGap) }
+    }
 
     // Instrumental mode (vocal attenuation)
-    @Published public private(set) var isInstrumentalModeActive: Bool = false
+    public private(set) var isInstrumentalModeActive: Bool = false {
+        didSet { lyricsProjection.updateInstrumentalModeActive(isInstrumentalModeActive) }
+    }
     public let isInstrumentalModeSupported: Bool = InstrumentalModeCapability.isSupported
-    @Published public private(set) var hasChordLyrics: Bool = false
-    @Published public private(set) var isChordModeEnabled: Bool = false
-    @Published public private(set) var isDisplayingChordLyrics: Bool = false
+    public private(set) var hasChordLyrics: Bool = false {
+        didSet { lyricsProjection.updateHasChordLyrics(hasChordLyrics) }
+    }
+    public private(set) var isChordModeEnabled: Bool = false {
+        didSet { lyricsProjection.updateChordModeEnabled(isChordModeEnabled) }
+    }
+    public private(set) var isDisplayingChordLyrics: Bool = false {
+        didSet { lyricsProjection.updateDisplayingChordLyrics(isDisplayingChordLyrics) }
+    }
 
     private let playbackService: PlaybackServiceProtocol
     private let syncCoordinator: SyncCoordinator
     private let libraryRepository: LibraryRepositoryProtocol
     private let navigationCoordinator: NavigationCoordinator
     private let toastCenter: ToastCenter
+    private let mutationCoordinator: MutationCoordinator
     private let trackRatingLocalStore: TrackRatingLocalStoring
-    private let playlistMutationWorkflow: PlaylistMutationWorkflow
     private let playlistActionService = PlaylistActionService()
-    private let trackRatingMutationWorkflow: TrackRatingMutationWorkflow
     private let trackAvailabilityResolver: TrackAvailabilityResolver
     private let lyricsService: LyricsService
+    private let artworkLoader: ArtworkLoaderProtocol
+    private let foregroundWorkScheduler: ForegroundWorkScheduling
     private let hiddenMediaStore: HiddenMediaStore
+    private let mergedAssetResolver: MergedAssetResolver
+    public private(set) var artistAssetPoolRevision: UInt64 = 0
     private var cancellables = Set<AnyCancellable>()
+    @ObservationIgnored private var subscriptions: [StreamSubscription] = []
+    private var isStarted = false
     private var currentQueueIdentity: [String]?
     private var hiddenPlaybackScopeDepth = 0
 
@@ -205,17 +252,27 @@ public final class NowPlayingViewModel: ObservableObject {
 
     // Artwork loading state
     private var artworkLoadTask: Task<Void, Never>?
-    private var blurGenerationTask: Task<Void, Never>?
+    private var backdropPreparationTask: Task<Void, Never>?
+    @ObservationIgnored private let artistBackdrops: NSCache<NSArray, ArtistBackdrop> = {
+        let cache = NSCache<NSArray, ArtistBackdrop>()
+        cache.countLimit = 128
+        return cache
+    }()
     private var currentTrackMetadataRefreshTask: Task<Void, Never>?
     private var currentLoadTrackIdentity: String?
 
     // Track if we're currently updating the rating to prevent overwriting
-    private var isUpdatingRating = false
-    private var favoriteUpdatesInFlight = Set<String>()
-    private var pendingQueueReplacement: QueueReplacementAction?
+    @ObservationIgnored private let trackRatingChanges = LatestChangeQueue<Int>()
+    @ObservationIgnored private var lastPlaybackTrack: Track?
+    private var pendingQueueReplacement: (action: QueueReplacementAction, onConfirmed: (() -> Task<Void, Never>?)?)?
     var isArtworkLoadingEnabledForTesting = true
     var trackRatingMutationHandlerForTesting: ((Track, Int?) async throws -> Void)?
     var trackRatingStoreHandlerForTesting: ((Track, Int) async throws -> Void)?
+
+    @ObservationIgnored private let libraryChanges: LibraryChanges?
+    @ObservationIgnored private let cloudPlaylistService: CloudPlaylistService?
+    @ObservationIgnored private var startedSharedPlaylist:
+        (target: CloudPlaylistService.PersonalTarget, request: PlaybackStartContext.Request)?
 
     public init(
         playbackService: PlaybackServiceProtocol,
@@ -225,101 +282,71 @@ public final class NowPlayingViewModel: ObservableObject {
         toastCenter: ToastCenter,
         mutationCoordinator: MutationCoordinator,
         trackRatingLocalStore: TrackRatingLocalStoring = TrackRatingLocalStore(coreDataStack: .shared),
-        playlistMutationWorkflow: PlaylistMutationWorkflow? = nil,
-        trackRatingMutationWorkflow: TrackRatingMutationWorkflow? = nil,
         trackAvailabilityResolver: TrackAvailabilityResolver,
         lyricsService: LyricsService,
-        hiddenMediaStore: HiddenMediaStore? = nil
+        artworkLoader: ArtworkLoaderProtocol,
+        foregroundWorkScheduler: ForegroundWorkScheduling,
+        hiddenMediaStore: HiddenMediaStore? = nil,
+        libraryChanges: LibraryChanges? = nil,
+        cloudPlaylistService: CloudPlaylistService? = nil,
+        mergedAssetResolver: MergedAssetResolver? = nil
     ) {
+        self.libraryChanges = libraryChanges
+        self.cloudPlaylistService = cloudPlaylistService
         self.playbackService = playbackService
         self.syncCoordinator = syncCoordinator
         self.libraryRepository = libraryRepository
         self.navigationCoordinator = navigationCoordinator
         self.toastCenter = toastCenter
+        self.mutationCoordinator = mutationCoordinator
         self.trackRatingLocalStore = trackRatingLocalStore
-        self.playlistMutationWorkflow = playlistMutationWorkflow ?? PlaylistMutationWorkflow(mutator: mutationCoordinator)
-        self.trackRatingMutationWorkflow = trackRatingMutationWorkflow ?? TrackRatingMutationWorkflow(mutator: mutationCoordinator)
         self.trackAvailabilityResolver = trackAvailabilityResolver
         self.lyricsService = lyricsService
-        self.hiddenMediaStore = hiddenMediaStore ?? .shared
+        self.artworkLoader = artworkLoader
+        self.foregroundWorkScheduler = foregroundWorkScheduler
+        let resolvedHiddenMediaStore = hiddenMediaStore ?? .shared
+        self.hiddenMediaStore = resolvedHiddenMediaStore
+        self.mergedAssetResolver =
+            mergedAssetResolver
+            ?? MergedAssetResolver(
+                libraryRepository: libraryRepository,
+                syncCoordinator: syncCoordinator,
+                hiddenMediaStore: resolvedHiddenMediaStore
+            )
         lyricsProjection = NowPlayingLyricsProjection(isInstrumentalModeSupported: InstrumentalModeCapability.isSupported)
         lastPlaylistTarget = syncCoordinator.lastPlaylistTarget
-        setupBindings()
     }
 
-    private func setupBindings() {
-        // Keep this before the playback-service subscriptions so an already-restored
-        // current track is projected and repaired when the view model is created.
-        $currentTrack
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] track in
-                guard let self else { return }
-                self.refreshCurrentTrackMetadataIfNeeded(track)
-                self.playbackProjection.updateCurrentTrack(track)
-                self.ratingProjection.updateCurrentTrack(
-                    track,
-                    displayRating: track.map { self.trackDisplayRating(for: $0) }
-                )
-                if track == nil {
-                    self.duration = 0
-                } else {
-                    self.duration = self.playbackService.duration
-                }
-                self.publishPlaybackProjectionSnapshot()
-                self.publishCurrentTrackAvailability()
-            }
-            .store(in: &cancellables)
+    /// Starts playback, lyrics, availability, and artwork observation and
+    /// projects the current values. Scene owners call it right after building
+    /// the model so the first frame is complete. Safe to call again.
+    public func start() {
+        guard !isStarted else { return }
+        isStarted = true
+        queueProjection.bind(to: playbackService)
+        syncProjections()
+        handleCurrentTrackSet()
 
-        playbackService.currentTrackPublisher
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] track in
-                guard let self else { return }
-                self.setIfChanged(\.currentTrack, track)
-            }
-            .store(in: &cancellables)
-
-        playbackService.playbackStatePublisher
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] state in
-                self?.setIfChanged(\.playbackState, state)
-            }
-            .store(in: &cancellables)
-
-        playbackService.queuePublisher
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] queue in
-                guard let self else { return }
-                self.setIfChanged(\.queue, queue)
-            }
-            .store(in: &cancellables)
-
-        playbackService.currentQueueIndexPublisher
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] index in
-                self?.setIfChanged(\.currentQueueIndex, index)
-            }
-            .store(in: &cancellables)
-
-        playbackService.historyPublisher
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] history in
-                self?.setIfChanged(\.playbackHistory, history)
-            }
-            .store(in: &cancellables)
-
-        playbackService.shufflePublisher
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] isEnabled in
-                self?.setIfChanged(\.isShuffleEnabled, isEnabled)
-            }
-            .store(in: &cancellables)
-
-        playbackService.repeatModePublisher
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] mode in
-                self?.setIfChanged(\.repeatMode, mode)
-            }
-            .store(in: &cancellables)
+        // One subscription to the playback snapshot; each field updates only when it changes.
+        subscriptions.append(playbackService.snapshots().observe(self) { model, snapshot in
+                model.setIfChanged(\.currentTrack, snapshot.currentTrack)
+                model.showPlaybackRatingIfChanged(snapshot.currentTrack)
+                model.setIfChanged(\.playbackState, snapshot.playbackState)
+                model.recordSharedPlaylistPlayIfStarted(snapshot.playbackState)
+                // Queue changes also reset chord presentation after the active queue is replaced.
+                // The queue projection independently owns the UI-facing values.
+                model.resetChordModeIfQueueRebuilt(snapshot.queue)
+                model.setIfChanged(\.isShuffleEnabled, snapshot.isShuffleEnabled)
+                model.setIfChanged(\.repeatMode, snapshot.repeatMode)
+                model.setIfChanged(\.isAutoplayEnabled, snapshot.isAutoplayEnabled)
+                model.setIfChanged(\.isSmartMixEnabled, snapshot.isSmartMixEnabled)
+                model.playbackProjection.updateSmartMixTransitionActive(snapshot.isSmartMixTransitionActive)
+                model.playbackProjection.updateScanStatus(snapshot.scanStatus)
+                model.setIfChanged(\.autoplayTracks, snapshot.autoplayTracks)
+                model.setIfChanged(\.radioMode, snapshot.radioMode)
+                model.setIfChanged(\.recommendationsExhausted, snapshot.recommendationsExhausted)
+                model.setIfChanged(\.isInstrumentalModeActive, snapshot.isInstrumentalModeActive)
+        })
 
         playbackService.waveformPublisher
             .receive(on: DispatchQueue.main)
@@ -332,169 +359,26 @@ public final class NowPlayingViewModel: ObservableObject {
             }
             .store(in: &cancellables)
 
-        playbackService.autoplayEnabledPublisher
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] isEnabled in
-                self?.setIfChanged(\.isAutoplayEnabled, isEnabled)
-            }
-            .store(in: &cancellables)
+        subscriptions.append(syncCoordinator.snapshots().map(\.lastPlaylistTarget).removeDuplicates().observe(self) { model, target in
+            model.setIfChanged(\.lastPlaylistTarget, target)
+        })
 
-        playbackService.smartMixEnabledPublisher
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] isEnabled in
-                self?.setIfChanged(\.isSmartMixEnabled, isEnabled)
-            }
-            .store(in: &cancellables)
-
-        playbackService.smartMixTransitionActivePublisher
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] isActive in
-                self?.playbackProjection.updateSmartMixTransitionActive(isActive)
-            }
-            .store(in: &cancellables)
-
-        playbackService.autoplayTracksPublisher
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] tracks in
-                self?.setIfChanged(\.autoplayTracks, tracks)
-            }
-            .store(in: &cancellables)
-
-        playbackService.autoplayActivePublisher
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] isActive in
-                self?.setIfChanged(\.isAutoplayActive, isActive)
-            }
-            .store(in: &cancellables)
-
-        playbackService.radioModePublisher
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] mode in
-                self?.setIfChanged(\.radioMode, mode)
-            }
-            .store(in: &cancellables)
-
-        playbackService.recommendationsExhaustedPublisher
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] isExhausted in
-                self?.setIfChanged(\.recommendationsExhausted, isExhausted)
-            }
-            .store(in: &cancellables)
-
-        playbackService.instrumentalModeActivePublisher
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] isActive in
-                self?.setIfChanged(\.isInstrumentalModeActive, isActive)
-            }
-            .store(in: &cancellables)
-
-        syncCoordinator.$lastPlaylistTarget
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] target in
-                self?.setIfChanged(\.lastPlaylistTarget, target)
-            }
-            .store(in: &cancellables)
-
-        NotificationCenter.default.publisher(for: CacheManager.artworkCachesDidClear)
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                guard let self else { return }
-                self.artworkLoadTask?.cancel()
-                self.blurGenerationTask?.cancel()
-                self.artworkProjection.clear(track: self.currentTrack)
-                if let currentTrack = self.currentTrack,
-                   self.isArtworkLoadingEnabledForTesting {
-                    self.loadArtworkImage(for: currentTrack)
+        if let libraryChanges {
+            subscriptions.append(libraryChanges.events([.artworkCachesCleared]).observe(self) { model, _ in
+                    model.artistBackdrops.removeAllObjects()
+                model.artworkLoadTask?.cancel()
+                    model.backdropPreparationTask?.cancel()
+                model.artworkProjection.clear(track: model.currentTrack)
+                if let currentTrack = model.currentTrack, model.isArtworkLoadingEnabledForTesting {
+                    model.loadArtworkImage(for: currentTrack)
                 }
-            }
-            .store(in: &cancellables)
+            })
+        }
 
-        $playbackState
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] state in
-                self?.playbackProjection.updatePlaybackState(state)
-            }
-            .store(in: &cancellables)
-
-        $queue
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] queue in
-                guard let self else { return }
-                self.resetChordModeIfQueueRebuilt(queue)
-                self.queueProjection.updateQueue(queue)
-            }
-            .store(in: &cancellables)
-
-        $currentQueueIndex
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] index in
-                guard let self else { return }
-                self.queueProjection.updateCurrentQueueIndex(index)
-            }
-            .store(in: &cancellables)
-
-        $playbackHistory
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] history in
-                self?.queueProjection.updatePlaybackHistory(history)
-            }
-            .store(in: &cancellables)
-
-        $isShuffleEnabled
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] isEnabled in
-                self?.playbackProjection.updateShuffle(isEnabled)
-            }
-            .store(in: &cancellables)
-
-        $repeatMode
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] mode in
-                self?.playbackProjection.updateRepeatMode(mode)
-            }
-            .store(in: &cancellables)
-
-        $showHistory
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] isShowing in
-                self?.queueProjection.updateShowHistory(isShowing)
-            }
-            .store(in: &cancellables)
-
-        $isAutoplayEnabled
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] isEnabled in
-                self?.queueProjection.updateAutoplayEnabled(isEnabled)
-            }
-            .store(in: &cancellables)
-
-        $isSmartMixEnabled
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] isEnabled in
-                self?.queueProjection.updateSmartMixEnabled(isEnabled)
-            }
-            .store(in: &cancellables)
-
-        $recommendationsExhausted
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] isExhausted in
-                self?.queueProjection.updateRecommendationsExhausted(isExhausted)
-            }
-            .store(in: &cancellables)
-
-        $currentRating
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] rating in
-                self?.ratingProjection.updateCurrentRating(rating)
-            }
-            .store(in: &cancellables)
-
-        $optimisticTrackRatingsByIdentity
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] ratings in
-                self?.ratingProjection.updateDisplayRatings(ratings)
-            }
-            .store(in: &cancellables)
+        subscriptions += mergedAssetResolver.observePoolChanges(for: self) { model in
+            model.artistBackdrops.removeAllObjects()
+            model.artistAssetPoolRevision &+= 1
+        }
 
         // Keep duration synchronized with AVPlayer's effective item duration as playback advances.
         playbackService.currentTimePublisher
@@ -526,178 +410,49 @@ public final class NowPlayingViewModel: ObservableObject {
             }
             .store(in: &cancellables)
 
-        // Update rating when track changes (but not if we're actively updating it)
-        $currentTrack
-            .sink { [weak self] track in
-                guard let self = self, !self.isUpdatingRating else { return }
-                guard let track = track else {
-                    self.currentRating = .none
-                    return
-                }
-                self.currentRating = TrackRating.from(rating: self.trackDisplayRating(for: track))
-            }
-            .store(in: &cancellables)
-
-        // Automatically load artwork when track changes
-        $currentTrack
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] track in
-                guard let self = self else { return }
-                guard self.isArtworkLoadingEnabledForTesting else {
-                    self.artworkLoadTask?.cancel()
-                    self.artworkProjection.clear(track: track)
-                    return
-                }
-                if let track = track {
-                    self.loadArtworkImage(for: track)
-                } else {
-                    self.artworkLoadTask?.cancel()
-                    self.blurGenerationTask?.cancel()
-                    self.currentLoadTrackIdentity = nil
-                    self.artworkProjection.clear()
-                }
-            }
-            .store(in: &cancellables)
-
         // Forward availability generation so isCurrentTrackPlayable re-evaluates
         // when server connectivity changes (e.g. health check completes after restore)
-        trackAvailabilityResolver.$availabilityGeneration
-            .receive(on: DispatchQueue.main)
-            .assign(to: &$availabilityGeneration)
-
-        $availabilityGeneration
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                self?.publishCurrentTrackAvailability()
-            }
-            .store(in: &cancellables)
-
-        // Load lyrics when track changes
-        $currentTrack
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] track in
-                guard let self else { return }
-                if let track {
-                    self.lyricsService.loadLyrics(for: track)
-                } else {
-                    self.lyricsService.clearLyrics()
-                    self.currentLyricsLineIndex = nil
-                    self.lyricsScrollTargetIndex = nil
-                    self.instrumentalProgress = nil
-                }
-            }
-            .store(in: &cancellables)
+        subscriptions.append(trackAvailabilityResolver.availabilityGenerations().observe(self) { model, value in
+            model.availabilityGeneration = value
+        })
 
         // Pipe lyrics state from service to view model
-        lyricsService.$currentLyrics
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] state in
-                guard let self else { return }
-                self.lyricsState = state
+        subscriptions.append(lyricsService.snapshots().map(\.currentLyrics).removeDuplicates().observe(self) { model, state in
+                model.lyricsState = state
                 // Reset line index when lyrics change
-                self.currentLyricsLineIndex = nil
-                self.lyricsScrollTargetIndex = nil
-                self.instrumentalProgress = nil
+                model.currentLyricsLineIndex = nil
+                model.lyricsScrollTargetIndex = nil
+                model.instrumentalProgress = nil
                 // Pre-compute gap positions for persistent instrumental indicators
                 if case let .available(lyrics) = state {
                     EnsembleLogger.debug("Lyrics: typicalVocalDuration=\(String(format: "%.2f", lyrics.typicalVocalDuration))s, instrumentalGapThreshold=\(String(format: "%.1f", lyrics.instrumentalGapThreshold))s")
-                    self.computeInstrumentalGapPositions(lyrics: lyrics)
+                    model.computeInstrumentalGapPositions(lyrics: lyrics)
 
                     // If we're already mid-track (e.g. app restored from background),
                     // immediately compute the active line so lyrics start at the right position.
                     // Uses a short delay to let the player report real time after startup.
                     if lyrics.isTimed {
-                        self.applyLyricsPosition(lyrics: lyrics, time: self.playbackService.presentationTimeValue)
+                        model.applyLyricsPosition(lyrics: lyrics, time: model.playbackService.presentationTimeValue)
                         // Retry shortly after in case the player hasn't reported real time yet
-                        Task { @MainActor [weak self] in
+                        Task { [weak model] in
                             try? await Task.sleep(nanoseconds: 500_000_000)
-                            guard let self, case let .available(lyrics) = self.lyricsState else { return }
-                            self.applyLyricsPosition(lyrics: lyrics, time: self.playbackService.presentationTimeValue)
+                            guard let model, case let .available(lyrics) = model.lyricsState else { return }
+                            model.applyLyricsPosition(lyrics: lyrics, time: model.playbackService.presentationTimeValue)
                         }
                     }
                 } else {
-                    self.instrumentalGapAfterIndices = []
-                    self.hasIntroInstrumentalGap = false
-                    self.hasOutroInstrumentalGap = false
+                    model.instrumentalGapAfterIndices = []
+                    model.hasIntroInstrumentalGap = false
+                    model.hasOutroInstrumentalGap = false
                 }
-            }
-            .store(in: &cancellables)
+        })
 
-        // Pipe lyrics source from service to view model
-        lyricsService.$currentLyricsSource
-            .receive(on: DispatchQueue.main)
-            .assign(to: &$lyricsSource)
-
-        lyricsService.$hasChordLyricsForCurrentTrack
-            .receive(on: DispatchQueue.main)
-            .assign(to: &$hasChordLyrics)
-
-        lyricsService.$isDisplayingChordLyrics
-            .receive(on: DispatchQueue.main)
-            .assign(to: &$isDisplayingChordLyrics)
-
-        $lyricsState
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] state in
-                self?.lyricsProjection.updateLyricsState(state)
-            }
-            .store(in: &cancellables)
-
-        $lyricsSource
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] source in
-                self?.lyricsProjection.updateLyricsSource(source)
-            }
-            .store(in: &cancellables)
-
-        $instrumentalGapAfterIndices
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] indices in
-                self?.lyricsProjection.updateInstrumentalGapAfterIndices(indices)
-            }
-            .store(in: &cancellables)
-
-        $hasIntroInstrumentalGap
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] hasGap in
-                self?.lyricsProjection.updateHasIntroInstrumentalGap(hasGap)
-            }
-            .store(in: &cancellables)
-
-        $hasOutroInstrumentalGap
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] hasGap in
-                self?.lyricsProjection.updateHasOutroInstrumentalGap(hasGap)
-            }
-            .store(in: &cancellables)
-
-        $isInstrumentalModeActive
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] isActive in
-                self?.lyricsProjection.updateInstrumentalModeActive(isActive)
-            }
-            .store(in: &cancellables)
-
-        $hasChordLyrics
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] hasChords in
-                self?.lyricsProjection.updateHasChordLyrics(hasChords)
-            }
-            .store(in: &cancellables)
-
-        $isChordModeEnabled
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] isEnabled in
-                self?.lyricsProjection.updateChordModeEnabled(isEnabled)
-            }
-            .store(in: &cancellables)
-
-        $isDisplayingChordLyrics
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] isDisplaying in
-                self?.lyricsProjection.updateDisplayingChordLyrics(isDisplaying)
-            }
-            .store(in: &cancellables)
+        // Pipe lyrics source and chord state from service to view model
+        subscriptions.append(lyricsService.snapshots().observe(self) { model, lyrics in
+            model.setIfChanged(\.lyricsSource, lyrics.currentLyricsSource)
+            model.setIfChanged(\.hasChordLyrics, lyrics.hasChordLyricsForCurrentTrack)
+            model.setIfChanged(\.isDisplayingChordLyrics, lyrics.isDisplayingChordLyrics)
+        })
 
         // Track active lyrics line based on playback time.
         // Uses slight anticipation so lyrics appear just before the vocal.
@@ -709,6 +464,75 @@ public final class NowPlayingViewModel: ObservableObject {
                 self.applyLyricsPosition(lyrics: lyrics, time: time)
             }
             .store(in: &cancellables)
+    }
+
+    /// The rating follows the track at once; projection, artwork, and lyrics
+    /// updates run on the next main-queue turn, after the whole playback
+    /// snapshot has been applied.
+    private func handleCurrentTrackSet() {
+        guard isStarted else { return }
+        let track = currentTrack
+        currentRating = track.map(trackRating) ?? .unrated
+        DispatchQueue.main.async { [weak self] in
+            self?.applyCurrentTrack(track)
+        }
+    }
+
+    private func applyCurrentTrack(_ track: Track?) {
+        refreshCurrentTrackMetadataIfNeeded(track)
+        playbackProjection.updateCurrentTrack(track)
+        ratingProjection.updateCurrentTrack(
+            track,
+            displayRating: track.map { trackDisplayRating(for: $0) }
+        )
+        duration = track == nil ? 0 : playbackService.duration
+        publishPlaybackProjectionSnapshot()
+        publishCurrentTrackAvailability()
+
+        // Load artwork for the new track.
+        if !isArtworkLoadingEnabledForTesting {
+            artworkLoadTask?.cancel()
+            artworkProjection.clear(track: track)
+        } else if let track {
+            loadArtworkImage(for: track)
+        } else {
+            artworkLoadTask?.cancel()
+            backdropPreparationTask?.cancel()
+            currentLoadTrackIdentity = nil
+            artworkProjection.clear()
+        }
+
+        // Load lyrics for the new track.
+        if let track {
+            lyricsService.loadLyrics(for: track)
+        } else {
+            lyricsService.clearLyrics()
+            currentLyricsLineIndex = nil
+            lyricsScrollTargetIndex = nil
+            instrumentalProgress = nil
+        }
+    }
+
+    /// Projects the current values, as the old subscriptions did on attach.
+    private func syncProjections() {
+        playbackProjection.updatePlaybackState(playbackState)
+        playbackProjection.updateShuffle(isShuffleEnabled)
+        playbackProjection.updateRepeatMode(repeatMode)
+        queueProjection.updateShowHistory(showHistory)
+        queueProjection.updateAutoplayEnabled(isAutoplayEnabled)
+        queueProjection.updateSmartMixEnabled(isSmartMixEnabled)
+        queueProjection.updateRecommendationsExhausted(recommendationsExhausted)
+        ratingProjection.updateCurrentRating(currentRating)
+        ratingProjection.updateDisplayRatings(optimisticTrackRatingsByIdentity)
+        lyricsProjection.updateLyricsState(lyricsState)
+        lyricsProjection.updateLyricsSource(lyricsSource)
+        lyricsProjection.updateInstrumentalGapAfterIndices(instrumentalGapAfterIndices)
+        lyricsProjection.updateHasIntroInstrumentalGap(hasIntroInstrumentalGap)
+        lyricsProjection.updateHasOutroInstrumentalGap(hasOutroInstrumentalGap)
+        lyricsProjection.updateInstrumentalModeActive(isInstrumentalModeActive)
+        lyricsProjection.updateHasChordLyrics(hasChordLyrics)
+        lyricsProjection.updateChordModeEnabled(isChordModeEnabled)
+        lyricsProjection.updateDisplayingChordLyrics(isDisplayingChordLyrics)
     }
 
     private func setIfChanged<Value: Equatable>(
@@ -749,7 +573,7 @@ public final class NowPlayingViewModel: ObservableObject {
     }
 
     private func publishCurrentTrackAvailability() {
-        playbackProjection.updatePlaybackAvailability(isCurrentTrackPlayable)
+        playbackProjection.updatePlaybackAvailability(currentTrackAvailability)
     }
 
     // MARK: - Lyrics Helpers
@@ -785,7 +609,7 @@ public final class NowPlayingViewModel: ObservableObject {
             newLineIndex = activeIndex
         }
 
-        // Skip assignment if nothing changed — avoids firing @Published for 3 properties
+        // Skip assignment if nothing changed — avoids firing for 3 properties
         // every 0.5s when the active line hasn't changed
         if newLineIndex == currentLyricsLineIndex,
            progress == instrumentalProgress,
@@ -806,15 +630,15 @@ public final class NowPlayingViewModel: ObservableObject {
 
     public func toggleChordMode() {
         isChordModeEnabled.toggle()
+        currentQueueIdentity = isChordModeEnabled ? playbackService.queue.map(\.id) : nil
         lyricsService.setChordModeEnabled(isChordModeEnabled)
     }
 
     private func resetChordModeIfQueueRebuilt(_ queue: [QueueItem]) {
-        let identity = queue.map(\.id)
-        defer { currentQueueIdentity = identity }
-
-        guard let currentQueueIdentity, currentQueueIdentity != identity else { return }
-        guard isChordModeEnabled else { return }
+        guard isChordModeEnabled, let currentQueueIdentity,
+            !currentQueueIdentity.elementsEqual(queue.lazy.map(\.id))
+        else { return }
+        self.currentQueueIdentity = nil
         isChordModeEnabled = false
         lyricsService.setChordModeEnabled(false)
     }
@@ -956,7 +780,7 @@ public final class NowPlayingViewModel: ObservableObject {
             && artworkProjection.artworkImage != nil
         let cachedArtwork = hasResolvedArtwork
             ? nil
-            : DependencyContainer.shared.artworkLoader.synchronouslyCachedImage(for: request)
+            : artworkLoader.synchronouslyCachedImage(for: request)
 
         guard artworkProjection.beginLoading(
             track,
@@ -966,29 +790,27 @@ public final class NowPlayingViewModel: ObservableObject {
             if let cachedArtwork {
                 artworkLoadTask?.cancel()
                 currentLoadTrackIdentity = trackIdentity
-                dispatchBlurGeneration(for: cachedArtwork, trackIdentity: trackIdentity)
+                prepareBackdrop(for: cachedArtwork)
             }
             return
         }
 
         artworkLoadTask?.cancel()
-        blurGenerationTask?.cancel()
+        backdropPreparationTask?.cancel()
         currentLoadTrackIdentity = trackIdentity
 
         artworkLoadTask = Task { @MainActor in
             guard !Task.isCancelled else { return }
 
-            switch await DependencyContainer.shared.artworkLoader.resolve(request) {
+            switch await artworkLoader.resolve(request) {
             case .resolved(let resolved):
                 guard !Task.isCancelled else { return }
 
                 if self.currentLoadTrackIdentity == trackIdentity {
                     self.artworkProjection.resolveArtwork(resolved, for: track)
-                    self.dispatchBlurGeneration(for: resolved, trackIdentity: trackIdentity)
+                    self.prepareBackdrop(for: resolved)
                 }
-            case .unavailable(.imageLoadFailed):
-                return
-            case .unavailable(.noArtworkURL):
+            case .unavailable:
                 guard !Task.isCancelled else { return }
 
                 if self.currentLoadTrackIdentity == trackIdentity {
@@ -998,39 +820,157 @@ public final class NowPlayingViewModel: ObservableObject {
         }
     }
 
-    /// Dispatch background pre-rendering of blurred artwork for NP background.
-    /// Avoids live .contrast(2.0) + .saturation(1.9) + .brightness(-0.05) + .blur(80)
-    /// on every SwiftUI body evaluation — saves 4 GPU render passes per body eval.
-    private func dispatchBlurGeneration(for resolved: ArtworkResolvedImage, trackIdentity: String) {
-        blurGenerationTask?.cancel()
+    private func prepareBackdrop(for resolved: ArtworkResolvedImage) {
+        backdropPreparationTask?.cancel()
 
-        blurGenerationTask = Task { [weak self] in
-            let blurred = await DependencyContainer.shared.artworkLoader.blurredImage(
-                for: resolved.image,
-                cacheKey: resolved.blurCacheKey
-            )
+        backdropPreparationTask = Task { [weak self, foregroundWorkScheduler] in
             guard !Task.isCancelled else { return }
-            self?.applyGeneratedBlurredArtwork(
-                blurred,
-                identityKey: resolved.identityKey,
-                trackIdentity: trackIdentity
+            let palette = await Task.detached(priority: .utility) {
+                ArtworkPalette.resolve(from: resolved.image, key: resolved.blurCacheKey)
+            }.value
+            guard !Task.isCancelled else { return }
+            self?.artworkProjection.resolveBackdrop(nil, palette: palette, artwork: resolved)
+
+            guard await foregroundWorkScheduler.waitUntilAllowed(.visibleArtworkRetry, policy: .immediate),
+                !Task.isCancelled
+            else { return }
+            let blurred = await Task.detached(priority: .utility) {
+                let image =
+                    ArtworkBlurRenderer.cachedBlurredImage(for: resolved.image)
+                    ?? ArtworkBlurRenderer.blurredImage(from: resolved.image, stableKey: resolved.blurCacheKey)
+                return image.map(SendableArtworkPlatformImage.init)
+            }.value
+            guard !Task.isCancelled else { return }
+            self?.artworkProjection.resolveBackdrop(
+                blurred?.value,
+                palette: palette,
+                artwork: resolved,
+                didFinishBlur: true
             )
         }
     }
 
-    /// Apply a completed blur render only if it still matches the currently-loaded track.
-    @MainActor
-    private func applyGeneratedBlurredArtwork(
-        _ blurred: PlatformImage?,
-        identityKey: String,
-        trackIdentity: String
-    ) {
-        guard currentLoadTrackIdentity == trackIdentity else { return }
-        artworkProjection.resolveBlurredArtwork(
-            blurred,
-            identityKey: identityKey,
-            trackIdentity: trackIdentity
+    public struct ArtistBackdropReference: Hashable, Sendable {
+        let artistID: String
+        let artistName: String?
+        let albumArtistName: String?
+        let sourceKey: String
+        public let poolRevision: UInt64
+    }
+
+    public struct ArtistBackdropItem: Hashable, Sendable {
+        public let cacheKey: String
+        let request: ArtworkRequest
+
+        public static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.cacheKey == rhs.cacheKey
+        }
+
+        public func hash(into hasher: inout Hasher) {
+            hasher.combine(cacheKey)
+        }
+    }
+
+    public final class ArtistBackdrop: Sendable {
+        public let name: String
+        public let cacheKey: String
+        public let items: [ArtistBackdropItem]
+        let request: ArtworkRequest
+
+        fileprivate init?(name: String, requests: [ArtworkRequest]) {
+            let resolvedItems = Self.items(from: requests)
+            guard let first = resolvedItems.first else { return nil }
+            self.name = name
+            self.cacheKey = first.cacheKey
+            self.items = resolvedItems
+            self.request = first.request
+        }
+
+        fileprivate static func items(from requests: [ArtworkRequest]) -> [ArtistBackdropItem] {
+            requests.compactMap { request in
+                guard let path = request.path, !path.isEmpty else { return nil }
+                return ArtistBackdropItem(cacheKey: "\(request.sourceKey ?? "")|\(path)", request: request)
+            }
+        }
+    }
+
+    public var artistBackdropReference: ArtistBackdropReference? {
+        guard let track = playbackProjection.currentTrack,
+            let sourceKey = track.sourceCompositeKey,
+            MediaSourceIdentity.parse(sourceKey) != nil
+        else { return nil }
+        let artistID = track.artistRatingKey ?? ""
+        let artistName = track.artistName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let albumArtistName = track.albumArtistName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedArtistName = artistName?.isEmpty == false ? artistName : nil
+        let normalizedAlbumArtistName = albumArtistName?.isEmpty == false ? albumArtistName : nil
+        guard !artistID.isEmpty || normalizedArtistName != nil || normalizedAlbumArtistName != nil else {
+            return nil
+        }
+        return ArtistBackdropReference(
+            artistID: artistID,
+            artistName: normalizedArtistName,
+            albumArtistName: normalizedAlbumArtistName,
+            sourceKey: sourceKey,
+            poolRevision: artistAssetPoolRevision
         )
+    }
+
+    public func artistBackdrop(for reference: ArtistBackdropReference) async -> ArtistBackdrop? {
+        let cacheKey: NSArray = [
+            reference.sourceKey,
+            reference.artistID,
+            reference.artistName ?? "",
+            reference.albumArtistName ?? "",
+            mergedAssetResolver.poolFingerprint,
+            libraryChanges?.artworkCacheRevision ?? 0,
+        ]
+        if let cached = artistBackdrops.object(forKey: cacheKey) { return cached }
+
+        guard
+            let resolved = await mergedAssetResolver.resolveArtistBackdrop(
+                artistID: reference.artistID,
+                artistName: reference.artistName,
+                albumArtistName: reference.albumArtistName,
+                sourceKey: reference.sourceKey
+            ),
+            let backdrop = ArtistBackdrop(name: resolved.name, requests: resolved.requests),
+            !Task.isCancelled
+        else {
+            return nil
+        }
+        artistBackdrops.setObject(backdrop, forKey: cacheKey)
+        return backdrop
+    }
+
+    public func artistBackdropSlideshowItems(
+        for reference: ArtistBackdropReference,
+        existing: ArtistBackdrop,
+        limit: Int = 6
+    ) async -> [ArtistBackdropItem] {
+        let requests = await mergedAssetResolver.resolveArtistSlideshowRequests(
+            artistID: reference.artistID,
+            artistName: reference.artistName,
+            albumArtistName: reference.albumArtistName,
+            sourceKey: reference.sourceKey,
+            existingRequests: existing.items.map(\.request),
+            tier: .hero,
+            limit: limit
+        )
+        guard !Task.isCancelled else { return existing.items }
+        let combined = ArtistBackdrop.items(from: requests)
+        return combined.isEmpty ? existing.items : combined
+    }
+
+    public func image(for backdrop: ArtistBackdrop) async -> PlatformImage? {
+        await image(for: backdrop.items[0])
+    }
+
+    public func image(for item: ArtistBackdropItem) async -> PlatformImage? {
+        guard case let .resolved(result) = await artworkLoader.resolve(item.request, policy: .transient) else {
+            return nil
+        }
+        return result.image
     }
 
     // MARK: - Computed Properties
@@ -1066,14 +1006,11 @@ public final class NowPlayingViewModel: ObservableObject {
     /// Downloaded tracks are always playable; server tracks require the server to be reachable.
     /// Used to gate the play button after queue restoration before health checks complete.
     public var isCurrentTrackPlayable: Bool {
-        guard let track = currentTrack else { return false }
-        let availability = trackAvailabilityResolver.availability(for: track)
-        return availability == .available || availability == .availableDownloadedOnly
+        currentTrackAvailability?.canPlay ?? false
     }
 
-    public var formattedRemainingTime: String {
-        let remaining = max(0, scrubberDuration - currentTime)
-        return MediaFormatters.negativeTrackClock(remaining)
+    private var currentTrackAvailability: TrackAvailability? {
+        currentTrack.map { trackAvailabilityResolver.availability(for: $0) }
     }
 
     // MARK: - Album Metadata
@@ -1120,10 +1057,6 @@ public final class NowPlayingViewModel: ObservableObject {
         play(track: track, context: .userInitiated)
     }
 
-    public func playHidden(track: Track) {
-        requestPlayback(.track(track: trackWithDisplayRating(track), context: .userInitiated))
-    }
-
     public func play(track: Track, context: PlaybackStartContext) {
         guard hiddenPlaybackScopeDepth > 0 || !hiddenMediaStore.snapshot.isHidden(track) else { return }
         let playableTrack = trackWithDisplayRating(track)
@@ -1137,15 +1070,27 @@ public final class NowPlayingViewModel: ObservableObject {
     public func play(tracks: [Track], startingAt index: Int = 0, context: PlaybackStartContext) {
         let visibleTracks = tracksForNewQueue(tracks)
         guard !visibleTracks.isEmpty else { return }
-        let selectedIdentity = tracks.indices.contains(index) ? tracks[index].sourceScopedID : nil
-        let visibleIndex = selectedIdentity.flatMap { selected in
-            visibleTracks.firstIndex { $0.sourceScopedID == selected }
-        } ?? 0
+        let visibleIndex = Self.visibleIndex(of: index, in: tracks, visible: visibleTracks) ?? 0
         requestPlayback(.play(
             tracks: tracksWithDisplayRatings(visibleTracks),
             startingAt: visibleIndex,
             context: context
         ))
+    }
+
+    /// Where `tracks[index]` sits among `visible` (`tracks` less the hidden songs). A song the list holds twice starts
+    /// at the tapped copy: hiding drops every copy or none, so it is the same-numbered copy among those that remain.
+    static func visibleIndex(of index: Int, in tracks: [Track], visible: [Track]) -> Int? {
+        guard tracks.indices.contains(index) else { return nil }
+        if visible.count == tracks.count { return index }
+        let selected = tracks[index].sourceScopedID
+        var remainingMatches = tracks[..<index].lazy.filter { $0.sourceScopedID == selected }.count
+        return visible.firstIndex { track in
+            guard track.sourceScopedID == selected else { return false }
+            if remainingMatches == 0 { return true }
+            remainingMatches -= 1
+            return false
+        }
     }
 
     public func shufflePlay(tracks: [Track]) {
@@ -1158,23 +1103,149 @@ public final class NowPlayingViewModel: ObservableObject {
         requestPlayback(.shuffle(tracks: playableTracks, context: context))
     }
 
+    public enum SharedPlaylistPlaybackAction {
+        case play, shuffle, shuffleFromTrack, trackRadio, playNext, playLast
+    }
+
+    /// `rowID` is the tapped row of a list that can hold a song twice.
+    @discardableResult
+    public func playSharedPlaylist(
+        _ model: CloudPlaylistDetailViewModel, action: SharedPlaylistPlaybackAction, track: Track? = nil, rowID: String? = nil,
+        onUnavailable: (@MainActor (Track, TrackAvailability) -> Void)? = nil
+    ) -> Task<Void, Never>? {
+        guard let request = model.playbackRequest(for: track, rowID: rowID) else { return nil }
+        let revision = switch action {
+        case .playNext, .playLast: playbackService.playbackRequestRevision
+        default: playbackService.beginPlaybackRequest()
+        }
+        return performSharedPlaylistAction(
+            model, request: request, action: action, revision: revision, onUnavailable: onUnavailable
+        )
+    }
+
+    private func performSharedPlaylistAction(
+        _ model: CloudPlaylistDetailViewModel?,
+        request: CloudPlaylistDetailViewModel.PlaybackRequest,
+        action: SharedPlaylistPlaybackAction,
+        revision: UInt64,
+        approvedQueue: [String]? = nil,
+        onUnavailable: (@MainActor (Track, TrackAvailability) -> Void)? = nil
+    ) -> Task<Void, Never>? {
+        guard revision == playbackService.playbackRequestRevision else { return nil }
+        let onMissing: @MainActor () -> Void = { [weak self] in
+            guard let self, approvedQueue != nil, revision == playbackService.playbackRequestRevision else { return }
+            toastCenter.show(.unavailableSharedPlaylistPlayback)
+        }
+        guard let model else {
+            onMissing()
+            return nil
+        }
+        return model.withFreshPlayback(request, onMissing: onMissing, onUnavailable: { [weak self] track, availability in
+            guard let self, revision == playbackService.playbackRequestRevision else { return }
+            if approvedQueue != nil {
+                onMissing()
+            } else if let onUnavailable {
+                onUnavailable(track, availability)
+            } else {
+                toastCenter.show(.unavailablePlayback(for: track, availability: availability))
+            }
+        }) { [weak self, weak model] tracks, rowIDs, index in
+            guard let self, let model, revision == playbackService.playbackRequestRevision else { return }
+            let selected = tracks[index]
+            let origins = sharedPlaylistOrigins(model.playlistID, rows: zip(tracks, rowIDs).map { ($0, $1) })
+            let context = PlaybackStartContext(
+                playlistOrigins: origins,
+                sharedPlaylist: model.service.personalTarget(model.playlistID, generation: request.generation))
+            switch action {
+            case .playNext, .playLast:
+                let additions = request.recordName == nil ? tracks : [selected]
+                if action == .playNext {
+                    playNext(additions, playlistOrigins: origins)
+                } else {
+                    playLast(additions, playlistOrigins: origins)
+                }
+            case .play, .shuffle, .shuffleFromTrack, .trackRadio:
+                let hidden = hiddenMediaStore.snapshot
+                let includesHidden = hiddenPlaybackScopeDepth > 0
+                let entries = zip(tracks, rowIDs).filter { includesHidden || !hidden.isHidden($0.0) }
+                let visible = tracksWithDisplayRatings(entries.map(\.0))
+                let visibleRowIDs = entries.map(\.1)
+                let startIndex = visibleRowIDs.firstIndex(of: rowIDs[index])
+                guard !visible.isEmpty, request.recordName == nil || startIndex != nil else {
+                    onMissing()
+                    return
+                }
+                let replacement: QueueReplacementAction
+                switch action {
+                case .shuffle:
+                    replacement = .shuffle(tracks: visible, context: context)
+                case .shuffleFromTrack:
+                    replacement = .shuffleFrom(tracks: visible, startingAt: startIndex ?? 0, context: context)
+                case .trackRadio:
+                    replacement = .trackRadio(track: visible[startIndex ?? 0])
+                default:
+                    replacement = .play(tracks: visible, startingAt: startIndex ?? 0, context: context)
+                }
+                // The approval covers the queue's songs, wherever the playhead is by now.
+                let queueIDs = playbackService.queue.map(\.id)
+                if approvedQueue != queueIDs, offerQueueReplacement(replacement, onConfirmed: { [weak self, weak model] in
+                    guard let self else { return nil }
+                    // Confirming is a new request: playback may have moved on while the question was up.
+                    return performSharedPlaylistAction(
+                        model, request: request, action: action,
+                        revision: playbackService.beginPlaybackRequest(), approvedQueue: queueIDs
+                    )
+                }) { return }
+                let queuedRowIDs = action == .trackRadio ? [visibleRowIDs[startIndex ?? 0]] : visibleRowIDs
+                let itemIDs = model.playingRow.willStart(rowIDs: queuedRowIDs)
+                await performPlayback(
+                    replacement, request: .sharedPlaylist(revision: revision, generation: request.generation, service: model.service),
+                    queueItemIDs: itemIDs
+                )
+            }
+        }
+    }
+
+    public func startTrackRadio(_ track: Track) {
+        guard hiddenPlaybackScopeDepth > 0 || !hiddenMediaStore.snapshot.isHidden(track) else { return }
+        requestPlayback(.trackRadio(track: trackWithDisplayRating(track)))
+    }
+
+    public func shuffleFromTrack(
+        _ track: Track,
+        in tracks: [Track],
+        playlistOrigins: PlaylistQueueOrigins = PlaylistQueueOrigins()
+    ) {
+        let playableTracks = tracksWithDisplayRatings(tracksForNewQueue(tracks))
+        guard let index = playableTracks.firstIndex(where: { $0.sourceScopedID == track.sourceScopedID }) else { return }
+        requestPlayback(
+            .shuffleFrom(
+                tracks: playableTracks, startingAt: index,
+                context: PlaybackStartContext(playlistOrigins: playlistOrigins)))
+    }
+
     /// Starts the queued action after the user accepts replacing manual queue edits.
-    public func confirmQueueReplacement() {
+    @discardableResult
+    public func confirmQueueReplacement() -> Task<Void, Never>? {
         guard let pendingQueueReplacement else {
             isQueueReplacementConfirmationPresented = false
-            return
+            return nil
         }
 
-        logQueueReplacement("queueReplacementConfirmed", action: pendingQueueReplacement)
+        logQueueReplacement("queueReplacementConfirmed", action: pendingQueueReplacement.action)
         self.pendingQueueReplacement = nil
         isQueueReplacementConfirmationPresented = false
-        performPlayback(pendingQueueReplacement)
+        if let onConfirmed = pendingQueueReplacement.onConfirmed {
+            return onConfirmed()
+        }
+        let request = PlaybackStartContext.Request.recorded(revision: playbackService.beginPlaybackRequest())
+        return Task { await performPlayback(pendingQueueReplacement.action, request: request) }
     }
 
     /// Discards the replacement request and leaves the current queue intact.
     public func cancelQueueReplacement() {
         if let pendingQueueReplacement {
-            logQueueReplacement("queueReplacementCancelled", action: pendingQueueReplacement)
+            logQueueReplacement("queueReplacementCancelled", action: pendingQueueReplacement.action)
         }
         pendingQueueReplacement = nil
         isQueueReplacementConfirmationPresented = false
@@ -1185,6 +1256,8 @@ public final class NowPlayingViewModel: ObservableObject {
         case play(tracks: [Track], startingAt: Int, context: PlaybackStartContext)
         case shuffle(tracks: [Track], context: PlaybackStartContext)
         case radio(tracks: [Track])
+        case trackRadio(track: Track)
+        case shuffleFrom(tracks: [Track], startingAt: Int, context: PlaybackStartContext)
 
         var journeyName: String {
             switch self {
@@ -1192,6 +1265,17 @@ public final class NowPlayingViewModel: ObservableObject {
             case .play: "play"
             case .shuffle: "shuffle"
             case .radio: "radio"
+            case .trackRadio: "trackRadio"
+            case .shuffleFrom: "shuffleFrom"
+            }
+        }
+
+        var sharedPlaylist: CloudPlaylistService.PersonalTarget? {
+            switch self {
+            case let .play(_, _, context), let .shuffle(_, context), let .shuffleFrom(_, _, context):
+                context.sharedPlaylist
+            case .track, .radio, .trackRadio:
+                nil
             }
         }
 
@@ -1199,13 +1283,19 @@ public final class NowPlayingViewModel: ObservableObject {
             switch self {
             case let .track(_, context), let .play(_, _, context), let .shuffle(_, context):
                 context.origin
-            case .radio:
+            case .radio, .trackRadio, .shuffleFrom:
                 .appUI
             }
         }
     }
 
     private func requestPlayback(_ action: QueueReplacementAction) {
+        let request = PlaybackStartContext.Request.recorded(revision: playbackService.beginPlaybackRequest())
+        guard !offerQueueReplacement(action) else { return }
+        Task { await performPlayback(action, request: request) }
+    }
+
+    private func offerQueueReplacement(_ action: QueueReplacementAction, onConfirmed: (() -> Task<Void, Never>?)? = nil) -> Bool {
         let queueProtected = playbackService.shouldConfirmQueueReplacement()
         let requiresConfirmation = shouldConfirmQueueReplacement(
             for: action,
@@ -1220,14 +1310,12 @@ public final class NowPlayingViewModel: ObservableObject {
             ]
         )
 
-        guard requiresConfirmation else {
-            performPlayback(action)
-            return
-        }
+        guard requiresConfirmation else { return false }
 
-        pendingQueueReplacement = action
+        pendingQueueReplacement = (action, onConfirmed)
         isQueueReplacementConfirmationPresented = true
         logQueueReplacement("queueReplacementConfirmationRequested", action: action)
+        return true
     }
 
     private func shouldConfirmQueueReplacement(
@@ -1237,7 +1325,7 @@ public final class NowPlayingViewModel: ObservableObject {
         switch action {
         case let .track(_, context), let .play(_, _, context), let .shuffle(_, context):
             return context.origin == .appUI && queueProtected
-        case .radio:
+        case .radio, .trackRadio, .shuffleFrom:
             return queueProtected
         }
     }
@@ -1258,18 +1346,64 @@ public final class NowPlayingViewModel: ObservableObject {
         )
     }
 
-    private func performPlayback(_ action: QueueReplacementAction) {
-        Task {
-            switch action {
-            case let .track(track, context):
-                await playbackService.play(track: track, context: context)
-            case let .play(tracks, startingAt, context):
-                await playbackService.play(tracks: tracks, startingAt: startingAt, context: context)
-            case let .shuffle(tracks, context):
-                await playbackService.shufflePlay(tracks: tracks, context: context)
-            case let .radio(tracks):
-                await playbackService.enableRadio(tracks: tracks)
+    private func performPlayback(
+        _ action: QueueReplacementAction,
+        request: PlaybackStartContext.Request,
+        queueItemIDs: [String]? = nil
+    ) async {
+        func startContext(_ base: PlaybackStartContext) -> PlaybackStartContext {
+            var context = base
+            context.request = request
+            context.queueItemIDs = queueItemIDs
+            return context
+        }
+
+        func isCurrentRequest() -> Bool {
+            request.isCurrent(playbackRevision: playbackService.playbackRequestRevision)
+        }
+
+        switch action {
+        case let .track(track, context):
+            await playbackService.play(track: track, context: startContext(context))
+        case let .play(tracks, startingAt, context):
+            await playbackService.play(tracks: tracks, startingAt: startingAt, context: startContext(context))
+        case let .shuffle(tracks, context):
+            await playbackService.shufflePlay(tracks: tracks, context: startContext(context))
+        case let .radio(tracks):
+            await playbackService.enableRadio(tracks: tracks, context: startContext(.userInitiated))
+        case let .trackRadio(track):
+            await playbackService.play(track: track, context: startContext(.userInitiated))
+            guard isCurrentRequest(), playbackService.currentTrack?.sourceScopedID == track.sourceScopedID else { return }
+            if !playbackService.isAutoplayEnabled {
+                playbackService.toggleAutoplay()
             }
+        case let .shuffleFrom(tracks, startingAt, context):
+            await playbackService.play(tracks: tracks, startingAt: startingAt, context: startContext(context))
+            guard isCurrentRequest(), playbackService.currentTrack?.sourceScopedID == tracks[startingAt].sourceScopedID else { return }
+            if !playbackService.isShuffleEnabled {
+                playbackService.toggleShuffle()
+            }
+        }
+        if let target = action.sharedPlaylist, isCurrentRequest() {
+            startedSharedPlaylist = (target, request)
+            recordSharedPlaylistPlayIfStarted(playbackService.playbackState)
+        }
+    }
+
+    private func recordSharedPlaylistPlayIfStarted(_ state: PlaybackState) {
+        guard let started = startedSharedPlaylist else { return }
+        guard started.request.isCurrent(playbackRevision: playbackService.playbackRequestRevision) else {
+            startedSharedPlaylist = nil
+            return
+        }
+        switch state {
+        case .playing:
+            startedSharedPlaylist = nil
+            cloudPlaylistService?.recordPlayed(started.target)
+        case .failed, .stopped:
+            startedSharedPlaylist = nil
+        case .loading, .buffering, .paused:
+            break
         }
     }
 
@@ -1294,10 +1428,6 @@ public final class NowPlayingViewModel: ObservableObject {
         playbackService.resume()
     }
 
-    public func stop() {
-        playbackService.stop()
-    }
-
     public func retryCurrentTrack() async {
         await playbackService.retryCurrentTrack()
     }
@@ -1310,8 +1440,23 @@ public final class NowPlayingViewModel: ObservableObject {
         playbackService.previous()
     }
 
+    @discardableResult
+    public func beginScanning(_ direction: PlaybackScanDirection) -> Bool {
+        playbackService.beginScanning(direction)
+    }
+
+    public func endScanning() {
+        playbackService.endScanning()
+    }
+
     public func seek(to time: TimeInterval) {
         playbackService.seek(to: time)
+    }
+
+    public var currentQueueItemID: String? {
+        let index = playbackService.currentQueueIndex
+        let queue = playbackService.queue
+        return queue.indices.contains(index) ? queue[index].id : nil
     }
 
     public func seekToProgress(_ progress: Double) {
@@ -1319,39 +1464,41 @@ public final class NowPlayingViewModel: ObservableObject {
         seek(to: time)
     }
 
-    /// Update the visualizer position during scrubber drag for instant aurora feedback
-    public func updateVisualizerPosition(_ progress: Double) {
-        let time = progress * scrubberDuration
-        playbackService.updateVisualizerPosition(time)
-    }
-
     // MARK: - Queue Management
-
-    public func addToQueue(_ track: Track) {
-        guard hiddenPlaybackScopeDepth > 0 || !hiddenMediaStore.snapshot.isHidden(track) else { return }
-        playbackService.addToQueue(track)
-    }
-
-    public func addToQueue(_ tracks: [Track]) {
-        playbackService.addToQueue(tracksForNewQueue(tracks))
-    }
 
     public func playNext(_ track: Track) {
         guard hiddenPlaybackScopeDepth > 0 || !hiddenMediaStore.snapshot.isHidden(track) else { return }
         playbackService.playNext(track)
+        showQueueConfirmation([track], playNext: true)
     }
 
-    public func playNext(_ tracks: [Track]) {
-        playbackService.playNext(tracksForNewQueue(tracks))
+    public func playNext(_ tracks: [Track], playlistOrigins: PlaylistQueueOrigins = PlaylistQueueOrigins()) {
+        let tracks = tracksForNewQueue(tracks)
+        playbackService.playNext(tracks, playlistOrigins: playlistOrigins)
+        showQueueConfirmation(tracks, playNext: true)
     }
 
     public func playLast(_ track: Track) {
         guard hiddenPlaybackScopeDepth > 0 || !hiddenMediaStore.snapshot.isHidden(track) else { return }
         playbackService.playLast(track)
+        showQueueConfirmation([track], playNext: false)
     }
 
-    public func playLast(_ tracks: [Track]) {
-        playbackService.playLast(tracksForNewQueue(tracks))
+    public func playLast(_ tracks: [Track], playlistOrigins: PlaylistQueueOrigins = PlaylistQueueOrigins()) {
+        let tracks = tracksForNewQueue(tracks)
+        playbackService.playLast(tracks, playlistOrigins: playlistOrigins)
+        showQueueConfirmation(tracks, playNext: false)
+    }
+
+    private func showQueueConfirmation(_ tracks: [Track], playNext: Bool) {
+        guard let firstTrack = tracks.first else { return }
+        let item = tracks.count == 1 ? firstTrack.title : "\(tracks.count) tracks"
+        toastCenter.show(ToastPayload(
+            style: .success,
+            iconSystemName: playNext ? "text.insert" : "text.append",
+            title: playNext ? "Play Next" : "Play Last",
+            message: playNext ? "Added \(item)." : "Queued \(item) for later."
+        ))
     }
 
     public func moveQueueItem(byId itemId: String, from sourceIndex: Int, to destinationIndex: Int, destinationSource: QueueItemSource? = nil) {
@@ -1367,6 +1514,94 @@ public final class NowPlayingViewModel: ObservableObject {
         playbackService.removeFromQueue(at: index)
     }
 
+    @discardableResult
+    public func removeUpcomingQueueItem(id: String) -> Bool {
+        guard let index = playbackService.queue.firstIndex(where: { $0.id == id }),
+            index > playbackService.currentQueueIndex
+        else { return false }
+        removeFromQueue(at: index)
+        return !playbackService.queue.contains { $0.id == id }
+    }
+
+    public typealias PlaylistRemoval = (origin: PlaylistQueueOrigin, remove: () -> Void)
+
+    public func playlistRemoval(for origin: PlaylistQueueOrigin?, track: Track) -> PlaylistRemoval? {
+        guard let origin else { return nil }
+        let generation: Int?
+        let title: String
+        switch origin.target {
+        case let .source(playlistID, sourceKey):
+            generation = nil
+            title = syncCoordinator.cachedPlaylistTitle(id: playlistID, sourceCompositeKey: sourceKey) ?? origin.title
+        case let .shared(id, _):
+            guard let target = cloudPlaylistService?.editTarget(id: id) else { return nil }
+            generation = target.generation
+            title = target.title
+        }
+        return (
+            PlaylistQueueOrigin(origin.target, title: title),
+            { [weak self] in
+                self?.removeFromPlaylist(origin, track: track, generation: generation)
+            }
+        )
+    }
+
+    /// Removes the song from the playlist it was queued from, leaving the queue, its order, playback and
+    /// history alone. A second tap while it is in flight does nothing; success ends the offer for that
+    /// playlist and song on every item that held it.
+    private func removeFromPlaylist(_ origin: PlaylistQueueOrigin, track: Track, generation: Int?) {
+        let removalKey = "\(origin.target)|\(track.sourceScopedID)"
+        guard playlistRemovalsInFlight.insert(removalKey).inserted else { return }
+        Task { @MainActor in
+            defer { playlistRemovalsInFlight.remove(removalKey) }
+            let didRemove: Bool
+            switch origin.target {
+            case .source:
+                didRemove = await mutationCoordinator.showingPlaylistRemovalFeedback(
+                    trackTitle: track.title,
+                    dedupeSuffix: removalKey
+                ) {
+                    do {
+                        try await mutationCoordinator.removePlaylistEntry(from: origin, track: track)
+                        return nil
+                    } catch {
+                        EnsembleLogger.debug("Remove from playlist failed: \(error.localizedDescription)")
+                        return error.localizedDescription
+                    }
+                }
+            case let .shared(id, recordName):
+                guard let cloudPlaylistService, let generation else { return }
+                didRemove = await mutationCoordinator.removeFromCloudPlaylist(
+                    recordName: recordName, trackTitle: track.title, id: id, service: cloudPlaylistService,
+                    generation: generation
+                )
+            }
+            if didRemove { playbackService.clearPlaylistOrigin(origin, for: track) }
+        }
+    }
+
+    public func sharedPlaylistOrigins(
+        _ id: CloudPlaylistID, rows: [(track: Track, recordName: String)]
+    ) -> PlaylistQueueOrigins {
+        guard let summary = cloudPlaylistService?.playlists.first(where: { $0.id == id }), summary.access != .view
+        else { return PlaylistQueueOrigins() }
+        return PlaylistQueueOrigins(shared: id, title: summary.title ?? "Shared Playlist", rows: rows)
+    }
+
+    /// The playlist the displayed song was queued from, and that queue item's track, read together. Taken from
+    /// the item at the current index and only while it is the displayed song; mid-transition it is nil.
+    public var currentPlaylistRemoval: PlaylistRemoval? {
+        guard let item = queueProjection.currentQueueItem,
+            item.track.playbackIdentity == playbackProjection.currentTrack?.playbackIdentity
+        else { return nil }
+        return playlistRemoval(for: item.playlistOrigin, track: item.track)
+    }
+
+    /// Clears the upcoming items; the current track keeps playing (G20).
+    public func clearQueue() {
+        playbackService.clearQueue()
+    }
+
     // MARK: - Playlist Management
 
     /// Candidate source options for playlist creation. Plex is deduplicated at server level.
@@ -1380,7 +1615,7 @@ public final class NowPlayingViewModel: ObservableObject {
         }
 
         let includesAppleMusic: Bool
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
         if #available(iOS 18, *) {
             includesAppleMusic = syncCoordinator.accountManager.isAppleMusicEnabled
         } else {
@@ -1431,13 +1666,13 @@ public final class NowPlayingViewModel: ObservableObject {
         isPlaylistMutationInProgress = true
         defer { isPlaylistMutationInProgress = false }
 
-        let workflowResult = try await playlistMutationWorkflow.addTracks(
+        let commandResult = try await mutationCoordinator.addTracks(
             tracks,
             to: playlist,
             openPlaylist: playlistToastOpenHandler(for: playlist)
         )
-        toastCenter.show(workflowResult.toast)
-        return workflowResult.mutationResult
+        toastCenter.show(commandResult.toast)
+        return commandResult.mutationResult
     }
 
     /// Optimistic playlist-add path for interactive add-to-playlist UI surfaces.
@@ -1448,13 +1683,13 @@ public final class NowPlayingViewModel: ObservableObject {
             throw PlaylistMutationError.emptySelection
         }
 
-        let workflowResult = try await playlistMutationWorkflow.addTracksOptimistically(
+        let commandResult = try await mutationCoordinator.addTracksOptimistically(
             tracks,
             to: playlist,
             openPlaylist: playlistToastOpenHandler(for: playlist)
         )
-        toastCenter.show(workflowResult.toast)
-        return workflowResult.outcome
+        toastCenter.show(commandResult.toast)
+        return commandResult.outcome
     }
 
     public func createPlaylist(
@@ -1468,27 +1703,27 @@ public final class NowPlayingViewModel: ObservableObject {
         isPlaylistMutationInProgress = true
         defer { isPlaylistMutationInProgress = false }
 
-        let workflowResult = try await playlistMutationWorkflow.createPlaylist(
+        let commandResult = try await mutationCoordinator.createPlaylistWithFeedback(
             title: title,
             tracks: tracks,
             serverSourceKey: serverSourceKey
         )
-        toastCenter.show(workflowResult.toast)
-        return workflowResult.mutationResult
+        toastCenter.show(commandResult.toast)
+        return commandResult.mutationResult
     }
 
     public func createPlaylists(
         title: String,
         tracks: [Track],
         serverSourceKeys: [String]
-    ) async throws -> PlaylistBatchMutationWorkflowResult {
+    ) async throws -> PlaylistBatchMutationResult {
         guard !isPlaylistMutationInProgress else {
             throw PlaylistActionError.operationInProgress
         }
         isPlaylistMutationInProgress = true
         defer { isPlaylistMutationInProgress = false }
 
-        let result = await playlistMutationWorkflow.createPlaylists(
+        let result = await mutationCoordinator.createPlaylists(
             title: title,
             tracks: tracks,
             serverSourceKeys: serverSourceKeys,
@@ -1506,19 +1741,10 @@ public final class NowPlayingViewModel: ObservableObject {
         return result
     }
 
-    public func resolveLastPlaylistTarget() async -> Playlist? {
-        guard let lastPlaylistTarget else { return nil }
-        do {
-            let playlists = try await loadPlaylists(forServerSourceKey: lastPlaylistTarget.sourceCompositeKey)
-            return playlists.first { $0.id == lastPlaylistTarget.id }
-        } catch {
-            return nil
-        }
-    }
-
     public func resolveLastPlaylistTarget(for tracks: [Track]) async -> Playlist? {
+        if let shared = currentSharedTarget() { return shared }
         let serverSourceKey = defaultPlaylistServerSourceKey(for: tracks)
-        guard let target = syncCoordinator.lastPlaylistTarget(forServerSourceKey: serverSourceKey) else {
+        guard let target = syncCoordinator.lastServerPlaylistTarget(forServerSourceKey: serverSourceKey) else {
             return nil
         }
         do {
@@ -1530,9 +1756,35 @@ public final class NowPlayingViewModel: ObservableObject {
     }
 
     public func lastPlaylistTarget(for tracks: [Track]) -> LastPlaylistTarget? {
-        syncCoordinator.lastPlaylistTarget(
-            forServerSourceKey: defaultPlaylistServerSourceKey(for: tracks)
-        )
+        if let shared = currentSharedTarget() {
+            return LastPlaylistTarget(id: shared.id, title: shared.title, sourceCompositeKey: nil)
+        }
+        return syncCoordinator.lastServerPlaylistTarget(forServerSourceKey: defaultPlaylistServerSourceKey(for: tracks))
+    }
+
+    /// The Shared Playlist the shortcut names, when it was the most recent target and can take songs now.
+    /// Otherwise the shortcut falls back to the server's own last playlist.
+    private func currentSharedTarget() -> Playlist? {
+        guard let target = syncCoordinator.lastPlaylistTarget, target.cloudPlaylistID != nil, let cloudPlaylistService else {
+            return nil
+        }
+        return Self.currentSharedTarget(target, service: cloudPlaylistService, isOffline: syncCoordinator.isOffline)
+    }
+
+    /// A Shared Playlist target as the list has it now, with its current title. Nil when it is gone, can't be
+    /// edited, or there is no connection: the shortcut is then not offered.
+    static func currentSharedTarget(_ target: LastPlaylistTarget, service: CloudPlaylistService, isOffline: Bool) -> Playlist? {
+        guard !isOffline, let id = target.cloudPlaylistID, service.editBlockedReason(forPlaylist: id) == nil,
+              let summary = service.playlists.first(where: { $0.id == id }) else { return nil }
+        return Playlist(cloudPlaylist: summary)
+    }
+
+    /// The recent-playlist shortcut for a Shared Playlist: the picker's add, under the current account.
+    public func addToSharedPlaylist(_ tracks: [Track], _ playlist: Playlist) async {
+        guard let id = playlist.cloudPlaylistID, let service = cloudPlaylistService, let generation = service.generation else {
+            return
+        }
+        await mutationCoordinator.addToCloudPlaylist(tracks, id: id, title: playlist.title, service: service, generation: generation)
     }
 
     public func compatibleTrackCount(_ tracks: [Track], for playlist: Playlist) -> Int {
@@ -1548,32 +1800,25 @@ public final class NowPlayingViewModel: ObservableObject {
     }
 
     /// Queue snapshot used by "Save current queue":
-    /// history + current + upcoming, excluding autoplay tracks and deduping by source-scoped track identity.
+    /// history + current + upcoming, each track once. Autoplay tracks are saved too: the queue holds only a short
+    /// lookahead of them, and a Track Radio's station songs are autoplay rows.
     public func queueSnapshotForPlaylistSave() -> [Track] {
-        var combined: [Track] = playbackHistory.map(\.track)
+        var combined: [Track] = queueProjection.playbackHistory.map(\.track)
         if let currentTrack {
             combined.append(currentTrack)
         }
 
-        let upcomingStart = max(0, currentQueueIndex + 1)
-        if upcomingStart < queue.count {
-            combined.append(contentsOf: queue[upcomingStart...].map(\.track))
+        let upcomingStart = max(0, queueProjection.currentQueueIndex + 1)
+        if upcomingStart < queueProjection.queue.count {
+            combined.append(contentsOf: queueProjection.queue[upcomingStart...].map(\.track))
         }
 
         var seen = Set<String>()
-        var deduped: [Track] = []
-        for track in combined {
-            let identity = track.sourceScopedID
-            if isTrackAutoGenerated(identity) { continue }
-            guard !seen.contains(identity) else { continue }
-            seen.insert(identity)
-            deduped.append(track)
-        }
-        return deduped
+        return combined.filter { seen.insert($0.sourceScopedID).inserted }
     }
 
     public func playFromQueue(at index: Int) {
-        guard index >= 0, index < queue.count else { return }
+        guard index >= 0, index < queueProjection.queue.count else { return }
         Task {
             await playbackService.playQueueIndex(index)
         }
@@ -1596,11 +1841,7 @@ public final class NowPlayingViewModel: ObservableObject {
     }
 
     public func setRepeatMode(_ targetMode: RepeatMode) {
-        var attempts = 0
-        while playbackService.repeatMode != targetMode, attempts < RepeatMode.allCases.count {
-            playbackService.cycleRepeatMode()
-            attempts += 1
-        }
+        playbackService.setRepeatMode(targetMode)
     }
 
     // MARK: - Autoplay & Radio
@@ -1647,87 +1888,126 @@ public final class NowPlayingViewModel: ObservableObject {
 
     // MARK: - Rating Management
 
-    public func isTrackFavorited(_ track: Track) -> Bool {
+    /// The rating to show, including a change that is still saving.
+    public func trackRating(_ track: Track) -> MediaRating {
         let trackIdentity = track.playbackIdentity
-        if track.isAppleMusic || track.favoriteState != nil {
-            return optimisticTrackFavoritesByIdentity[trackIdentity] ?? track.isFavorite
-        }
-        return (optimisticTrackRatingsByIdentity[trackIdentity] ?? track.rating) >= 8
+        let rating = optimisticTrackRatingsByIdentity[trackIdentity] ?? track.rating
+        guard track.isAppleMusic || track.favoriteState != nil else { return MediaRating(rating: rating) }
+        return MediaRating(
+            rating: rating,
+            isFavorite: optimisticTrackFavoritesByIdentity[trackIdentity] ?? track.isFavorite
+        )
     }
 
-    public func setTrackFavorite(_ isFavorite: Bool, for track: Track) async {
-        if track.isAppleMusic, !isFavorite {
+    public func isTrackFavorited(_ track: Track) -> Bool {
+        trackRating(track) == .favorite
+    }
+
+    /// Returns whether the change was accepted: completed, or queued to sync later.
+    @discardableResult
+    public func setTrackFavorite(_ isFavorite: Bool, for track: Track) async -> Bool {
+        await setTrackRating(isFavorite ? .favorite : .unrated, for: track)
+    }
+
+    /// Shows the new rating right away, then saves it. If the rating changes
+    /// again before this one starts saving, only the newer choice is saved.
+    /// - Parameter showsConfirmation: Whether to show progress and success messages.
+    ///   Messages about syncing later or a failure always appear.
+    /// - Returns: Whether the change was accepted: completed, or queued to sync later.
+    @discardableResult
+    public func setTrackRating(
+        _ rating: MediaRating,
+        for track: Track,
+        showsConfirmation: Bool = true
+    ) async -> Bool {
+        if track.isAppleMusic, rating != .favorite {
             toastCenter.show(ToastPayload(
                 style: .info,
                 iconSystemName: "heart.fill",
                 title: "Managed by Apple Music",
-                message: "Removing Apple Music favorites is unavailable until Apple provides a supported action."
+                message: rating == .disliked
+                    ? "Apple Music songs cannot be disliked in Ensemble."
+                    : "Removing Apple Music favorites is unavailable until Apple provides a supported action."
             ))
-            return
+            return false
         }
         let trackIdentity = track.playbackIdentity
-        guard !favoriteUpdatesInFlight.contains(trackIdentity) else { return }
-        favoriteUpdatesInFlight.insert(trackIdentity)
-        defer { favoriteUpdatesInFlight.remove(trackIdentity) }
+        let itemID = track.sourceScopedID
+        let current = trackRating(track)
+        let currentValue = trackDisplayRating(for: track)
+        let newValue = rating.storedRating
+        let progressToast = showsConfirmation
+            ? mutationCoordinator.ratingProgressToast(itemID: itemID, from: current, to: rating)
+            : nil
+        if let progressToast { toastCenter.show(progressToast) }
+        defer { if let progressToast { toastCenter.dismiss(id: progressToast.id) } }
 
-        let plexRating: Int? = isFavorite ? 10 : nil
-        let optimisticRating = isFavorite ? 10 : 0
-        let previousRating = trackDisplayRating(for: track)
-        let previousFavorite = isTrackFavorited(track)
-        let loadingToast = trackRatingMutationWorkflow.beginFavoriteUpdate(track: track, isFavorite: isFavorite)
-        toastCenter.show(loadingToast)
-        defer { toastCenter.dismiss(id: loadingToast.id) }
-
+        showTrackRating(newValue, for: track)
         do {
-            // Optimistically update local state so UI reflects the change immediately.
-            optimisticTrackRatingsByIdentity[trackIdentity] = optimisticRating
-            optimisticTrackFavoritesByIdentity[trackIdentity] = isFavorite
-            applyCurrentTrackRatingIfNeeded(track: track, rating: optimisticRating)
-            await playbackService.applyRatingLocally(track: track, rating: optimisticRating)
-            try await storeTrackRating(track: track, rating: optimisticRating)
-
-            let outcome = try await performTrackRatingMutation(track, rating: plexRating)
-            let workflowResult = trackRatingMutationWorkflow.finishFavoriteUpdate(
-                track: track,
-                isFavorite: isFavorite,
-                outcome: outcome
-            )
-            if workflowResult.outcome == .queued {
-                if let toast = workflowResult.toast {
-                    toastCenter.show(toast)
+            let outcome = try await trackRatingChanges.run(trackIdentity, from: currentValue, to: newValue) {
+                await self.playbackService.applyRatingLocally(track: track, rating: newValue)
+                try await self.storeTrackRating(track: track, rating: newValue)
+                let outcome = try await self.performTrackRatingMutation(track, rating: rating.sourceRating)
+                if track.isAppleMusic, outcome == .completed {
+                    try await self.storeTrackRating(track: track, rating: newValue)
                 }
-                return
+                return outcome
+            } restore: { savedValue in
+                self.showTrackRating(savedValue, for: track)
+                await self.playbackService.applyRatingLocally(track: track, rating: savedValue)
+                try? await self.storeTrackRating(track: track, rating: savedValue)
             }
-
-            if track.isAppleMusic {
-                try await storeTrackRating(track: track, rating: optimisticRating)
-                optimisticTrackRatingsByIdentity[trackIdentity] = optimisticRating
-            } else if let updatedTrack = try? await libraryRepository.fetchTrack(
-                ratingKey: track.id,
-                sourceCompositeKey: track.sourceCompositeKey
-            ) {
-                let refreshedTrack = Track(from: updatedTrack)
-                optimisticTrackRatingsByIdentity[trackIdentity] = refreshedTrack.rating
-                optimisticTrackFavoritesByIdentity[trackIdentity] = refreshedTrack.isFavorite
-                updateCurrentTrackIfNeeded(refreshedTrack)
-            } else {
-                optimisticTrackRatingsByIdentity[trackIdentity] = optimisticRating
+            if outcome == .completed, !track.isAppleMusic {
+                await refreshTrackAfterRatingChange(track)
             }
-
-            if let toast = workflowResult.toast {
-                toastCenter.show(toast)
+            if showsConfirmation || outcome == .queued, !trackRatingChanges.hasChanges(for: trackIdentity) {
+                toastCenter.show(mutationCoordinator.ratingResultToast(
+                    itemTitle: track.title,
+                    itemID: itemID,
+                    from: current,
+                    to: rating,
+                    outcome: outcome
+                ))
             }
+            return true
+        } catch is LatestChangeQueue<Int>.Superseded {
+            return false
         } catch {
-            // Roll back optimistic state if server mutation fails.
-            optimisticTrackRatingsByIdentity[trackIdentity] = previousRating
-            optimisticTrackFavoritesByIdentity[trackIdentity] = previousFavorite
-            applyCurrentTrackRatingIfNeeded(track: track, rating: previousRating)
-            await playbackService.applyRatingLocally(track: track, rating: previousRating)
-            try? await storeTrackRating(track: track, rating: previousRating)
-
-            toastCenter.show(trackRatingMutationWorkflow.favoriteFailureToast(track: track, error: error))
-            EnsembleLogger.debug("Failed to set favorite state: \(error)")
+            if !trackRatingChanges.hasChanges(for: trackIdentity) {
+                toastCenter.show(mutationCoordinator.ratingFailureToast(itemID: itemID, error: error))
+            }
+            EnsembleLogger.debug("Failed to update rating: \(error)")
+            return false
         }
+    }
+
+    private func refreshTrackAfterRatingChange(_ track: Track) async {
+        let trackIdentity = track.playbackIdentity
+        guard let stored = try? await libraryRepository.fetchTrack(
+            ratingKey: track.id,
+            sourceCompositeKey: track.sourceCompositeKey
+        ), !trackRatingChanges.hasChanges(for: trackIdentity) else { return }
+        let refreshedTrack = Track(from: stored)
+        optimisticTrackRatingsByIdentity[trackIdentity] = refreshedTrack.rating
+        optimisticTrackFavoritesByIdentity[trackIdentity] = refreshedTrack.isFavorite
+        updateCurrentTrackIfNeeded(refreshedTrack)
+    }
+
+    /// Lock-screen and Siri ratings arrive through playback, so show them over an earlier choice made here.
+    private func showPlaybackRatingIfChanged(_ track: Track?) {
+        defer { lastPlaybackTrack = track }
+        guard let track, let lastPlaybackTrack,
+              lastPlaybackTrack.playbackIdentity == track.playbackIdentity,
+              lastPlaybackTrack.rating != track.rating,
+              !trackRatingChanges.hasChanges(for: track.playbackIdentity) else { return }
+        showTrackRating(track.rating, for: track)
+    }
+
+    private func showTrackRating(_ rating: Int, for track: Track) {
+        let trackIdentity = track.playbackIdentity
+        optimisticTrackRatingsByIdentity[trackIdentity] = rating
+        optimisticTrackFavoritesByIdentity[trackIdentity] = MediaRating(rating: rating) == .favorite
+        applyCurrentTrackRatingIfNeeded(track: track, rating: rating)
     }
 
     public func toggleTrackFavorite(_ track: Track) async {
@@ -1777,7 +2057,7 @@ public final class NowPlayingViewModel: ObservableObject {
         }
     }
 
-    /// Toggle rating through three states: none → loved → disliked → none
+    /// Cycles through the ratings: none → favorite → disliked → none
     public func toggleRating() {
         Task { @MainActor [weak self] in
             await self?.toggleRatingOnMainActor()
@@ -1791,74 +2071,19 @@ public final class NowPlayingViewModel: ObservableObject {
 
     @MainActor
     private func toggleRatingOnMainActor() async {
-        guard !isUpdatingRating, let track = currentTrack else { return }
+        guard let track = currentTrack else { return }
 
         if track.isAppleMusic {
             if !isTrackFavorited(track) { await setTrackFavorite(true, for: track) }
             return
         }
 
-        let newRating: TrackRating
-        switch currentRating {
-        case .none:
-            newRating = .loved
-        case .loved:
-            newRating = .disliked
-        case .disliked:
-            newRating = .none
+        let newRating: MediaRating = switch currentRating {
+        case .unrated: .favorite
+        case .favorite: .disliked
+        case .disliked: .unrated
         }
-
-        let previousRating = trackDisplayRating(for: track)
-        let nextPlexRating = newRating.plexRating
-        let nextDisplayRating = nextPlexRating ?? 0
-
-        isUpdatingRating = true
-        currentRating = newRating
-        let trackIdentity = track.playbackIdentity
-        optimisticTrackRatingsByIdentity[trackIdentity] = nextDisplayRating
-
-        do {
-            applyCurrentTrackRatingIfNeeded(track: track, rating: nextDisplayRating)
-            await playbackService.applyRatingLocally(track: track, rating: nextDisplayRating)
-            try await storeTrackRating(track: track, rating: nextDisplayRating)
-
-            let outcome = try await performTrackRatingMutation(track, rating: nextPlexRating)
-            let workflowResult = trackRatingMutationWorkflow.finishRatingUpdate(
-                track: track,
-                outcome: outcome
-            )
-            if workflowResult.outcome == .queued {
-                if let toast = workflowResult.toast {
-                    toastCenter.show(toast)
-                }
-                isUpdatingRating = false
-                return
-            }
-
-            if let updatedTrack = try? await libraryRepository.fetchTrack(
-                ratingKey: track.id,
-                sourceCompositeKey: track.sourceCompositeKey
-            ) {
-                let refreshedTrack = Track(from: updatedTrack)
-                optimisticTrackRatingsByIdentity[trackIdentity] = refreshedTrack.rating
-                if currentTrack?.playbackIdentity == trackIdentity {
-                    currentTrack = refreshedTrack
-                }
-            } else {
-                optimisticTrackRatingsByIdentity[trackIdentity] = nextDisplayRating
-            }
-
-            isUpdatingRating = false
-        } catch {
-            EnsembleLogger.debug("Failed to update rating: \(error)")
-            optimisticTrackRatingsByIdentity[trackIdentity] = previousRating
-            isUpdatingRating = false
-            currentRating = TrackRating.from(rating: previousRating)
-            applyCurrentTrackRatingIfNeeded(track: track, rating: previousRating)
-            await playbackService.applyRatingLocally(track: track, rating: previousRating)
-            try? await storeTrackRating(track: track, rating: previousRating)
-            toastCenter.show(trackRatingMutationWorkflow.ratingFailureToast(track: track, error: error))
-        }
+        await setTrackRating(newRating, for: track, showsConfirmation: false)
     }
 
     private func storeTrackRating(track: Track, rating: Int) async throws {
@@ -1872,13 +2097,13 @@ public final class NowPlayingViewModel: ObservableObject {
     private func applyCurrentTrackRatingIfNeeded(track: Track, rating: Int) {
         guard let currentTrack, currentTrack.playbackIdentity == track.playbackIdentity else { return }
         self.currentTrack = currentTrack.withRating(rating)
-        currentRating = TrackRating.from(rating: rating)
+        currentRating = MediaRating(rating: rating)
     }
 
     private func updateCurrentTrackIfNeeded(_ track: Track) {
         guard currentTrack?.playbackIdentity == track.playbackIdentity else { return }
         currentTrack = track
-        currentRating = TrackRating.from(rating: trackDisplayRating(for: track))
+        currentRating = trackRating(track)
     }
 
     private func trackDisplayRating(for track: Track) -> Int {
@@ -1903,7 +2128,14 @@ public final class NowPlayingViewModel: ObservableObject {
     }
 
     private func tracksWithDisplayRatings(_ tracks: [Track]) -> [Track] {
-        tracks.map(trackWithDisplayRating)
+        let hasOverrides = !optimisticTrackRatingsByIdentity.isEmpty || !optimisticTrackFavoritesByIdentity.isEmpty
+        var result = tracks
+        for index in tracks.indices where hasOverrides || tracks[index].favoriteState != nil {
+            let track = tracks[index]
+            let rating = trackDisplayRating(for: track)
+            if rating != track.rating { result[index] = track.withRating(rating) }
+        }
+        return result
     }
 
     // MARK: - Helpers
@@ -1922,7 +2154,7 @@ public final class NowPlayingViewModel: ObservableObject {
             return .completed
         }
 
-        return try await trackRatingMutationWorkflow.mutate(track, rating: rating)
+        return try await mutationCoordinator.rateTrack(track, rating: rating)
     }
 
 }

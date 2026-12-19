@@ -74,15 +74,12 @@ public struct PlaylistUpsertInput: Sendable, Equatable {
     }
 }
 
-/// Lightweight persisted playlist header and ordered body identity.
+/// A stored playlist header, and whether it holds any membership rows, for sync change detection.
 public struct PlaylistSyncState: Sendable, Equatable {
     public let key: String
     public let title: String
     public let summary: String?
     public let compositePath: String?
-    public let fallbackArtworkPath: String?
-    public let fallbackArtworkRatingKey: String?
-    public let fallbackArtworkSourceCompositeKey: String?
     public let isSmart: Bool
     public let duration: Int
     public let trackCount: Int
@@ -92,20 +89,13 @@ public struct PlaylistSyncState: Sendable, Equatable {
     public let lastRatedAt: Date?
     public let rating: Int
     public let actionCapabilities: PlaylistActionCapabilities?
-    public let membershipSnapshots: [PlaylistTrackSnapshot]
-
-    public var membershipRatingKeys: [String] {
-        membershipSnapshots.map(\.ratingKey)
-    }
+    public let hasMemberships: Bool
 
     public init(
         key: String,
         title: String,
         summary: String?,
         compositePath: String?,
-        fallbackArtworkPath: String?,
-        fallbackArtworkRatingKey: String?,
-        fallbackArtworkSourceCompositeKey: String? = nil,
         isSmart: Bool,
         duration: Int,
         trackCount: Int,
@@ -115,16 +105,12 @@ public struct PlaylistSyncState: Sendable, Equatable {
         lastRatedAt: Date? = nil,
         rating: Int = 0,
         actionCapabilities: PlaylistActionCapabilities?,
-        membershipRatingKeys: [String] = [],
-        membershipSnapshots: [PlaylistTrackSnapshot]? = nil
+        hasMemberships: Bool
     ) {
         self.key = key
         self.title = title
         self.summary = summary
         self.compositePath = compositePath
-        self.fallbackArtworkPath = fallbackArtworkPath
-        self.fallbackArtworkRatingKey = fallbackArtworkRatingKey
-        self.fallbackArtworkSourceCompositeKey = fallbackArtworkSourceCompositeKey
         self.isSmart = isSmart
         self.duration = duration
         self.trackCount = trackCount
@@ -134,16 +120,18 @@ public struct PlaylistSyncState: Sendable, Equatable {
         self.lastRatedAt = lastRatedAt
         self.rating = rating
         self.actionCapabilities = actionCapabilities
-        self.membershipSnapshots = membershipSnapshots
-            ?? membershipRatingKeys.map { PlaylistTrackSnapshot(ratingKey: $0) }
+        self.hasMemberships = hasMemberships
     }
 
-    /// Compares a header input using the repository's merge semantics.
-    public func headerMatches(_ input: PlaylistUpsertInput) -> Bool {
+    /// Compares a header input using the repository's merge semantics. With `ignoringArtworkSignature`, an
+    /// artwork URL that differs only by its `X-Amz-*` signature counts as equal.
+    public func headerMatches(_ input: PlaylistUpsertInput, ignoringArtworkSignature: Bool = false) -> Bool {
         key == input.key &&
             title == input.title &&
             summary == input.summary &&
-            compositePath == input.compositePath &&
+            (ignoringArtworkSignature
+                ? ArtworkPathIdentity.of(compositePath) == ArtworkPathIdentity.of(input.compositePath)
+                : compositePath == input.compositePath) &&
             isSmart == input.isSmart &&
             duration == (input.duration ?? 0) &&
             trackCount == (input.trackCount ?? 0) &&
@@ -156,25 +144,29 @@ public struct PlaylistSyncState: Sendable, Equatable {
     }
 }
 
-public struct PlaylistLocalTrackState: Sendable, Equatable {
-    public let modifiedAt: Date?
-    public let trackCount: Int
-    public let membershipCount: Int
-    public let linkedTrackCount: Int
-    public let identifiedMembershipCount: Int
-
-    public init(
-        modifiedAt: Date?,
-        trackCount: Int,
-        membershipCount: Int,
-        linkedTrackCount: Int,
-        identifiedMembershipCount: Int
-    ) {
-        self.modifiedAt = modifiedAt
-        self.trackCount = trackCount
-        self.membershipCount = membershipCount
-        self.linkedTrackCount = linkedTrackCount
-        self.identifiedMembershipCount = identifiedMembershipCount
+extension PlaylistSyncState {
+    /// Names of the fields `headerMatches` finds different, for diagnostics, each with `old→new` only
+    /// when the field is not user content (dates, counts, flags). Mirrors `headerMatches`; keep them in step.
+    public func headerDifferences(from input: PlaylistUpsertInput) -> [String] {
+        func date(_ value: Date?) -> String { value?.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)) ?? "nil" }
+        func shown<T>(_ name: String, _ old: T, _ new: T, _ text: (T) -> String) -> String { "\(name):\(text(old))→\(text(new))" }
+        var names: [String] = []
+        if key != input.key { names.append("key") }
+        if title != input.title { names.append("title") }
+        if summary != input.summary { names.append("summary") }
+        if compositePath != input.compositePath {
+            names.append(ArtworkPathIdentity.of(compositePath) == ArtworkPathIdentity.of(input.compositePath) ? "compositePath(signature)" : "compositePath")
+        }
+        if isSmart != input.isSmart { names.append(shown("isSmart", isSmart, input.isSmart) { "\($0)" }) }
+        if duration != (input.duration ?? 0) { names.append(shown("duration", duration, input.duration ?? 0) { "\($0)" }) }
+        if trackCount != (input.trackCount ?? 0) { names.append(shown("trackCount", trackCount, input.trackCount ?? 0) { "\($0)" }) }
+        if dateAdded == nil && input.dateAdded != nil { names.append(shown("dateAdded", dateAdded, input.dateAdded, date)) }
+        if dateModified != input.dateModified { names.append(shown("dateModified", dateModified, input.dateModified, date)) }
+        if lastPlayed != input.lastPlayed { names.append(shown("lastPlayed", lastPlayed, input.lastPlayed, date)) }
+        if lastRatedAt != input.lastRatedAt { names.append(shown("lastRatedAt", lastRatedAt, input.lastRatedAt, date)) }
+        if rating != (input.rating ?? 0) { names.append(shown("rating", rating, input.rating ?? 0) { "\($0)" }) }
+        if input.actionCapabilities != nil, actionCapabilities != input.actionCapabilities { names.append("actionCapabilities") }
+        return names
     }
 }
 
@@ -221,8 +213,7 @@ public protocol PlaylistRepositoryProtocol: Sendable {
     func fetchPlaylists(sourceCompositeKey: String?) async throws -> [CDPlaylist]
     func fetchPlaylists(sourceCompositeKeys: Set<String>) async throws -> [CDPlaylist]
     func countPlaylists(sourceCompositeKeys: Set<String>?) async throws -> Int
-    /// Fetches one playlist with memberships for detail and body operations.
-    func fetchPlaylist(ratingKey: String) async throws -> CDPlaylist?
+    @MainActor func fetchPlaylistTitle(ratingKey: String, sourceCompositeKey: String) throws -> String?
     /// Fetches one source-scoped playlist with memberships for detail and body operations.
     func fetchPlaylist(ratingKey: String, sourceCompositeKey: String?) async throws -> CDPlaylist?
     /// Fetches one playlist's metadata without loading track memberships.
@@ -249,22 +240,21 @@ public protocol PlaylistRepositoryProtocol: Sendable {
         sourceCompositeKey: String?
     ) async throws -> CDPlaylist
     func upsertPlaylist(_ input: PlaylistUpsertInput, sourceCompositeKey: String?) async throws -> CDPlaylist
+    /// Renames the cached playlist. `dateModified` stays the server's value: only a server read changes it.
     func updatePlaylistTitle(
         ratingKey: String,
         sourceCompositeKey: String?,
-        title: String,
-        dateModified: Date
+        title: String
     ) async throws
     func setPlaylistTracks(_ trackRatingKeys: [String], forPlaylist playlistRatingKey: String, sourceCompositeKey: String?) async throws
     func setPlaylistTrackSnapshots(_ snapshots: [PlaylistTrackSnapshot], forPlaylist playlistRatingKey: String, sourceCompositeKey: String?) async throws
-    func deletePlaylist(ratingKey: String) async throws
     func deletePlaylists(sourceCompositeKey: String) async throws
-    func removeDuplicatePlaylists() async throws
+    /// Deletes one playlist of one source. Returns whether a row was removed.
+    @discardableResult
+    func deletePlaylist(ratingKey: String, sourceCompositeKey: String) async throws -> Bool
     func removeOrphanedPlaylists(notIn validRatingKeys: Set<String>, forSource sourceKey: String) async throws -> Int
 
-    // Bulk timestamp lookup (for incremental sync change detection)
-    func fetchPlaylistTimestamps(forSource sourceKey: String) async throws -> [String: Date]
-    func fetchPlaylistLocalTrackStates(forSource sourceKey: String) async throws -> [String: PlaylistLocalTrackState]
+    /// Every stored header of a source, for sync change detection. Reads no membership rows.
     func fetchPlaylistSyncStates(forSource sourceKey: String) async throws -> [String: PlaylistSyncState]
 
     /// Returns and clears artwork invalidations accumulated during playlist upserts.
@@ -275,6 +265,8 @@ public protocol PlaylistRepositoryProtocol: Sendable {
 }
 
 public extension PlaylistRepositoryProtocol {
+    @MainActor func fetchPlaylistTitle(ratingKey: String, sourceCompositeKey: String) throws -> String? { nil }
+
     func fetchPlaylists(sourceCompositeKeys: Set<String>) async throws -> [CDPlaylist] {
         guard !sourceCompositeKeys.isEmpty else { return [] }
         return try await fetchPlaylists().filter {
@@ -315,8 +307,7 @@ public extension PlaylistRepositoryProtocol {
     func updatePlaylistTitle(
         ratingKey: String,
         sourceCompositeKey: String?,
-        title: String,
-        dateModified: Date
+        title: String
     ) async throws {
         guard let playlist = try await fetchPlaylist(
             ratingKey: ratingKey,
@@ -332,7 +323,7 @@ public extension PlaylistRepositoryProtocol {
             duration: Int(playlist.duration),
             trackCount: Int(playlist.trackCount),
             dateAdded: playlist.dateAdded,
-            dateModified: dateModified,
+            dateModified: playlist.dateModified,
             lastPlayed: playlist.lastPlayed,
             sourceCompositeKey: sourceCompositeKey
         )
@@ -360,62 +351,9 @@ public extension PlaylistRepositoryProtocol {
     func drainArtworkInvalidationInfo() -> [ArtworkInvalidationInfo] { [] }
     func discardArtworkInvalidations(forSourceCompositeKey sourceCompositeKey: String) {}
 
-    func fetchPlaylistLocalTrackStates(forSource sourceKey: String) async throws -> [String: PlaylistLocalTrackState] {
-        let playlists = try await fetchPlaylists(sourceCompositeKey: sourceKey)
-        var states: [String: PlaylistLocalTrackState] = [:]
-        states.reserveCapacity(playlists.count)
-        for playlist in playlists {
-            let memberships = playlist.playlistTracks as? Set<CDPlaylistTrack> ?? []
-            states[playlist.ratingKey] = PlaylistLocalTrackState(
-                modifiedAt: playlist.dateModified,
-                trackCount: Int(playlist.trackCount),
-                membershipCount: memberships.count,
-                linkedTrackCount: memberships.count(where: { $0.track != nil }),
-                identifiedMembershipCount: memberships.count(where: { $0.playlistItemID != nil })
-            )
-        }
-        return states
-    }
-
     func fetchPlaylistSyncStates(forSource sourceKey: String) async throws -> [String: PlaylistSyncState] {
         let playlists = try await fetchPlaylists(sourceCompositeKey: sourceKey)
-        return Dictionary(uniqueKeysWithValues: playlists.map { playlist in
-            let memberships = playlist.playlistItemsArray
-            return (playlist.ratingKey, PlaylistSyncState(
-                key: playlist.key,
-                title: playlist.title,
-                summary: playlist.summary,
-                compositePath: playlist.compositePath,
-                fallbackArtworkPath: playlist.fallbackArtworkPath,
-                fallbackArtworkRatingKey: playlist.fallbackArtworkRatingKey,
-                fallbackArtworkSourceCompositeKey: playlist.fallbackArtworkSourceCompositeKey,
-                isSmart: playlist.isSmart,
-                duration: Int(playlist.duration),
-                trackCount: Int(playlist.trackCount),
-                dateAdded: playlist.dateAdded,
-                dateModified: playlist.dateModified,
-                lastPlayed: playlist.lastPlayed,
-                lastRatedAt: playlist.lastRatedAt,
-                rating: Int(playlist.rating),
-                actionCapabilities: playlist.persistedActionCapabilities,
-                membershipSnapshots: memberships.compactMap { membership in
-                    guard let ratingKey = membership.trackRatingKey ?? membership.track?.ratingKey else {
-                        return nil
-                    }
-                    return PlaylistTrackSnapshot(
-                        ratingKey: ratingKey,
-                        playlistItemID: membership.playlistItemID,
-                        key: membership.trackKey ?? "",
-                        title: membership.trackTitle ?? "",
-                        artistName: membership.trackArtistName,
-                        albumName: membership.trackAlbumName,
-                        duration: membership.trackDuration,
-                        thumbPath: membership.trackThumbPath,
-                        sourceCompositeKey: membership.trackSourceCompositeKey
-                    )
-                }
-            ))
-        })
+        return Dictionary(uniqueKeysWithValues: playlists.map { ($0.ratingKey, PlaylistSyncState($0)) })
     }
 
     func fetchPlaylistHeaders(forReferences references: [SourceScopedArtworkReference]) async throws -> [String: CDPlaylist] {
@@ -493,7 +431,7 @@ public final class PlaylistRepository: PlaylistRepositoryProtocol, @unchecked Se
         newCompositePath: String?,
         newDateModified: Date?
     ) {
-        if oldCompositePath != newCompositePath {
+        if ArtworkPathIdentity.of(oldCompositePath) != ArtworkPathIdentity.of(newCompositePath) {
             recordArtworkInvalidation(ArtworkInvalidationInfo(
                 ratingKey: ratingKey,
                 type: .playlist,
@@ -585,25 +523,40 @@ public final class PlaylistRepository: PlaylistRepositoryProtocol, @unchecked Se
         try await fetchPlaylists(sourceCompositeKey: nil)
     }
 
-    public func fetchPlaylistsSnapshot(sourceCompositeKey: String? = nil) throws -> [CDPlaylist] {
-        let context = self.coreDataStack.viewContext
-        var result: Result<[CDPlaylist], Error>!
-        context.performAndWait {
+    public func mapPlaylists<Value: Sendable>(
+        sourceCompositeKeys: Set<String>?,
+        _ transform: @escaping @Sendable (CDPlaylist) -> Value
+    ) async throws -> [Value] {
+        try await backfillPlaylistFallbackArtwork(sourceCompositeKeys: sourceCompositeKeys)
+        return try await coreDataStack.performBackgroundContext { context in
             let request = CDPlaylist.fetchRequest()
-            if let sourceCompositeKey {
-                request.predicate = NSPredicate(format: "sourceCompositeKey == %@", sourceCompositeKey)
+            if let sourceCompositeKeys {
+                request.predicate = NSPredicate(format: "sourceCompositeKey IN %@", Array(sourceCompositeKeys))
             }
             request.sortDescriptors = [
                 NSSortDescriptor(
-                    key: "title",
-                    ascending: true,
-                    selector: #selector(NSString.localizedCaseInsensitiveCompare(_:))
-                )
+                    key: "title", ascending: true, selector: #selector(NSString.localizedCaseInsensitiveCompare(_:)))
             ]
             request.fetchBatchSize = 100
-            result = Result { try context.fetch(request) }
+            return try context.fetch(request).map(transform)
         }
-        return try result.get()
+    }
+
+    public func mapPlaylist<Value: Sendable>(
+        ratingKey: String, sourceCompositeKey: String?,
+        _ transform: @escaping @Sendable (CDPlaylist) -> Value
+    ) async throws -> Value? {
+        guard let sourceCompositeKey else { return nil }
+        return try await coreDataStack.performBackgroundContext { context in
+            let request = CDPlaylist.fetchRequest()
+            request.predicate = RepositoryPredicates.ratingKey(ratingKey, sourceCompositeKey: sourceCompositeKey)
+            request.fetchLimit = 1
+            request.relationshipKeyPathsForPrefetching = [
+                "playlistTracks", "playlistTracks.track", "playlistTracks.track.album",
+                "playlistTracks.track.album.artist", "playlistTracks.track.download",
+            ]
+            return try context.fetch(request).first.map(transform)
+        }
     }
 
     public func fetchPlaylists(sourceCompositeKey: String?) async throws -> [CDPlaylist] {
@@ -646,112 +599,19 @@ public final class PlaylistRepository: PlaylistRepositoryProtocol, @unchecked Se
         }
     }
 
-    public func fetchPlaylistLocalTrackStates(forSource sourceKey: String) async throws -> [String: PlaylistLocalTrackState] {
+    public func fetchPlaylistSyncStates(forSource sourceKey: String) async throws -> [String: PlaylistSyncState] {
         try await coreDataStack.performBackgroundContext { context in
             let request = CDPlaylist.fetchRequest()
             request.predicate = NSPredicate(format: "sourceCompositeKey == %@", sourceKey)
-            request.relationshipKeyPathsForPrefetching = ["playlistTracks"]
-
+            request.fetchBatchSize = 100
             let playlists = try context.fetch(request)
-            var states: [String: PlaylistLocalTrackState] = [:]
-            states.reserveCapacity(playlists.count)
-            for playlist in playlists {
-                let memberships = playlist.playlistTracks as? Set<CDPlaylistTrack> ?? []
-                states[playlist.ratingKey] = PlaylistLocalTrackState(
-                    modifiedAt: playlist.dateModified,
-                    trackCount: Int(playlist.trackCount),
-                    membershipCount: memberships.count,
-                    linkedTrackCount: memberships.count(where: { $0.track != nil }),
-                    identifiedMembershipCount: memberships.count(where: { $0.playlistItemID != nil })
-                )
-            }
-            return states
-        }
-    }
-
-    public func fetchPlaylistSyncStates(forSource sourceKey: String) async throws -> [String: PlaylistSyncState] {
-        try await coreDataStack.performBackgroundContext { context in
-            let playlistRequest = CDPlaylist.fetchRequest()
-            playlistRequest.predicate = NSPredicate(format: "sourceCompositeKey == %@", sourceKey)
-            playlistRequest.fetchBatchSize = 100
-            let playlists = try context.fetch(playlistRequest)
-
-            let playlistID = NSExpressionDescription()
-            playlistID.name = "playlistID"
-            playlistID.expression = NSExpression(forKeyPath: "playlist.ratingKey")
-            playlistID.expressionResultType = .stringAttributeType
-
-            let linkedTrackID = NSExpressionDescription()
-            linkedTrackID.name = "linkedTrackID"
-            linkedTrackID.expression = NSExpression(forKeyPath: "track.ratingKey")
-            linkedTrackID.expressionResultType = .stringAttributeType
-
-            let membershipRequest = NSFetchRequest<NSDictionary>(entityName: "CDPlaylistTrack")
-            membershipRequest.resultType = .dictionaryResultType
-            membershipRequest.predicate = NSPredicate(format: "playlist.sourceCompositeKey == %@", sourceKey)
-            membershipRequest.propertiesToFetch = [
-                playlistID,
-                "trackRatingKey",
-                linkedTrackID,
-                "order",
-                "playlistItemID",
-                "trackSourceCompositeKey",
-                "trackKey",
-                "trackTitle",
-                "trackArtistName",
-                "trackAlbumName",
-                "trackDuration",
-                "trackThumbPath"
-            ]
-            membershipRequest.sortDescriptors = [
-                NSSortDescriptor(key: "playlist.ratingKey", ascending: true),
-                NSSortDescriptor(key: "order", ascending: true)
-            ]
-            var membershipSnapshotsByPlaylist: [String: [PlaylistTrackSnapshot]] = [:]
-            for row in try context.fetch(membershipRequest) {
-                let trackID = (row["trackRatingKey"] as? String) ?? (row["linkedTrackID"] as? String)
-                guard let playlistID = row["playlistID"] as? String, let trackID else {
-                    continue
-                }
-                membershipSnapshotsByPlaylist[playlistID, default: []].append(
-                    PlaylistTrackSnapshot(
-                        ratingKey: trackID,
-                        playlistItemID: row["playlistItemID"] as? String,
-                        key: row["trackKey"] as? String ?? "",
-                        title: row["trackTitle"] as? String ?? "",
-                        artistName: row["trackArtistName"] as? String,
-                        albumName: row["trackAlbumName"] as? String,
-                        duration: (row["trackDuration"] as? NSNumber)?.doubleValue ?? 0,
-                        thumbPath: row["trackThumbPath"] as? String,
-                        sourceCompositeKey: row["trackSourceCompositeKey"] as? String
-                    )
-                )
-            }
-
-            var result: [String: PlaylistSyncState] = [:]
-            result.reserveCapacity(playlists.count)
-            for playlist in playlists {
-                result[playlist.ratingKey] = PlaylistSyncState(
-                    key: playlist.key,
-                    title: playlist.title,
-                    summary: playlist.summary,
-                    compositePath: playlist.compositePath,
-                    fallbackArtworkPath: playlist.fallbackArtworkPath,
-                    fallbackArtworkRatingKey: playlist.fallbackArtworkRatingKey,
-                    fallbackArtworkSourceCompositeKey: playlist.fallbackArtworkSourceCompositeKey,
-                    isSmart: playlist.isSmart,
-                    duration: Int(playlist.duration),
-                    trackCount: Int(playlist.trackCount),
-                    dateAdded: playlist.dateAdded,
-                    dateModified: playlist.dateModified,
-                    lastPlayed: playlist.lastPlayed,
-                    lastRatedAt: playlist.lastRatedAt,
-                    rating: Int(playlist.rating),
-                    actionCapabilities: playlist.persistedActionCapabilities,
-                    membershipSnapshots: membershipSnapshotsByPlaylist[playlist.ratingKey] ?? []
-                )
-            }
-            return result
+            let withoutMemberships = NSFetchRequest<NSManagedObjectID>(entityName: "CDPlaylist")
+            withoutMemberships.predicate = NSPredicate(format: "sourceCompositeKey == %@ AND playlistTracks.@count == 0", sourceKey)
+            withoutMemberships.resultType = .managedObjectIDResultType
+            let emptyIDs = Set(try context.fetch(withoutMemberships))
+            return Dictionary(uniqueKeysWithValues: playlists.map {
+                ($0.ratingKey, PlaylistSyncState($0, hasMemberships: !emptyIDs.contains($0.objectID)))
+            })
         }
     }
 
@@ -837,10 +697,6 @@ public final class PlaylistRepository: PlaylistRepositoryProtocol, @unchecked Se
         return NSCompoundPredicate(andPredicateWithSubpredicates: [base, scoped])
     }
 
-    public func fetchPlaylist(ratingKey: String) async throws -> CDPlaylist? {
-        try await fetchPlaylist(ratingKey: ratingKey, sourceCompositeKey: nil)
-    }
-
     public func fetchPlaylist(ratingKey: String, sourceCompositeKey: String?) async throws -> CDPlaylist? {
         guard let sourceCompositeKey else { return nil }
         return try await withCheckedThrowingContinuation { continuation in
@@ -861,6 +717,17 @@ public final class PlaylistRepository: PlaylistRepositoryProtocol, @unchecked Se
                 }
             }
         }
+    }
+
+    @MainActor
+    public func fetchPlaylistTitle(ratingKey: String, sourceCompositeKey: String) throws -> String? {
+        let request = NSFetchRequest<NSDictionary>(entityName: "CDPlaylist")
+        request.resultType = .dictionaryResultType
+        request.predicate = RepositoryPredicates.ratingKey(ratingKey, sourceCompositeKey: sourceCompositeKey)
+        request.propertiesToFetch = ["title"]
+        request.includesPendingChanges = false
+        request.fetchLimit = 1
+        return try coreDataStack.viewContext.fetch(request).first?["title"] as? String
     }
 
     public func fetchPlaylistHeader(ratingKey: String, sourceCompositeKey: String?) async throws -> CDPlaylist? {
@@ -1060,8 +927,7 @@ public final class PlaylistRepository: PlaylistRepositoryProtocol, @unchecked Se
     public func updatePlaylistTitle(
         ratingKey: String,
         sourceCompositeKey: String?,
-        title: String,
-        dateModified: Date
+        title: String
     ) async throws {
         try await coreDataStack.performBackgroundContext { context in
             let request = CDPlaylist.fetchRequest()
@@ -1078,7 +944,6 @@ public final class PlaylistRepository: PlaylistRepositoryProtocol, @unchecked Se
             }
 
             playlist.title = title
-            playlist.dateModified = dateModified
             playlist.updatedAt = Date()
             try context.save()
         }
@@ -1108,10 +973,14 @@ public final class PlaylistRepository: PlaylistRepositoryProtocol, @unchecked Se
                         return
                     }
 
-                    // Remove existing playlist tracks
-                    if let existingTracks = playlist.playlistTracks as? Set<CDPlaylistTrack> {
-                        for pt in existingTracks {
-                            context.delete(pt)
+                    // Reuse the row at each position: the uniqueness constraint on
+                    // (playlist, order) would reject deleting and reinserting it in one save.
+                    var rowsByOrder: [Int32: CDPlaylistTrack] = [:]
+                    for row in (playlist.playlistTracks as? Set<CDPlaylistTrack> ?? []).sorted(by: { $0.order < $1.order }) {
+                        if rowsByOrder[row.order] == nil {
+                            rowsByOrder[row.order] = row
+                        } else {
+                            context.delete(row)
                         }
                     }
 
@@ -1163,8 +1032,10 @@ public final class PlaylistRepository: PlaylistRepositoryProtocol, @unchecked Se
                                 fallbackArtworkSourceCompositeKey = trackSourceCompositeKey
                             }
                         }
-                        let playlistTrack = CDPlaylistTrack(context: context)
+                        let playlistTrack = rowsByOrder.removeValue(forKey: Int32(index)) ?? CDPlaylistTrack(context: context)
                         playlistTrack.order = Int32(index)
+                        playlistTrack.playlistRatingKey = playlist.ratingKey
+                        playlistTrack.playlistSourceCompositeKey = playlist.sourceCompositeKey
                         playlistTrack.playlistItemID = snapshot.playlistItemID
                         playlistTrack.trackRatingKey = snapshot.ratingKey
                         playlistTrack.trackSourceCompositeKey = trackSourceCompositeKey
@@ -1177,6 +1048,8 @@ public final class PlaylistRepository: PlaylistRepositoryProtocol, @unchecked Se
                         playlistTrack.playlist = playlist
                         playlistTrack.track = track
                     }
+
+                    rowsByOrder.values.forEach(context.delete)
 
                     playlist.fallbackArtworkPath = fallbackArtworkPath
                     playlist.fallbackArtworkRatingKey = fallbackArtworkRatingKey
@@ -1223,25 +1096,6 @@ public final class PlaylistRepository: PlaylistRepositoryProtocol, @unchecked Se
         return components.prefix(3).joined(separator: ":")
     }
 
-    public func deletePlaylist(ratingKey: String) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            self.coreDataStack.performBackgroundTask { context in
-                let request = CDPlaylist.fetchRequest()
-                request.predicate = NSPredicate(format: "ratingKey == %@", ratingKey)
-
-                do {
-                    if let playlist = try context.fetch(request).first {
-                        context.delete(playlist)
-                        try context.save()
-                    }
-                    continuation.resume()
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
-        }
-    }
-
     public func deletePlaylists(sourceCompositeKey: String) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             self.coreDataStack.performBackgroundTask { context in
@@ -1264,39 +1118,25 @@ public final class PlaylistRepository: PlaylistRepositoryProtocol, @unchecked Se
         }
     }
     
-    public func removeDuplicatePlaylists() async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            self.coreDataStack.performBackgroundTask { context in
+    @discardableResult
+    public func deletePlaylist(ratingKey: String, sourceCompositeKey: String) async throws -> Bool {
+        try await withCheckedThrowingContinuation { continuation in
+            coreDataStack.performBackgroundTask { context in
                 do {
-                    let request = CDPlaylist.fetchRequest()
-                    request.sortDescriptors = [
-                        NSSortDescriptor(key: "ratingKey", ascending: true),
-                        NSSortDescriptor(key: "updatedAt", ascending: false)
-                    ]
-                    
-                    let allPlaylists = try context.fetch(request)
-                    var seenRatingKeys = Set<String>()
-                    var playlistsToDelete: [CDPlaylist] = []
-                    
-                    // Keep the first (most recently updated) playlist for each ratingKey
-                    for playlist in allPlaylists {
-                        if seenRatingKeys.contains(playlist.ratingKey) {
-                            playlistsToDelete.append(playlist)
-                        } else {
-                            seenRatingKeys.insert(playlist.ratingKey)
-                        }
-                    }
-                    
-                    // Delete duplicates
-                    for playlist in playlistsToDelete {
+                    let request: NSFetchRequest<CDPlaylist> = CDPlaylist.fetchRequest()
+                    request.predicate = RepositoryPredicates.ratingKey(ratingKey, sourceCompositeKey: sourceCompositeKey)
+                    let playlists = try context.fetch(request)
+                    for playlist in playlists {
+                        self.recordArtworkInvalidation(ArtworkInvalidationInfo(
+                            ratingKey: playlist.ratingKey,
+                            type: .playlist,
+                            reason: .removed,
+                            sourceCompositeKey: sourceCompositeKey
+                        ))
                         context.delete(playlist)
                     }
-                    
-                    if !playlistsToDelete.isEmpty {
-                        try context.save()
-                    }
-
-                    continuation.resume()
+                    if !playlists.isEmpty { try context.save() }
+                    continuation.resume(returning: !playlists.isEmpty)
                 } catch {
                     continuation.resume(throwing: error)
                 }
@@ -1339,29 +1179,25 @@ public final class PlaylistRepository: PlaylistRepositoryProtocol, @unchecked Se
             }
         }
     }
+}
 
-    // MARK: - Bulk Timestamp Lookup
-
-    /// Fetch all playlist ratingKey → dateModified pairs for a source (single query for change detection)
-    public func fetchPlaylistTimestamps(forSource sourceKey: String) async throws -> [String: Date] {
-        try await withCheckedThrowingContinuation { continuation in
-            coreDataStack.performBackgroundTask { context in
-                do {
-                    let request: NSFetchRequest<CDPlaylist> = CDPlaylist.fetchRequest()
-                    request.predicate = NSPredicate(format: "sourceCompositeKey == %@", sourceKey)
-                    request.propertiesToFetch = ["ratingKey", "dateModified"]
-                    let playlists = try context.fetch(request)
-                    var result: [String: Date] = [:]
-                    result.reserveCapacity(playlists.count)
-                    for playlist in playlists {
-                        // Use distantPast for nil dateModified so we can detect existence
-                        result[playlist.ratingKey] = playlist.dateModified ?? Date.distantPast
-                    }
-                    continuation.resume(returning: result)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
-        }
+extension PlaylistSyncState {
+    init(_ playlist: CDPlaylist, hasMemberships: Bool? = nil) {
+        self.init(
+            key: playlist.key,
+            title: playlist.title,
+            summary: playlist.summary,
+            compositePath: playlist.compositePath,
+            isSmart: playlist.isSmart,
+            duration: Int(playlist.duration),
+            trackCount: Int(playlist.trackCount),
+            dateAdded: playlist.dateAdded,
+            dateModified: playlist.dateModified,
+            lastPlayed: playlist.lastPlayed,
+            lastRatedAt: playlist.lastRatedAt,
+            rating: Int(playlist.rating),
+            actionCapabilities: playlist.persistedActionCapabilities,
+            hasMemberships: hasMemberships ?? !(playlist.playlistTracks?.count == 0)
+        )
     }
 }

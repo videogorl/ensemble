@@ -1,6 +1,10 @@
+#if !os(tvOS)
 import CoreSpotlight
+#endif
+import EnsembleCloud
 import EnsemblePersistence
 import EnsembleSiriShared
+import EnsembleSupport
 import Foundation
 import UniformTypeIdentifiers
 
@@ -58,18 +62,58 @@ public enum PlaybackStartSource: String, Codable, Sendable, Equatable {
 }
 
 public struct PlaybackStartContext: Sendable, Equatable {
+    enum Request: Sendable, Equatable {
+        case recorded(revision: UInt64)
+        case sharedPlaylist(revision: UInt64, generation: Int, service: CloudPlaylistService)
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            switch (lhs, rhs) {
+            case let (.recorded(leftRevision), .recorded(rightRevision)):
+                return leftRevision == rightRevision
+            case let (.sharedPlaylist(leftRevision, leftGeneration, leftService),
+                      .sharedPlaylist(rightRevision, rightGeneration, rightService)):
+                return leftRevision == rightRevision && leftGeneration == rightGeneration && leftService === rightService
+            default:
+                return false
+            }
+        }
+
+        @MainActor
+        func isCurrent(playbackRevision: UInt64) -> Bool {
+            switch self {
+            case let .recorded(revision):
+                return revision == playbackRevision
+            case let .sharedPlaylist(revision, generation, service):
+                // The service also checks the store's generation before its account event is delivered.
+                return revision == playbackRevision && generation == service.generation
+            }
+        }
+    }
+
+    /// Set when the UI recorded the request before scheduling playback work.
+    var request: Request?
+
     public let origin: PlaybackStartOrigin
     public let source: PlaybackStartSource
     public let reference: SystemMediaReference?
+    /// The playlist entries behind the songs being started, when they came from a playlist.
+    public let playlistOrigins: PlaylistQueueOrigins
+    public let sharedPlaylist: CloudPlaylistService.PersonalTarget?
+    /// When supplied, one queue item ID per input track, assigned before the queue is filtered or shuffled.
+    var queueItemIDs: [String]?
 
     public init(
         origin: PlaybackStartOrigin = .appUI,
         source: PlaybackStartSource = .unknown,
-        reference: SystemMediaReference? = nil
+        reference: SystemMediaReference? = nil,
+        playlistOrigins: PlaylistQueueOrigins = PlaylistQueueOrigins(),
+        sharedPlaylist: CloudPlaylistService.PersonalTarget? = nil
     ) {
         self.origin = origin
         self.source = source
         self.reference = reference
+        self.playlistOrigins = playlistOrigins
+        self.sharedPlaylist = sharedPlaylist
     }
 
     public static let userInitiated = PlaybackStartContext(origin: .appUI)
@@ -80,7 +124,8 @@ public struct PlaybackStartContext: Sendable, Equatable {
         id: String,
         sourceCompositeKey: String?,
         displayName: String,
-        secondaryText: String? = nil
+        secondaryText: String? = nil,
+        playlistOrigins: PlaylistQueueOrigins = PlaylistQueueOrigins()
     ) -> PlaybackStartContext {
         PlaybackStartContext(
             origin: origin,
@@ -93,7 +138,8 @@ public struct PlaybackStartContext: Sendable, Equatable {
                     displayName: displayName,
                     secondaryText: secondaryText
                 )
-            }
+            },
+            playlistOrigins: playlistOrigins
         )
     }
 
@@ -102,6 +148,7 @@ public struct PlaybackStartContext: Sendable, Equatable {
     }
 }
 
+#if !os(tvOS)
 protocol SystemSpotlightIndexing: AnyObject {
     var isIndexingAvailable: Bool { get }
     func indexSearchableItems(_ items: [CSSearchableItem]) async throws
@@ -284,16 +331,37 @@ public final class SystemMediaIntegrationService {
     private static let spotlightChunkSize = 200
     private static let spotlightFullRefreshInterval: TimeInterval = 24 * 60 * 60
     private static let spotlightLastFullRefreshKey = "SystemMediaIntegrationService.lastSpotlightFullRefresh"
+    /// Bumped when what Spotlight holds for a kind of item changes shape. A device below it is reconciled once: items
+    /// an earlier build indexed that the current projection no longer presents are deleted, whatever the stored
+    /// baseline says, and every presented playlist is indexed again whatever the baseline says it already holds.
+    /// 1: playlists are indexed as the playlist screen shows them. 2: also re-adds presented playlists a baseline
+    /// wrongly recorded as indexed (a pass that deleted an item and stopped before indexing its replacement).
+    private static let spotlightProjectionVersionKey = "SystemMediaIntegrationService.spotlightProjectionVersion"
+    private static let spotlightProjectionVersion = 2
+    /// A Spotlight refresh that was skipped or paused because the app was not active; it runs on the next activation.
+    private var spotlightRefreshDeferred = false
     private static let siriVocabularyLimit = 750
     nonisolated static let maximumSystemArtworkBytes = 5 * 1024 * 1024
 
     private let siriMediaIndexStore: SiriMediaIndexStore
     private let mediaUserContextManager: SiriMediaUserContextManager
     private let spotlightIndex: SystemSpotlightIndexing
-    private let notificationCenter: NotificationCenter
     private weak var foregroundWorkScheduler: ForegroundWorkScheduling?
-    private var rebuildObserverToken: NSObjectProtocol?
-    private var spotlightRefreshTask: Task<Void, Never>?
+    private var catalogSubscription: StreamSubscription?
+    private weak var libraryChanges: LibraryChanges?
+    private var indexedRevision: UInt64?
+    private var indexedHiddenMedia: HiddenMediaSnapshot?
+    /// How the playlist screen presents playlists; Spotlight indexes the same rows, and each completed catalog
+    /// refresh publishes it for the Siri extension together with the index it was computed for.
+    var playlistPresentationPublisher: SiriPlaylistPresentationPublisher?
+    /// A merge or visibility change that arrives while Spotlight is indexing runs one more pass afterwards.
+    private lazy var spotlightRefresher = TrailingRefreshRunner { [weak self] in
+        await self?.performSpotlightIndexRefresh()
+        return true
+    }
+    private lazy var siriCatalogRefresher = TrailingRefreshRunner { [weak self] in
+        await self?.performSiriCatalogRefresh() ?? false
+    }
     private var registeredSiriVocabulary: ([String], [String])?
 
     #if !os(macOS)
@@ -306,6 +374,7 @@ public final class SystemMediaIntegrationService {
         siriMediaIndexStore: SiriMediaIndexStore,
         mediaUserContextManager: SiriMediaUserContextManager,
         artworkLoader: ArtworkLoaderProtocol? = nil,
+        libraryChanges: LibraryChanges? = nil,
         foregroundWorkScheduler: ForegroundWorkScheduling? = nil
     ) {
         #if os(macOS)
@@ -313,6 +382,7 @@ public final class SystemMediaIntegrationService {
             siriMediaIndexStore: siriMediaIndexStore,
             mediaUserContextManager: mediaUserContextManager,
             spotlightIndex: CoreSpotlightSystemIndex(),
+            libraryChanges: libraryChanges,
             foregroundWorkScheduler: foregroundWorkScheduler
         )
         #else
@@ -324,6 +394,7 @@ public final class SystemMediaIntegrationService {
             artworkProvider: artworkLoader.map { LiveSystemMediaArtworkProvider(artworkLoader: $0) }
                 ?? LocalSystemMediaArtworkProvider(),
             vocabularyRegistrar: LiveSystemMediaVocabularyRegistrar(),
+            libraryChanges: libraryChanges,
             foregroundWorkScheduler: foregroundWorkScheduler
         )
         #endif
@@ -334,15 +405,14 @@ public final class SystemMediaIntegrationService {
         siriMediaIndexStore: SiriMediaIndexStore,
         mediaUserContextManager: SiriMediaUserContextManager,
         spotlightIndex: SystemSpotlightIndexing,
-        notificationCenter: NotificationCenter = .default,
+        libraryChanges: LibraryChanges? = nil,
         foregroundWorkScheduler: ForegroundWorkScheduling? = nil
     ) {
         self.siriMediaIndexStore = siriMediaIndexStore
         self.mediaUserContextManager = mediaUserContextManager
         self.spotlightIndex = spotlightIndex
-        self.notificationCenter = notificationCenter
         self.foregroundWorkScheduler = foregroundWorkScheduler
-        installRebuildObserver()
+        observeCatalogChanges(libraryChanges)
     }
     #else
     init(
@@ -352,7 +422,7 @@ public final class SystemMediaIntegrationService {
         intentDonor: SystemMediaIntentDonating,
         artworkProvider: SystemMediaArtworkProviding,
         vocabularyRegistrar: SystemMediaVocabularyRegistering,
-        notificationCenter: NotificationCenter = .default,
+        libraryChanges: LibraryChanges? = nil,
         foregroundWorkScheduler: ForegroundWorkScheduling? = nil
     ) {
         self.siriMediaIndexStore = siriMediaIndexStore
@@ -361,27 +431,18 @@ public final class SystemMediaIntegrationService {
         self.intentDonor = intentDonor
         self.artworkProvider = artworkProvider
         self.vocabularyRegistrar = vocabularyRegistrar
-        self.notificationCenter = notificationCenter
         self.foregroundWorkScheduler = foregroundWorkScheduler
-        installRebuildObserver()
+        observeCatalogChanges(libraryChanges)
     }
     #endif
 
-    deinit {
-        if let rebuildObserverToken {
-            notificationCenter.removeObserver(rebuildObserverToken)
-        }
-    }
-
-    private func installRebuildObserver() {
-        rebuildObserverToken = notificationCenter.addObserver(
-            forName: SiriMediaIndexNotifications.rebuildRequested,
-            object: nil,
-            queue: nil
-        ) { [weak self] _ in
-            guard let self else { return }
-            Task { @MainActor in
-                await self.refreshSpotlightIndex()
+    /// Rebuilds the Spotlight index and Siri's media context when the shown catalog changes.
+    private func observeCatalogChanges(_ libraryChanges: LibraryChanges?) {
+        self.libraryChanges = libraryChanges
+        catalogSubscription = libraryChanges?.events([.catalogChanged]).observe(self) { service, _ in
+            Task {
+                await service.mediaUserContextManager.updateMediaUserContext()
+                await service.refreshSpotlightIndex()
             }
         }
     }
@@ -420,41 +481,105 @@ public final class SystemMediaIntegrationService {
     }
 
     public func refreshSpotlightIndex() async {
-        if let spotlightRefreshTask {
-            EnsembleLogger.debug("[SystemMedia] Spotlight refresh coalesced with active refresh")
-            await spotlightRefreshTask.value
-            return
-        }
+        _ = await spotlightRefresher.run()
+    }
 
-        let task = Task { @MainActor [weak self] in
-            guard let self else { return }
-            await self.performSpotlightIndexRefresh()
+    /// Notes that a Spotlight refresh could not run now (the app was not active).
+    public func deferSpotlightRefresh() {
+        spotlightRefreshDeferred = true
+    }
+
+    /// Runs the Spotlight refresh that was deferred while the app was not active, if there was one.
+    public func resumeDeferredSpotlightRefresh() async {
+        guard spotlightRefreshDeferred else { return }
+        await refreshSpotlightIndex()
+    }
+
+    /// Refreshes the shared local catalog used by Siri and App Shortcuts.
+    /// This does not invoke Core Spotlight and is safe in a background refresh.
+    @discardableResult
+    public func refreshSiriCatalog() async -> Bool {
+        await siriCatalogRefresher.run()
+    }
+
+    private func performSiriCatalogRefresh() async -> Bool {
+        do {
+            try RefreshExecution.checkCancellation()
+            let hadSpotlightBaseline = await siriMediaIndexStore.hasSpotlightAppliedIndex()
+            if !hadSpotlightBaseline {
+                UserDefaults.standard.removeObject(forKey: Self.spotlightLastFullRefreshKey)
+            }
+
+            let previousIndex = await siriMediaIndexStore.loadIndexUnbounded()
+            try RefreshExecution.checkCancellation()
+            let revision = libraryChanges?.catalogIndexRevision
+            let hiddenMedia = HiddenMediaStore.shared.snapshot
+            let refreshedIndex: SiriMediaIndex
+            if let revision, revision == indexedRevision, hiddenMedia == indexedHiddenMedia, let previousIndex {
+                refreshedIndex = previousIndex
+            } else {
+                guard let rebuilt = await siriMediaIndexStore.rebuildIndex(previousIndex: previousIndex) else {
+                    return false
+                }
+                try RefreshExecution.checkCancellation()
+                refreshedIndex = rebuilt
+                indexedRevision = revision
+                indexedHiddenMedia = hiddenMedia
+            }
+            await playlistPresentationPublisher?.publish(for: refreshedIndex)
+            // Siri's playlist vocabulary is what the playlist screen shows (one owner; Spotlight's pass no longer
+            // overwrites it with a different set), so a hidden source's playlists are never registered.
+            refreshSiriVocabulary(from: Self.spotlightIndex(
+                from: refreshedIndex,
+                presentation: playlistPresentationPublisher?.presentation(for: refreshedIndex) ?? SiriPlaylistPresentation()
+            ))
+            return true
+        } catch {
+            return false
         }
-        spotlightRefreshTask = task
-        await task.value
-        spotlightRefreshTask = nil
     }
 
     private func performSpotlightIndexRefresh() async {
         if let foregroundWorkScheduler {
             guard await foregroundWorkScheduler.waitUntilAllowed(.systemMediaIndexing, policy: .idleOnly) else {
                 EnsembleLogger.debug("[SystemMedia] Spotlight refresh skipped; foreground work is not available")
+                spotlightRefreshDeferred = true
+                // Spotlight waits for the foreground; the shared catalog Shortcuts and Siri read does not.
+                _ = await refreshSiriCatalog()
                 return
             }
         }
 
-        let previousIndex = await siriMediaIndexStore.loadIndexUnbounded()
-        let rebuiltIndex = await siriMediaIndexStore.rebuildIndex(previousIndex: previousIndex)
-        let index = rebuiltIndex ?? previousIndex
-        guard let index else {
+        spotlightRefreshDeferred = false
+        let hadSpotlightBaseline = await siriMediaIndexStore.hasSpotlightAppliedIndex()
+        _ = await refreshSiriCatalog()
+        guard let fullIndex = await siriMediaIndexStore.loadIndexUnbounded() else {
             EnsembleLogger.debug("[SystemMedia] Spotlight refresh skipped; no media index")
             return
         }
+        // Spotlight lists playlists as the app does, so its applied baseline is the presented index and the diff
+        // below removes per-source items a merge or visibility change makes redundant.
+        let index = Self.spotlightIndex(
+            from: fullIndex,
+            presentation: playlistPresentationPublisher?.presentation(for: fullIndex) ?? SiriPlaylistPresentation()
+        )
 
-        let staleReferences = Self.staleSystemMediaReferences(previous: previousIndex, current: index)
-        await deleteUnavailableSystemMedia(staleReferences)
-
-        refreshSiriVocabulary(from: index)
+        let appliedIndex = await siriMediaIndexStore.loadSpotlightAppliedIndex()
+        var staleReferences = Self.staleSystemMediaReferences(previous: appliedIndex, current: index)
+        let needsProjectionReconcile = UserDefaults.standard.integer(forKey: Self.spotlightProjectionVersionKey) < Self.spotlightProjectionVersion
+        if needsProjectionReconcile {
+            // An earlier build may have indexed every source's playlist under a baseline that did not record it.
+            let shown = Set(index.items.map { Self.spotlightIdentifier(for: $0.reference) })
+            staleReferences += fullIndex.items
+                .filter { $0.kind == .playlist && !shown.contains(Self.spotlightIdentifier(for: $0.reference)) }
+                .map(\.reference)
+        }
+        do {
+            try RefreshExecution.checkCancellation()
+        } catch {
+            return
+        }
+        let deletionsSucceeded = await deleteUnavailableSystemMediaAndReport(staleReferences)
 
         guard spotlightIndex.isIndexingAvailable else {
             EnsembleLogger.debug("[SystemMedia] Spotlight indexing unavailable")
@@ -462,26 +587,42 @@ public final class SystemMediaIntegrationService {
         }
 
         let lastFullRefresh = UserDefaults.standard.object(forKey: Self.spotlightLastFullRefreshKey) as? Date
-        let requiresFullRefresh = lastFullRefresh.map {
-            Date().timeIntervalSince($0) >= Self.spotlightFullRefreshInterval
-        } ?? true
-        let indexItems = Self.spotlightItemsToIndex(
-            previous: previousIndex,
+        let refreshDue =
+            lastFullRefresh.map {
+                Date().timeIntervalSince($0) >= Self.spotlightFullRefreshInterval
+            } ?? true
+        let requiresFullRefresh = !hadSpotlightBaseline || appliedIndex == nil || refreshDue
+        var indexItems = Self.spotlightItemsToIndex(
+            previous: appliedIndex,
             current: index,
             requiresFullRefresh: requiresFullRefresh
         )
-        guard !indexItems.isEmpty else {
+        if needsProjectionReconcile {
+            let queued = Set(indexItems.map(\.reference.sourceScopedIdentifier))
+            indexItems += index.items.filter { $0.kind == .playlist && !queued.contains($0.reference.sourceScopedIdentifier) }
+        }
+        guard !indexItems.isEmpty || !staleReferences.isEmpty || requiresFullRefresh else {
             EnsembleLogger.debug("[SystemMedia] Spotlight index unchanged; skipped update")
+            // Nothing stale was found, so the reconcile is done.
+            UserDefaults.standard.set(Self.spotlightProjectionVersion, forKey: Self.spotlightProjectionVersionKey)
             return
+        }
+
+        // Deletions are applied now, so the baseline must stop claiming those items before anything can interrupt this
+        // pass: otherwise a later pass that wants one of them back finds it "already indexed" and never adds it.
+        if deletionsSucceeded, !staleReferences.isEmpty, let appliedIndex {
+            try? await siriMediaIndexStore.saveSpotlightAppliedIndex(Self.baseline(removing: staleReferences, from: appliedIndex))
         }
 
         let availableArtworkFilenames = Self.cachedArtworkFilenames()
         var indexedCount = 0
         do {
             for chunk in indexItems.chunked(into: Self.spotlightChunkSize) {
+                try RefreshExecution.checkCancellation()
                 if let foregroundWorkScheduler,
                    !foregroundWorkScheduler.isIdleForNonessentialWork {
                     EnsembleLogger.debug("[SystemMedia] Spotlight refresh paused after \(indexedCount)/\(indexItems.count) media items; foreground work became active")
+                    spotlightRefreshDeferred = true
                     return
                 }
 
@@ -493,26 +634,41 @@ public final class SystemMediaIntegrationService {
                 indexedCount += items.count
                 await Task.yield()
             }
+            try RefreshExecution.checkCancellation()
+            guard deletionsSucceeded else {
+                EnsembleLogger.debug("[SystemMedia] Spotlight refresh left unacknowledged because deletions did not complete")
+                return
+            }
+            try await siriMediaIndexStore.saveSpotlightAppliedIndex(index)
+            if needsProjectionReconcile {
+                UserDefaults.standard.set(Self.spotlightProjectionVersion, forKey: Self.spotlightProjectionVersionKey)
+            }
             if requiresFullRefresh {
                 UserDefaults.standard.set(Date(), forKey: Self.spotlightLastFullRefreshKey)
             }
             EnsembleLogger.debug("[SystemMedia] Spotlight indexed \(indexedCount) \(requiresFullRefresh ? "full" : "changed") media items")
+        } catch is CancellationError {
+            EnsembleLogger.debug("[SystemMedia] Spotlight refresh cancelled before acknowledgment")
         } catch {
             EnsembleLogger.debug("[SystemMedia] Spotlight indexing failed: \(error.localizedDescription)")
         }
     }
 
-    public func deleteUnavailableSystemMedia(_ references: [SystemMediaReference]) async {
-        guard !references.isEmpty else { return }
+    private func deleteUnavailableSystemMediaAndReport(_ references: [SystemMediaReference]) async -> Bool {
+        guard !references.isEmpty else { return true }
 
         let identifiers = Array(Set(references.map(Self.spotlightIdentifier(for:)))).sorted()
+        var succeeded = true
         if spotlightIndex.isIndexingAvailable {
             do {
                 try await spotlightIndex.deleteSearchableItems(withIdentifiers: identifiers)
                 EnsembleLogger.debug("[SystemMedia] Spotlight deleted \(identifiers.count) unavailable media items")
             } catch {
                 EnsembleLogger.debug("[SystemMedia] Spotlight item deletion failed: \(error.localizedDescription)")
+                succeeded = false
             }
+        } else {
+            succeeded = false
         }
 
         #if !os(macOS)
@@ -522,8 +678,11 @@ public final class SystemMediaIntegrationService {
             EnsembleLogger.debug("[SystemMedia] Deleted \(donationIdentifiers.count) unavailable Siri media donations")
         } catch {
             EnsembleLogger.debug("[SystemMedia] Siri media donation deletion failed: \(error.localizedDescription)")
+            succeeded = false
         }
         #endif
+
+        return succeeded
     }
 
     public func updateMediaUserContext() async {
@@ -560,6 +719,36 @@ public final class SystemMediaIntegrationService {
 
         EnsembleLogger.debug("[SystemMedia] Registered Siri vocabulary playlists=\(playlistTitles.count) artists=\(artistNames.count)")
         #endif
+    }
+
+    /// The index as Spotlight should hold it: playlists per `SiriPlaylistRows`, every other kind exactly as indexed.
+    static func spotlightIndex(from index: SiriMediaIndex, presentation: SiriPlaylistPresentation) -> SiriMediaIndex {
+        let playlists = index.items.filter { $0.kind == .playlist }
+        let presented = Dictionary(
+            SiriPlaylistRows.deduplicated(SiriPlaylistRows.presented(
+                playlists,
+                among: playlists,
+                preferences: presentation.preferences,
+                isSourceVisible: presentation.isSourceVisible
+            )).map { ($0.reference.sourceScopedIdentifier, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        // A merged group's one result carries the group's total length, as the playlist screen shows it.
+        var totals: [String: Double] = [:]
+        if presentation.preferences.isEnabled, presentation.preferences.mergePlaylists {
+            for playlist in playlists where presentation.isSourceVisible(playlist.sourceCompositeKey) {
+                totals[PlexPlaylistMergeRules.key(title: playlist.displayName, isSmart: playlist.isSmartPlaylist ?? false), default: 0] += playlist.duration ?? 0
+            }
+        }
+        let items = index.items.compactMap { item -> SiriMediaIndexItem? in
+            guard item.kind == .playlist else { return item }
+            guard var shown = presented[item.reference.sourceScopedIdentifier] else { return nil }
+            if let total = totals[PlexPlaylistMergeRules.key(title: shown.displayName, isSmart: shown.isSmartPlaylist ?? false)], total > 0 {
+                shown.duration = total
+            }
+            return shown
+        }
+        return SiriMediaIndex(schemaVersion: index.schemaVersion, generatedAt: index.generatedAt, items: items)
     }
 
     static func makeSpotlightItems(
@@ -638,6 +827,16 @@ public final class SystemMediaIntegrationService {
             }
             return reference
         }
+    }
+
+    /// `baseline` without the items whose Spotlight entries were just deleted.
+    static func baseline(removing references: [SystemMediaReference], from baseline: SiriMediaIndex) -> SiriMediaIndex {
+        let removed = Set(references.map(\.sourceScopedIdentifier))
+        return SiriMediaIndex(
+            schemaVersion: baseline.schemaVersion,
+            generatedAt: baseline.generatedAt,
+            items: baseline.items.filter { !removed.contains($0.reference.sourceScopedIdentifier) }
+        )
     }
 
     static func spotlightItemsToIndex(
@@ -1091,11 +1290,75 @@ public final class SystemMediaIntegrationService {
     }
 }
 
+#else
+
+/// Core Spotlight and Siri donation are unavailable on tvOS, so every operation is a no-op.
+@MainActor
+public final class SystemMediaIntegrationService {
+    var playlistPresentationPublisher: SiriPlaylistPresentationPublisher?
+
+    public init(
+        siriMediaIndexStore: SiriMediaIndexStore,
+        mediaUserContextManager: SiriMediaUserContextManager,
+        artworkLoader: ArtworkLoaderProtocol? = nil,
+        libraryChanges: LibraryChanges? = nil,
+        foregroundWorkScheduler: ForegroundWorkScheduling? = nil
+    ) {}
+
+    public func donatePlaybackStart(reference: SystemMediaReference, shuffle: Bool, origin: PlaybackStartOrigin) async {}
+    public func refreshSpotlightIndex() async {}
+    public func deferSpotlightRefresh() {}
+    public func resumeDeferredSpotlightRefresh() async {}
+    public func updateMediaUserContext() async {}
+
+    @discardableResult
+    public func refreshSiriCatalog() async -> Bool { false }
+}
+#endif
+
 private extension Array {
     func chunked(into size: Int) -> [[Element]] {
         guard size > 0 else { return [self] }
         return stride(from: 0, to: count, by: size).map {
             Array(self[$0..<Swift.min($0 + size, count)])
         }
+    }
+}
+
+/// Runs one refresh at a time. A request that arrives while a pass is running joins it, and the pass runs once more
+/// afterwards, because a change made mid-pass may not be in what that pass read.
+@MainActor
+final class TrailingRefreshRunner {
+    private let work: @MainActor () async -> Bool
+    private var task: Task<Bool, Never>?
+    private var needsRerun = false
+
+    init(work: @escaping @MainActor () async -> Bool) {
+        self.work = work
+    }
+
+    func run() async -> Bool {
+        if let task {
+            EnsembleLogger.debug("[SystemMedia] Siri catalog refresh coalesced with active refresh")
+            needsRerun = true
+            let result = await task.value
+            // The pass has cleared itself. A request still pending means the caller driving it was cancelled
+            // before it could run it again, so this live caller does.
+            if needsRerun, self.task == nil, !Task.isCancelled { return await run() }
+            return result
+        }
+        var result = false
+        repeat {
+            needsRerun = false
+            let pass = Task { @MainActor [work] in
+                let result = await work()
+                self.task = nil
+                return result
+            }
+            task = pass
+            result = await withTaskCancellationHandler { await pass.value } onCancel: { pass.cancel() }
+            // A caller that resumed first may already have started the next pass, which then owns the pending request.
+        } while needsRerun && !Task.isCancelled && task == nil
+        return result
     }
 }

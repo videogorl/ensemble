@@ -48,7 +48,7 @@ final class SyncCoordinatorArtworkCachingTests: XCTestCase {
         func getArtworkCacheSize() async throws -> Int64 { 0 }
     }
 
-    private final class RecordingSyncProvider: MusicSourceSyncProvider, @unchecked Sendable {
+    private final class RecordingSyncProvider: MusicSourceConnector, @unchecked Sendable {
         struct ArtworkRequest: Equatable {
             let path: String?
             let size: Int
@@ -66,39 +66,12 @@ final class SyncCoordinatorArtworkCachingTests: XCTestCase {
             self.sourceIdentifier = sourceIdentifier
         }
 
-        func syncLibrary(
-            to repository: LibraryRepositoryProtocol,
-            progressHandler: @Sendable (Double) -> Void
-        ) async throws -> LibrarySyncResult {
-            progressHandler(1)
-            return LibrarySyncResult(changedArtists: 1, changedAlbums: 1)
+        func fetchLibrary(plan: LibrarySyncPlan) async throws -> LibraryBatch {
+            plan.since == nil ? .writing(artists: 1, albums: 1) : LibraryBatch(queryStartedAt: Date())
         }
 
-        func syncLibraryIncremental(
-            since timestamp: TimeInterval,
-            to repository: LibraryRepositoryProtocol,
-            progressHandler: @Sendable (Double) -> Void
-        ) async throws -> LibrarySyncResult {
-            progressHandler(1)
-            return LibrarySyncResult()
-        }
-
-        func syncPlaylists(
-            to repository: PlaylistRepositoryProtocol,
-            progressHandler: @Sendable (Double) -> Void
-        ) async throws -> PlaylistSyncResult {
-            progressHandler(1)
-            return PlaylistSyncResult(changedPlaylists: 1)
-        }
-
-        func syncPlaylistsIncremental(
-            to repository: PlaylistRepositoryProtocol,
-            forceOrphanCheck: Bool,
-            progressHandler: @Sendable (Double) -> Void
-        ) async throws -> PlaylistSyncResult {
-            progressHandler(1)
-            return PlaylistSyncResult()
-        }
+        func fetchPlaylistHeaders() async throws -> PlaylistHeaderList { .writing() }
+        func fetchPlaylistBodies(for headers: [PlaylistUpsertInput]) async throws -> [PlaylistEntry] { [] }
 
         func getStreamURL(
             for trackRatingKey: String,
@@ -255,6 +228,7 @@ final class SyncCoordinatorArtworkCachingTests: XCTestCase {
     ) -> SyncCoordinator {
         let accountManager = AccountManager(keychain: TestKeychain())
         let networkMonitor = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 1_000,
             monitorQueue: DispatchQueue(label: "test.artwork-cache.network"),
             monitorFactory: { SystemNetworkPathMonitor() }
@@ -274,7 +248,6 @@ final class SyncCoordinatorArtworkCachingTests: XCTestCase {
         coordinator.healthCheckRunnerForTesting = { _, _ in
             ServerHealthChecker.CheckSummary(checkedCount: 0, skippedCount: 0)
         }
-        coordinator.refreshAPIClientConnectionsRunnerForTesting = {}
         return coordinator
     }
 

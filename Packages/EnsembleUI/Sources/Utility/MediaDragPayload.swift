@@ -1,3 +1,4 @@
+#if !os(tvOS)
 import EnsembleCore
 import Foundation
 import UniformTypeIdentifiers
@@ -167,10 +168,6 @@ struct MediaDragPayload: Codable, Equatable {
                 await shareService.prepareTrackFileURL(track: track)
             }
         )
-    }
-
-    static var pasteboardTypes: [NSPasteboard.PasteboardType] {
-        acceptedTypeIdentifiers.map { NSPasteboard.PasteboardType($0) }
     }
 
     func pasteboardItem(fallbackFileURL: URL? = nil) -> NSPasteboardItem? {
@@ -480,4 +477,5 @@ private final class MediaDragFilePromiseDelegate: NSObject, NSFilePromiseProvide
         }
     }
 }
+#endif
 #endif

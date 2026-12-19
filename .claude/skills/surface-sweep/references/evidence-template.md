@@ -62,7 +62,7 @@ Artifact root:
 
 | ID | Status | Policy reference | Platform/surface | Observation | Follow-up |
 |---|---|---|---|---|---|
-| POLICY-001 | Contradiction/Missing/Unclear | `app-policies/references/...` or `missing` | | | |
+| POLICY-001 | Contradiction/Missing/Unclear | expected behavior source or `missing` | | | |
 
 ## Repro Index
 

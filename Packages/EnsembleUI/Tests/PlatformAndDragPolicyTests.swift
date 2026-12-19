@@ -2,13 +2,13 @@ import XCTest
 @testable import EnsembleUI
 
 final class PlatformAndDragPolicyTests: XCTestCase {
-    func testToastDismissalRequiresLeftwardHorizontalSwipe() {
+    func testToastDismissalRequiresUpwardVerticalSwipe() {
         for (translation, expected) in [
-            (CGSize(width: -50, height: 0), true),
-            (CGSize(width: -100, height: 40), true),
-            (CGSize(width: -49, height: 0), false),
-            (CGSize(width: 100, height: 0), false),
-            (CGSize(width: -50, height: 80), false),
+            (CGSize(width: 0, height: -30), true),
+            (CGSize(width: 20, height: -60), true),
+            (CGSize(width: 0, height: -29), false),
+            (CGSize(width: 0, height: 60), false),
+            (CGSize(width: -60, height: -30), false),
             (CGSize(width: -50, height: -50), false),
             (.zero, false)
         ] {
@@ -19,12 +19,9 @@ final class PlatformAndDragPolicyTests: XCTestCase {
     func testPlatformPolicyKeepsFeatureRulesSeparateFromRenderers() {
         let phone = EnsemblePlatformFeaturePolicy.resolve(
             family: .iPhone,
-            supportsNavigationSplitView: true,
-            supportsNativeBrowse: true,
             usesLargeMiniPlayer: false
         )
         XCTAssertEqual(phone.rootNavigationShell, .tabs)
-        XCTAssertFalse(phone.usesSidebarRootNavigation)
         XCTAssertFalse(phone.usesNativeBrowse)
         XCTAssertEqual(phone.miniPlayerMenuRenderer, .compactButtons)
         XCTAssertEqual(phone.nativeTrackListBackend, .compactRows)
@@ -33,34 +30,20 @@ final class PlatformAndDragPolicyTests: XCTestCase {
         XCTAssertTrue(phone.commandPolicy.providesRefreshCommand)
         XCTAssertFalse(phone.commandPolicy.removesSystemSidebarCommand)
 
-        let oldIPad = EnsemblePlatformFeaturePolicy.resolve(
-            family: .iPad,
-            supportsNavigationSplitView: false,
-            supportsNativeBrowse: false,
-            usesLargeMiniPlayer: true
-        )
-        XCTAssertEqual(oldIPad.rootNavigationShell, .tabs)
-
         let iPad = EnsemblePlatformFeaturePolicy.resolve(
             family: .iPad,
-            supportsNavigationSplitView: true,
-            supportsNativeBrowse: false,
             usesLargeMiniPlayer: true
         )
-        XCTAssertEqual(iPad.rootNavigationShell, .legacySidebar)
-        XCTAssertTrue(iPad.usesSidebarRootNavigation)
-        XCTAssertFalse(iPad.usesNativeBrowse)
+        XCTAssertEqual(iPad.rootNavigationShell, .nativeBrowse)
+        XCTAssertTrue(iPad.usesNativeBrowse)
         XCTAssertEqual(iPad.miniPlayerMenuRenderer, .popover)
         XCTAssertEqual(iPad.nativeTrackListBackend, .uiKitTable)
 
         let mac = EnsemblePlatformFeaturePolicy.resolve(
             family: .macOS,
-            supportsNavigationSplitView: true,
-            supportsNativeBrowse: true,
             usesLargeMiniPlayer: true
         )
         XCTAssertEqual(mac.rootNavigationShell, .nativeBrowse)
-        XCTAssertTrue(mac.usesSidebarRootNavigation)
         XCTAssertTrue(mac.usesNativeBrowse)
         XCTAssertEqual(mac.miniPlayerMenuRenderer, .appKitMenu)
         XCTAssertEqual(mac.nativeTrackListBackend, .appKitTable)

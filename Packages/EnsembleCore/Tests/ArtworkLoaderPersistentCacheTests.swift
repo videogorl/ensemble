@@ -230,6 +230,30 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
         }
     }
 
+    private actor PlaylistArtworkProvider: MusicSourceConnector {
+        let sourceIdentifier = MusicSourceIdentifier(
+            type: .plex, accountId: "account-1", serverId: "server-1", libraryId: "library-1"
+        )
+        let coverURL: URL
+        private(set) var artworkPaths: [String] = []
+
+        init(coverURL: URL) {
+            self.coverURL = coverURL
+        }
+
+        func fetchLibrary(plan: LibrarySyncPlan) async throws -> LibraryBatch { LibraryBatch(queryStartedAt: Date()) }
+        func fetchPlaylistHeaders() async throws -> PlaylistHeaderList {
+            PlaylistHeaderList(headers: [], inventory: nil, queryStartedAt: Date())
+        }
+        func fetchPlaylistBodies(for headers: [PlaylistUpsertInput]) async throws -> [PlaylistEntry] { [] }
+
+        func getArtworkURL(path: String?, size: Int) async throws -> URL? {
+            guard let path else { return nil }
+            artworkPaths.append(path)
+            return coverURL
+        }
+    }
+
     private final class DelayedArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unchecked Sendable {
         private let gate: DelayedArtworkWriteGate
         private let writeStarted: XCTestExpectation
@@ -315,27 +339,61 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
         XCTAssertNil(ArtworkBlurRenderer.cachedBlurredImage(for: image))
     }
 
-    func testURLCacheInvalidationNotifiesOnceAfterCoalescedClear() async {
+    func testRapidCredentialChangesRefreshArtworkURLsAndNotifyVisibleArtwork() async throws {
+        let fixture = AccountConnectionFixture()
+        defer { fixture.close() }
+        let accountManager = AccountManager(keychain: TestKeychain(), urlSession: fixture.session)
+        func account(token: String) -> PlexAccountConfig {
+            PlexAccountConfig(
+                id: "account-1", displayTitle: "tester", authToken: "auth",
+                servers: [PlexServerConfig(
+                    id: "server-1", name: "Server", url: "https://example.com", token: token,
+                    libraries: [PlexLibraryConfig(id: "library-1", key: "1", title: "Music", isEnabled: true)]
+                )]
+            )
+        }
+        accountManager.addPlexAccount(account(token: "token-1"))
         let artworkManager = RecordingArtworkDownloadManager(strictPath: nil, stalePath: nil)
-        let syncCoordinator = await makeOfflineSyncCoordinator(artworkManager: artworkManager)
+        let syncCoordinator = await makeOfflineSyncCoordinator(
+            artworkManager: artworkManager, accountManager: accountManager
+        )
+        syncCoordinator.networkMonitor.injectNetworkStateForTesting(.online(.wifi), debounced: false)
+        await syncCoordinator.handleAppWillEnterForeground()
+        defer { syncCoordinator.networkMonitor.injectNetworkStateForTesting(.offline, debounced: false) }
+        let libraryChanges = LibraryChanges()
         let artworkLoader = ArtworkLoader(
             syncCoordinator: syncCoordinator,
-            artworkDownloadManager: artworkManager
+            artworkDownloadManager: artworkManager,
+            libraryChanges: libraryChanges
         )
         let retryNotifications = expectation(description: "visible artwork retry")
+        retryNotifications.expectedFulfillmentCount = 2
         retryNotifications.assertForOverFulfill = true
-        let observer = NotificationCenter.default.addObserver(
-            forName: ArtworkLoader.serversBecameAvailable,
-            object: artworkLoader,
-            queue: nil
-        ) { _ in
-            XCTAssertTrue(Thread.isMainThread)
-            retryNotifications.fulfill()
+        let retries = libraryChanges.events([.artworkServersAvailable])
+        let listener = Task { @MainActor in
+            for await _ in retries { retryNotifications.fulfill() }
         }
-        defer { NotificationCenter.default.removeObserver(observer) }
+        defer { listener.cancel() }
 
-        await artworkLoader.invalidateURLCache()
-        await artworkLoader.invalidateURLCache()
+        var changeStartedAt: Date?
+        for token in ["token-1", "token-2", "token-3"] {
+            if token != "token-1" {
+                if changeStartedAt == nil { changeStartedAt = Date() }
+                accountManager.updatePlexAccount(account(token: token))
+            }
+            _ = await syncCoordinator.serverHealthChecker.checkServer(
+                accountId: "account-1", serverId: "server-1", forceRefresh: true
+            )
+            if token != "token-1" { await artworkLoader.invalidateURLCache() }
+            let resolvedURL = await artworkLoader.artworkURLAsync(
+                for: "/library/metadata/album-1/thumb", sourceKey: "plex:account-1:server-1:1",
+                ratingKey: "album-1", size: 300
+            )
+            let url = try XCTUnwrap(resolvedURL)
+            let queryItems = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+            XCTAssertEqual(queryItems.first { $0.name == "X-Plex-Token" }?.value, token)
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(try XCTUnwrap(changeStartedAt)), 5)
 
         await fulfillment(of: [retryNotifications], timeout: 1)
     }
@@ -378,8 +436,254 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
         )
     }
 
+    func testMergedPlaylistPrefersAvailableCoverOverCachedSecondary() async throws {
+        let preferredCover = try makeTemporaryJPEG(width: 320, height: 320)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let artworkManager = ArtworkDownloadManager(storageDirectory: directory)
+        defer {
+            try? FileManager.default.removeItem(at: preferredCover)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let provider = PlaylistArtworkProvider(coverURL: preferredCover)
+        let preferredSource = "plex:account-1:server-1"
+        let secondarySource = "plex:account-1:server-2"
+        let playlistID = "p1"
+        let path = "/library/metadata/p1/thumb"
+        let request = ArtworkRequest(
+            path: path, sourceKey: preferredSource, ratingKey: playlistID,
+            fallbackPath: path, fallbackRatingKey: playlistID, fallbackSourceKey: secondarySource,
+            identity: .init(ratingKey: playlistID, kind: .playlist, sourcePath: path, dateModifiedSeconds: 2),
+            fallbackIdentity: .init(ratingKey: playlistID, kind: .playlist, sourcePath: path, dateModifiedSeconds: 1),
+            tier: .standard, priority: .normal
+        )
+        let secondaryCover = directory.appendingPathComponent(
+            ArtworkDownloadManager.cacheFilename(
+                ratingKey: playlistID, type: .playlist, sourceCompositeKey: secondarySource
+            ))
+        let secondaryJPEG = try makeTemporaryJPEG(width: 512, height: 512, red: 0.8)
+        defer { try? FileManager.default.removeItem(at: secondaryJPEG) }
+        try FileManager.default.copyItem(at: secondaryJPEG, to: secondaryCover)
+        try JSONEncoder().encode(
+            ArtworkIdentity(
+                ratingKey: playlistID, type: .playlist, sourcePath: path, dateModifiedSeconds: 1,
+                sourceCompositeKey: secondarySource
+            )
+        ).write(to: secondaryCover.deletingPathExtension().appendingPathExtension("identity.json"))
+
+        let syncCoordinator = await makeOfflineSyncCoordinator(
+            artworkManager: artworkManager, accountManager: AccountManager(keychain: TestKeychain())
+        )
+        syncCoordinator.setSyncProvidersForTesting([provider.sourceIdentifier.compositeKey: provider])
+        let loader = ArtworkLoader(syncCoordinator: syncCoordinator, artworkDownloadManager: artworkManager)
+
+        let cached = await loader.cachedImage(for: request)
+        XCTAssertEqual(cached?.url, secondaryCover)
+
+        syncCoordinator.networkMonitor.injectNetworkStateForTesting(.online(.wifi), debounced: false)
+        await syncCoordinator.handleAppWillEnterForeground()
+        syncCoordinator.serverHealthChecker.setServerStateForTesting(
+            .offline, accountId: "account-1", serverId: "server-1")
+        let offline = await loader.resolvedImage(for: request)
+        XCTAssertEqual(offline?.url, secondaryCover)
+        let offlinePaths = await provider.artworkPaths
+        XCTAssertEqual(offlinePaths, [])
+
+        syncCoordinator.serverHealthChecker.setServerStateForTesting(
+            .connected(url: "https://example.com"), accountId: "account-1", serverId: "server-1"
+        )
+        let resolved = await loader.resolvedImage(for: request)
+        XCTAssertEqual(resolved?.identityKey, request.stableIdentityKey)
+        XCTAssertEqual(resolved?.url, preferredCover)
+        XCTAssertEqual(resolved.flatMap { pixelWidth(of: $0.image) }, 320)
+        let repeated = await loader.resolvedImage(for: request)
+        XCTAssertEqual(repeated?.url, preferredCover)
+        let onlinePaths = await provider.artworkPaths
+        XCTAssertEqual(onlinePaths, [path])
+    }
+
+    func testCustomTrackCoverWinsOfflineWithAndWithoutAlbumFallback() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let manager = ArtworkDownloadManager(storageDirectory: directory)
+        let jpeg = try makeTemporaryJPEG(width: 1_000, height: 1_000)
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            try? FileManager.default.removeItem(at: jpeg)
+        }
+        let sync = await makeOfflineSyncCoordinator(artworkManager: manager)
+        let loader = ArtworkLoader(syncCoordinator: sync, artworkDownloadManager: manager)
+        let source = "plex:account-1:server-1:1"
+        let modified = Date(timeIntervalSince1970: 123)
+        func install(_ identity: ArtworkIdentity) throws -> URL {
+            let url = directory.appendingPathComponent(
+                ArtworkDownloadManager.cacheFilename(
+                    ratingKey: identity.ratingKey, type: identity.type, sourceCompositeKey: source
+                ))
+            try FileManager.default.copyItem(at: jpeg, to: url)
+            try JSONEncoder().encode(identity).write(
+                to: url.deletingPathExtension().appendingPathExtension("identity.json"))
+            return url
+        }
+        let albumPath = "/library/metadata/7/thumb/100"
+        let albumURL = try install(
+            ArtworkIdentity(
+                ratingKey: "7", type: .album, sourcePath: albumPath, dateModifiedSeconds: nil,
+                sourceCompositeKey: source
+            ))
+        enum Cover: String { case track, legacy, wrongPath, wrongSource }
+        for coverType in [Cover.track, .legacy, .wrongPath, .wrongSource] {
+            let id = coverType.rawValue
+            let path = "/library/metadata/\(id)/thumb/123"
+            let artifacts = DownloadVerificationCache.Artifacts(
+                source: source, track: id, modified: modified, trackThumb: path, album: "7", albumThumb: albumPath
+            )
+            XCTAssertEqual(artifacts.artwork.map(\.type), [.track, .album])
+            XCTAssertEqual(artifacts.artwork.map(\.dateModifiedSeconds), [123, nil])
+            let cover = try install(
+                coverType == .track
+                    ? artifacts.artwork[0]
+                    : ArtworkIdentity(
+                        ratingKey: id, type: .album, sourcePath: coverType == .wrongPath ? albumPath : path,
+                        dateModifiedSeconds: nil, sourceCompositeKey: coverType == .wrongSource ? "other" : source
+                    ))
+            for fallback in [nil, albumPath] {
+                let track = Track(
+                    id: id, key: "/library/metadata/\(id)", title: "Track", duration: 30,
+                    thumbPath: path, fallbackThumbPath: fallback, fallbackRatingKey: "7",
+                    dateModified: modified, sourceCompositeKey: source
+                )
+                let image = await loader.cachedImage(for: ArtworkRequest(track: track, tier: .hero, priority: .normal))
+                let matches = coverType == .track || coverType == .legacy
+                let expected = matches ? cover : (fallback == nil ? nil : albumURL)
+                XCTAssertEqual(image?.url, expected, "track \(id) fallback \(fallback ?? "none")")
+            }
+        }
+    }
+
+    func testLocalStandardAndHeroReloadReplacementAtSameURLWithoutClearingNuke() async throws {
+        let url = try makeTemporaryJPEG(width: 1_000, height: 1_000)
+        let replacement = try makeTemporaryJPEG(width: 1_000, height: 1_000, red: 0.9)
+        defer {
+            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: replacement)
+        }
+        let manager = RecordingArtworkDownloadManager(strictPath: url.path, stalePath: nil)
+        let sync = await makeOfflineSyncCoordinator(artworkManager: manager)
+        let loader = ArtworkLoader(syncCoordinator: sync, artworkDownloadManager: manager)
+        let cache = try XCTUnwrap(ImagePipeline.shared.configuration.imageCache as? ImageCache)
+        let previousLimit = cache.entryCostLimit
+        cache.entryCostLimit = 0.5
+        defer { cache.entryCostLimit = previousLimit }
+        func load(_ tier: ArtworkRequest.Tier, revision: Int) async throws -> Data {
+            let path = "/library/metadata/7/thumb/\(revision)"
+            let track = Track(
+                id: "42", key: "/library/metadata/42", title: "Track", duration: 30,
+                thumbPath: path, fallbackThumbPath: path, fallbackRatingKey: "7",
+                sourceCompositeKey: "plex:account-1:server-1:1"
+            )
+            let request = ArtworkRequest(track: track, tier: tier, priority: .normal)
+            let resolved = await loader.cachedImage(for: request)
+            let image = try XCTUnwrap(resolved?.image)
+            let size = tier == .standard ? 500 : 1_000
+            XCTAssertEqual(pixelWidth(of: image), size)
+            let cached = ArtworkImageRequest.resized(url: url, size: size, revision: request.stableIdentityKey)
+            XCTAssertTrue(ImagePipeline.shared.cache[cached]?.image === image, "tier \(tier), revision \(revision)")
+            return try XCTUnwrap(ImageEncoders.Default().encode(image))
+        }
+        let standard = try await load(.standard, revision: 1)
+        let hero = try await load(.hero, revision: 1)
+        let old = ArtworkImageRequest.resized(url: url, size: 500, revision: "same")
+        try Data(contentsOf: replacement).write(to: url, options: .atomic)
+        let current = ArtworkImageRequest.resized(url: url, size: 500, revision: "same")
+        XCTAssertNotEqual(old.userInfo[.imageIdKey] as? String, current.userInfo[.imageIdKey] as? String)
+        let newStandard = try await load(.standard, revision: 2)
+        let newHero = try await load(.hero, revision: 2)
+        XCTAssertNotEqual(standard, newStandard)
+        XCTAssertNotEqual(hero, newHero)
+    }
+
+    func testLocalThumbnailSurvivesMemoryEvictionAndRespectsArtworkRevisions() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let jpeg = try makeTemporaryJPEG(width: 1_000, height: 1_000)
+        defer {
+            try? FileManager.default.removeItem(at: jpeg)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let cache = try ArtworkThumbnailCache(directory: directory)
+        var configuration = ImagePipeline.Configuration()
+        configuration.imageCache = ImageCache()
+        let pipeline = ImagePipeline(configuration: configuration)
+
+        for revision in ["first", "first", "second"] {
+            configuration.imageCache?.removeAll()
+            let image = try await cache.image(at: jpeg, revision: revision, priority: .normal, pipeline: pipeline)
+            XCTAssertEqual(pixelWidth(of: image), 160)
+            await flushThumbnails(cache, pipeline: pipeline)
+            XCTAssertEqual(cache.disk.totalCount, revision == "first" ? 1 : 2)
+        }
+        cache.clear()
+        XCTAssertEqual(cache.disk.totalCount, 0)
+    }
+
+    func testCachedOriginalSuppliesDistinctArtworkSizesWithoutNetwork() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let jpeg = try makeTemporaryJPEG(width: 1_000, height: 1_000)
+        defer {
+            try? FileManager.default.removeItem(at: jpeg)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        var configuration = ImagePipeline.Configuration()
+        let cache = try DataCache(path: directory)
+        configuration.dataCache = cache
+        configuration.imageCache = ImageCache()
+        let pipeline = ImagePipeline(configuration: configuration)
+        let url = try XCTUnwrap(URL(string: "offline-artwork://album/cover"))
+        pipeline.cache.storeCachedData(try Data(contentsOf: jpeg), for: ImageRequest(url: url))
+        cache.flush()
+
+        for tier in [ArtworkRequest.Tier.thumbnail, .standard, .hero] {
+            let request = ArtworkImageRequest.resized(url: url, size: tier.rawValue)
+            let image = try await ArtworkImageRequest.image(for: request, pipeline: pipeline)
+            XCTAssertEqual(pixelWidth(of: image), tier.rawValue)
+            XCTAssertTrue(pipeline.cache[request]?.image === image)
+        }
+    }
+
+    func testTransientArtistArtworkUsesPersistedFileWhileOffline() async throws {
+        let manager = ArtworkDownloadManager()
+        let artistID = UUID().uuidString
+        let source = "plex:account-1:server-1:1"
+        let path = "/library/metadata/\(artistID)/thumb"
+        let cacheURL = ArtworkDownloadManager.artworkDirectory.appendingPathComponent(
+            ArtworkDownloadManager.cacheFilename(ratingKey: artistID, type: .artist, sourceCompositeKey: source)
+        )
+        let metadata = cacheURL.deletingPathExtension().appendingPathExtension("identity.json")
+        let jpeg = try makeTemporaryJPEG(width: 1_000, height: 1_000)
+        defer {
+            for url in [cacheURL, metadata, jpeg] { try? FileManager.default.removeItem(at: url) }
+        }
+        try FileManager.default.copyItem(at: jpeg, to: cacheURL)
+        try JSONEncoder().encode(
+            ArtworkIdentity(
+                ratingKey: artistID, type: .artist, sourcePath: path, dateModifiedSeconds: nil,
+                sourceCompositeKey: source
+            )
+        ).write(to: metadata)
+        let sync = await makeOfflineSyncCoordinator(artworkManager: manager)
+        let loader = ArtworkLoader(syncCoordinator: sync, artworkDownloadManager: manager)
+        let request = ArtworkRequest(
+            path: path, sourceKey: source, ratingKey: artistID, fallbackPath: nil, fallbackRatingKey: nil,
+            identity: nil, fallbackIdentity: nil, tier: .hero, priority: .normal
+        )
+
+        guard case .resolved(let result) = await loader.resolve(request, policy: .transient) else {
+            return XCTFail("Expected the persisted artist photo while Plex was unreachable")
+        }
+        XCTAssertEqual(result.url, cacheURL)
+        XCTAssertNil(loader.synchronouslyCachedImage(for: request))
+    }
+
     func testResolvedArtworkRemainsSynchronouslyAvailableUntilTransientCacheReset() async throws {
-        let localURL = try makeTemporaryJPEG(width: 300, height: 300)
+        let localURL = try makeTemporaryJPEG(width: 1_000, height: 1_000)
         defer { try? FileManager.default.removeItem(at: localURL) }
 
         let artworkManager = RecordingArtworkDownloadManager(strictPath: localURL.path, stalePath: nil)
@@ -388,29 +692,51 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
             syncCoordinator: syncCoordinator,
             artworkDownloadManager: artworkManager
         )
-        let request = ArtworkRequest(
-            path: "/library/metadata/album-1/thumb",
-            sourceKey: "plex:account-1:server-1:1",
-            ratingKey: "album-1",
-            fallbackPath: nil,
-            fallbackRatingKey: nil,
-            identity: ArtworkRequest.Identity(
+        func artworkRequest(_ tier: ArtworkRequest.Tier) -> ArtworkRequest {
+            ArtworkRequest(
+                path: "/library/metadata/album-1/thumb",
+                sourceKey: "plex:account-1:server-1:1",
                 ratingKey: "album-1",
-                kind: .album,
-                sourcePath: "/library/metadata/album-1/thumb",
-                sourceCompositeKey: "plex:account-1:server-1:1"
-            ),
-            fallbackIdentity: nil,
-            tier: .thumbnail,
-            priority: .low
-        )
+                fallbackPath: nil,
+                fallbackRatingKey: nil,
+                identity: ArtworkRequest.Identity(
+                    ratingKey: "album-1",
+                    kind: .album,
+                    sourcePath: "/library/metadata/album-1/thumb",
+                    sourceCompositeKey: "plex:account-1:server-1:1"
+                ),
+                fallbackIdentity: nil,
+                tier: tier,
+                priority: .low
+            )
+        }
 
+        let thumbnails = try XCTUnwrap(ArtworkThumbnailCache.shared)
+        thumbnails.clear()
+        let request = artworkRequest(.thumbnail)
         XCTAssertNil(artworkLoader.synchronouslyCachedImage(for: request))
-        let resolvedImage = await artworkLoader.resolvedImage(for: request)
-        XCTAssertNotNil(resolvedImage)
+        async let first = artworkLoader.resolvedImage(for: request)
+        async let second = artworkLoader.resolvedImage(for: request)
+        let images = await (first, second)
+        let resolvedImage = try XCTUnwrap(images.0)
+        XCTAssertTrue(resolvedImage.image === images.1?.image)
+        XCTAssertEqual(
+            artworkManager.strictRequests,
+            [
+                RecordedArtworkRequest(ratingKey: "album-1", type: .album, sourceCompositeKey: request.sourceKey)
+            ])
+        XCTAssertTrue(artworkManager.staleRequests.isEmpty)
+        XCTAssertEqual(pixelWidth(of: resolvedImage.image), request.tier.rawValue)
+        let standard = await artworkLoader.cachedImage(for: artworkRequest(.standard))
+        let hero = await artworkLoader.cachedImage(for: artworkRequest(.hero))
+        XCTAssertEqual(standard.flatMap { pixelWidth(of: $0.image) }, 500)
+        XCTAssertEqual(hero.flatMap { pixelWidth(of: $0.image) }, 1_000)
         XCTAssertNotNil(artworkLoader.synchronouslyCachedImage(for: request))
 
+        await flushThumbnails(thumbnails, pipeline: .shared)
+        XCTAssertEqual(thumbnails.disk.totalCount, 1)
         try await artworkLoader.resetTransientCaches()
+        XCTAssertEqual(thumbnails.disk.totalCount, 0)
         XCTAssertNil(artworkLoader.synchronouslyCachedImage(for: request))
     }
 
@@ -574,6 +900,11 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
         let memoryCache = try XCTUnwrap(newPipeline.configuration.imageCache as? ImageCache)
         XCTAssertEqual(memoryCache.costLimit, 20 * 1024 * 1024)
         XCTAssertEqual(memoryCache.countLimit, 40)
+        #if os(macOS)
+        XCTAssertEqual(newPipeline.configuration.imageDecodingQueue.maxConcurrentOperationCount, 4)
+        #elseif os(iOS)
+        XCTAssertEqual(newPipeline.configuration.imageDecodingQueue.maxConcurrentOperationCount, 2)
+        #endif
     }
 
     func testLocalArtworkExistsRequiresRequestedDimension() async throws {
@@ -761,29 +1092,33 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
     }
 
     private func makeOfflineSyncCoordinator(
-        artworkManager: ArtworkDownloadManagerProtocol
+        artworkManager: ArtworkDownloadManagerProtocol,
+        accountManager providedAccountManager: AccountManager? = nil
     ) async -> SyncCoordinator {
-        let accountManager = AccountManager(keychain: TestKeychain())
-        accountManager.addPlexAccount(
-            PlexAccountConfig(
-                id: "account-1",
-                displayTitle: "tester",
-                authToken: "auth",
-                servers: [
-                    PlexServerConfig(
-                        id: "server-1",
-                        name: "Server",
-                        url: "https://example.com",
-                        token: "token",
-                        libraries: [
-                            PlexLibraryConfig(id: "library-1", key: "1", title: "Music", isEnabled: true)
-                        ]
-                    )
-                ]
+        let accountManager = providedAccountManager ?? AccountManager(keychain: TestKeychain())
+        if providedAccountManager == nil {
+            accountManager.addPlexAccount(
+                PlexAccountConfig(
+                    id: "account-1",
+                    displayTitle: "tester",
+                    authToken: "auth",
+                    servers: [
+                        PlexServerConfig(
+                            id: "server-1",
+                            name: "Server",
+                            url: "https://example.com",
+                            token: "token",
+                            libraries: [
+                                PlexLibraryConfig(id: "library-1", key: "1", title: "Music", isEnabled: true)
+                            ]
+                        )
+                    ]
+                )
             )
-        )
+        }
 
         let networkMonitor = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 1_000,
             monitorQueue: DispatchQueue(label: "test.artwork.network-monitor"),
             monitorFactory: { SystemNetworkPathMonitor() }
@@ -804,7 +1139,24 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
         return syncCoordinator
     }
 
-    private func makeTemporaryJPEG(width: Int, height: Int) throws -> URL {
+    private func flushThumbnails(_ cache: ArtworkThumbnailCache, pipeline: ImagePipeline) async {
+        await withCheckedContinuation { completion in
+            pipeline.configuration.imageEncodingQueue.addBarrierBlock {
+                cache.disk.flush()
+                completion.resume()
+            }
+        }
+    }
+
+    private func pixelWidth(of image: EnsembleCore.PlatformImage) -> Int? {
+        #if canImport(UIKit)
+        image.cgImage?.width
+        #else
+        image.cgImage(forProposedRect: nil, context: nil, hints: nil)?.width
+        #endif
+    }
+
+    private func makeTemporaryJPEG(width: Int, height: Int, red: CGFloat = 0.2) throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)
             .appendingPathExtension("jpg")
@@ -819,7 +1171,7 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
         ) else {
             throw TestImageError.context
         }
-        context.setFillColor(CGColor(red: 0.2, green: 0.4, blue: 0.8, alpha: 1))
+        context.setFillColor(CGColor(red: red, green: 0.4, blue: 0.8, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         guard let image = context.makeImage() else {
             throw TestImageError.image

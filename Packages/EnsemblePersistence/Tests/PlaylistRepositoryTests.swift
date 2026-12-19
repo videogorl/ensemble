@@ -2,9 +2,16 @@ import XCTest
 @testable import EnsemblePersistence
 
 final class PlaylistRepositoryTests: XCTestCase {
-    func testConcurrentPlaylistBodyReplacementsDoNotDuplicateMemberships() async throws {
-        let stack = CoreDataStack.inMemory()
+    /// Two repositories write through separate contexts, so only the store's uniqueness
+    /// constraint can keep their rows apart. In-memory stores do not enforce it.
+    func testConcurrentPlaylistBodyWritesFromSeparateContextsLeaveOneRowPerPosition() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("playlist-membership-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let stack = CoreDataStack.onDisk(at: directory.appendingPathComponent("Ensemble.sqlite"))
         let repository = PlaylistRepository(coreDataStack: stack)
+        let writers = [repository, PlaylistRepository(coreDataStack: stack)]
         let source = "plex:account:server"
         _ = try await upsertPlaylist(
             in: repository,
@@ -13,14 +20,16 @@ final class PlaylistRepositoryTests: XCTestCase {
             sourceCompositeKey: source,
             trackCount: 3
         )
-        let snapshots = (0..<3).map {
-            PlaylistTrackSnapshot(ratingKey: "track-\($0)", playlistItemID: "item-\($0)")
+        // The same track at two positions must keep both rows.
+        let snapshots = ["track-0", "track-1", "track-0"].enumerated().map {
+            PlaylistTrackSnapshot(ratingKey: $0.element, playlistItemID: "item-\($0.offset)")
         }
 
         try await withThrowingTaskGroup(of: Void.self) { group in
-            for _ in 0..<4 {
+            for index in 0..<6 {
+                let writer = writers[index % writers.count]
                 group.addTask {
-                    try await repository.setPlaylistTrackSnapshots(
+                    try await writer.setPlaylistTrackSnapshots(
                         snapshots,
                         forPlaylist: "playlist-1",
                         sourceCompositeKey: source
@@ -37,51 +46,8 @@ final class PlaylistRepositoryTests: XCTestCase {
         )
         let playlist = try XCTUnwrap(fetchedPlaylist)
         XCTAssertEqual(playlist.playlistItemsArray.map(\.playlistItemID), snapshots.map(\.playlistItemID))
-    }
-
-    func testPlaylistBodyReadIgnoresExactDuplicateMemberships() async throws {
-        let stack = CoreDataStack.inMemory()
-        let repository = PlaylistRepository(coreDataStack: stack)
-        let source = "plex:account:server"
-        try await seedTrack(
-            ratingKey: "track-1",
-            title: "Track One",
-            sourceCompositeKey: "plex:account:server:library",
-            repository: LibraryRepository(coreDataStack: stack)
-        )
-        _ = try await upsertPlaylist(
-            in: repository,
-            compositePath: nil,
-            dateModified: nil,
-            sourceCompositeKey: source,
-            trackCount: 1
-        )
-        try await repository.setPlaylistTrackSnapshots(
-            [PlaylistTrackSnapshot(ratingKey: "track-1", playlistItemID: "item-1")],
-            forPlaylist: "playlist-1",
-            sourceCompositeKey: source
-        )
-
-        try await stack.performViewContext { context in
-            let playlist = try XCTUnwrap(try context.fetch(CDPlaylist.fetchRequest()).first)
-            let original = try XCTUnwrap(playlist.playlistItemsArray.first)
-            let duplicate = CDPlaylistTrack(context: context)
-            duplicate.order = original.order
-            duplicate.playlistItemID = original.playlistItemID
-            duplicate.trackRatingKey = original.trackRatingKey
-            duplicate.playlist = playlist
-            duplicate.track = original.track
-            try context.save()
-        }
-
-        let fetchedPlaylist = try await repository.fetchPlaylist(
-            ratingKey: "playlist-1",
-            sourceCompositeKey: source
-        )
-        let playlist = try XCTUnwrap(fetchedPlaylist)
-        XCTAssertEqual((playlist.playlistTracks as? Set<CDPlaylistTrack>)?.count, 2)
-        XCTAssertEqual(playlist.playlistItemsArray.count, 1)
-        XCTAssertEqual(playlist.tracksArray.count, 1)
+        XCTAssertEqual((playlist.playlistTracks as? Set<CDPlaylistTrack>)?.count, snapshots.count)
+        XCTAssertEqual(playlist.playlistItemsArray.map(\.trackRatingKey), ["track-0", "track-1", "track-0"])
     }
 
     func testScopedFetchOnEmptyStoreReturnsEmpty() async throws {
@@ -119,7 +85,7 @@ final class PlaylistRepositoryTests: XCTestCase {
             sourceCompositeKey: sourceA
         )
 
-        let unscopedPlaylist = try await repository.fetchPlaylist(ratingKey: ratingKey)
+        let unscopedPlaylist = try await repository.fetchPlaylist(ratingKey: ratingKey, sourceCompositeKey: nil)
         let scopedPlaylist = try await repository.fetchPlaylist(
             ratingKey: ratingKey,
             sourceCompositeKey: sourceA
@@ -283,6 +249,32 @@ final class PlaylistRepositoryTests: XCTestCase {
             ]
         )
         XCTAssertTrue(repository.drainArtworkInvalidationInfo().isEmpty)
+    }
+
+    /// A pre-signed artwork URL is new on every read: the row keeps the latest string, the image is unchanged.
+    func testUpsertPlaylistKeepsTheLatestSignedURLWithoutInvalidatingArtwork() async throws {
+        func url(_ image: String, _ signature: String) -> String {
+            "https://bucket.s3.amazonaws.com/\(image).jpg?X-Amz-Date=\(signature)&X-Amz-Signature=\(signature)&size=1200"
+        }
+        let date = Date(timeIntervalSince1970: 1_000)
+        let cases: [(name: String, old: String?, new: String?, invalidated: Bool)] = [
+            ("new signature", url("a", "1"), url("a", "2"), false),
+            ("different image", url("a", "1"), url("b", "2"), true),
+            ("url to nil", url("a", "1"), nil, true),
+            ("nil to url", nil, url("a", "1"), true),
+            ("plain path change", "/composite/old", "/composite/new", true),
+        ]
+        for (index, testCase) in cases.enumerated() {
+            let repository = PlaylistRepository(coreDataStack: .inMemory())
+            let key = "playlist-\(index)"
+            _ = try await upsertPlaylist(in: repository, ratingKey: key, compositePath: testCase.old, dateModified: date)
+            _ = repository.drainArtworkInvalidationInfo()
+
+            let playlist = try await upsertPlaylist(in: repository, ratingKey: key, compositePath: testCase.new, dateModified: date)
+
+            XCTAssertEqual(playlist.compositePath, testCase.new, testCase.name)
+            XCTAssertEqual(!repository.drainArtworkInvalidationInfo().isEmpty, testCase.invalidated, testCase.name)
+        }
     }
 
     func testUpsertPlaylistRecordsArtworkInvalidationWhenMetadataDateChanges() async throws {
@@ -702,7 +694,7 @@ final class PlaylistRepositoryTests: XCTestCase {
         XCTAssertEqual(playlist.tracksArray.map(\.title), ["Right Account"])
     }
 
-    func testFetchPlaylistLocalTrackStatesReportsLinkedTrackCount() async throws {
+    func testFetchPlaylistSyncStatesReportsHeaderAndWhetherMembershipsExist() async throws {
         let stack = CoreDataStack.inMemory()
         let playlistRepository = PlaylistRepository(coreDataStack: stack)
         let libraryRepository = LibraryRepository(coreDataStack: stack)
@@ -725,11 +717,10 @@ final class PlaylistRepositoryTests: XCTestCase {
             trackCount: 2
         )
 
-        var states = try await playlistRepository.fetchPlaylistLocalTrackStates(forSource: playlistSource)
+        var states = try await playlistRepository.fetchPlaylistSyncStates(forSource: playlistSource)
         XCTAssertEqual(states["playlist-1"]?.trackCount, 2)
-        XCTAssertEqual(states["playlist-1"]?.membershipCount, 0)
-        XCTAssertEqual(states["playlist-1"]?.linkedTrackCount, 0)
-        XCTAssertEqual(states["playlist-1"]?.modifiedAt, modifiedAt)
+        XCTAssertEqual(states["playlist-1"]?.hasMemberships, false)
+        XCTAssertEqual(states["playlist-1"]?.dateModified, modifiedAt)
 
         try await playlistRepository.setPlaylistTracks(
             ["track-1"],
@@ -737,10 +728,9 @@ final class PlaylistRepositoryTests: XCTestCase {
             sourceCompositeKey: playlistSource
         )
 
-        states = try await playlistRepository.fetchPlaylistLocalTrackStates(forSource: playlistSource)
+        states = try await playlistRepository.fetchPlaylistSyncStates(forSource: playlistSource)
         XCTAssertEqual(states["playlist-1"]?.trackCount, 2)
-        XCTAssertEqual(states["playlist-1"]?.membershipCount, 1)
-        XCTAssertEqual(states["playlist-1"]?.linkedTrackCount, 1)
+        XCTAssertEqual(states["playlist-1"]?.hasMemberships, true)
     }
 
     func testDisablingTrackLibraryRetainsHiddenPlaylistMembership() async throws {
@@ -810,10 +800,6 @@ final class PlaylistRepositoryTests: XCTestCase {
         XCTAssertEqual(hiddenMembership.trackDuration, 200)
         XCTAssertEqual(hiddenMembership.trackThumbPath, "/thumb/2")
         XCTAssertTrue(playlist.hasUnavailableTracks)
-        let localState = try await playlistRepository.fetchPlaylistLocalTrackStates(forSource: playlistSource)
-        XCTAssertEqual(localState["playlist-1"]?.membershipCount, 2)
-        XCTAssertEqual(localState["playlist-1"]?.linkedTrackCount, 1)
-        XCTAssertEqual(localState["playlist-1"]?.identifiedMembershipCount, 2)
 
         try await seedTrack(
             ratingKey: "christian-track",
@@ -890,8 +876,7 @@ final class PlaylistRepositoryTests: XCTestCase {
         try await playlistRepository.updatePlaylistTitle(
             ratingKey: "playlist-1",
             sourceCompositeKey: sourceKey,
-            title: "Renamed Playlist",
-            dateModified: Date(timeIntervalSince1970: 200)
+            title: "Renamed Playlist"
         )
 
         let fetchedPlaylist = try await playlistRepository.fetchPlaylist(
@@ -900,6 +885,7 @@ final class PlaylistRepositoryTests: XCTestCase {
         )
         let playlist = try XCTUnwrap(fetchedPlaylist)
         XCTAssertEqual(playlist.title, "Renamed Playlist")
+        XCTAssertEqual(playlist.dateModified, Date(timeIntervalSince1970: 100), "a rename leaves the server's date alone")
         XCTAssertEqual(playlist.trackCount, 1)
         XCTAssertEqual(playlist.tracksArray.map(\.ratingKey), ["track-1"])
         XCTAssertEqual(playlist.compositePath, "/playlists/playlist-1/composite")
@@ -1020,8 +1006,7 @@ final class PlaylistRepositoryTests: XCTestCase {
         XCTAssertEqual(state.title, "Playlist")
         XCTAssertEqual(state.trackCount, 2)
         XCTAssertTrue(state.actionCapabilities?.canAddItems == true)
-        XCTAssertEqual(state.membershipRatingKeys, ["second", "first"])
-        XCTAssertEqual(state.membershipSnapshots, snapshots)
+        XCTAssertTrue(state.hasMemberships)
     }
 
     func testPlaylistRootBackfillsFallbackArtworkWithoutRealizingMemberships() async throws {

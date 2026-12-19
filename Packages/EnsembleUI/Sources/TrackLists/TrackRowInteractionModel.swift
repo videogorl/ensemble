@@ -4,6 +4,8 @@ import EnsembleCore
 /// menu availability, favorite state, and recent-playlist gating logic.
 public struct TrackRowInteractionModel {
     public struct ResolvedActions {
+        public let onStartTrackRadio: (() -> Void)?
+        public let onShuffleFromTrack: (() -> Void)?
         public let onPlayNext: (() -> Void)?
         public let onPlayLast: (() -> Void)?
         public let onAddToLibrary: (() -> Void)?
@@ -19,6 +21,7 @@ public struct TrackRowInteractionModel {
         public let onShareFile: (() -> Void)?
         public let onDeleteTrack: (() -> Void)?
         public let onToggleHidden: (() -> Void)?
+        let rating: MediaRatingControl?
         public let isFavorited: Bool
         public let isHidden: Bool
         public let hideRequiresSourceSelection: Bool
@@ -26,8 +29,12 @@ public struct TrackRowInteractionModel {
         public let favoriteAvailability: MusicItemActionAvailability
         public let editMetadataAvailability: MusicItemActionAvailability
         public let deleteAvailability: MusicItemActionAvailability
+        /// The Stats and Sources sections shown after the actions.
+        var infoSections: [MediaMenuInfoSection] = []
 
         public var hasContextMenu: Bool {
+            onStartTrackRadio != nil ||
+            onShuffleFromTrack != nil ||
             onPlayNext != nil ||
             onPlayLast != nil ||
             onAddToLibrary != nil ||
@@ -46,12 +53,14 @@ public struct TrackRowInteractionModel {
         }
     }
 
+    public let onStartTrackRadio: ((Track) -> Void)?
+    public let onShuffleFromTrack: ((Track, [Track]) -> Void)?
     public let onPlayNext: ((Track) -> Void)?
     public let onPlayLast: ((Track) -> Void)?
     public let onAddToLibrary: ((Track) -> Void)?
     public let onAddToPlaylist: ((Track) -> Void)?
     public let onAddToRecentPlaylist: ((Track) -> Void)?
-    public let onToggleFavorite: ((Track) -> Void)?
+    public let onSetRating: (@MainActor (Track, MediaRating) async -> Void)?
     public let onGoToAlbum: ((Track) -> Void)?
     public let onGoToArtist: ((Track) -> Void)?
     public let onGetInfo: ((Track) -> Void)?
@@ -61,7 +70,7 @@ public struct TrackRowInteractionModel {
     public let onShareFile: ((Track) -> Void)?
     public let onDeleteTrack: ((Track) -> Void)?
     public let onToggleHidden: ((Track) -> Void)?
-    public let isTrackFavorited: ((Track) -> Bool)?
+    public let trackRating: ((Track) -> MediaRating)?
     public let isTrackHidden: ((Track) -> Bool)?
     public let canToggleHidden: ((Track) -> Bool)?
     public let canAddToLibrary: ((Track) -> Bool)?
@@ -71,14 +80,18 @@ public struct TrackRowInteractionModel {
     public let recentPlaylistTitleForTrack: ((Track) -> String?)?
     public let mutationCandidates: ((Track) -> [Track])?
     public let onSelectMutationSource: ((String, [Track], (([Track]) -> Void)?, @escaping (Track) -> Void) -> Void)?
+    /// Builds the menu's Stats and Sources sections from a song's copies, preferred first.
+    var menuInfo: (([Track]) -> [MediaMenuInfoSection])?
 
     public init(
+        onStartTrackRadio: ((Track) -> Void)? = nil,
+        onShuffleFromTrack: ((Track, [Track]) -> Void)? = nil,
         onPlayNext: ((Track) -> Void)? = nil,
         onPlayLast: ((Track) -> Void)? = nil,
         onAddToLibrary: ((Track) -> Void)? = nil,
         onAddToPlaylist: ((Track) -> Void)? = nil,
         onAddToRecentPlaylist: ((Track) -> Void)? = nil,
-        onToggleFavorite: ((Track) -> Void)? = nil,
+        onSetRating: (@MainActor (Track, MediaRating) async -> Void)? = nil,
         onGoToAlbum: ((Track) -> Void)? = nil,
         onGoToArtist: ((Track) -> Void)? = nil,
         onGetInfo: ((Track) -> Void)? = nil,
@@ -88,7 +101,7 @@ public struct TrackRowInteractionModel {
         onShareFile: ((Track) -> Void)? = nil,
         onDeleteTrack: ((Track) -> Void)? = nil,
         onToggleHidden: ((Track) -> Void)? = nil,
-        isTrackFavorited: ((Track) -> Bool)? = nil,
+        trackRating: ((Track) -> MediaRating)? = nil,
         isTrackHidden: ((Track) -> Bool)? = nil,
         canToggleHidden: ((Track) -> Bool)? = nil,
         canAddToLibrary: ((Track) -> Bool)? = nil,
@@ -99,12 +112,14 @@ public struct TrackRowInteractionModel {
         mutationCandidates: ((Track) -> [Track])? = nil,
         onSelectMutationSource: ((String, [Track], (([Track]) -> Void)?, @escaping (Track) -> Void) -> Void)? = nil
     ) {
+        self.onStartTrackRadio = onStartTrackRadio
+        self.onShuffleFromTrack = onShuffleFromTrack
         self.onPlayNext = onPlayNext
         self.onPlayLast = onPlayLast
         self.onAddToLibrary = onAddToLibrary
         self.onAddToPlaylist = onAddToPlaylist
         self.onAddToRecentPlaylist = onAddToRecentPlaylist
-        self.onToggleFavorite = onToggleFavorite
+        self.onSetRating = onSetRating
         self.onGoToAlbum = onGoToAlbum
         self.onGoToArtist = onGoToArtist
         self.onGetInfo = onGetInfo
@@ -114,7 +129,7 @@ public struct TrackRowInteractionModel {
         self.onShareFile = onShareFile
         self.onDeleteTrack = onDeleteTrack
         self.onToggleHidden = onToggleHidden
-        self.isTrackFavorited = isTrackFavorited
+        self.trackRating = trackRating
         self.isTrackHidden = isTrackHidden
         self.canToggleHidden = canToggleHidden
         self.canAddToLibrary = canAddToLibrary
@@ -127,7 +142,11 @@ public struct TrackRowInteractionModel {
     }
 
     public func isFavorited(_ track: Track) -> Bool {
-        isTrackFavorited?(track) ?? track.isFavorite
+        rating(of: track) == .favorite
+    }
+
+    private func rating(of track: Track) -> MediaRating {
+        trackRating?(track) ?? track.mediaRating
     }
 
     public func allowsRemovalFromPlaylist(_ track: Track) -> Bool {
@@ -142,12 +161,14 @@ public struct TrackRowInteractionModel {
         guard track.isLibraryAvailable else { return false }
         let allowRecentPlaylist = onAddToRecentPlaylist != nil && (canAddToRecentPlaylist?(track) ?? true)
 
-        return onPlayNext != nil ||
+        return onStartTrackRadio != nil ||
+            onShuffleFromTrack != nil ||
+            onPlayNext != nil ||
             onPlayLast != nil ||
             (canAddTrackToLibrary(track) && onAddToLibrary != nil) ||
             onAddToPlaylist != nil ||
             allowRecentPlaylist ||
-            onToggleFavorite != nil ||
+            onSetRating != nil ||
             onGoToAlbum != nil ||
             onGoToArtist != nil ||
             onGetInfo != nil ||
@@ -168,13 +189,15 @@ public struct TrackRowInteractionModel {
         case .addToPlaylist:
             return onAddToPlaylist != nil
         case .favoriteToggle:
-            return onToggleFavorite != nil
+            return onSetRating != nil
         }
     }
 
-    public func resolve(for track: Track) -> ResolvedActions {
+    public func resolve(for track: Track, in tracks: [Track] = []) -> ResolvedActions {
         guard track.isLibraryAvailable else {
             return ResolvedActions(
+                onStartTrackRadio: nil,
+                onShuffleFromTrack: nil,
                 onPlayNext: nil,
                 onPlayLast: nil,
                 onAddToLibrary: nil,
@@ -190,6 +213,7 @@ public struct TrackRowInteractionModel {
                 onShareFile: nil,
                 onDeleteTrack: nil,
                 onToggleHidden: nil,
+                rating: nil,
                 isFavorited: false,
                 isHidden: false,
                 hideRequiresSourceSelection: false,
@@ -215,6 +239,8 @@ public struct TrackRowInteractionModel {
         let hiddenCandidates = candidates.filter { canToggleHidden?($0) ?? true }
 
         return ResolvedActions(
+            onStartTrackRadio: onStartTrackRadio.map { callback in { callback(track) } },
+            onShuffleFromTrack: tracks.isEmpty ? nil : onShuffleFromTrack.map { callback in { callback(track, tracks) } },
             onPlayNext: onPlayNext.map { callback in { callback(track) } },
             onPlayLast: onPlayLast.map { callback in { callback(track) } },
             onAddToLibrary: mutationAction(
@@ -231,7 +257,12 @@ public struct TrackRowInteractionModel {
             onToggleFavorite: mutationAction(
                 title: isFavorited ? "Unfavorite Song" : "Favorite Song",
                 candidates: favoriteCandidates.isEmpty ? candidates : favoriteCandidates,
-                callback: onToggleFavorite
+                callback: onSetRating.map { setRating in
+                    { track in
+                        let rating: MediaRating = self.isFavorited(track) ? .unrated : .favorite
+                        Task { await setRating(track, rating) }
+                    }
+                }
             ),
             onGoToAlbum: onGoToAlbum.map { callback in { callback(track) } },
             onGoToArtist: onGoToArtist.map { callback in { callback(track) } },
@@ -257,6 +288,7 @@ public struct TrackRowInteractionModel {
                     { tracks in tracks.forEach(callback) }
                 }
             ),
+            rating: ratingControl(for: track, copies: candidates),
             isFavorited: isFavorited,
             isHidden: isTrackHidden?(track) ?? false,
             hideRequiresSourceSelection: hiddenCandidates.count > 1,
@@ -271,7 +303,20 @@ public struct TrackRowInteractionModel {
             }),
             deleteAvailability: .combined(candidates.map {
                 $0.actionAvailability(for: .delete)
-            })
+            }),
+            infoSections: menuInfo?(candidates) ?? []
+        )
+    }
+
+    private func ratingControl(for track: Track, copies: [Track]) -> MediaRatingControl? {
+        guard let onSetRating else { return nil }
+        return MediaRatingControl(
+            for: track,
+            copies: onSelectMutationSource == nil ? Array(copies.prefix(1)) : copies,
+            rating: rating(of:),
+            availability: { $0.ratingAvailability(for: $1, current: $2) },
+            chooseCopy: { title, copies, action in onSelectMutationSource?(title, copies, nil, action) },
+            setRating: { track, rating in Task { await onSetRating(track, rating) } }
         )
     }
 
@@ -297,8 +342,10 @@ extension TrackRowInteractionModel {
         navigationCoordinator: NavigationCoordinator? = nil,
         includeAlbumNavigation: Bool = true,
         includeArtistNavigation: Bool = true,
+        includeMenuInfo: Bool = true,
         onNavigate: ((NavigationCoordinator.Destination) -> Void)? = nil,
         recentPlaylistTitle: String?,
+        playlistOrigins: PlaylistQueueOrigins = PlaylistQueueOrigins(),
         mutationCandidates: ((Track) -> [Track])? = nil,
         sourceActionPresenter: MediaSourceActionPresenter? = nil,
         onAddToPlaylist: @escaping ([Track]) -> Void,
@@ -331,7 +378,9 @@ extension TrackRowInteractionModel {
             goToArtist = nil
         }
 
-        return TrackRowInteractionModel(
+        let model = TrackRowInteractionModel(
+            onStartTrackRadio: { nowPlayingVM.startTrackRadio($0) },
+            onShuffleFromTrack: { nowPlayingVM.shuffleFromTrack($0, in: $1, playlistOrigins: playlistOrigins) },
             onPlayNext: { track in
                 nowPlayingVM.playNext(track)
             },
@@ -347,11 +396,7 @@ extension TrackRowInteractionModel {
             onAddToRecentPlaylist: { track in
                 PlaylistActionPresentationHost.addToRecentPlaylist([track], nowPlayingVM: nowPlayingVM)
             },
-            onToggleFavorite: { track in
-                Task {
-                    await nowPlayingVM.toggleTrackFavorite(track)
-                }
-            },
+            onSetRating: { await nowPlayingVM.setTrackRating($1, for: $0) },
             onGoToAlbum: goToAlbum,
             onGoToArtist: goToArtist,
             onGetInfo: onGetInfo,
@@ -367,8 +412,8 @@ extension TrackRowInteractionModel {
             onToggleHidden: { track in
                 track.hiddenToggleAction(deps: deps)?()
             },
-            isTrackFavorited: { track in
-                nowPlayingVM.isTrackFavorited(track)
+            trackRating: { track in
+                nowPlayingVM.trackRating(track)
             },
             isTrackHidden: { track in
                 track.hiddenIdentity(deps: deps) != nil
@@ -403,5 +448,20 @@ extension TrackRowInteractionModel {
                 }
             }
         )
+        return includeMenuInfo ? model.withMenuInfo(deps: deps) : model
+    }
+
+    /// Adds the Stats and Sources sections to the rows' context menus.
+    @MainActor
+    func withMenuInfo(deps: DependencyContainer) -> TrackRowInteractionModel {
+        var model = self
+        model.menuInfo = { copies in
+            MediaMenuInfo.sections(
+                stats: .song(copies: copies),
+                sourceKeys: copies.map(\.sourceCompositeKey),
+                deps: deps
+            )
+        }
+        return model
     }
 }

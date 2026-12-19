@@ -1,10 +1,32 @@
 import Foundation
 
 extension PlexAPIClient {
+    private static let compatibleParts: NSCache<NSString, NSNumber> = {
+        let cache = NSCache<NSString, NSNumber>()
+        cache.countLimit = 512
+        return cache
+    }()
+
+    private func supportsDirectPlayback(ratingKey: String, streamKey: String) async -> Bool {
+        let key = "\(instanceID)|\(serverConnection.revision)|\(ratingKey)|\(streamKey)" as NSString
+        if Self.compatibleParts.object(forKey: key) != nil { return true }
+        guard let track = try? await getTrack(trackKey: ratingKey),
+            track.ratingKey == ratingKey, track.streamURL == streamKey,
+            let media = track.media?.first, let part = media.part?.first,
+            let codec = part.stream?.first(where: { $0.streamType == 2 })?.codec ?? media.audioCodec,
+            let container = part.container ?? media.container,
+            !codec.isEmpty, !container.isEmpty,
+            PlexAudioFormatSupport.supportsIncrementalPlayback(track)
+        else { return false }
+        Self.compatibleParts.setObject(true, forKey: key)
+        return true
+    }
+
     // MARK: - Playback URLs
 
     /// Generate streaming URL for a track using its stream key.
-    public func getStreamURL(trackKey: String?, download: Bool = false) throws -> URL {
+    public func getStreamURL(trackKey: String?, download: Bool = false) async throws -> URL {
+        let attempt = try await authorizedServerAttempt()
         guard let partKey = trackKey, !partKey.isEmpty else {
             EnsembleLogger.debug("❌ PlexAPIClient: trackKey is nil or empty")
             throw PlexAPIError.invalidURL
@@ -13,14 +35,14 @@ extension PlexAPIClient {
         EnsembleLogger.debug("🔍 PlexAPIClient: Building stream URL with partKey: \(partKey)")
         EnsembleLogger.debug("🔍 PlexAPIClient: Current server URL: \(currentServerURL)")
 
-        guard var components = URLComponents(string: currentServerURL) else {
+        guard var components = URLComponents(string: attempt.endpoint.url) else {
             EnsembleLogger.debug("❌ PlexAPIClient: Failed to create URLComponents from current server URL")
             throw PlexAPIError.invalidURL
         }
 
         components.path = partKey
         components.queryItems = [
-            URLQueryItem(name: "X-Plex-Token", value: serverConnection.token),
+            URLQueryItem(name: "X-Plex-Token", value: attempt.token),
             URLQueryItem(name: "X-Plex-Client-Identifier", value: clientIdentifier)
         ]
 
@@ -57,17 +79,20 @@ extension PlexAPIClient {
     // MARK: - Two-Phase Stream Resolution
 
     /// Phase 1: Make a streaming decision without embedding the server endpoint URL.
+    /// `forceTranscode` re-encodes the audio even when PMS could pass the original through,
+    /// for an original whose own bytes cannot be decoded.
     public func makeStreamDecision(
         ratingKey: String,
         trackStreamKey: String?,
         quality: StreamingQuality,
         metadataDurationSeconds: Double?,
-        startTime: TimeInterval = 0
+        startTime: TimeInterval = 0,
+        forceTranscode: Bool = false
     ) async throws -> StreamDecision {
         let normalizedStartTime = Self.normalizedTranscodeOffset(startTime)
-        if normalizedStartTime == 0, quality == .original, let streamKey = trackStreamKey, !streamKey.isEmpty {
-            if let track = try? await getTrack(trackKey: ratingKey),
-               PlexAudioFormatSupport.supportsIncrementalPlayback(track) {
+        if !forceTranscode, normalizedStartTime == 0, quality == .original,
+           let streamKey = trackStreamKey, !streamKey.isEmpty {
+            if await supportsDirectPlayback(ratingKey: ratingKey, streamKey: streamKey) {
                 EnsembleLogger.debug("[makeStreamDecision] compatible original → directStream(partKey)")
                 return .directStream(partKey: streamKey)
             }
@@ -80,14 +105,15 @@ extension PlexAPIClient {
                 ratingKey: ratingKey,
                 quality: quality,
                 sessionId: sessionId,
-                startTime: normalizedStartTime
+                startTime: normalizedStartTime,
+                forceTranscode: forceTranscode
             )
 
             let decision = try await callTranscodeDecision(queryItems: queryItems)
 
             switch decision.decision {
-            case .directplay where normalizedStartTime == 0,
-                 .copy where normalizedStartTime == 0:
+            case .directplay where normalizedStartTime == 0 && !forceTranscode,
+                 .copy where normalizedStartTime == 0 && !forceTranscode:
                 let partKey = decision.directStreamPartKey ?? streamKey
                 EnsembleLogger.debug("[makeStreamDecision] decision=\(decision.decision.rawValue) → directStream(partKey)")
                 return .directStream(partKey: partKey)
@@ -111,7 +137,8 @@ extension PlexAPIClient {
             ratingKey: ratingKey,
             quality: quality,
             sessionId: sessionId,
-            startTime: normalizedStartTime
+            startTime: normalizedStartTime,
+            forceTranscode: forceTranscode
         )
         try await callTranscodeDecision(queryItems: queryItems)
         let estimated = estimateTranscodeSize(quality: quality, durationSeconds: metadataDurationSeconds)
@@ -128,20 +155,21 @@ extension PlexAPIClient {
 
     /// Phase 2: Assemble a `StreamResolution` from a `StreamDecision` using the current server endpoint.
     public func assembleStreamResolution(from decision: StreamDecision) async throws -> StreamResolution {
-        await syncCurrentEndpointFromRegistryIfNeeded(reason: "stream assembly")
-
         switch decision {
         case .directStream(let partKey):
-            let url = try getStreamURL(trackKey: partKey)
+            let url = try await getStreamURL(trackKey: partKey)
             EnsembleLogger.debug("[assembleStream] directStream → \(url)")
             return .directStream(url)
 
         case .progressiveTranscode(let transcode):
-            let url = try buildTranscodeURL(path: transcode.path, queryItems: transcode.queryItems)
+            let attempt = try await authorizedServerAttempt()
+            let queryItems = transcode.queryItems.filter { $0.name != "X-Plex-Token" }
+                + [URLQueryItem(name: "X-Plex-Token", value: attempt.token)]
+            let url = try buildTranscodeURL(path: transcode.path, queryItems: queryItems)
             var request = URLRequest(url: url)
             request.httpMethod = "GET"
             request.cachePolicy = .reloadIgnoringLocalCacheData
-            requestHeaderContext.apply(to: &request, token: serverConnection.token)
+            requestHeaderContext.apply(to: &request, token: attempt.token)
             request.setValue("iOS", forHTTPHeaderField: "X-Plex-Platform")
 
             let config = ProgressiveStreamConfig(
@@ -163,7 +191,8 @@ extension PlexAPIClient {
         ratingKey: String,
         quality: StreamingQuality,
         sessionId: String,
-        startTime: TimeInterval = 0
+        startTime: TimeInterval = 0,
+        forceTranscode: Bool = false
     ) -> [URLQueryItem] {
         var queryItems: [URLQueryItem] = [
             URLQueryItem(name: "path", value: "/library/metadata/\(ratingKey)"),
@@ -175,6 +204,14 @@ extension PlexAPIClient {
             URLQueryItem(name: "X-Plex-Client-Identifier", value: clientIdentifier)
         ]
         queryItems.append(contentsOf: transcodeClientQueryItems(sessionId: sessionId))
+        if forceTranscode {
+            // With direct streaming on, PMS copies a compatible original's audio stream (an
+            // MP3 at 320 kbps decides "copy"); off, it re-encodes. curl-verified 2026-11-09.
+            queryItems = queryItems.map { item in
+                ["directStream", "directStreamAudio"].contains(item.name)
+                    ? URLQueryItem(name: item.name, value: "0") : item
+            }
+        }
 
         switch quality {
         case .original:
@@ -218,13 +255,14 @@ extension PlexAPIClient {
     /// Call the transcode decision endpoint to warm up the session and parse PMS's decision.
     @discardableResult
     func callTranscodeDecision(queryItems: [URLQueryItem]) async throws -> TranscodeDecisionResult {
-        await syncCurrentEndpointFromRegistryIfNeeded(reason: "transcode decision")
-
         var didRetry = false
         while true {
+            let attempt = try await authorizedServerAttempt()
+            let currentQueryItems = queryItems.filter { $0.name != "X-Plex-Token" }
+                + [URLQueryItem(name: "X-Plex-Token", value: attempt.token)]
             let url = try buildTranscodeURL(
                 path: "/music/:/transcode/universal/decision",
-                queryItems: queryItems
+                queryItems: currentQueryItems
             )
 
             EnsembleLogger.debug("🔄 Calling transcode decision endpoint")
@@ -232,7 +270,7 @@ extension PlexAPIClient {
             var request = URLRequest(url: url)
             request.httpMethod = "GET"
             request.cachePolicy = .reloadIgnoringLocalCacheData
-            requestHeaderContext.apply(to: &request, token: serverConnection.token)
+            requestHeaderContext.apply(to: &request, token: attempt.token)
             request.setValue("iOS", forHTTPHeaderField: "X-Plex-Platform")
 
             do {
@@ -247,23 +285,24 @@ extension PlexAPIClient {
                     throw PlexAPIError.httpError(statusCode: httpResponse.statusCode)
                 }
 
+                try await recordServerAttemptSuccess(attempt)
                 let result = parseTranscodeDecision(from: data)
                 EnsembleLogger.debug("✅ Transcode decision completed: \(result.decision.rawValue), partKey: \(result.directStreamPartKey ?? "nil")")
                 return result
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                guard !didRetry,
-                      !serverConnection.alternativeURLs.isEmpty,
+                try Task.checkCancellation()
+                let isCurrent = await recordServerAttemptFailure(attempt, error: error)
+                guard !didRetry, isCurrent,
+                      serverConnection.endpoints.count > 1,
                       shouldAttemptFailover(after: error) else {
                     throw error
                 }
 
                 didRetry = true
-                let failedURL = currentServerURL
-                await recordCurrentEndpointFailure(error)
                 EnsembleLogger.debug("⚠️ Transcode decision failed with current endpoint, attempting failover...")
-                _ = try await attemptFailover(excluding: failedURL)
+                _ = try await attemptFailover(excluding: attempt.endpoint.url)
             }
         }
     }

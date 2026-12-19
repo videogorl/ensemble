@@ -82,7 +82,10 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
             index: index,
             artistHint: artistHint
         )
-        guard let top = ranked.first else {
+        guard let top = ranked?.first, let ranked else {
+            // No match, or candidates whose visibility is not known yet (ranked is nil): the request goes to the app as
+            // asked (the requested kind, the name, the artist hint) and the app resolves it among visible items only.
+            // No kind is chosen here from candidates that may be hidden.
             logger.debug("resolveMediaItems: no ranked match; returning fallback media item")
             let fallback = makeFallbackMediaItem(
                 query: normalizedQuery,
@@ -94,7 +97,12 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
             return
         }
 
-        let allowDisambiguation = requestedMediaType == .unknown
+        // With merging off, equal playlists on several servers are a real choice, told apart by server name.
+        let tiedPlaylists = ranked.count > 1
+            && top.item.kind == .playlist && ranked[1].item.kind == .playlist
+            && SiriPhraseNormalizer.basic(top.item.displayName) == SiriPhraseNormalizer.basic(ranked[1].item.displayName)
+            && SiriPlaylistPresentation.load().map { !($0.preferences.isEnabled && $0.preferences.mergePlaylists) } == true
+        let allowDisambiguation = requestedMediaType == .unknown || tiedPlaylists
         if allowDisambiguation && ranked.count > 1 {
             let second = ranked[1]
             if abs(top.score - second.score) <= Self.disambiguationThreshold {
@@ -122,6 +130,29 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
         }
     }
 
+    public func resolvePlaybackQueueLocation(
+        for intent: INPlayMediaIntent,
+        with completion: @escaping (INPlaybackQueueLocationResolutionResult) -> Void
+    ) {
+        // Every location is supported: now replaces the queue, next and later add to it in the app.
+        if intent.playbackQueueLocation == .unknown {
+            completion(.notRequired())
+        } else {
+            completion(.success(with: intent.playbackQueueLocation))
+        }
+    }
+
+    public func resolvePlaybackRepeatMode(
+        for intent: INPlayMediaIntent,
+        with completion: @escaping (INPlaybackRepeatModeResolutionResult) -> Void
+    ) {
+        if intent.playbackRepeatMode == .unknown {
+            completion(.notRequired())
+        } else {
+            completion(.success(with: intent.playbackRepeatMode))
+        }
+    }
+
     // confirm is intentionally NOT implemented. Apple recommends skipping
     // confirm for media intents (WWDC23 session 10238). Implementing it with
     // .ready prevented handle() from being called on HomePod requests, which
@@ -145,17 +176,12 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
         let shuffleRequested = payload.shuffle
             ?? effectivePlayShuffled(from: intent, mediaType: requestedMediaType)
             ?? false
+        let playbackPayload = (shuffleRequested ? payload.updatingShuffle(true) : payload)
+            .updatingPlaybackOptions(from: intent.ensembleSiriPlaybackFields)
         SiriExtensionLogger.info(
-            "SIRI_EXT: handle ENTRY mediaType=\(requestedMediaType.rawValue) shuffle=\(shuffleRequested)"
+            "SIRI_EXT: handle ENTRY mediaType=\(requestedMediaType.rawValue) \(playbackPayload.playbackOptionsLogDescription)"
         )
-        logger.debug("handle: mediaType=\(requestedMediaType.rawValue, privacy: .public) shuffle=\(shuffleRequested, privacy: .public)")
-
-        let playbackPayload: SiriPayloadIdentifier
-        if shuffleRequested {
-            playbackPayload = payload.updatingShuffle(true)
-        } else {
-            playbackPayload = payload
-        }
+        logger.debug("handle: mediaType=\(requestedMediaType.rawValue, privacy: .public) \(playbackPayload.playbackOptionsLogDescription, privacy: .public)")
 
         // Do not fail in the extension based on index trackCount metadata.
         // Index data can be stale or partial, so playback viability must be
@@ -216,7 +242,7 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
                     mediaType: mediaType,
                     index: index,
                     artistHint: artistHintForPayload
-               ).first,
+               )?.first,
                top.score >= Self.payloadResolutionThreshold {
                 logger.debug("payloadIdentifier: resolved fallback payload from index top candidate")
                 return SiriPayloadIdentifier(
@@ -236,7 +262,8 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
                 sourceCompositeKey: nil,
                 displayName: fallbackQuery,
                 artistHint: artistHintForPayload,
-                shuffle: requestedShuffle
+                shuffle: requestedShuffle,
+                kindIsUnspecified: isKindUnspecified(mediaType: mediaType, query: fallbackQuery) ? true : nil
             )
         }
 
@@ -279,13 +306,15 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
         mediaType: INMediaItemType,
         index: SiriMediaIndex,
         artistHint: String? = nil
-    ) -> [RankedItem] {
-        SiriMediaIndexResolver.rankCandidates(
+    ) -> [RankedItem]? {
+        let ranked = SiriMediaIndexResolver.rankCandidates(
             for: query,
             requestedKinds: mediaType == .unknown ? nil : kindsFor(mediaType: mediaType),
             index: index,
             artistHint: artistHint
         )
+        // Playlists as the app's playlist screen shows them: with merging on, one candidate per merged group.
+        return SiriMatchingHelpers.presented(ranked, index: index)
     }
 
     private func kindsFor(mediaType: INMediaItemType) -> Set<SiriMediaKind> {
@@ -328,7 +357,9 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
             identifier: identifier,
             title: ranked.item.displayName,
             type: mediaTypeFor(kind: ranked.item.kind),
-            artwork: nil
+            artwork: nil,
+            // Same-named playlists on several servers read apart by server name when merging is off.
+            artist: ranked.item.kind == .playlist ? ranked.item.secondaryText : nil
         )
     }
 
@@ -362,7 +393,8 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
             sourceCompositeKey: nil,
             displayName: query,
             artistHint: artistHint,
-            shuffle: shuffle
+            shuffle: shuffle,
+            kindIsUnspecified: isKindUnspecified(mediaType: mediaType, query: query) ? true : nil
         )
 
         let identifier: String
@@ -396,6 +428,11 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
         case .playlist:
             return .playlist
         }
+    }
+
+    /// Siri named no kind and the name implies none: the app resolves it across all kinds, as the ranking here does.
+    private func isKindUnspecified(mediaType: INMediaItemType, query: String) -> Bool {
+        mediaType == .unknown && SiriMediaIndexResolver.kindInferred(from: query) == nil
     }
 
     private func primaryKindFor(mediaType: INMediaItemType, query: String? = nil) -> SiriMediaKind {

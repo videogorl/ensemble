@@ -91,18 +91,6 @@ final class PlaybackQueueControllerTests: XCTestCase {
         )
     }
 
-    func testNextPlayableIndexSkipsUnavailableItems() {
-        let controller = makeController()
-        let queue = [makeItem(id: "current"), makeItem(id: "offline"), makeItem(id: "available")]
-
-        let index = controller.nextPlayableIndex(in: queue, after: 0) {
-            $0.id == "available"
-        }
-
-        XCTAssertEqual(index, 2)
-        XCTAssertNil(controller.nextPlayableIndex(in: queue, after: 2) { _ in true })
-    }
-
     func testRestorePreviousHistoryItemUsesExistingQueueItemAndTruncatesHistory() {
         let controller = makeController()
         let previous = makeItem(id: "previous")
@@ -351,28 +339,37 @@ final class PlaybackQueueControllerTests: XCTestCase {
         XCTAssertEqual(currentQueueIndex, 0)
     }
 
-    func testClearRetainsCurrentItemAndClearsHistory() {
-        let controller = makeController()
-        var queue = [
-            makeItem(id: "before"),
-            makeItem(id: "current"),
-            makeItem(id: "after"),
+    func testClearUpcomingTable() {
+        // G20: Clear Queue keeps the current item and everything before it, and
+        // removes the cleared items from the unshuffled order too.
+        let rows: [(queue: [String], original: [String], index: Int, queueAfter: [String], originalAfter: [String], indexAfter: Int)] = [
+            (["before", "current", "next", "later"], ["before", "current", "next", "later"], 1,
+             ["before", "current"], ["before", "current"], 1),
+            (["current", "b", "a"], ["played", "a", "current", "b"], 0,
+             ["current"], ["played", "current"], 0),
+            (["first", "current"], ["first", "current"], 1,
+             ["first", "current"], ["first", "current"], 1),
+            (["a", "b"], ["a", "b"], -1,
+             [], [], -1),
+            ([], [], -1,
+             [], [], -1),
         ]
-        var originalQueue = Array(queue.reversed())
-        var history = [makeItem(id: "history")]
-        var currentQueueIndex = 1
+        for row in rows {
+            let controller = makeController()
+            var queue = row.queue.map { makeItem(id: $0) }
+            var originalQueue = row.original.map { makeItem(id: $0) }
+            var currentQueueIndex = row.index
 
-        controller.clear(
-            queue: &queue,
-            originalQueue: &originalQueue,
-            playbackHistory: &history,
-            currentQueueIndex: &currentQueueIndex
-        )
+            controller.clearUpcoming(
+                queue: &queue,
+                originalQueue: &originalQueue,
+                currentQueueIndex: &currentQueueIndex
+            )
 
-        XCTAssertEqual(queue.map(\.track.id), ["current"])
-        XCTAssertEqual(originalQueue, queue)
-        XCTAssertTrue(history.isEmpty)
-        XCTAssertEqual(currentQueueIndex, 0)
+            XCTAssertEqual(queue.map(\.track.id), row.queueAfter, "queue \(row.queue) at \(row.index)")
+            XCTAssertEqual(originalQueue.map(\.track.id), row.originalAfter, "original \(row.original)")
+            XCTAssertEqual(currentQueueIndex, row.indexAfter)
+        }
     }
 
     func testMoveItemFlattensAutoplayAndTracksCurrentPosition() {
@@ -421,6 +418,36 @@ final class PlaybackQueueControllerTests: XCTestCase {
         XCTAssertEqual(result?.destinationIndex, 2)
         XCTAssertEqual(queue.map(\.track.id), ["before", "after", "current"])
         XCTAssertEqual(currentQueueIndex, 2)
+    }
+
+    /// The index follows the current item through moves across, onto, and away from it.
+    func testMoveItemKeepsTheIndexOnTheCurrentItem() {
+        let controller = makeController()
+        // From [A, B(current), C, D].
+        let rows: [(String, from: Int, to: Int, expected: String)] = [
+            ("later item to before current", 3, 1, "ADBC"),
+            ("later item to the front", 3, 0, "DABC"),
+            ("earlier item to after current", 0, 2, "BACD"),
+            ("earlier item to the end", 0, 4, "BCDA"),
+            ("earlier item onto its own slot", 0, 1, "ABCD"),
+            ("next item to before current", 2, 1, "ACBD"),
+            ("later items away from current", 2, 4, "ABDC"),
+            ("current item to the end", 1, 4, "ACDB"),
+            ("current item to the front", 1, 0, "BACD"),
+        ]
+        for row in rows {
+            var queue = ["A", "B", "C", "D"].map { makeItem(id: $0) }
+            var currentQueueIndex = 1
+            controller.moveItem(
+                byId: queue[row.from].id,
+                from: row.from,
+                to: row.to,
+                queue: &queue,
+                currentQueueIndex: &currentQueueIndex
+            )
+            XCTAssertEqual(queue.map(\.track.id).joined(), row.expected, row.0)
+            XCTAssertEqual(queue[currentQueueIndex].track.id, "B", "\(row.0): index follows B")
+        }
     }
 
     func testMoveItemAdoptsDestinationQueueSection() {

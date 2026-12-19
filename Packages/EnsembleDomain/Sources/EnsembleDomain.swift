@@ -49,6 +49,16 @@ public struct HiddenMediaMutation: Codable, Equatable, Sendable {
         self.modifiedAt = modifiedAt
         self.relatedCatalogID = relatedCatalogID
     }
+
+    /// Per-identity merge: the newest mutation for each item wins.
+    public static func merged(
+        _ lhs: [HiddenMediaMutation],
+        _ rhs: [HiddenMediaMutation]
+    ) -> [HiddenMediaMutation] {
+        Dictionary((lhs + rhs).map { ($0.identity, $0) }, uniquingKeysWith: { current, candidate in
+            current.modifiedAt >= candidate.modifiedAt ? current : candidate
+        }).values.sorted { $0.identity.id < $1.identity.id }
+    }
 }
 
 /// Watch-portable account credential decoded from Ensemble's synchronizable

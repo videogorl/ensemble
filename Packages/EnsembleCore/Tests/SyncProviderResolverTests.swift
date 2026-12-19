@@ -4,13 +4,12 @@ import XCTest
 
 @MainActor
 final class SyncProviderResolverTests: XCTestCase {
-    private struct MockProvider: MusicSourceSyncProvider, @unchecked Sendable {
+    private struct MockProvider: MusicSourceConnector, @unchecked Sendable {
         let sourceIdentifier: MusicSourceIdentifier
 
-        func syncLibrary(to repository: LibraryRepositoryProtocol, progressHandler: @Sendable (Double) -> Void) async throws -> LibrarySyncResult { LibrarySyncResult() }
-        func syncLibraryIncremental(since timestamp: TimeInterval, to repository: LibraryRepositoryProtocol, progressHandler: @Sendable (Double) -> Void) async throws -> LibrarySyncResult { LibrarySyncResult() }
-        func syncPlaylists(to repository: PlaylistRepositoryProtocol, progressHandler: @Sendable (Double) -> Void) async throws -> PlaylistSyncResult { PlaylistSyncResult() }
-        func syncPlaylistsIncremental(to repository: PlaylistRepositoryProtocol, forceOrphanCheck: Bool, progressHandler: @Sendable (Double) -> Void) async throws -> PlaylistSyncResult { PlaylistSyncResult() }
+        func fetchLibrary(plan: LibrarySyncPlan) async throws -> LibraryBatch { LibraryBatch(queryStartedAt: Date()) }
+        func fetchPlaylistHeaders() async throws -> PlaylistHeaderList { PlaylistHeaderList(headers: [], inventory: nil, queryStartedAt: Date()) }
+        func fetchPlaylistBodies(for headers: [PlaylistUpsertInput]) async throws -> [PlaylistEntry] { [] }
         func getArtworkURL(path: String?, size: Int) async throws -> URL? { nil }
     }
 
@@ -18,14 +17,15 @@ final class SyncProviderResolverTests: XCTestCase {
         var marker: String { get }
     }
 
-    private struct CapableProvider: MusicSourceSyncProvider, TestCapability, @unchecked Sendable {
+    private struct CapableProvider: MusicSourceConnector, MusicSourceArtistResolving, TestCapability, @unchecked Sendable {
         let sourceIdentifier: MusicSourceIdentifier
         let marker: String
 
-        func syncLibrary(to repository: LibraryRepositoryProtocol, progressHandler: @Sendable (Double) -> Void) async throws -> LibrarySyncResult { LibrarySyncResult() }
-        func syncLibraryIncremental(since timestamp: TimeInterval, to repository: LibraryRepositoryProtocol, progressHandler: @Sendable (Double) -> Void) async throws -> LibrarySyncResult { LibrarySyncResult() }
-        func syncPlaylists(to repository: PlaylistRepositoryProtocol, progressHandler: @Sendable (Double) -> Void) async throws -> PlaylistSyncResult { PlaylistSyncResult() }
-        func syncPlaylistsIncremental(to repository: PlaylistRepositoryProtocol, forceOrphanCheck: Bool, progressHandler: @Sendable (Double) -> Void) async throws -> PlaylistSyncResult { PlaylistSyncResult() }
+        func getArtist(artistKey: String?, name: String?) async throws -> Artist? { nil }
+
+        func fetchLibrary(plan: LibrarySyncPlan) async throws -> LibraryBatch { LibraryBatch(queryStartedAt: Date()) }
+        func fetchPlaylistHeaders() async throws -> PlaylistHeaderList { PlaylistHeaderList(headers: [], inventory: nil, queryStartedAt: Date()) }
+        func fetchPlaylistBodies(for headers: [PlaylistUpsertInput]) async throws -> [PlaylistEntry] { [] }
         func getArtworkURL(path: String?, size: Int) async throws -> URL? { nil }
     }
 
@@ -146,6 +146,26 @@ final class SyncProviderResolverTests: XCTestCase {
                 .capabilityUnavailable(sourceKey: source.compositeKey, capability: "ratings")
             )
         }
+    }
+
+    func testArtistLookupDistinguishesUnsupportedSourceFromMissingArtist() async throws {
+        let plex = MusicSourceIdentifier(type: .plex, accountId: "account", serverId: "server", libraryId: "1")
+        let apple = MusicSourceIdentifier.appleMusic
+        let resolver = SyncProviderResolver(providers: [
+            plex.compositeKey: MockProvider(sourceIdentifier: plex),
+            apple.compositeKey: CapableProvider(sourceIdentifier: apple, marker: "apple")
+        ])
+        XCTAssertThrowsError(try resolver.requireCapability(
+            sourceKey: plex.compositeKey, name: "artist details", as: MusicSourceArtistResolving.self
+        )) { error in
+            XCTAssertEqual(error as? MusicSourceRoutingError,
+                           .capabilityUnavailable(sourceKey: plex.compositeKey, capability: "artist details"))
+        }
+        let capability = try resolver.requireCapability(
+            sourceKey: apple.compositeKey, name: "artist details", as: MusicSourceArtistResolving.self
+        )
+        let artist = try await capability.getArtist(artistKey: "missing", name: nil)
+        XCTAssertNil(artist)
     }
 
     func testScopedCapabilityUsesExactLibraryProvider() throws {

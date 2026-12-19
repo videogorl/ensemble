@@ -22,9 +22,42 @@ public enum DownloadError: Error, LocalizedError {
     }
 }
 
+/// Completed download size and song count for one library.
+public struct DownloadUsage: Sendable, Equatable {
+    public var size: Int64
+    public var count: Int
+}
+
+public struct DownloadFileStamp: Codable, Equatable, Sendable {
+    public let size: Int
+    public let modified: Date
+
+    private static let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
+
+    public init(at url: URL) throws {
+        let values = try url.resourceValues(forKeys: Self.keys)
+        guard let size = values.fileSize, let modified = values.contentModificationDate else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        self.size = size
+        self.modified = modified
+    }
+
+    public static func inventory(in directory: URL = DownloadManager.downloadsDirectory) throws -> [String: Self] {
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))
+        var stamps: [String: Self] = [:]
+        for file in files where !file.lastPathComponent.contains(".installing-") && file.pathExtension != "freq" {
+            if let stamp = try? Self(at: file) {
+                stamps[file.lastPathComponent] = stamp
+            }
+        }
+        return stamps
+    }
+}
+
 public protocol DownloadManagerProtocol: Sendable {
     func fetchDownloads() async throws -> [CDDownload]
-    func repairDownloads() async throws
+    func repairDownloads(files: [String: DownloadFileStamp], verified: [String: DownloadFileStamp]) async throws
     func countDownloads() async throws -> Int
     func fetchPendingDownloads() async throws -> [CDDownload]
     func countPendingDownloads() async throws -> Int
@@ -68,6 +101,10 @@ public protocol DownloadManagerProtocol: Sendable {
 
     func getTotalDownloadSize() async throws -> Int64
 
+    /// Completed download size and song count per library (`sourceCompositeKey`).
+    /// Downloads whose track or source key is missing are grouped under the empty key.
+    func downloadUsageBySource() async throws -> [String: DownloadUsage]
+
     /// Delete all download records for a given source, removing files on disk.
     func deleteDownloads(forSourceCompositeKey sourceCompositeKey: String) async throws
 
@@ -82,6 +119,10 @@ public protocol DownloadManagerProtocol: Sendable {
 // Convenience defaults for lightweight protocol conformers.
 public extension DownloadManagerProtocol {
     func repairDownloads() async throws {
+        try await repairDownloads(files: DownloadFileStamp.inventory(), verified: [:])
+    }
+
+    func repairDownloads(files: [String: DownloadFileStamp], verified: [String: DownloadFileStamp]) async throws {
         _ = try await fetchDownloads()
     }
 
@@ -99,10 +140,6 @@ public extension DownloadManagerProtocol {
 
     func countDownloads(forSourceCompositeKey sourceCompositeKey: String) async throws -> Int {
         try await fetchDownloads(forSourceCompositeKey: sourceCompositeKey).count
-    }
-
-    func updateDownloadStatus(_ downloadId: NSManagedObjectID, status: CDDownload.Status) async throws {
-        try await updateDownloadStatus(downloadId, status: status, quality: nil)
     }
 
     func requeueDownload(_ downloadId: NSManagedObjectID, quality: String) async throws {
@@ -130,9 +167,13 @@ public final class DownloadManager: DownloadManagerProtocol, @unchecked Sendable
         self.creationContext = coreDataStack.newBackgroundContext()
     }
 
+    /// An install moves a file into place before its record names it, so the
+    /// orphan sweep leaves recently modified files for a later pass.
+    public static let orphanFileGracePeriod: TimeInterval = 15 * 60
+
     /// Directory for storing downloaded tracks
     public static let downloadsDirectory: URL = {
-        let documentsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let documentsURL = EnsembleDirectories.documents
         let downloadsURL = documentsURL.appendingPathComponent("Downloads", isDirectory: true)
 
         if !FileManager.default.fileExists(atPath: downloadsURL.path) {
@@ -148,7 +189,8 @@ public final class DownloadManager: DownloadManagerProtocol, @unchecked Sendable
         return downloadsURL
     }()
 
-    public func repairDownloads() async throws {
+    public func repairDownloads(files: [String: DownloadFileStamp], verified: [String: DownloadFileStamp]) async throws
+    {
         try await coreDataStack.performBackgroundContext { context in
             let request = CDDownload.fetchRequest()
             request.fetchBatchSize = 50
@@ -163,7 +205,6 @@ public final class DownloadManager: DownloadManagerProtocol, @unchecked Sendable
             var missingFileCount = 0
             var invalidFileCount = 0
             var recoveredFailedCount = 0
-            let existingDownloadFilenames = Self.existingDownloadFilenames()
 
             for download in downloads {
                 guard let storedPath = download.filePath, !storedPath.isEmpty else {
@@ -177,13 +218,13 @@ public final class DownloadManager: DownloadManagerProtocol, @unchecked Sendable
                     healedPathCount += 1
                 }
 
-                let absolutePath = Self.absolutePath(forFilename: filename)
-                let fileExists = existingDownloadFilenames.contains(filename)
                 let isCompleted = download.downloadStatus == .completed
                 let isFailed = download.downloadStatus == .failed
 
-                if fileExists {
-                    if Self.isClearlyInvalidDownloadedPayload(atPath: absolutePath) {
+                if let file = files[filename] {
+                    if verified[filename] != file,
+                        Self.isClearlyInvalidDownloadedPayload(atPath: Self.absolutePath(forFilename: filename))
+                    {
                         download.downloadStatus = .failed
                         download.error = "Downloaded file is invalid"
                         download.progress = 0
@@ -209,14 +250,12 @@ public final class DownloadManager: DownloadManagerProtocol, @unchecked Sendable
                         healedPathCount += 1
                     }
 
-                    if download.fileSize <= 0,
-                       let attributes = try? FileManager.default.attributesOfItem(atPath: absolutePath),
-                       let actualSize = (attributes[.size] as? NSNumber)?.int64Value,
-                       actualSize > 0 {
-                        download.fileSize = actualSize
+                    if download.fileSize <= 0, file.size > 0 {
+                        download.fileSize = Int64(file.size)
                         healedSizeCount += 1
                     }
-                } else if isCompleted {
+                } else if isCompleted, !FileManager.default.fileExists(atPath: Self.absolutePath(forFilename: filename))
+                {
                     download.downloadStatus = .failed
                     download.error = "Downloaded file missing on disk"
                     download.progress = 0
@@ -813,6 +852,34 @@ public final class DownloadManager: DownloadManagerProtocol, @unchecked Sendable
         }
     }
 
+    public func downloadUsageBySource() async throws -> [String: DownloadUsage] {
+        try await withCheckedThrowingContinuation { continuation in
+            coreDataStack.performBackgroundTask { context in
+                let request = CDDownload.fetchRequest()
+                request.predicate = NSPredicate(
+                    format: "status == %@ AND filePath != nil AND filePath != ''",
+                    CDDownload.Status.completed.rawValue
+                )
+                request.relationshipKeyPathsForPrefetching = ["track"]
+                request.fetchBatchSize = 200
+
+                do {
+                    var usage: [String: DownloadUsage] = [:]
+                    for download in try context.fetch(request) {
+                        let key = download.track?.sourceCompositeKey ?? ""
+                        var entry = usage[key] ?? DownloadUsage(size: 0, count: 0)
+                        entry.size += download.fileSize
+                        entry.count += 1
+                        usage[key] = entry
+                    }
+                    continuation.resume(returning: usage)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
     public func deleteDownloads(forSourceCompositeKey sourceCompositeKey: String) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             coreDataStack.performBackgroundTask { context in
@@ -888,9 +955,10 @@ public final class DownloadManager: DownloadManagerProtocol, @unchecked Sendable
 
                     let contents = (try? FileManager.default.contentsOfDirectory(
                         at: Self.downloadsDirectory,
-                        includingPropertiesForKeys: nil,
+                        includingPropertiesForKeys: [.contentModificationDateKey],
                         options: []
                     )) ?? []
+                    let settledBefore = Date().addingTimeInterval(-Self.orphanFileGracePeriod)
 
                     var removedCount = 0
                     for url in contents {
@@ -898,7 +966,11 @@ public final class DownloadManager: DownloadManagerProtocol, @unchecked Sendable
                         let ownerFilename = filename.hasSuffix(".freq")
                             ? String(filename.dropLast(".freq".count))
                             : filename
-                        guard !referencedFilenames.contains(ownerFilename) else { continue }
+                        guard !referencedFilenames.contains(ownerFilename),
+                              !filename.contains(".installing-"),
+                              let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey])
+                                  .contentModificationDate,
+                              modified < settledBefore else { continue }
 
                         try? FileManager.default.removeItem(at: url)
                         removedCount += 1
@@ -957,15 +1029,6 @@ public final class DownloadManager: DownloadManagerProtocol, @unchecked Sendable
         try? FileManager.default.removeItem(atPath: absolutePath + ".freq")
     }
 
-    private static func existingDownloadFilenames() -> Set<String> {
-        let contents = (try? FileManager.default.contentsOfDirectory(
-            at: downloadsDirectory,
-            includingPropertiesForKeys: nil,
-            options: []
-        )) ?? []
-        return Set(contents.map(\.lastPathComponent))
-    }
-
     private static func isClearlyInvalidDownloadedPayload(atPath path: String) -> Bool {
         guard let handle = FileHandle(forReadingAtPath: path) else { return true }
         defer { try? handle.close() }
@@ -1005,20 +1068,6 @@ public final class DownloadManager: DownloadManagerProtocol, @unchecked Sendable
         }
         // Already a bare filename
         return storedPath
-    }
-
-    /// Resolve a stored path (filename or legacy absolute path) to a validated
-    /// absolute path on disk, or nil if the file doesn't exist.
-    public static func resolveExistingDownloadedFilePath(_ storedPath: String) -> String? {
-        let filename = extractFilename(from: storedPath)
-        guard !filename.isEmpty else { return nil }
-
-        let absolutePath = self.absolutePath(forFilename: filename)
-        if FileManager.default.fileExists(atPath: absolutePath) {
-            return absolutePath
-        }
-
-        return nil
     }
 
     private static func downloadPredicate(trackRatingKey: String, sourceCompositeKey: String?) -> NSPredicate {

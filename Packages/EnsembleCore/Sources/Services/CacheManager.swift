@@ -1,5 +1,6 @@
 import EnsemblePersistence
 import Foundation
+import Observation
 
 /// Types of cache that can be managed
 public enum CacheType: String, CaseIterable {
@@ -54,14 +55,14 @@ public struct CacheCleanupSnapshot: Sendable, Equatable {
 
 /// Coordinates all cache management across the app
 @MainActor
-public final class CacheManager: ObservableObject {
-    public nonisolated static let libraryDataDidClear = Notification.Name("CacheManagerLibraryDataDidClear")
-    public nonisolated static let artworkCachesDidClear = Notification.Name("CacheManagerArtworkCachesDidClear")
+@Observable
+public final class CacheManager {
+    @ObservationIgnored private let libraryChanges: LibraryChanges?
 
-    @Published public private(set) var cacheInfos: [CacheType: CacheInfo] = [:]
-    @Published public private(set) var isRefreshing = false
-    @Published public private(set) var totalCacheSize: Int64 = 0
-    @Published public private(set) var artworkCacheInvalidationGeneration: UInt64 = 0
+    public private(set) var cacheInfos: [CacheType: CacheInfo] = [:]
+    public private(set) var isRefreshing = false
+    public private(set) var totalCacheSize: Int64 = 0
+    public private(set) var artworkCacheInvalidationGeneration: UInt64 = 0
     
     private let libraryRepository: LibraryRepositoryProtocol
     private let artworkDownloadManager: ArtworkDownloadManagerProtocol
@@ -77,8 +78,10 @@ public final class CacheManager: ObservableObject {
         artworkDownloadManager: ArtworkDownloadManagerProtocol,
         downloadManager: DownloadManagerProtocol,
         lyricsService: LyricsService,
-        artworkCacheClear: (@MainActor () async throws -> Void)? = nil
+        artworkCacheClear: (@MainActor () async throws -> Void)? = nil,
+        libraryChanges: LibraryChanges? = nil
     ) {
+        self.libraryChanges = libraryChanges
         self.libraryRepository = libraryRepository
         self.artworkDownloadManager = artworkDownloadManager
         self.downloadManager = downloadManager
@@ -154,31 +157,10 @@ public final class CacheManager: ObservableObject {
         totalCacheSize = infos.values.reduce(0) { $0 + $1.size }
     }
     
-    /// Clear a specific cache type
-    public func clearCache(type: CacheType) async throws {
-        let before = try await cleanupSnapshot()
-        EnsembleLogger.info("CacheManager: clearing \(type.rawValue) (before: \(before.logDescription))")
-        let clearsLibraryData = type == .libraryMetadata
-
-        switch type {
-        case .libraryMetadata:
-            try await clearLibraryMetadata()
-        case .albumArtwork:
-            try await clearArtworkStorageAndConsumers()
-        case .downloadedTracks:
-            try await clearAllDownloads()
-        case .playbackAudio:
-            try playbackArtifactCache.removeAll()
-        case .nukeImageCache:
-            try await clearNukeImageCache()
-        }
-        
-        await refreshCacheInfo()
-        let after = try await cleanupSnapshot()
-        EnsembleLogger.info("CacheManager: cleared \(type.rawValue) (after: \(after.logDescription))")
-        if clearsLibraryData {
-            notifyLibraryDataDidClear()
-        }
+    /// Completed download size and song count per library, keyed by `sourceCompositeKey`.
+    /// The empty key holds downloads whose track or library is unknown.
+    public func downloadUsageBySource() async throws -> [String: DownloadUsage] {
+        try await downloadManager.downloadUsageBySource()
     }
 
     /// Clear artwork-only caches without deleting library metadata, downloads, lyrics, or account state.
@@ -193,11 +175,6 @@ public final class CacheManager: ObservableObject {
         EnsembleLogger.info("CacheManager: cleared artwork caches (after: \(after.logDescription))")
     }
 
-    /// Clears shared transient artwork render caches without touching source-owned durable files.
-    public func clearTransientArtworkCaches() async throws {
-        try await clearNukeImageCache()
-    }
-    
     /// Clear all caches
     public func clearAllCaches() async throws {
         let before = try await cleanupSnapshot()
@@ -263,11 +240,11 @@ public final class CacheManager: ObservableObject {
         // Reset generations first so late requests cannot refill storage after deletion.
         try await artworkCacheClear()
         invalidateArtworkCacheConsumers()
-        NotificationCenter.default.post(name: Self.artworkCachesDidClear, object: self)
+        libraryChanges?.send(.artworkCachesCleared)
     }
 
     private func notifyLibraryDataDidClear() {
-        NotificationCenter.default.post(name: Self.libraryDataDidClear, object: self)
+        libraryChanges?.send(.libraryDataCleared)
     }
     
     private func getLibraryItemCount() async throws -> Int {
@@ -348,9 +325,5 @@ public final class CacheManager: ObservableObject {
     private func clearNukeImageCache() async throws {
         try await ArtworkLoader.resetSharedPipelineCaches()
         invalidateArtworkCacheConsumers()
-    }
-    
-    public var formattedTotalSize: String {
-        MediaFormatters.fileBytes(totalCacheSize)
     }
 }

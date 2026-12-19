@@ -1,12 +1,10 @@
 import EnsembleCore
 import SwiftUI
-#if os(iOS)
-import MusicKit
-#endif
 
 public struct AddSourceView: View {
-    @ObservedObject private var accountManager = DependencyContainer.shared.accountManager
-    @ObservedObject private var syncCoordinator = DependencyContainer.shared.syncCoordinator
+    @Environment(DependencyContainer.self) private var dependencies
+    private var accountManager: AccountManager { dependencies.accountManager }
+    private var syncCoordinator: SyncCoordinator { dependencies.syncCoordinator }
     @Environment(\.dismiss) private var dismiss
     @State private var errorMessage: String?
     @State private var isAddingAppleMusic = false
@@ -33,7 +31,7 @@ public struct AddSourceView: View {
         List {
             Section {
                 NavigationLink {
-                    AddPlexAccountView(embedded: true) {
+                    AddPlexAccountView(embedded: true, dependencies: dependencies) {
                         completeSourceAddition()
                     }
                 } label: {
@@ -114,7 +112,7 @@ public struct AddSourceView: View {
             guard #available(iOS 18, *) else { return }
             await addAppleMusic()
         }
-        .onReceive(syncCoordinator.$sourceStatuses) { statuses in
+        .onChange(of: syncCoordinator.sourceStatuses, initial: true) { _, statuses in
             guard case .lastSynced = statuses[.appleMusic]?.syncStatus else { return }
             errorMessage = nil
         }
@@ -135,25 +133,8 @@ public struct AddSourceView: View {
         errorMessage = nil
         isAddingAppleMusic = true
         defer { isAddingAppleMusic = false }
-        let authorization = await MusicAuthorization.request()
-        guard !Task.isCancelled else { return }
-        guard authorization == .authorized else {
-            errorMessage = "Allow Apple Music access in Settings to add this source."
-            return
-        }
-
         do {
-            let subscription = try await MusicSubscription.current
-            guard !Task.isCancelled else { return }
-            guard subscription.canPlayCatalogContent else {
-                errorMessage = "An active Apple Music subscription is required."
-                return
-            }
-            accountManager.setAppleMusicEnabled(true)
-            syncCoordinator.refreshProviders()
-            Task {
-                await syncCoordinator.sync(source: .appleMusic)
-            }
+            try await syncCoordinator.connectAppleMusic()
             completeSourceAddition()
         } catch is CancellationError {
             return

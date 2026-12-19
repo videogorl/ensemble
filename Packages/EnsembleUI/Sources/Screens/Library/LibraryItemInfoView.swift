@@ -1,3 +1,4 @@
+import EnsembleCloud
 import EnsembleDesignTokens
 import EnsembleCore
 import SwiftUI
@@ -6,17 +7,21 @@ import SwiftUI
 public struct LibraryItemInfoView: View {
     private static let headerArtworkSide: CGFloat = 124
 
-    @StateObject private var viewModel: LibraryItemInfoViewModel
-    @ObservedObject private var settingsManager = DependencyContainer.shared.settingsManager
+    @State private var viewModel: LibraryItemInfoViewModel
+    private var settingsManager: SettingsManager { deps.settingsManager }
     @State private var isLyricsExpanded = false
     @State private var lyrics: LyricsState = .loading
-    @Environment(\.dependencies) private var deps
+    @Environment(DependencyContainer.self) private var deps
     @Environment(\.dismiss) private var dismiss
 
-    public init(request: LibraryItemInfoRequest) {
-        _viewModel = StateObject(
-            wrappedValue: DependencyContainer.shared.makeLibraryItemInfoViewModel(request: request)
-        )
+    public init(request: LibraryItemInfoRequest, dependencies: DependencyContainer) {
+        _viewModel = State(initialValue: LibraryItemInfoViewModel(
+            request: request,
+            libraryRepository: dependencies.libraryRepository,
+            playlistRepository: dependencies.playlistRepository,
+            syncCoordinator: dependencies.syncCoordinator,
+            accountManager: dependencies.accountManager
+        ))
     }
 
     public var body: some View {
@@ -51,6 +56,8 @@ public struct LibraryItemInfoView: View {
 
     @ViewBuilder
     private var lyricsSection: some View {
+        // tvOS has no DisclosureGroup or text selection; Get Info omits lyrics there.
+        #if !os(tvOS)
         if case .track(let track) = viewModel.request {
             DisclosureGroup("Lyrics", isExpanded: $isLyricsExpanded) {
                 if isLyricsExpanded {
@@ -77,21 +84,38 @@ public struct LibraryItemInfoView: View {
             }
             .accessibilityIdentifier("info.lyrics")
         }
+        #endif
+    }
+
+    private var sharedPlaylist: CloudPlaylistSummary? {
+        guard case .playlist(let playlist, _) = viewModel.request, let id = playlist.cloudPlaylistID else { return nil }
+        return deps.cloudPlaylistService.playlists.first { $0.id == id }
+    }
+
+    private var sharedPlaylistRow: Playlist? {
+        guard case .playlist(let playlist, _) = viewModel.request, playlist.cloudPlaylistID != nil else { return nil }
+        return deps.cloudPlaylistService.playlistRows.first { $0.id == playlist.id }
     }
 
     private var header: some View {
         HStack(alignment: .center, spacing: EnsembleDesign.Spacing.md) {
-            ArtworkView(
-                path: viewModel.resolvedArtworkPath,
-                sourceKey: viewModel.request.sourceCompositeKey,
-                ratingKey: viewModel.resolvedArtworkRatingKey,
-                fallbackPath: viewModel.request.artworkFallbackPath,
-                fallbackRatingKey: viewModel.request.artworkFallbackRatingKey,
-                identity: artworkIdentity,
-                fallbackIdentity: fallbackArtworkIdentity,
-                size: .card,
-                isResponsive: true
-            )
+            Group {
+                if let sharedPlaylist {
+                    SharedPlaylistArtwork(id: sharedPlaylist.id, size: .card, isResponsive: true)
+                } else {
+                    ArtworkView(
+                        path: viewModel.resolvedArtworkPath,
+                        sourceKey: viewModel.request.sourceCompositeKey,
+                        ratingKey: viewModel.resolvedArtworkRatingKey,
+                        fallbackPath: viewModel.request.artworkFallbackPath,
+                        fallbackRatingKey: viewModel.request.artworkFallbackRatingKey,
+                        identity: artworkIdentity,
+                        fallbackIdentity: fallbackArtworkIdentity,
+                        size: .card,
+                        isResponsive: true
+                    )
+                }
+            }
             .frame(width: Self.headerArtworkSide, height: Self.headerArtworkSide)
 
             VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xs) {
@@ -138,7 +162,7 @@ public struct LibraryItemInfoView: View {
     }
 
     private var itemSection: some View {
-        infoSection(title: "Item") {
+        infoSection(title: "Details") {
             switch viewModel.request {
             case .track(let track):
                 infoRow(label: "Title", value: track.title)
@@ -161,12 +185,16 @@ public struct LibraryItemInfoView: View {
                 optionalRow(label: "Duration", value: formatDuration(viewModel.aggregateDuration))
                 optionalRow(label: "Added", value: formatDate(album.dateAdded))
 
-            case .playlist(let playlist, _):
-                infoRow(label: "Title", value: playlist.title)
-                infoRow(label: "Type", value: playlist.isSmart ? "Smart Playlist" : "Playlist")
-                infoRow(label: "Tracks", value: String(playlistTrackCount(for: playlist)))
+            case .playlist(let requested, _):
+                let playlist = sharedPlaylistRow ?? requested
+                optionalRow(label: "Description", value: playlist.summary)
+                infoRow(label: "Songs", value: String(playlistTrackCount(for: playlist)))
                 optionalRow(label: "Duration", value: formatDuration(viewModel.aggregateDuration ?? playlist.duration))
                 optionalRow(label: "Added", value: formatDate(playlist.dateAdded))
+                optionalRow(
+                    label: "Last Played",
+                    value: formatDate(
+                        requested.cloudPlaylistID == nil ? requested.lastPlayed : sharedPlaylistRow?.lastPlayed))
             }
         }
     }
@@ -214,13 +242,33 @@ public struct LibraryItemInfoView: View {
         }
     }
 
+    @ViewBuilder
     private var sourceSection: some View {
-        infoSection(title: "Source") {
-            optionalRow(
-                label: "Server",
-                value: displayServerName(viewModel.sourceContext.serverName)
-            )
-            optionalRow(label: "Library", value: viewModel.sourceContext.libraryName)
+        if let sharedPlaylist {
+            infoSection(title: "Sharing") {
+                infoRow(
+                    label: "Owner", value: sharedPlaylist.id.isOwned ? "You" : sharedPlaylist.ownerName ?? "Unknown")
+                if !sharedPlaylist.id.isOwned {
+                    infoRow(label: "Access", value: Self.accessTitle(sharedPlaylist.access))
+                }
+                optionalRow(label: "Shared", value: sharedPlaylist.id.isOwned ? sharedPlaylist.ownerSharingText : nil)
+            }
+        } else {
+            infoSection(title: "Source") {
+                optionalRow(
+                    label: "Server",
+                    value: displayServerName(viewModel.sourceContext.serverName)
+                )
+                optionalRow(label: "Library", value: viewModel.sourceContext.libraryName)
+            }
+        }
+    }
+
+    private static func accessTitle(_ access: CloudPlaylistAccess) -> String {
+        switch access {
+        case .owner: "Owner"
+        case .edit: "Can make changes"
+        case .view: "View only"
         }
     }
 
@@ -231,6 +279,7 @@ public struct LibraryItemInfoView: View {
         case .album:
             return "Album"
         case .playlist(let playlist, _):
+            if playlist.cloudPlaylistID != nil { return "Shared Playlist" }
             return playlist.isSmart ? "Smart Playlist" : "Playlist"
         }
     }

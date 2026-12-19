@@ -1,3 +1,4 @@
+import AsyncAlgorithms
 import XCTest
 @testable import EnsembleCore
 @testable import EnsembleAPI
@@ -32,46 +33,24 @@ final class SyncCoordinatorNetworkHealthTests: XCTestCase {
         }
     }
 
-    private struct MockSyncProvider: MusicSourceSyncProvider, @unchecked Sendable {
+    private struct MockSyncProvider: MusicSourceConnector, @unchecked Sendable {
         let sourceIdentifier: MusicSourceIdentifier
-        var libraryResult: Result<LibrarySyncResult, Error> = .success(LibrarySyncResult())
-        var playlistResult: Result<PlaylistSyncResult, Error> = .success(PlaylistSyncResult())
+        var libraryResult: Result<LibraryBatch, Error> = .success(LibraryBatch(queryStartedAt: Date()))
+        var playlistResult: Result<PlaylistHeaderList, Error> = .success(.writing())
         var invocationProbe: SyncInvocationProbe?
+        var onPlaylistList: (@Sendable () async -> Void)?
 
-        func syncLibrary(
-            to repository: LibraryRepositoryProtocol,
-            progressHandler: @Sendable (Double) -> Void
-        ) async throws -> LibrarySyncResult {
-            try await invocationProbe?.beginAndWait()
-            progressHandler(1.0)
+        func fetchLibrary(plan: LibrarySyncPlan) async throws -> LibraryBatch {
+            if plan.since == nil { try await invocationProbe?.beginAndWait() }
             return try libraryResult.get()
         }
 
-        func syncLibraryIncremental(
-            since timestamp: TimeInterval,
-            to repository: LibraryRepositoryProtocol,
-            progressHandler: @Sendable (Double) -> Void
-        ) async throws -> LibrarySyncResult {
-            progressHandler(1.0)
-            return try libraryResult.get()
-        }
-
-        func syncPlaylists(
-            to repository: PlaylistRepositoryProtocol,
-            progressHandler: @Sendable (Double) -> Void
-        ) async throws -> PlaylistSyncResult {
-            progressHandler(1.0)
+        func fetchPlaylistHeaders() async throws -> PlaylistHeaderList {
+            await onPlaylistList?()
             return try playlistResult.get()
         }
 
-        func syncPlaylistsIncremental(
-            to repository: PlaylistRepositoryProtocol,
-            forceOrphanCheck: Bool,
-            progressHandler: @Sendable (Double) -> Void
-        ) async throws -> PlaylistSyncResult {
-            progressHandler(1.0)
-            return try playlistResult.get()
-        }
+        func fetchPlaylistBodies(for headers: [PlaylistUpsertInput]) async throws -> [PlaylistEntry] { [] }
 
         func getStreamURL(
             for trackRatingKey: String,
@@ -95,8 +74,17 @@ final class SyncCoordinatorNetworkHealthTests: XCTestCase {
         case unimplemented
     }
 
-    private func makeCoordinator() -> (SyncCoordinator, NetworkMonitor) {
-        let accountManager = AccountManager(keychain: TestKeychain())
+    private func makeCoordinator(initialState: NetworkState? = nil) -> (SyncCoordinator, NetworkMonitor) {
+        let networkMonitor = NetworkMonitor(
+            defaults: .isolated(),
+            debounceNanoseconds: 1_000,
+            monitorQueue: DispatchQueue(label: "test.network.monitor"),
+            monitorFactory: { SystemNetworkPathMonitor() }
+        )
+        if let initialState {
+            networkMonitor.injectNetworkStateForTesting(initialState, debounced: false)
+        }
+        let accountManager = AccountManager(keychain: TestKeychain(), networkMonitor: networkMonitor)
         accountManager.addPlexAccount(
             PlexAccountConfig(
                 id: "account-1",
@@ -116,21 +104,133 @@ final class SyncCoordinatorNetworkHealthTests: XCTestCase {
             )
         )
 
-        let networkMonitor = NetworkMonitor(
-            debounceNanoseconds: 1_000,
-            monitorQueue: DispatchQueue(label: "test.network.monitor"),
-            monitorFactory: { SystemNetworkPathMonitor() }
-        )
         let serverHealthChecker = ServerHealthChecker(accountManager: accountManager, networkMonitor: networkMonitor)
+        let stack = CoreDataStack.inMemory()
         let coordinator = SyncCoordinator(
             accountManager: accountManager,
-            libraryRepository: EmptyLibraryRepository(),
-            playlistRepository: EmptyPlaylistRepository(),
+            libraryRepository: LibraryRepository(coreDataStack: stack),
+            playlistRepository: PlaylistRepository(coreDataStack: stack),
             artworkDownloadManager: EmptyArtworkDownloadManager(),
             networkMonitor: networkMonitor,
             serverHealthChecker: serverHealthChecker
         )
         return (coordinator, networkMonitor)
+    }
+
+    /// Network states drive the offline flag in the snapshot stream; states
+    /// that do not change it emit nothing. Events reach every listener in order.
+    func testSnapshotAndEventStreams() async {
+        let (coordinator, networkMonitor) = makeCoordinator(initialState: .online(.wifi))
+        var offline = coordinator.snapshots().map(\.isOffline).removeDuplicates().makeAsyncIterator()
+        let initial = await offline.next()
+        XCTAssertEqual(initial, false)
+        let rows: [(state: NetworkState, isOffline: Bool?)] = [
+            (.offline, true),
+            (.limited, nil),
+            (.online(.cellular), false),
+            (.online(.wifi), nil),
+            (.limited, true),
+            // End online: NetworkMonitor persists its last state for the next launch.
+            (.online(.wifi), false),
+        ]
+        for row in rows {
+            networkMonitor.injectNetworkStateForTesting(row.state, debounced: false)
+            guard let expected = row.isOffline else { continue }
+            let received = await offline.next()
+            XCTAssertEqual(received, expected, "\(row.state)")
+        }
+
+        let events = [SyncCoordinator.Event.sourceCleanedUp(sourceKey: "a"), .playlistsRefreshed(serverSourceKey: "b")]
+        var first = coordinator.events().makeAsyncIterator()
+        var second = coordinator.events().makeAsyncIterator()
+        events.forEach(coordinator.emit)
+        for _ in events {
+            let a = await first.next(), b = await second.next()
+            XCTAssertEqual(a.map(String.init(describing:)), b.map(String.init(describing:)))
+        }
+    }
+
+    /// A process launched in the background runs no startup health pass; the on-demand refresh that
+    /// `prepareForBackgroundPlayback` calls must still produce a health result by itself.
+    func testOnDemandHealthRefreshRunsWithoutStartupHealthPass() async {
+        let (coordinator, networkMonitor) = makeCoordinator()
+        networkMonitor.injectNetworkStateForTesting(.online(.wifi), debounced: false)
+        var forced: [Bool] = []
+        coordinator.healthCheckRunnerForTesting = { force, _ in
+            forced.append(force)
+            return ServerHealthChecker.CheckSummary(checkedCount: 1, skippedCount: 0)
+        }
+
+        await coordinator.refreshServerHealthStates()
+
+        XCTAssertEqual(forced, [true])
+        XCTAssertNotNil(coordinator.lastHealthCheckCompletion)
+    }
+
+    func testInitialUnknownConnectionSkipsOnceButOfflineReconnectRefreshes() async {
+        for startsOffline in [false, true] {
+            let (coordinator, _) = makeCoordinator(initialState: .unknown)
+            var now = Date(timeIntervalSince1970: 9_000)
+            coordinator.nowProviderForTesting = { now }
+            var events: [String] = []
+            coordinator.onConnectionsRefreshed = { events.append("artwork") }
+            coordinator.healthCheckRunnerForTesting = { force, keys in
+                XCTAssertTrue(force)
+                XCTAssertEqual(keys, Set(["account-1:server-1"]))
+                events.append("health")
+                return ServerHealthChecker.CheckSummary(checkedCount: keys.count, skippedCount: 0)
+            }
+
+            if startsOffline {
+                await coordinator.handleObservedNetworkStateForTesting(.offline)
+                XCTAssertTrue(coordinator.isOffline)
+            }
+            await coordinator.handleObservedNetworkStateForTesting(.online(.wifi))
+            await coordinator.awaitHealthRefreshForTesting()
+            XCTAssertFalse(coordinator.isOffline)
+            XCTAssertEqual(events, startsOffline ? ["artwork", "health"] : [])
+
+            if !startsOffline {
+                now = now.addingTimeInterval(31)
+                await coordinator.handleObservedNetworkStateForTesting(.unknown)
+                await coordinator.handleObservedNetworkStateForTesting(.online(.wifi))
+                await coordinator.awaitHealthRefreshForTesting()
+                XCTAssertEqual(events, ["artwork", "health"])
+            }
+        }
+    }
+
+    func testDownloadedPlaylistTimerRefreshesOnlyItsRequestedAccountServer() async throws {
+        let (coordinator, _) = makeCoordinator(initialState: .online(.wifi))
+        let source = MusicSourceIdentifier(type: .plex, accountId: "account-1", serverId: "server-1", libraryId: "1")
+        let otherAccountSource = MusicSourceIdentifier(type: .plex, accountId: "account-2", serverId: "server-1", libraryId: "1")
+        let refreshed = expectation(description: "downloaded playlist refresh completed")
+        coordinator.setSyncProvidersForTesting([
+            source.compositeKey: MockSyncProvider(
+                sourceIdentifier: source,
+                playlistResult: .success(.writing(1))
+            ),
+            otherAccountSource.compositeKey: MockSyncProvider(
+                sourceIdentifier: otherAccountSource,
+                onPlaylistList: { XCTFail("Must not refresh the same server under a different account") }
+            )
+        ])
+        coordinator.downloadedPlaylistServerSourceKeys = { ["plex:account-1:server-1"] }
+        let events = coordinator.events()
+        let listener = Task {
+            for await event in events {
+                guard case let .playlistsRefreshed(serverKey) = event else { continue }
+                XCTAssertEqual(serverKey, "plex:account-1:server-1")
+                refreshed.fulfill()
+            }
+        }
+        defer { listener.cancel() }
+        coordinator.startPeriodicSync()
+        defer { coordinator.stopPeriodicSync() }
+        coordinator.adjustTimersForWebSocket(hasActiveWebSocket: true)
+        let timer = try XCTUnwrap(coordinator.periodicSyncTimer)
+        timer.fire()
+        await fulfillment(of: [refreshed], timeout: 2)
     }
 
     func testReconnectAndInterfaceSwitchTriggerHealthRefresh() async {
@@ -143,7 +243,6 @@ final class SyncCoordinatorNetworkHealthTests: XCTestCase {
             invocations.append((force, keys))
             return ServerHealthChecker.CheckSummary(checkedCount: keys.count, skippedCount: 0)
         }
-        coordinator.refreshAPIClientConnectionsRunnerForTesting = {}
 
         await coordinator.handleObservedNetworkStateForTesting(.offline)
         await coordinator.awaitHealthRefreshForTesting()
@@ -171,7 +270,6 @@ final class SyncCoordinatorNetworkHealthTests: XCTestCase {
             healthRefreshCount += 1
             return ServerHealthChecker.CheckSummary(checkedCount: 1, skippedCount: 0)
         }
-        coordinator.refreshAPIClientConnectionsRunnerForTesting = {}
 
         await coordinator.handleObservedNetworkStateForTesting(.online(.wifi))
         await coordinator.awaitHealthRefreshForTesting()
@@ -195,7 +293,6 @@ final class SyncCoordinatorNetworkHealthTests: XCTestCase {
             healthRefreshCount += 1
             return ServerHealthChecker.CheckSummary(checkedCount: 1, skippedCount: 0)
         }
-        coordinator.refreshAPIClientConnectionsRunnerForTesting = {}
 
         await coordinator.handleObservedNetworkStateForTesting(.offline)
         await coordinator.awaitHealthRefreshForTesting()
@@ -224,7 +321,6 @@ final class SyncCoordinatorNetworkHealthTests: XCTestCase {
             healthRefreshCount += 1
             return ServerHealthChecker.CheckSummary(checkedCount: 1, skippedCount: 0)
         }
-        coordinator.refreshAPIClientConnectionsRunnerForTesting = {}
 
         coordinator.setLastHealthRefreshForTesting(now.addingTimeInterval(-30))
         await coordinator.handleAppWillEnterForeground()
@@ -251,7 +347,6 @@ final class SyncCoordinatorNetworkHealthTests: XCTestCase {
             healthRefreshCount += 1
             return ServerHealthChecker.CheckSummary(checkedCount: 1, skippedCount: 0)
         }
-        coordinator.refreshAPIClientConnectionsRunnerForTesting = {}
 
         coordinator.setLastHealthRefreshForTesting(now.addingTimeInterval(-120))
         await coordinator.handleAppWillEnterForeground()
@@ -272,7 +367,6 @@ final class SyncCoordinatorNetworkHealthTests: XCTestCase {
             healthRefreshCount += 1
             return ServerHealthChecker.CheckSummary(checkedCount: 1, skippedCount: 0)
         }
-        coordinator.refreshAPIClientConnectionsRunnerForTesting = {}
 
         coordinator.setLastHealthRefreshForTesting(now.addingTimeInterval(-301))
         await coordinator.handleAppWillEnterForeground()
@@ -308,7 +402,6 @@ final class SyncCoordinatorNetworkHealthTests: XCTestCase {
             try? await Task.sleep(nanoseconds: 80_000_000)
             return ServerHealthChecker.CheckSummary(checkedCount: keys.count, skippedCount: 0)
         }
-        coordinator.refreshAPIClientConnectionsRunnerForTesting = {}
 
         await coordinator.handleObservedNetworkStateForTesting(.offline)
         now = now.addingTimeInterval(31)
@@ -317,6 +410,22 @@ final class SyncCoordinatorNetworkHealthTests: XCTestCase {
         await coordinator.awaitHealthRefreshForTesting()
 
         XCTAssertEqual(startedCount, 2)
+    }
+
+    func testStartupCoversInventoryPublishedJustBeforeHealthPass() async throws {
+        let (coordinator, _) = makeCoordinator(initialState: .online(.wifi))
+        let account = try XCTUnwrap(coordinator.accountManager.plexAccounts.first)
+        coordinator.accountManager.removePlexAccount(id: account.id)
+        await coordinator.awaitSourceConfigurationHealthRefreshForTesting()
+        var invocations: [Set<String>] = []
+        coordinator.healthCheckRunnerForTesting = { _, keys in
+            invocations.append(keys)
+            return .init(checkedCount: keys.count, skippedCount: 0)
+        }
+        coordinator.accountManager.addPlexAccount(account)
+        await coordinator.performStartupHealthChecks()
+        await coordinator.awaitSourceConfigurationHealthRefreshForTesting()
+        XCTAssertEqual(invocations, [["account-1:server-1"]])
     }
 
     func testStartupHealthChecksCoalesceWithForegroundRefresh() async {
@@ -331,7 +440,6 @@ final class SyncCoordinatorNetworkHealthTests: XCTestCase {
             try? await Task.sleep(nanoseconds: 80_000_000)
             return ServerHealthChecker.CheckSummary(checkedCount: keys.count, skippedCount: 0)
         }
-        coordinator.refreshAPIClientConnectionsRunnerForTesting = {}
 
         let startupTask = Task {
             await coordinator.performStartupHealthChecks()
@@ -355,7 +463,6 @@ final class SyncCoordinatorNetworkHealthTests: XCTestCase {
             try? await Task.sleep(nanoseconds: 80_000_000)
             return ServerHealthChecker.CheckSummary(checkedCount: keys.count, skippedCount: 0)
         }
-        coordinator.refreshAPIClientConnectionsRunnerForTesting = {}
 
         await coordinator.handleAppWillEnterForeground()
         try? await Task.sleep(nanoseconds: 10_000_000)
@@ -426,8 +533,8 @@ final class SyncCoordinatorNetworkHealthTests: XCTestCase {
         coordinator.installSyncProviderForTesting(
             MockSyncProvider(
                 sourceIdentifier: source,
-                libraryResult: .success(LibrarySyncResult()),
-                playlistResult: .success(PlaylistSyncResult(changedPlaylists: 1))
+                libraryResult: .success(LibraryBatch(queryStartedAt: Date())),
+                playlistResult: .success(PlaylistHeaderList.writing(1))
             ),
             status: MusicSourceStatus(syncStatus: .lastSynced(previousSyncDate), connectionState: .connected(url: "https://example.com"))
         )
@@ -439,8 +546,8 @@ final class SyncCoordinatorNetworkHealthTests: XCTestCase {
         coordinator.installSyncProviderForTesting(
             MockSyncProvider(
                 sourceIdentifier: source,
-                libraryResult: .success(LibrarySyncResult(changedTracks: 2)),
-                playlistResult: .success(PlaylistSyncResult())
+                libraryResult: .success(.writing(tracks: 2)),
+                playlistResult: .success(.writing())
             ),
             status: coordinator.sourceStatuses[source]
         )
@@ -584,8 +691,8 @@ final class SyncCoordinatorNetworkHealthTests: XCTestCase {
         coordinator.installSyncProviderForTesting(
             MockSyncProvider(
                 sourceIdentifier: source,
-                libraryResult: .success(LibrarySyncResult(changedAlbums: 1)),
-                playlistResult: .success(PlaylistSyncResult(changedPlaylists: 1))
+                libraryResult: .success(.writing(albums: 1)),
+                playlistResult: .success(PlaylistHeaderList.writing(1))
             ),
             status: MusicSourceStatus(syncStatus: .idle, connectionState: .connected(url: "https://example.com"))
         )
@@ -610,29 +717,8 @@ final class SyncCoordinatorNetworkHealthTests: XCTestCase {
 
 @MainActor
 final class ServerHealthCheckerCachePolicyTests: XCTestCase {
-
-    private actor ProbeCounter {
-        private var count = 0
-
-        func value() -> Int { count }
-
-        func perform(_ request: URLRequest) throws -> (Data, URLResponse) {
-            count += 1
-            guard let url = request.url else {
-                throw URLError(.badURL)
-            }
-            let response = HTTPURLResponse(
-                url: url,
-                statusCode: 200,
-                httpVersion: nil,
-                headerFields: nil
-            )!
-            return (Data(), response)
-        }
-    }
-
-    private func makeAccountManager() -> AccountManager {
-        let accountManager = AccountManager(keychain: TestKeychain())
+    private func makeAccountManager(session: URLSession) -> AccountManager {
+        let accountManager = AccountManager(keychain: TestKeychain(), urlSession: session)
         accountManager.addPlexAccount(
             PlexAccountConfig(
                 id: "account-1",
@@ -662,47 +748,107 @@ final class ServerHealthCheckerCachePolicyTests: XCTestCase {
         return accountManager
     }
 
-    private func makeChecker() -> ServerHealthChecker {
-        let networkMonitor = NetworkMonitor()
-        return ServerHealthChecker(
-            accountManager: makeAccountManager(),
-            networkMonitor: networkMonitor
-        )
-    }
+    func testAvailableAndUnavailableChecksHonorTheirRefreshTTL() async {
+        for available in [false, true] {
+            let fixture = AccountConnectionFixture { request in
+                if !available { throw URLError(.cannotConnectToHost) }
+                return AccountConnectionFixture.sectionsResponse(request)
+            }
+            defer { fixture.close() }
+            var now = Date(timeIntervalSince1970: 1_000)
+            let checker = ServerHealthChecker(
+                accountManager: makeAccountManager(session: fixture.session),
+                cacheTTL: 120, unavailableCacheTTL: 10, nowProvider: { now }
+            )
+            let first = await checker.checkServer(accountId: "account-1", serverId: "server-1", forceRefresh: false)
+            XCTAssertEqual(first.isAvailable, available)
+            let firstProbeCount = fixture.requests.filter { $0.url?.path == "/identity" }.count
+            XCTAssertGreaterThan(firstProbeCount, 0)
 
-    func testUnavailableTTLIsShorterThanAvailableTTL() {
-        let checker = makeChecker()
-        let availableTTL = checker.cacheTTL(for: .connected(url: "https://example.com"))
-        let unavailableTTL = checker.cacheTTL(for: .offline)
-        XCTAssertGreaterThan(availableTTL, unavailableTTL)
-    }
+            now = now.addingTimeInterval(available ? 119 : 9)
+            _ = await checker.checkServer(accountId: "account-1", serverId: "server-1", forceRefresh: false)
+            XCTAssertEqual(fixture.requests.filter { $0.url?.path == "/identity" }.count, firstProbeCount)
 
-    func testWebSocketHealthySignalExtendsCachedHealthWithoutProbing() async {
-        let accountManager = makeAccountManager()
-        let counter = ProbeCounter()
-        var now = Date(timeIntervalSince1970: 1_000)
-        let failover = ConnectionFailoverManager(timeout: 0.1) { request in
-            try await counter.perform(request)
+            now = now.addingTimeInterval(2)
+            _ = await checker.checkServer(accountId: "account-1", serverId: "server-1", forceRefresh: false)
+            XCTAssertGreaterThan(fixture.requests.filter { $0.url?.path == "/identity" }.count, firstProbeCount)
         }
+    }
+
+    func testWebSocketHealthySignalExtendsCachedHealthWithoutProbing() async throws {
+        let fixture = AccountConnectionFixture()
+        defer { fixture.close() }
+        let accountManager = makeAccountManager(session: fixture.session)
+        var now = Date(timeIntervalSince1970: 1_000)
         let checker = ServerHealthChecker(
             accountManager: accountManager,
-            failoverManager: failover,
             cacheTTL: 120,
             unavailableCacheTTL: 10,
             nowProvider: { now }
         )
 
         _ = await checker.checkServer(accountId: "account-1", serverId: "server-1", forceRefresh: false)
-        let firstProbeCount = await counter.value()
-        XCTAssertEqual(firstProbeCount, 1)
+        let firstProbeCount = fixture.requests.filter { $0.url?.path == "/identity" }.count
+        XCTAssertGreaterThan(firstProbeCount, 0)
 
         now = now.addingTimeInterval(100)
-        checker.markServerHealthy(accountId: "account-1", serverId: "server-1")
+        let client = try XCTUnwrap(accountManager.makeAPIClient(accountId: "account-1", serverId: "server-1"))
+        let snapshot = await client.currentConnectionSnapshot()
+        await client.recordServerActivity(expectedRevision: snapshot.revision, expectedRoutingGeneration: snapshot.routingGeneration)
+        await checker.markServerHealthy(accountId: "account-1", serverId: "server-1")
 
         now = now.addingTimeInterval(100)
         _ = await checker.checkServer(accountId: "account-1", serverId: "server-1", forceRefresh: false)
 
-        let secondProbeCount = await counter.value()
-        XCTAssertEqual(secondProbeCount, 1)
+        XCTAssertEqual(fixture.requests.filter { $0.url?.path == "/identity" }.count, firstProbeCount)
+    }
+
+    func testWebSocketHealthAfterRoutingResetMakesArtworkAvailableWithoutNetworkStateChange() async throws {
+        let fixture = AccountConnectionFixture()
+        defer { fixture.close() }
+        let accountManager = makeAccountManager(session: fixture.session)
+        let monitor = NetworkMonitor(defaults: .isolated())
+        monitor.injectNetworkStateForTesting(.online(.wifi), debounced: false)
+        let checker = ServerHealthChecker(accountManager: accountManager, networkMonitor: monitor)
+        let stack = CoreDataStack.inMemory()
+        let changes = LibraryChanges()
+        let sync = SyncCoordinator(
+            accountManager: accountManager,
+            libraryRepository: LibraryRepository(coreDataStack: stack),
+            playlistRepository: PlaylistRepository(coreDataStack: stack),
+            artworkDownloadManager: EmptyArtworkDownloadManager(),
+            networkMonitor: monitor,
+            serverHealthChecker: checker,
+            libraryChanges: changes
+        )
+        let sourceKey = "plex:account-1:server-1:1"
+        _ = await checker.checkServer(accountId: "account-1", serverId: "server-1")
+        XCTAssertTrue(sync.isServerAvailable(sourceKey: sourceKey))
+
+        accountManager.networkConditionsDidChange()
+        let client = try XCTUnwrap(accountManager.makeAPIClient(accountId: "account-1", serverId: "server-1"))
+        let snapshot = await client.currentConnectionSnapshot()
+        let deadline = Date().addingTimeInterval(2)
+        while sync.isServerAvailable(sourceKey: sourceKey), Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(checker.getServerState(accountId: "account-1", serverId: "server-1"), .unknown)
+
+        let recovered = expectation(description: "Artwork retry signaled")
+        let events = changes.events([.artworkServersAvailable])
+        let listener = Task {
+            for await _ in events {
+                recovered.fulfill()
+                break
+            }
+        }
+        defer { listener.cancel() }
+        await client.recordServerActivity(
+            expectedRevision: snapshot.revision, expectedRoutingGeneration: snapshot.routingGeneration)
+        await checker.markServerHealthy(accountId: "account-1", serverId: "server-1")
+
+        await fulfillment(of: [recovered], timeout: 2)
+        XCTAssertTrue(sync.isServerAvailable(sourceKey: sourceKey))
+        XCTAssertEqual(monitor.networkState, .online(.wifi))
     }
 }

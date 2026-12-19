@@ -15,6 +15,13 @@ public struct DisplayHubItem: Identifiable, Equatable, Sendable {
         items.count == 1 ? primaryItem.sourceScopedID : "merged:\(identity(for: primaryItem) ?? primaryItem.sourceScopedID)"
     }
     public var primaryItem: HubItem { items[0] }
+    public var artworkItem: HubItem {
+        artworkCandidates[0]
+    }
+    public var artworkCandidates: [HubItem] {
+        let withArt = items.filter { $0.thumbPath?.isEmpty == false }
+        return withArt.isEmpty ? [primaryItem] : withArt
+    }
     public var displayAlbum: DisplayAlbum? {
         let albums = items.compactMap(\.album)
         guard albums.count == items.count else { return nil }
@@ -56,6 +63,10 @@ public struct DisplayHubItem: Identifiable, Equatable, Sendable {
         for item: HubItem,
         preferences: EnsembleMergingPreferences
     ) -> String? {
+        if item.type == "artist" {
+            guard item.artist != nil else { return nil }
+            return EnsembleMergeIdentity.normalizedArtist(item.title).map { "artist:\($0)" }
+        }
         guard preferences.isEnabled else { return nil }
         switch item.type {
         case "album" where preferences.mergeAlbums:
@@ -66,9 +77,6 @@ public struct DisplayHubItem: Identifiable, Equatable, Sendable {
                       year: item.year
                   ) else { return nil }
             return "album:\(identity)"
-        case "artist" where preferences.mergeArtists:
-            guard item.artist != nil else { return nil }
-            return EnsembleMergeIdentity.normalized(item.title).map { "artist:\($0)" }
         case "playlist" where preferences.mergePlaylists:
             guard let playlist = item.playlist else { return nil }
             return "playlist:\(PlexPlaylistMergeRules.key(title: playlist.title, isSmart: playlist.isSmartForPlaylistGrouping))"

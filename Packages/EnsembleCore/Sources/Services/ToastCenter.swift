@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import Observation
 
 public enum ToastStyle: String, Sendable {
     case success
@@ -53,11 +54,34 @@ public struct ToastPayload: Identifiable {
         self.dedupeKey = dedupeKey
         self.showsActivityIndicator = showsActivityIndicator
     }
+
+    public static let sharedPlaylistPlaybackUnavailableKey = "shared-playlist-playback-unavailable"
+
+    public static var unavailableSharedPlaylistPlayback: ToastPayload {
+        ToastPayload(
+            style: .warning,
+            iconSystemName: "exclamationmark.triangle",
+            title: "Shared Playlist unavailable",
+            message: "This playlist or its songs are no longer available to play.",
+            dedupeKey: sharedPlaylistPlaybackUnavailableKey
+        )
+    }
+
+    public static func unavailablePlayback(for track: Track, availability: TrackAvailability) -> ToastPayload {
+        ToastPayload(
+            style: .warning,
+            iconSystemName: "wifi.slash",
+            title: track.unavailableReason ?? availability.userMessage ?? "Not available offline",
+            message: track.unavailableReason == nil ? "Download this track before going offline." : nil,
+            dedupeKey: "table-offline-track-blocked-\(track.sourceScopedID)"
+        )
+    }
 }
 
 @MainActor
-public final class ToastCenter: ObservableObject {
-    @Published public private(set) var currentToast: ToastPayload?
+@Observable
+public final class ToastCenter {
+    public private(set) var currentToast: ToastPayload?
 
     private var queue: [ToastPayload] = []
     private var autoDismissTask: Task<Void, Never>?
@@ -70,6 +94,18 @@ public final class ToastCenter: ObservableObject {
         }
 
         queue.append(toast)
+        drainQueueIfNeeded()
+    }
+
+    /// Shows `toast` ahead of everything else. A toast it displaces returns once it is dismissed.
+    public func showNow(_ toast: ToastPayload) {
+        if let current = currentToast {
+            autoDismissTask?.cancel()
+            autoDismissTask = nil
+            currentToast = nil
+            queue.insert(current, at: 0)
+        }
+        queue.insert(toast, at: 0)
         drainQueueIfNeeded()
     }
 

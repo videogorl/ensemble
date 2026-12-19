@@ -14,6 +14,13 @@ public struct ArtworkRequest: Sendable {
         case thumbnail = 160
         case standard = 512
         case hero = 1_000
+
+        func decodeDimension(forLocalMinimum minimum: Int?) -> Int {
+            if self == .standard, minimum == Tier.hero.rawValue {
+                return Tier.hero.rawValue / 2
+            }
+            return rawValue
+        }
     }
 
     public struct Identity: Sendable, Hashable {
@@ -194,6 +201,85 @@ public struct ArtworkRequest: Sendable {
         )
     }
 
+    public static func artist(
+        _ artist: Artist,
+        tier: Tier,
+        priority: ArtworkImagePriority,
+        hiddenMedia: HiddenMediaSnapshot = .empty,
+        allowsHiddenAlbumFallback: Bool = false
+    ) -> ArtworkRequest {
+        let base = ArtworkRequest(
+            path: artist.thumbPath,
+            sourceKey: artist.sourceCompositeKey,
+            ratingKey: artist.id,
+            fallbackPath: artist.fallbackThumbPath,
+            fallbackRatingKey: artist.fallbackRatingKey,
+            identity: Identity(artist: artist),
+            fallbackIdentity: Identity(
+                ratingKey: artist.fallbackRatingKey,
+                kind: .album,
+                sourcePath: artist.fallbackThumbPath,
+                sourceCompositeKey: artist.sourceCompositeKey
+            ),
+            tier: tier,
+            priority: priority
+        )
+        return allowsHiddenAlbumFallback ? base : base.strippingHiddenAlbumFallback(in: hiddenMedia)
+    }
+
+    public static func artistHero(
+        _ artists: [Artist],
+        hiddenMedia: HiddenMediaSnapshot,
+        allowsHiddenAlbumFallback: Bool
+    ) -> [ArtworkRequest] {
+        let requests = artists.map {
+            artist(
+                $0, tier: .hero, priority: .high, hiddenMedia: hiddenMedia,
+                allowsHiddenAlbumFallback: allowsHiddenAlbumFallback)
+        }
+        let arts = artists.map { artist in
+            ArtworkRequest(
+                path: artist.artPath, sourceKey: artist.sourceCompositeKey, ratingKey: artist.id,
+                fallbackPath: nil, fallbackRatingKey: nil, identity: nil, fallbackIdentity: nil,
+                tier: .hero, priority: .high
+            )
+        }
+        let ordered =
+            requests.filter { $0.path?.isEmpty == false }.compactMap(\.candidates.first)
+            + arts
+            + requests.filter { $0.fallbackPath?.isEmpty == false }.compactMap(\.candidates.last)
+        var seen = Set<String>()
+        return ordered.filter {
+            guard let path = $0.path, !path.isEmpty else { return false }
+            return seen.insert("\($0.sourceKey ?? "")|\(path)").inserted
+        }
+    }
+
+    public func strippingHiddenAlbumFallback(in hiddenMedia: HiddenMediaSnapshot) -> ArtworkRequest {
+        guard fallbackIdentity?.kind == .album,
+            let fallbackRatingKey,
+            !fallbackRatingKey.isEmpty,
+            hiddenMedia.isAlbumHidden(
+                ratingKey: fallbackRatingKey,
+                sourceCompositeKey: fallbackSourceKey ?? fallbackIdentity?.sourceCompositeKey ?? sourceKey
+            )
+        else {
+            return self
+        }
+        return ArtworkRequest(
+            path: path,
+            sourceKey: sourceKey,
+            ratingKey: ratingKey,
+            fallbackPath: nil,
+            fallbackRatingKey: nil,
+            fallbackSourceKey: nil,
+            identity: identity,
+            fallbackIdentity: nil,
+            tier: tier,
+            priority: priority
+        )
+    }
+
     var effectiveIdentity: Identity? {
         if let path, !path.isEmpty {
             return identity
@@ -208,6 +294,13 @@ public struct ArtworkRequest: Sendable {
         return fallbackSourceKey ?? fallbackIdentity?.sourceCompositeKey ?? sourceKey
     }
 
+    var resolutionKey: String {
+        guard fallbackPath?.isEmpty == false,
+            identity != fallbackIdentity || fallbackPath != path || (fallbackSourceKey ?? sourceKey) != sourceKey
+        else { return stableBlurCacheKey }
+        return candidates.map(\.stableBlurCacheKey).joined(separator: "|fallback|")
+    }
+
     public var stableBlurCacheKey: String {
         "\(stableIdentityKey)|\(tier.rawValue)"
     }
@@ -216,10 +309,10 @@ public struct ArtworkRequest: Sendable {
         if let identity = effectiveIdentity {
             return [
                 "hint",
-                identity.sourceCompositeKey ?? effectiveSourceKey ?? "no-source",
+                effectiveSourceKey ?? identity.sourceCompositeKey ?? "no-source",
                 identity.kind.rawValue,
                 identity.ratingKey,
-                identity.sourcePath,
+                ArtworkPathIdentity.of(identity.sourcePath) ?? identity.sourcePath,
                 identity.dateModifiedSeconds.map(String.init) ?? "no-date"
             ].joined(separator: "|")
         }
@@ -244,6 +337,14 @@ public struct ArtworkRequest: Sendable {
 
     public var hasArtwork: Bool {
         path?.isEmpty == false || fallbackPath?.isEmpty == false
+    }
+
+    public var prefersPrimaryArtwork: Bool {
+        guard path?.isEmpty == false, fallbackPath?.isEmpty == false else { return false }
+        switch (identity?.kind, fallbackIdentity?.kind) {
+        case (.playlist, .playlist), (.artist, .album): return true
+        default: return false
+        }
     }
 
     var candidates: [ArtworkRequest] {
@@ -305,9 +406,10 @@ public enum ArtworkImageResolutionUnavailableReason: Sendable, Equatable {
     case imageLoadFailed(URL)
 }
 
-public enum ArtworkResolutionPolicy: Sendable, Equatable {
+public enum ArtworkResolutionPolicy: Sendable, Hashable {
     case cachedOnly
     case allowRemote
+    case transient
 }
 
 struct SendableArtworkPlatformImage: @unchecked Sendable {
@@ -319,34 +421,46 @@ struct SendableArtworkPlatformImage: @unchecked Sendable {
 }
 
 enum ArtworkImageRequest {
-    static func resized(
-        url: URL,
-        size: Int,
-        priority: ImageRequest.Priority = .normal
-    ) -> ImageRequest {
-        resized(
-            url: url,
-            size: CGSize(width: size, height: size),
-            priority: priority
-        )
+    static func image(for request: ImageRequest, pipeline: ImagePipeline = .shared) async throws -> PlatformImage {
+        if let cached = pipeline.cache[request] { return cached.image }
+        if let url = request.url, !url.isFileURL, !request.options.contains(.disableDiskCacheReads),
+            let data = pipeline.cache.cachedData(for: ImageRequest(url: url))
+        {
+            let cached = ImageRequest(
+                id: url.absoluteString, data: { data }, priority: request.priority,
+                options: request.options.union(.disableDiskCache), userInfo: request.userInfo
+            )
+            if let image = try? await pipeline.image(for: cached) { return image }
+            try Task.checkCancellation()
+        }
+        var source = request
+        source.options.insert(.disableDiskCacheReads)
+        return try await pipeline.image(for: source)
     }
 
     static func resized(
         url: URL,
-        size: CGSize,
+        size: Int,
+        revision: String = "",
+        contentMode: ImageProcessingOptions.ContentMode = .aspectFill,
         priority: ImageRequest.Priority = .normal
     ) -> ImageRequest {
-        ImageRequest(
-            url: url,
-            processors: [
-                ImageProcessors.Resize(
-                    size: size,
-                    contentMode: .aspectFill,
-                    upscale: false
-                )
-            ],
-            priority: priority
+        var request = ImageRequest(url: url, priority: priority)
+        if url.isFileURL {
+            if let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+                let modified = attributes[.modificationDate] as? Date,
+                let inode = attributes[.systemFileNumber] as? NSNumber
+            {
+                request.userInfo[.imageIdKey] =
+                    "v1|\(url.absoluteString)|\(inode)|\(modified.timeIntervalSinceReferenceDate.bitPattern)|\(revision)|\(size)"
+            } else {
+                request.options.insert(.disableMemoryCache)
+            }
+        }
+        request.userInfo[.thumbnailKey] = ImageRequest.ThumbnailOptions(
+            size: CGSize(width: size, height: size), unit: .pixels, contentMode: contentMode
         )
+        return request
     }
 }
 

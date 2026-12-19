@@ -16,7 +16,6 @@ public enum PlexServerEvent: Sendable {
     /// Server settings changed.
     case settingsUpdate
 
-    /// Implicit health signal — receiving any message means the server is alive.
     case connectionHealthy
 }
 
@@ -31,14 +30,13 @@ public enum PlexServerEvent: Sendable {
 /// receive session-level notifications (e.g. `playing`). The WebSocket still
 /// provides implicit health signals for all account types.
 public actor PlexWebSocketManager {
-    private var serverURL: String
+    private let serverURL: String
     private let token: String
     private let serverName: String
     private let clientIdentifier: String
 
     private var webSocketTask: URLSessionWebSocketTask?
     private var session: URLSession?
-    private let sessionDelegate = WebSocketSessionDelegate()
     private var isConnected = false
     private var isStopped = true
     private var reconnectTask: Task<Void, Never>?
@@ -69,14 +67,13 @@ public actor PlexWebSocketManager {
         self.token = token
         self.serverName = serverName
         self.clientIdentifier = clientIdentifier
-        self.sessionDelegate.serverName = serverName
     }
 
     // MARK: - Lifecycle
 
     /// Start the WebSocket connection. Safe to call multiple times.
     public func start() {
-        guard isStopped else { return }
+        guard isStopped, !Task.isCancelled else { return }
         isStopped = false
         currentBackoff = Self.minBackoff
         consecutiveFailures = 0
@@ -92,26 +89,8 @@ public actor PlexWebSocketManager {
         receiveTask?.cancel()
         receiveTask = nil
         disconnect()
-    }
-
-    /// Update the server URL and force a reconnect.
-    /// Called when the connection registry discovers a new working endpoint
-    /// (e.g., after a health check switches from a stale local IP to a remote endpoint).
-    public func updateServerURL(_ newURL: String) {
-        guard newURL != serverURL else { return }
-        EnsembleLogger.info("🔌 WebSocket[\(serverName)]: Endpoint changed")
-        serverURL = newURL
-        // Reset backoff since this is a deliberate endpoint switch, not a failure
-        currentBackoff = Self.minBackoff
-        consecutiveFailures = 0
-        isCircuitOpen = false
-        // Force reconnect if currently active
-        if !isStopped {
-            reconnectTask?.cancel()
-            reconnectTask = nil
-            disconnect()
-            connect()
-        }
+        for continuation in continuations.values { continuation.finish() }
+        continuations.removeAll()
     }
 
     // MARK: - Subscribe
@@ -160,6 +139,9 @@ public actor PlexWebSocketManager {
         // Use delegate to observe WebSocket open/close lifecycle events
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 30
+        let sessionDelegate = WebSocketSessionDelegate(serverName: serverName) { [weak self] task in
+            Task { await self?.handleConnectionOpened(task) }
+        }
         let newSession = URLSession(configuration: config, delegate: sessionDelegate, delegateQueue: nil)
         session = newSession
 
@@ -191,10 +173,15 @@ public actor PlexWebSocketManager {
         isConnected = false
     }
 
+    private func handleConnectionOpened(_ task: URLSessionWebSocketTask) {
+        guard !isStopped, webSocketTask === task else { return }
+        broadcast(.connectionHealthy)
+    }
+
     // MARK: - Receive Loop
 
     private func receiveLoop() async {
-        guard let task = webSocketTask else {
+        guard !Task.isCancelled, !isStopped, let task = webSocketTask else {
             EnsembleLogger.error("🔌 WebSocket[\(serverName)]: receiveLoop called but no webSocketTask")
             return
         }
@@ -215,6 +202,7 @@ public actor PlexWebSocketManager {
 
         // Consume messages from the stream until it finishes or is cancelled
         for await message in messageStream {
+            guard !Task.isCancelled, !isStopped, webSocketTask === task else { break }
             handleReceivedMessage(message)
         }
 
@@ -222,7 +210,7 @@ public actor PlexWebSocketManager {
         // Only reconnect if not deliberately stopped AND not cancelled by disconnect().
         // Without the cancellation check, a stale receiveLoop from a prior connection
         // would trigger a spurious reconnect that kills the new connection.
-        if !isStopped && !Task.isCancelled {
+        if !isStopped && !Task.isCancelled && webSocketTask === task {
             isConnected = false
             scheduleReconnect()
         }
@@ -430,7 +418,13 @@ private struct PlexReachabilityEntry: Decodable {
 
 /// Delegate to observe WebSocket lifecycle events (open/close).
 final class WebSocketSessionDelegate: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
-    var serverName: String = ""
+    private let serverName: String
+    private let onOpen: @Sendable (URLSessionWebSocketTask) -> Void
+
+    init(serverName: String, onOpen: @escaping @Sendable (URLSessionWebSocketTask) -> Void) {
+        self.serverName = serverName
+        self.onOpen = onOpen
+    }
 
     func urlSession(
         _ session: URLSession,
@@ -438,6 +432,7 @@ final class WebSocketSessionDelegate: NSObject, URLSessionWebSocketDelegate, @un
         didOpenWithProtocol protocol: String?
     ) {
         EnsembleLogger.info("🔌 WebSocket[\(serverName)]: Connected")
+        onOpen(webSocketTask)
     }
 
     func urlSession(

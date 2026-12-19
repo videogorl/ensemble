@@ -1,3 +1,4 @@
+#if !os(tvOS)
 import EnsembleDesignTokens
 import EnsembleCore
 import SwiftUI
@@ -7,11 +8,11 @@ import SwiftUI
 #endif
 
 struct MiniPlayerActionsMenuButton: View {
-    @ObservedObject var playbackProjection: NowPlayingPlaybackProjection
-    @ObservedObject var ratingProjection: NowPlayingRatingProjection
+    let playbackProjection: NowPlayingPlaybackProjection
+    let ratingProjection: NowPlayingRatingProjection
     let viewModel: NowPlayingViewModel
-    @Environment(\.dependencies) private var deps
-    @EnvironmentObject private var navigationCoordinator: NavigationCoordinator
+    @Environment(DependencyContainer.self) private var deps
+    @Environment(NavigationCoordinator.self) private var navigationCoordinator
     @State private var showingActionsPopover = false
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
 
@@ -38,21 +39,28 @@ struct MiniPlayerActionsMenuButton: View {
             .buttonStyle(.plain)
             .disabled(playbackProjection.currentTrack == nil)
             .accessibilityLabel("Track Actions")
+            .accessibilityIdentifier("miniPlayer.actions")
             .popover(isPresented: $showingActionsPopover, arrowEdge: .bottom) {
+            let removal = viewModel.currentPlaylistRemoval
                 MiniPlayerActionsPopoverContent(
-                    sections: menuSections,
-                    state: menuState,
-                    handlers: menuHandlers,
+                    rating: ratingControl,
+                sections: menuSections(canRemoveFromPlaylist: removal != nil),
+                    infoSections: infoSections,
+                state: menuState(playlistTitle: removal?.origin.title),
+                handlers: menuHandlers(removeFromPlaylist: removal?.remove),
                     onAction: { showingActionsPopover = false }
                 )
             }
         #elseif os(macOS)
-            NativeMiniPlayerActionsMenuButton(
-                isEnabled: playbackProjection.currentTrack != nil,
-                sections: menuSections,
-                state: menuState,
-                handlers: menuHandlers
+        NativeMiniPlayerActionsMenuButton(isEnabled: playbackProjection.currentTrack != nil) {
+            let removal = viewModel.currentPlaylistRemoval
+            return AppKitMediaMenuRenderer.contextMenu(
+                sections: menuSections(canRemoveFromPlaylist: removal != nil),
+                state: menuState(playlistTitle: removal?.origin.title),
+                handlers: menuHandlers(removeFromPlaylist: removal?.remove),
+                infoSections: infoSections
             )
+        }
             .frame(
                 width: EnsembleScaffold.MiniPlayer.actionButtonDimension,
                 height: EnsembleScaffold.MiniPlayer.actionButtonDimension
@@ -60,6 +68,12 @@ struct MiniPlayerActionsMenuButton: View {
             .accessibilityLabel("Track Actions")
         #endif
     }
+
+    #if os(iOS)
+    private var ratingControl: MediaRatingControl? {
+        playbackProjection.currentTrack.flatMap { MediaRatingControl(track: $0, nowPlayingVM: viewModel) }
+    }
+    #endif
 
     private var currentTrackRecentPlaylistTitle: String? {
         guard let track = playbackProjection.currentTrack else { return nil }
@@ -69,7 +83,7 @@ struct MiniPlayerActionsMenuButton: View {
         )
     }
 
-    private var menuSections: [MediaMenuSection] {
+    private func menuSections(canRemoveFromPlaylist: Bool) -> [MediaMenuSection] {
         guard let track = playbackProjection.currentTrack else { return [] }
         return MediaMenuCatalog.sections(
             for: .track,
@@ -90,6 +104,7 @@ struct MiniPlayerActionsMenuButton: View {
                 canRename: false,
                 canEditPlaylist: false,
                 canRemoveFromQueue: false,
+                canRemoveFromOriginPlaylist: canRemoveFromPlaylist,
                 itemActions: [
                     .favorite: track.actionAvailability(
                         for: .favorite,
@@ -100,7 +115,12 @@ struct MiniPlayerActionsMenuButton: View {
         )
     }
 
-    private var menuState: MediaMenuState {
+    private var infoSections: [MediaMenuInfoSection] {
+        guard let track = playbackProjection.currentTrack else { return [] }
+        return MediaMenuInfo.sections(stats: .song(copies: [track]), sourceKeys: [track.sourceCompositeKey], deps: deps)
+    }
+
+    private func menuState(playlistTitle: String?) -> MediaMenuState {
         guard let track = playbackProjection.currentTrack else {
             return MediaMenuState(
                 recentPlaylistTitle: nil,
@@ -110,13 +130,14 @@ struct MiniPlayerActionsMenuButton: View {
         }
         return MediaMenuState(
             recentPlaylistTitle: currentTrackRecentPlaylistTitle,
+            removeFromPlaylistTitle: playlistTitle,
             isFavorited: ratingProjection.isTrackFavorited(track),
             isShuffleEnabled: playbackProjection.isShuffleEnabled,
             repeatMode: playbackProjection.repeatMode
         )
     }
 
-    private var menuHandlers: MediaMenuHandlers {
+    private func menuHandlers(removeFromPlaylist: (() -> Void)?) -> MediaMenuHandlers {
         MediaMenuHandlers(
             toggleShuffle: toggleShuffle,
             repeatAll: repeatAll,
@@ -131,7 +152,8 @@ struct MiniPlayerActionsMenuButton: View {
             favorite: toggleFavorite,
             shareEnsembleLink: shareEnsembleLink,
             shareLink: shareTrackLink,
-            shareAudioFile: shareTrackFile
+            shareAudioFile: shareTrackFile,
+            removeFromPlaylist: removeFromPlaylist
         )
     }
 
@@ -211,15 +233,21 @@ struct MiniPlayerActionsMenuButton: View {
 
 #if os(iOS)
     private struct MiniPlayerActionsPopoverContent: View {
+        let rating: MediaRatingControl?
         let sections: [MediaMenuSection]
+        let infoSections: [MediaMenuInfoSection]
         let state: MediaMenuState
         let handlers: MediaMenuHandlers
         let onAction: () -> Void
 
         var body: some View {
             VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.none) {
+                if let rating {
+                    MediaRatingPopoverRow(control: rating)
+                }
+
                 ForEach(renderableSections.indices, id: \.self) { index in
-                    if index > 0 {
+                    if index > 0 || rating != nil {
                         Divider()
                             .padding(.vertical, EnsembleScaffold.MiniPlayer.popoverDividerVerticalPadding)
                     }
@@ -245,6 +273,30 @@ struct MiniPlayerActionsMenuButton: View {
                         }
                     }
                 }
+
+                ForEach(infoSections, id: \.self) { section in
+                    Divider()
+                        .padding(.vertical, EnsembleScaffold.MiniPlayer.popoverDividerVerticalPadding)
+                    Text(section.title)
+                        .font(EnsembleDesign.Typography.rowSecondary)
+                        .foregroundColor(EnsembleDesign.Color.secondaryText)
+                        .padding(.horizontal, EnsembleDesign.Spacing.popoverActionHorizontal)
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(section.rows, id: \.self) { row in
+                        VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.none) {
+                            Text(row.title)
+                                .font(EnsembleDesign.Typography.popoverAction)
+                            if let subtitle = row.subtitle {
+                                Text(subtitle)
+                                    .font(EnsembleDesign.Typography.rowSecondary)
+                                    .foregroundColor(EnsembleDesign.Color.secondaryText)
+                            }
+                        }
+                        .padding(.horizontal, EnsembleDesign.Spacing.popoverActionHorizontal)
+                        .padding(.vertical, EnsembleDesign.Spacing.popoverActionVertical)
+                        .accessibilityElement(children: .combine)
+                    }
+                }
             }
             .padding(.vertical, EnsembleDesign.Spacing.sm)
             .frame(width: EnsembleScaffold.MiniPlayer.popoverWidth, alignment: .leading)
@@ -262,9 +314,7 @@ struct MiniPlayerActionsMenuButton: View {
 #elseif os(macOS)
     private struct NativeMiniPlayerActionsMenuButton: NSViewRepresentable {
         let isEnabled: Bool
-        let sections: [MediaMenuSection]
-        let state: MediaMenuState
-        let handlers: MediaMenuHandlers
+    let makeMenu: @MainActor () -> NSMenu?
 
         func makeNSView(context: Context) -> NSButton {
             let button = NSButton()
@@ -296,12 +346,8 @@ struct MiniPlayerActionsMenuButton: View {
                 self.parent = parent
             }
 
-            @objc func showMenu(_ sender: NSButton) {
-                guard let menu = AppKitMediaMenuRenderer.contextMenu(
-                    sections: parent.sections,
-                    state: parent.state,
-                    handlers: parent.handlers
-                ) else { return }
+        @MainActor @objc func showMenu(_ sender: NSButton) {
+            guard let menu = parent.makeMenu() else { return }
                 menu.popUp(
                     positioning: nil,
                     at: NSPoint(x: sender.bounds.minX, y: sender.bounds.maxY + EnsembleScaffold.MiniPlayer.macMenuYOffset),
@@ -310,4 +356,5 @@ struct MiniPlayerActionsMenuButton: View {
             }
         }
     }
+#endif
 #endif

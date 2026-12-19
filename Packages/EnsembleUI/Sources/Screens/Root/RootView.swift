@@ -1,6 +1,8 @@
+#if !os(tvOS)
 import EnsembleDesignTokens
 import Combine
 import EnsembleCore
+import EnsemblePersistence
 import Foundation
 import SwiftUI
 #if canImport(UIKit)
@@ -11,29 +13,27 @@ import AppKit
 #endif
 
 /// Root view that renders the main content directly (no auth gate)
-@available(iOS 15.0, macOS 12.0, *)
 public struct RootView: View {
+    @Environment(DependencyContainer.self) private var dependencies
     @Environment(\.scenePhase) private var scenePhase
     @State private var usesExpandedPhoneBrowse = false
-    @ObservedObject private var settingsManager = DependencyContainer.shared.settingsManager
-    private let powerStateMonitor = DependencyContainer.shared.powerStateMonitor
-    @StateObject private var navigationCoordinator: NavigationCoordinator
-    @StateObject private var nowPlayingVM: NowPlayingViewModel
+    private var settingsManager: SettingsManager { dependencies.settingsManager }
+    private var powerStateMonitor: PowerStateMonitor { dependencies.powerStateMonitor }
+    @State private var navigationCoordinator: NavigationCoordinator
     @StateObject private var screenModels: RootScreenModels
-    @StateObject private var artworkDetailBackgroundContinuity = ArtworkDetailBackgroundContinuityStore()
-    @StateObject private var artistDetailArtworkContinuity = ArtistDetailArtworkContinuityStore()
-    @StateObject private var sourceActionPresenter = MediaSourceActionPresenter()
+    @State private var artworkDetailBackgroundContinuity = ArtworkDetailBackgroundContinuityStore()
+    @State private var artistDetailArtworkContinuity = ArtistDetailArtworkContinuityStore()
+    @State private var sourceActionPresenter = MediaSourceActionPresenter()
     @State private var isNowPlayingPresented = false
+    @State private var finishNowPlayingCoverInteraction: (@MainActor () -> Void)?
     @State private var sidebarSelection: SidebarSelection? = .library(.home)
+    @State private var browseRootReset: TabItem?
     @State private var rootSidebarChromeRegistration: RootSidebarChromeRegistration = .absent
-    @State private var isLowPowerMode = DependencyContainer.shared.powerStateMonitor.isLowPowerMode
     @State private var isSoftwareKeyboardVisible = false
     @State private var hasLoggedAutomationLaunchOptions = false
     @State private var hasAppliedAutomationNetworkState = false
     @State private var hasAppliedAutomationLaunchRoute = false
     @State private var hasAppliedAutomationPlaylistRefresh = false
-    @Namespace private var playerNamespace
-    private let artworkAnimationID = "nowPlayingArtwork"
 
     private var showsRootAurora: Bool {
         #if os(iOS)
@@ -43,39 +43,43 @@ public struct RootView: View {
         #endif
     }
 
-    public init() {
+    public init(dependencies: DependencyContainer) {
         let navigationCoordinator = NavigationCoordinator(
-            foregroundWorkScheduler: DependencyContainer.shared.foregroundWorkScheduler
+            foregroundWorkScheduler: dependencies.foregroundWorkScheduler
         )
-        _navigationCoordinator = StateObject(wrappedValue: navigationCoordinator)
-        _nowPlayingVM = StateObject(
-            wrappedValue: DependencyContainer.shared.makeNowPlayingViewModel(
-                navigationCoordinator: navigationCoordinator
-            )
-        )
-        _screenModels = StateObject(wrappedValue: RootScreenModels())
+        _navigationCoordinator = State(initialValue: navigationCoordinator)
+        _screenModels = StateObject(wrappedValue: RootScreenModels(
+            dependencies: dependencies,
+            navigationCoordinator: navigationCoordinator
+        ))
     }
+
+    private var nowPlayingVM: NowPlayingViewModel { screenModels.nowPlaying }
 
     public var body: some View {
         RootSceneLayerHost(
             nowPlayingVM: nowPlayingVM,
-            playbackService: DependencyContainer.shared.playbackService,
-            accentColor: settingsManager.accentColor.color,
+            playbackService: dependencies.playbackService,
             isAuroraEnabled: settingsManager.auroraVisualizationEnabled && showsRootAurora && nowPlayingVM.currentTrack?.sourceCapabilities.supportsWaveform != false,
-            isLowPowerMode: isLowPowerMode,
-            isNowPlayingPresented: isNowPlayingPresented,
+            isLowPowerMode: powerStateMonitor.isLowPowerMode,
+            isNowPlayingPresented: $isNowPlayingPresented,
             isSoftwareKeyboardVisible: isSoftwareKeyboardVisible,
             sidebarChromeRegistration: rootSidebarChromeRegistration,
             supportsViewportNowPlayingPresentation: supportsViewportNowPlayingPresentation,
-            namespace: playerNamespace,
-            animationID: artworkAnimationID,
             presentNowPlaying: presentNowPlayingFromMiniPlayer,
-            dismissNowPlaying: dismissNowPlaying
+            dismissNowPlaying: dismissNowPlaying,
+            onCoverAppear: {
+                if isNowPlayingPresented { endNowPlayingCoverInteraction() }
+            },
+            onCoverDismiss: {
+                if !isNowPlayingPresented { endNowPlayingCoverInteraction() }
+                completeNowPlayingDismissal()
+            }
         ) {
             mainContentView
         }
         .auxiliaryPresentationSheets()
-        .environmentObject(sourceActionPresenter)
+        .environment(sourceActionPresenter)
         .sheet(item: $sourceActionPresenter.pendingRequest, onDismiss: sourceActionPresenter.completeSelection) { request in
             MediaSourceActionPicker(request: request, presenter: sourceActionPresenter)
         }
@@ -96,13 +100,20 @@ public struct RootView: View {
         } message: {
             Text("This will replace the songs you added to the current queue.")
         }
-        .environment(\.isViewportNowPlayingPresented, isNowPlayingPresented)
-        .environment(\.dismissViewportNowPlaying, dismissNowPlaying)
+        .environment(\.isViewportNowPlayingPresented, supportsViewportNowPlayingPresentation && isNowPlayingPresented)
+        .environment(\.isNowPlayingCoverRequested, !supportsViewportNowPlayingPresentation && isNowPlayingPresented)
         .environment(\.isSoftwareKeyboardVisible, isSoftwareKeyboardVisible)
         .environment(\.artworkDetailBackgroundContinuity, artworkDetailBackgroundContinuity)
         .environment(\.artistDetailArtworkContinuity, artistDetailArtworkContinuity)
-        .environmentObject(navigationCoordinator)
-        .accentColor(settingsManager.accentColor.color)
+        .environment(navigationCoordinator)
+        .modifier(AppAccent())
+        .modifier(
+            NowPlayingAccent(
+                artwork: nowPlayingVM.artworkProjection,
+                playback: nowPlayingVM.playbackProjection,
+                isAppRoot: true
+            )
+        )
         .transaction { transaction in
             guard AutomationLaunchOptions.current.disableAnimations else { return }
             transaction.animation = nil
@@ -111,8 +122,7 @@ public struct RootView: View {
         .onAppear {
             NavigationCoordinator.setActiveSceneCoordinator(navigationCoordinator)
             NavigationCoordinator.setActiveAuxiliaryCommandCoordinator(navigationCoordinator)
-            updateAppearance()
-            DependencyContainer.shared.activeNowPlayingViewModel = nowPlayingVM
+            dependencies.activeNowPlayingViewModel = nowPlayingVM
             logAutomationLaunchOptionsIfNeeded()
             applyAutomationNetworkStateIfNeeded()
             applyAutomationLaunchRouteIfNeeded()
@@ -130,16 +140,17 @@ public struct RootView: View {
                 applyAutomationPlaylistRefreshIfNeeded()
             }
         }
-        .onChange(of: settingsManager.auroraVisualizationEnabled) { _ in
-            updateAppearance()
-        }
-        .onReceive(powerStateMonitor.$isLowPowerMode) { newValue in
-            isLowPowerMode = newValue
-        }
-        .onReceive(navigationCoordinator.$selectedTab) { tab in
+        .onChange(of: navigationCoordinator.selectedTab, initial: true) { _, tab in
             syncSidebarSelection(to: tab)
         }
-        .onReceive(navigationCoordinator.$externalRouteSequence.dropFirst()) { _ in
+        // Sign-out can bring back the same rows as read-only. Close their pages on the account change itself.
+        .onChange(of: dependencies.cloudPlaylistService.generation) {
+            navigationCoordinator.removeCloudPlaylistRoutes(except: [])
+        }
+        .onChange(of: dependencies.cloudPlaylistService.playlistIDs) { _, ids in
+            navigationCoordinator.removeCloudPlaylistRoutes(except: ids)
+        }
+        .onChange(of: navigationCoordinator.externalRouteSequence) {
             if usesNativeBrowse {
                 // External routes target a library stack, never a transient Pin tab.
                 sidebarSelection = .library(navigationCoordinator.selectedTab)
@@ -147,6 +158,43 @@ public struct RootView: View {
             if isNowPlayingPresented {
                 dismissNowPlaying()
             }
+        }
+        .onChange(of: navigationCoordinator.pendingNavigation != nil) { _, hasPendingNavigation in
+            guard hasPendingNavigation else { return }
+            if isNowPlayingPresented {
+                dismissNowPlaying()
+            } else {
+                completeNowPlayingDismissal()
+            }
+        }
+        .onChange(of: navigationCoordinator.pendingNowPlayingRequest) {
+            applyNowPlayingAutomationRequest()
+        }
+        .onChange(of: navigationCoordinator.pendingPlaybackRequest) {
+            applyPlaybackAutomationRequest()
+        }
+        .onChange(of: navigationCoordinator.pendingSyncMode) {
+            applySyncAutomationRequest()
+        }
+        #if DEBUG
+        .overlay(alignment: .topLeading) {
+            if AutomationLaunchOptions.current.isEnabled {
+                AutomationPlaybackProbe(
+                    playback: dependencies.playbackService, network: dependencies.networkMonitor,
+                    seededTrackIDs: dependencies.cloudPlaylistService.automationSeededTrackIDs
+                )
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if AutomationLaunchOptions.current.isEnabled {
+                AutomationListeningProbe(dependencies: dependencies)
+            }
+        }
+        #endif
+        .onChange(of: navigationCoordinator.pendingAutomationSurface) {
+            guard let surface = navigationCoordinator.pendingAutomationSurface else { return }
+            navigationCoordinator.pendingAutomationSurface = nil
+            applyAutomationSurface(surface, source: "deepLink")
         }
         #if canImport(UIKit)
         .onReceive(Self.softwareKeyboardVisibilityPublisher) { newValue in
@@ -159,19 +207,23 @@ public struct RootView: View {
             }
         }
         #endif
-        .rootNowPlayingPresentation(
-            isPresented: $isNowPlayingPresented,
-            onDismiss: completeNowPlayingDismissal
-        ) {
-            nowPlayingPresentationContent
-        }
+        .onDisappear(perform: endNowPlayingCoverInteraction)
         .task {
-            let deps = DependencyContainer.shared
+            screenModels.library.start()
+            screenModels.home.start()
+            screenModels.pinned.start()
+            let deps = dependencies
             logRootTaskStart()
             #if os(macOS)
             await deps.accountManager.loadAccountsAsync()
             #else
-            deps.accountManager.loadAccounts()
+            if deps.accountManager.credentialLoadState != .loaded { deps.accountManager.loadAccounts() }
+            #endif
+            #if DEBUG
+            await applyAutomationSignInIfNeeded()
+            #if targetEnvironment(simulator)
+            await AutomationFixture.seed(into: deps)
+            #endif
             #endif
             // Pre-populate server health states so tracks from unchecked servers
             // are dimmed until health checks confirm reachability.
@@ -186,6 +238,7 @@ public struct RootView: View {
         }
         .macRootWindowMinimumFrame(usesNativeBrowse: usesNativeBrowse)
         .macViewportNowPlayingWindowChromeHidden(isNowPlayingPresented)
+        .modifier(ExternalDisplayNowPlayingModifier(viewModel: nowPlayingVM))
     }
 
     private func logAutomationLaunchOptionsIfNeeded() {
@@ -193,6 +246,21 @@ public struct RootView: View {
         hasLoggedAutomationLaunchOptions = true
         AutomationLaunchOptions.current.logLaunchIfNeeded()
     }
+
+    #if DEBUG
+    /// Signs a fresh simulator in from `ENSEMBLE_AUTOMATION_PLEX_TOKEN` (see `AutomationSignIn`).
+    private func applyAutomationSignInIfNeeded() async {
+        guard let token = AutomationSignIn.token else { return }
+        let model = AddPlexAccountViewModel(
+            authService: dependencies.authService,
+            accountDiscoveryService: dependencies.accountDiscoveryService,
+            accountManager: dependencies.accountManager,
+            syncCoordinator: dependencies.syncCoordinator
+        )
+        AutomationSignIn.status = await model.signInForAutomation(token: token)
+        UserJourneyLogger.log(context: "automation", event: "signIn", details: ["status": AutomationSignIn.status])
+    }
+    #endif
 
     private func applyAutomationNetworkStateIfNeeded() {
         guard !hasAppliedAutomationNetworkState else { return }
@@ -202,7 +270,7 @@ public struct RootView: View {
         guard options.simulateOffline else { return }
 
         #if DEBUG
-        DependencyContainer.shared.networkMonitor.simulateOffline(true)
+        dependencies.networkMonitor.simulateOffline(true)
         #else
         EnsembleLogger.info("Automation offline simulation requested in a non-debug build; ignoring")
         #endif
@@ -214,14 +282,26 @@ public struct RootView: View {
         else { return }
 
         hasAppliedAutomationLaunchRoute = true
+        applyAutomationSurface(startSurface, source: "launchArgument")
+    }
 
-        // Sidebar shells expose app settings through the Profile presentation.
-        if usesSidebarRootNavigationShell, startSurface == .settings {
-            _ = navigationCoordinator.routeAutomationSurface(.profile, source: "launchArgument.settingsAlias")
+    /// Opens an automation surface at its root, for launch arguments and `debug/open` alike.
+    private func applyAutomationSurface(_ surface: AutomationSurface, source: String) {
+        guard usesNativeBrowse else {
+            navigationCoordinator.routeAutomationSurface(surface, source: source)
             return
         }
-
-        _ = navigationCoordinator.routeAutomationSurface(startSurface, source: "launchArgument")
+        // Sidebar shells expose app settings through the Profile presentation.
+        if surface == .settings {
+            navigationCoordinator.routeAutomationSurface(.profile, source: source + ".settingsAlias")
+            return
+        }
+        if let tab = surface.tab {
+            clearSidebarPinPath()
+            sidebarSelection = .library(tab)
+            browseRootReset = tab
+        }
+        navigationCoordinator.routeAutomationSurface(surface, source: source)
     }
 
     private func applyAutomationPlaylistRefreshIfNeeded() {
@@ -236,7 +316,7 @@ public struct RootView: View {
                 event: "playlistRefreshRequested",
                 details: ["source": "launchArgument"]
             )
-            await DependencyContainer.shared.syncCoordinator.syncPlaylistsOnly()
+            await dependencies.syncCoordinator.syncPlaylistsOnly()
             UserJourneyLogger.log(
                 context: "automation",
                 event: "playlistRefreshCompleted",
@@ -267,82 +347,17 @@ public struct RootView: View {
     }
     #endif
 
-    private func updateAppearance() {
-        #if canImport(UIKit)
-        if #available(iOS 16.0, *) {
-            return
-        }
-
-        let tabBarAppearance = UITabBarAppearance()
-
-        if settingsManager.auroraVisualizationEnabled {
-            tabBarAppearance.configureWithTransparentBackground()
-        } else {
-            tabBarAppearance.configureWithDefaultBackground()
-        }
-
-        let navAppearance = UINavigationBarAppearance()
-        if settingsManager.auroraVisualizationEnabled {
-            navAppearance.configureWithTransparentBackground()
-        } else {
-            navAppearance.configureWithDefaultBackground()
-        }
-
-        // iOS 15 fix: scrollEdgeAppearance via appearance proxy doesn't reliably
-        // apply, leaving tab bar/toolbar with no background. Explicitly set a blur
-        // effect so content doesn't scroll behind chrome.
-        let chromeRole = EnsembleDesign.Material.Role.sidebar
-        let bgAlpha = chromeRole.chromeBackgroundAlpha(
-            auroraEnabled: settingsManager.auroraVisualizationEnabled
-        )
-        let blurStyle = chromeRole.chromeBlurStyle
-
-        navAppearance.backgroundEffect = UIBlurEffect(style: blurStyle)
-        navAppearance.backgroundColor = .systemBackground.withAlphaComponent(bgAlpha)
-
-        tabBarAppearance.backgroundEffect = UIBlurEffect(style: blurStyle)
-        tabBarAppearance.backgroundColor = .systemBackground.withAlphaComponent(bgAlpha)
-
-        let toolbarAppearance = UIToolbarAppearance()
-        toolbarAppearance.backgroundEffect = UIBlurEffect(style: blurStyle)
-        toolbarAppearance.backgroundColor = .systemBackground.withAlphaComponent(bgAlpha)
-        UIToolbar.appearance().standardAppearance = toolbarAppearance
-        UIToolbar.appearance().scrollEdgeAppearance = toolbarAppearance
-
-        UINavigationBar.appearance().standardAppearance = navAppearance
-        UINavigationBar.appearance().scrollEdgeAppearance = navAppearance
-        UINavigationBar.appearance().compactAppearance = navAppearance
-        UITabBar.appearance().standardAppearance = tabBarAppearance
-        UITabBar.appearance().scrollEdgeAppearance = tabBarAppearance
-        #endif
-    }
-
     @ViewBuilder
     private var mainContentView: some View {
         switch EnsemblePlatformFeaturePolicy.current.rootNavigationShell {
         case .nativeBrowse:
-            if #available(iOS 18.0, macOS 15.0, *) {
-                SidebarView(
-                    nowPlayingVM: nowPlayingVM,
-                    viewModels: screenModels,
-                    selection: $sidebarSelection,
-                    usesNativeBrowse: true,
-                    rootSidebarChromeRegistrationHandler: updateRootSidebarChromeRegistration
-                )
-            } else {
-                MainTabView(nowPlayingVM: nowPlayingVM, viewModels: screenModels)
-            }
-        case .legacySidebar:
-            if #available(iOS 16.0, macOS 13.0, *) {
-                SidebarView(
-                    nowPlayingVM: nowPlayingVM,
-                    viewModels: screenModels,
-                    selection: $sidebarSelection,
-                    rootSidebarChromeRegistrationHandler: updateRootSidebarChromeRegistration
-                )
-            } else {
-                MainTabView(nowPlayingVM: nowPlayingVM, viewModels: screenModels)
-            }
+            SidebarView(
+                nowPlayingVM: nowPlayingVM,
+                viewModels: screenModels,
+                selection: $sidebarSelection,
+                browseRootReset: $browseRootReset,
+                rootSidebarChromeRegistrationHandler: updateRootSidebarChromeRegistration
+            )
         case .tabs:
             if #available(iOS 27.0, macOS 27.0, *), supportsAdaptivePhoneBrowse {
                 GeometryReader { geometry in
@@ -351,7 +366,7 @@ public struct RootView: View {
                         nowPlayingVM: nowPlayingVM,
                         viewModels: screenModels,
                         selection: $sidebarSelection,
-                        usesNativeBrowse: true,
+                        browseRootReset: $browseRootReset,
                         adaptsToPhone: true,
                         wantsPhoneTabs: !expanded,
                         rootSidebarChromeRegistrationHandler: updateRootSidebarChromeRegistration
@@ -392,53 +407,132 @@ public struct RootView: View {
         #endif
     }
 
-    private var usesSidebarRootNavigationShell: Bool {
-        EnsemblePlatformFeaturePolicy.current.usesSidebarRootNavigation || usesExpandedPhoneBrowse
-    }
-
-    private var nowPlayingPresentationContent: some View {
-        NowPlayingSheetView(
-            viewModel: nowPlayingVM,
-            dismissAction: dismissNowPlaying
-        )
-        .accentColor(settingsManager.accentColor.color)
-        .environment(\.dismissViewportNowPlaying, dismissNowPlaying)
-        .environmentObject(navigationCoordinator)
-    }
-
     private func presentNowPlayingFromMiniPlayer() {
-        let scheduler = DependencyContainer.shared.foregroundWorkScheduler
-        scheduler.beginInteraction(.nowPlayingInteractive)
-        withAnimation(.interactiveSpring(response: 0.4, dampingFraction: 0.9)) {
-            isNowPlayingPresented = true
+        setNowPlayingPresented(true)
+    }
+
+    private func setNowPlayingPresented(_ presented: Bool) {
+        guard isNowPlayingPresented != presented else { return }
+        let finish = dependencies.foregroundWorkScheduler.beginNowPlayingInteraction()
+        let animation = Animation.interactiveSpring(response: 0.4, dampingFraction: 0.9)
+        if supportsViewportNowPlayingPresentation {
+            withAnimation(animation, completionCriteria: .removed) {
+                isNowPlayingPresented = presented
+            } completion: {
+                finish()
+                if !presented && !isNowPlayingPresented {
+                    completeNowPlayingDismissal()
+                }
+            }
+        } else {
+            let cancelsUnattachedCover = !presented && finishNowPlayingCoverInteraction != nil
+            endNowPlayingCoverInteraction()
+            if !cancelsUnattachedCover { finishNowPlayingCoverInteraction = finish }
+            isNowPlayingPresented = presented
+            if cancelsUnattachedCover { finish() }
         }
+    }
+
+    private func endNowPlayingCoverInteraction() {
+        let finish = finishNowPlayingCoverInteraction
+        finishNowPlayingCoverInteraction = nil
+        finish?()
+    }
+
+    /// Applies a `debug/now-playing` request through the same calls as the buttons.
+    private func applyNowPlayingAutomationRequest() {
+        guard let request = navigationCoordinator.pendingNowPlayingRequest else { return }
+        navigationCoordinator.pendingNowPlayingRequest = nil
+        let viewModel = nowPlayingVM
+        if let shuffle = request.shuffle, shuffle != viewModel.isShuffleEnabled {
+            viewModel.toggleShuffle()
+        }
+        if let repeatMode = request.repeatMode {
+            viewModel.setRepeatMode(repeatMode)
+        }
+        if let autoplay = request.autoplay, autoplay != viewModel.isAutoplayEnabled {
+            viewModel.toggleAutoplay()
+        }
+        if let page = request.page {
+            viewModel.setDrawer(NowPlayingDrawer(page))
+            if !isNowPlayingPresented {
+                presentNowPlayingFromMiniPlayer()
+            }
+        }
+    }
+
+    /// Applies a `debug/sync` request through the coordinator's refresh entry points.
+    private func applySyncAutomationRequest() {
+        guard let mode = navigationCoordinator.pendingSyncMode else { return }
+        navigationCoordinator.pendingSyncMode = nil
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 700_000_000)
-            scheduler.endInteraction(.nowPlayingInteractive)
+            UserJourneyLogger.log(context: "automation", event: "syncStarted", details: ["mode": mode.rawValue])
+            switch mode {
+            case .full: await dependencies.syncCoordinator.syncAll()
+            case .incremental: await dependencies.syncCoordinator.syncAllIncremental()
+            }
+            UserJourneyLogger.log(context: "automation", event: "syncFinished", details: ["mode": mode.rawValue])
+        }
+    }
+
+    /// Applies a `debug/play` or `debug/transport` request through the transport calls.
+    private func applyPlaybackAutomationRequest() {
+        guard let request = navigationCoordinator.pendingPlaybackRequest else { return }
+        navigationCoordinator.pendingPlaybackRequest = nil
+        let playback = dependencies.playbackService
+        switch request.action {
+        case let .play(trackKeys, startIndex, collection):
+            Task { @MainActor in
+                let sourceKeys = dependencies.accountManager.enabledSources().map(\.compositeKey)
+                var tracks: [Track] = []
+                for key in trackKeys {
+                    var found: Track?
+                    for sourceKey in sourceKeys {
+                        // A full playback identity ("<source>||<ratingKey>") is accepted too.
+                        let ratingKey = key.components(separatedBy: "||").last ?? key
+                        if let cd = try? await dependencies.libraryRepository.fetchTrack(ratingKey: ratingKey, sourceCompositeKey: sourceKey) {
+                            found = Track(from: cd)
+                            break
+                        }
+                    }
+                    guard let found else {
+                        UserJourneyLogger.log(context: "automation", event: "playbackRequestFailed", details: ["reason": "trackNotFound", "track": key])
+                        return
+                    }
+                    tracks.append(found)
+                }
+                // Debug links can arrive within a second of a cold launch, before the Plex connection is
+                // resolved; settle it first so the request tests playback, not launch timing.
+                if tracks.indices.contains(startIndex),
+                    let serverKey = MediaSourceIdentity.serverSourceKey(from: tracks[startIndex].sourceCompositeKey)
+                {
+                    try? await dependencies.syncCoordinator.refreshConnection(forServerKey: serverKey)
+                }
+                if let collection {
+                    await playback.play(tracks: tracks, startingAt: startIndex, context: .media(
+                        source: collection.source, id: collection.id, sourceCompositeKey: nil, displayName: "Automation"))
+                } else {
+                    await playback.play(tracks: tracks, startingAt: startIndex)
+                }
+            }
+        case .pause: playback.pause()
+        case .resume: playback.resume()
+        case .next: playback.next()
+        case .previous: playback.previous()
+        case let .seek(seconds): playback.seek(to: seconds)
         }
     }
 
     private func dismissNowPlaying() {
-        let scheduler = DependencyContainer.shared.foregroundWorkScheduler
-        scheduler.beginInteraction(.nowPlayingInteractive)
-        withAnimation(.interactiveSpring(response: 0.4, dampingFraction: 0.9)) {
-            isNowPlayingPresented = false
-        }
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 700_000_000)
-            scheduler.endInteraction(.nowPlayingInteractive)
-        }
-        if supportsViewportNowPlayingPresentation {
-            completeNowPlayingDismissal()
-        }
+        setNowPlayingPresented(false)
     }
 
     private func syncSidebarSelection(to tab: TabItem) {
-        guard usesSidebarRootNavigationShell else { return }
+        guard usesNativeBrowse else { return }
         guard sidebarSelection?.correspondingTab != tab else { return }
 
         switch tab {
-        case .home, .songs, .artists, .albums, .genres, .playlists, .favorites, .search:
+        case .home, .songs, .artists, .albums, .genres, .playlists, .favorites, .search, .stats:
             clearSidebarPinPath()
             sidebarSelection = .library(tab)
         case .downloads, .settings:
@@ -454,14 +548,8 @@ public struct RootView: View {
         if usesNativeBrowse {
             clearSidebarPinPath()
             targetTab = NavigationCoordinator.targetTab(for: pending.destination)
+            navigationCoordinator.beginRouteTransition(in: targetTab)
             sidebarSelection = .library(targetTab)
-        } else if usesSidebarRootNavigationShell {
-            clearSidebarPinPath()
-            sidebarSelection = SidebarSelection.selection(
-                for: pending.destination,
-                fallback: sidebarSelection
-            )
-            targetTab = NavigationCoordinator.targetTab(for: pending.destination)
         } else {
             targetTab = pending.tab
         }
@@ -476,46 +564,6 @@ public struct RootView: View {
         else { return }
 
         navigationCoordinator.setPath([], for: tab)
-    }
-}
-
-private struct MediaSourceActionPicker: View {
-    let request: MediaSourceActionRequest
-    @ObservedObject var presenter: MediaSourceActionPresenter
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationView {
-            List(request.choices) { choice in
-                Button {
-                    presenter.choose(choice)
-                } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(choice.title)
-                            .foregroundColor(EnsembleDesign.Color.primaryText)
-                        Text(choice.source)
-                            .font(.caption)
-                            .foregroundColor(EnsembleDesign.Color.secondaryText)
-                        if let reason = choice.availability.reason, !choice.availability.isAvailable {
-                            Text(reason)
-                                .font(.caption)
-                                .foregroundColor(EnsembleDesign.Color.secondaryText)
-                        }
-                    }
-                }
-                .disabled(!choice.availability.isAvailable)
-                .accessibilityHint(choice.availability.reason ?? "")
-            }
-            .navigationTitle(request.title)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        presenter.cancel()
-                        dismiss()
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -568,7 +616,7 @@ private struct MacWindowNowPlayingChromeBridge: NSViewRepresentable {
         private weak var appliedWindow: NSWindow?
         private var didCaptureOriginalChrome = false
         private var originalTitle: String?
-        private var originalStyleMask: NSWindow.StyleMask?
+        private var originallyUsedFullSizeContentView = false
         private var originalTitleVisibility: NSWindow.TitleVisibility?
         private var originalTitlebarAppearsTransparent: Bool?
         private var originalTitlebarSeparatorStyle: NSTitlebarSeparatorStyle?
@@ -643,7 +691,7 @@ private struct MacWindowNowPlayingChromeBridge: NSViewRepresentable {
 
             didCaptureOriginalChrome = true
             originalTitle = window.title
-            originalStyleMask = window.styleMask
+            originallyUsedFullSizeContentView = window.styleMask.contains(.fullSizeContentView)
             originalTitleVisibility = window.titleVisibility
             originalTitlebarAppearsTransparent = window.titlebarAppearsTransparent
             originalTitlebarSeparatorStyle = window.titlebarSeparatorStyle
@@ -659,8 +707,8 @@ private struct MacWindowNowPlayingChromeBridge: NSViewRepresentable {
                 window.title = originalTitle
             }
 
-            if let originalStyleMask {
-                window.styleMask = originalStyleMask
+            if !originallyUsedFullSizeContentView && window.styleMask.contains(.fullSizeContentView) {
+                window.styleMask.remove(.fullSizeContentView)
             }
 
             if let originalTitleVisibility {
@@ -681,7 +729,6 @@ private struct MacWindowNowPlayingChromeBridge: NSViewRepresentable {
 
             didCaptureOriginalChrome = false
             originalTitle = nil
-            originalStyleMask = nil
             originalTitleVisibility = nil
             originalTitlebarAppearsTransparent = nil
             originalTitlebarSeparatorStyle = nil
@@ -853,4 +900,111 @@ private extension NSView {
         subviews + subviews.flatMap { $0.allDescendants() }
     }
 }
+#endif
+
+#if DEBUG
+/// Invisible element exposing playback state to UI tests (automation launches only).
+/// Value: `pid=123|state=playing|id=<ratingKey>|pos=12.3|dur=182.0|idx=0|count=5|mix=0|net=online(wifi)|err=|fb=|skip=0|src=stream|toast=`. `fb` is `marked` once the
+/// current track's original is known damaged and `forced` once it fell back to a transcode.
+private struct AutomationPlaybackProbe: View {
+    let playback: PlaybackService
+    let network: NetworkMonitor
+    let seededTrackIDs: [String]
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+            Color.clear
+                .frame(width: 2, height: 2)
+                .allowsHitTesting(false)
+                .accessibilityElement(children: .ignore)
+                .accessibilityIdentifier(AutomationIdentifiers.playbackProbe)
+                .accessibilityValue(value)
+        }
+    }
+
+    private var value: String {
+        var error = ""
+        let state: String
+        switch playback.playbackState {
+        case .stopped: state = "stopped"
+        case .loading: state = "loading"
+        case .buffering: state = "buffering"
+        case .playing: state = "playing"
+        case .paused: state = "paused"
+        case let .failed(message): state = "failed"; error = message.replacingOccurrences(of: "|", with: "/")
+        }
+        return [
+            "pid=\(ProcessInfo.processInfo.processIdentifier)",
+            "state=\(state)",
+            "id=\(playback.currentTrack?.id ?? "")",
+            "scopedID=\(playback.currentTrack?.sourceScopedID.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")",
+            "sharedSeed=\(seededTrackIDs.compactMap { $0.addingPercentEncoding(withAllowedCharacters: .alphanumerics) }.joined(separator: ","))",
+            "pos=\(String(format: "%.1f", playback.currentTimeValue))",
+            "dur=\(String(format: "%.1f", playback.duration))",
+            "idx=\(playback.currentQueueIndex)",
+            "count=\(playback.queue.count)",
+            "mix=\(playback.isSmartMixTransitionActive ? 1 : 0)",
+            "net=\(network.networkState)".replacingOccurrences(of: " ", with: ""),
+            "err=\(error)",
+            "fb=\(playback.automationFallbackStatus)",
+            "skip=\(playback.automationReachedBySkippingFailure ? 1 : 0)",
+            "src=\(playback.automationPlaybackSource)",
+            "toast=\((playback.automationToastTitle ?? "").replacingOccurrences(of: "|", with: "/"))",
+        ].joined(separator: "|")
+    }
+}
+
+/// Invisible element exposing the listening log, sign-in and sync state to UI tests (automation launches only).
+/// Value: `signin=signedIn|accounts=1|syncing=0|enabled=1|rows=12|ensemble=2|plexHistory=10|appleCountDelta=0|`
+/// then, for the newest row Ensemble recorded itself, `latest.id`, `latest.track`, `latest.secs`, `latest.dur`,
+/// `latest.completed`, `latest.skipped`, `latest.origin`, `latest.ctxKind`, `latest.ctxID`, `latest.device`, `latest.platform`.
+private struct AutomationListeningProbe: View {
+    let dependencies: DependencyContainer
+    @State private var value = "starting"
+
+    var body: some View {
+        Color.clear
+            .frame(width: 2, height: 2)
+            .allowsHitTesting(false)
+            .accessibilityElement(children: .ignore)
+            .accessibilityIdentifier(AutomationIdentifiers.listeningProbe)
+            .accessibilityValue(value)
+            .task {
+                while !Task.isCancelled {
+                    value = await snapshot()
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+            }
+    }
+
+    private func snapshot() async -> String {
+        var fields = [
+            "signin=\(AutomationSignIn.status.replacingOccurrences(of: "|", with: "/"))",
+            "accounts=\(dependencies.accountManager.plexAccounts.count)",
+            "syncing=\(dependencies.syncCoordinator.isSyncing ? 1 : 0)",
+            "enabled=\(SettingsManager.isListeningHistoryEnabled() ? 1 : 0)",
+        ]
+        guard let repository = dependencies.listeningHistoryRepository as? ListeningHistoryRepository,
+              let log = try? await repository.automationSnapshot() else { return (fields + ["rows=unavailable"]).joined(separator: "|") }
+        fields.append("rows=\(log.rows)")
+        for origin in ["ensemble", "plexHistory", "appleCountDelta"] { fields.append("\(origin)=\(log.rowsByOrigin[origin] ?? 0)") }
+        if let row = log.latestEnsemble {
+            fields += [
+                "latest.id=\(row.id)",
+                "latest.track=\(row.trackKey)",
+                "latest.secs=\(String(format: "%.1f", row.secondsListened))",
+                "latest.dur=\(String(format: "%.1f", row.duration))",
+                "latest.completed=\(row.completed ? 1 : 0)",
+                "latest.skipped=\(row.skipped ? 1 : 0)",
+                "latest.origin=\(row.origin.rawValue)",
+                "latest.ctxKind=\(row.contextKind ?? "")",
+                "latest.ctxID=\(row.contextID ?? "")",
+                "latest.device=\((row.deviceName ?? "").replacingOccurrences(of: "|", with: "/"))",
+                "latest.platform=\(row.devicePlatform ?? "")",
+            ]
+        }
+        return fields.joined(separator: "|")
+    }
+}
+#endif
 #endif

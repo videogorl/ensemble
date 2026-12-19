@@ -1,4 +1,6 @@
+import EnsembleSupport
 import Foundation
+import Observation
 import Combine
 #if canImport(UIKit)
 import UIKit
@@ -9,10 +11,11 @@ import AppKit
 /// Manages local persistence of the user profile (name + avatar image).
 /// Profile data is stored as JSON + image file in App Support/Ensemble/Profile/.
 @MainActor
-public final class UserProfileStore: ObservableObject {
+@Observable
+public final class UserProfileStore {
     // MARK: - Published State
 
-    @Published public private(set) var profile: UserProfile
+    public private(set) var profile: UserProfile
 
     // MARK: - File Paths
 
@@ -154,8 +157,7 @@ public final class UserProfileStore: ObservableObject {
     }
 
     private static func defaultProfileDirectory() -> URL {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        return appSupport.appendingPathComponent("Ensemble/Profile")
+        return EnsembleDirectories.applicationSupport.appendingPathComponent("Ensemble/Profile")
     }
 
     private func loadProfile() {

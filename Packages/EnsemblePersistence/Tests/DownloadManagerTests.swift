@@ -70,6 +70,22 @@ final class DownloadManagerTests: XCTestCase {
         XCTAssertEqual(row.quality, "original")
     }
 
+    func testDownloadUsageGroupsCompletedDownloadsBySource() async throws {
+        let stack = CoreDataStack.inMemory()
+        let repository = LibraryRepository(coreDataStack: stack)
+        let manager = DownloadManager(coreDataStack: stack)
+        for (key, source, size) in [("a1", sourceA, Int64(10)), ("a2", sourceA, 5), ("b1", sourceB, 7)] {
+            try await seedTrack(ratingKey: key, sourceCompositeKey: source, repository: repository)
+            let row = try await manager.createDownload(forTrackRatingKey: key, sourceCompositeKey: source, quality: "high")
+            try await manager.completeDownload(row.objectID, filePath: "\(key).mp3", fileSize: size, quality: "high")
+        }
+        try await seedTrack(ratingKey: "pending", sourceCompositeKey: sourceA, repository: repository)
+        _ = try await manager.createDownload(forTrackRatingKey: "pending", sourceCompositeKey: sourceA, quality: "high")
+
+        let usage = try await manager.downloadUsageBySource()
+        XCTAssertEqual(usage, [sourceA: DownloadUsage(size: 15, count: 2), sourceB: DownloadUsage(size: 7, count: 1)])
+    }
+
     func testDeferredDownloadDoesNotBlockTheNextTrack() async throws {
         let stack = CoreDataStack.inMemory()
         let repository = LibraryRepository(coreDataStack: stack)
@@ -445,7 +461,7 @@ final class DownloadManagerTests: XCTestCase {
         let completed = try XCTUnwrap(fetchedCompleted)
         let failed = try XCTUnwrap(fetchedFailed)
 
-        try await downloadManager.updateDownloadStatus(downloading.objectID, status: .downloading)
+        try await downloadManager.updateDownloadStatus(downloading.objectID, status: .downloading, quality: nil)
         try await downloadManager.completeDownload(
             completed.objectID,
             filePath: "completed.mp3",
@@ -566,7 +582,9 @@ final class DownloadManagerTests: XCTestCase {
         XCTAssertNil(track.localFilePath)
     }
 
-    func testRemoveOrphanedDownloadFilesRemovesUnreferencedFilesAndSidecars() async throws {
+    /// Old unreferenced files go; an install's staging file and a file installed
+    /// moments ago, before its record is completed, stay.
+    func testRemoveOrphanedDownloadFilesRemovesOnlySettledUnreferencedFiles() async throws {
         let stack = CoreDataStack.inMemory()
         let libraryRepository = LibraryRepository(coreDataStack: stack)
         let downloadManager = DownloadManager(coreDataStack: stack)
@@ -578,7 +596,12 @@ final class DownloadManagerTests: XCTestCase {
         let referencedSidecarURL = DownloadManager.downloadsDirectory.appendingPathComponent(referencedFilename + ".freq")
         let orphanURL = DownloadManager.downloadsDirectory.appendingPathComponent(orphanFilename)
         let orphanSidecarURL = DownloadManager.downloadsDirectory.appendingPathComponent(orphanSidecarFilename)
+        let stagingURL = DownloadManager.downloadsDirectory
+            .appendingPathComponent(".staged-\(suffix).mp3.installing-\(UUID().uuidString)")
+        let justInstalledURL = DownloadManager.downloadsDirectory.appendingPathComponent("installed-\(suffix).mp3")
         defer {
+            try? FileManager.default.removeItem(at: stagingURL)
+            try? FileManager.default.removeItem(at: justInstalledURL)
             try? FileManager.default.removeItem(at: referencedURL)
             try? FileManager.default.removeItem(at: referencedSidecarURL)
             try? FileManager.default.removeItem(at: orphanURL)
@@ -589,6 +612,12 @@ final class DownloadManagerTests: XCTestCase {
         try Data([0x02]).write(to: referencedSidecarURL)
         try Data([0x03]).write(to: orphanURL)
         try Data([0x04]).write(to: orphanSidecarURL)
+        try Data([0x05]).write(to: stagingURL)
+        try Data([0x06]).write(to: justInstalledURL)
+        let settled = Date().addingTimeInterval(-2 * DownloadManager.orphanFileGracePeriod)
+        for url in [orphanURL, orphanSidecarURL, stagingURL] {
+            try FileManager.default.setAttributes([.modificationDate: settled], ofItemAtPath: url.path)
+        }
         try await seedTrack(ratingKey: "302", sourceCompositeKey: sourceA, repository: libraryRepository)
         let download = try await downloadManager.createDownload(
             forTrackRatingKey: "302",
@@ -609,6 +638,8 @@ final class DownloadManagerTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: referencedSidecarURL.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: orphanURL.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: orphanSidecarURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: stagingURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: justInstalledURL.path))
     }
 
     func testRepairDownloadsHealsMetadataWithoutChangingOrdinaryFetches() async throws {

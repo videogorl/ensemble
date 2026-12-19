@@ -52,8 +52,8 @@ extension LibraryRepository {
             source.accountId = accountId
             source.serverId = serverId
             source.libraryId = libraryId
-            source.displayName = displayName
-            source.accountName = accountName
+            if let displayName { source.displayName = displayName }
+            if let accountName { source.accountName = accountName }
 
             try context.save()
         }
@@ -81,6 +81,7 @@ extension LibraryRepository {
     }
 
     public func deleteAllData(forSourceCompositeKey sourceKey: String) async throws {
+        guard coreDataStack.finishMembershipBackfill() else { throw CoreDataStack.MembershipBackfillPendingError() }
         try await coreDataStack.performBackgroundContext { context in
             for entityName in ["CDTrack", "CDAlbum", "CDArtist", "CDGenre", "CDMood", "CDPlaylist"] {
                 let request = NSFetchRequest<NSManagedObject>(entityName: entityName)
@@ -98,6 +99,23 @@ extension LibraryRepository {
             }
 
             try context.save()
+        }
+    }
+
+    /// Whether `deleteAllData(forSourceCompositeKey:)` would remove anything: a row of any
+    /// source-owned entity or the source row itself. One limit-1 fetch per entity.
+    public func hasStoredData(forSourceCompositeKey sourceKey: String) async throws -> Bool {
+        try await coreDataStack.performBackgroundContext { context in
+            for entityName in ["CDTrack", "CDAlbum", "CDArtist", "CDGenre", "CDMood", "CDPlaylist"] {
+                let request = NSFetchRequest<NSFetchRequestResult>(entityName: entityName)
+                request.predicate = NSPredicate(format: "sourceCompositeKey == %@", sourceKey)
+                request.fetchLimit = 1
+                if try context.count(for: request) > 0 { return true }
+            }
+            let sourceRequest = CDMusicSource.fetchRequest()
+            sourceRequest.predicate = NSPredicate(format: "compositeKey == %@", sourceKey)
+            sourceRequest.fetchLimit = 1
+            return try context.count(for: sourceRequest) > 0
         }
     }
 
@@ -159,6 +177,7 @@ extension LibraryRepository {
     }
 
     public func deleteAllLibraryData() async throws {
+        guard coreDataStack.finishMembershipBackfill() else { throw CoreDataStack.MembershipBackfillPendingError() }
         do {
             try await coreDataStack.performBackgroundContext { context in
                 // Delete all library/cache entities regardless of source.
@@ -236,7 +255,9 @@ extension LibraryRepository {
         artworkType: ArtworkType,
         ratingKey: @escaping (Item) -> String
     ) async throws -> Int {
-        try await coreDataStack.performBackgroundContext { context in
+        // Cleanup: defer it while membership keys are unfinished (see finishMembershipBackfill).
+        guard coreDataStack.finishMembershipBackfill() else { return 0 }
+        return try await coreDataStack.performBackgroundContext { context in
             request.predicate = RepositoryPredicates.sourceScopedOrphan(
                 sourceKey: sourceKey,
                 validRatingKeys: validRatingKeys
@@ -384,68 +405,23 @@ extension LibraryRepository {
         }
     }
 
-    /// Fetch all artist ratingKey -> dateModified pairs for a source (single query for change detection)
-    public func fetchArtistTimestamps(forSource sourceKey: String) async throws -> [String: Date] {
-        try await coreDataStack.performBackgroundContext { context in
-            let request: NSFetchRequest<CDArtist> = CDArtist.fetchRequest()
-            request.predicate = NSPredicate(format: "sourceCompositeKey == %@", sourceKey)
-            request.propertiesToFetch = ["ratingKey", "dateModified"]
-            let artists = try context.fetch(request)
-            var result: [String: Date] = [:]
-            result.reserveCapacity(artists.count)
-            for artist in artists {
-                // Use distantPast for nil dateModified so we can detect existence
-                result[artist.ratingKey] = artist.dateModified ?? Date.distantPast
-            }
-            return result
-        }
-    }
-
-    /// Fetch all album ratingKey -> dateModified pairs for a source (single query for change detection)
-    public func fetchAlbumTimestamps(forSource sourceKey: String) async throws -> [String: Date] {
-        try await coreDataStack.performBackgroundContext { context in
-            let request: NSFetchRequest<CDAlbum> = CDAlbum.fetchRequest()
-            request.predicate = NSPredicate(format: "sourceCompositeKey == %@", sourceKey)
-            request.propertiesToFetch = ["ratingKey", "dateModified"]
-            let albums = try context.fetch(request)
-            var result: [String: Date] = [:]
-            result.reserveCapacity(albums.count)
-            for album in albums {
-                // Use distantPast for nil dateModified so we can detect existence
-                result[album.ratingKey] = album.dateModified ?? Date.distantPast
-            }
-            return result
-        }
-    }
-
-    /// Fetch all track ratingKey -> dateModified pairs for a source (single query for change detection)
-    public func fetchTrackTimestamps(forSource sourceKey: String) async throws -> [String: Date] {
+    /// Fetches each track's modification date, rating and album key without comparing full metadata.
+    public func fetchTrackSummaries(forSource sourceKey: String) async throws -> [String: TrackSyncSummary] {
         try await coreDataStack.performBackgroundContext { context in
             let request: NSFetchRequest<CDTrack> = CDTrack.fetchRequest()
             request.predicate = NSPredicate(format: "sourceCompositeKey == %@", sourceKey)
-            request.propertiesToFetch = ["ratingKey", "dateModified"]
+            request.propertiesToFetch = ["ratingKey", "dateModified", "rating"]
+            request.relationshipKeyPathsForPrefetching = ["album"]
             let tracks = try context.fetch(request)
-            var result: [String: Date] = [:]
+            var result: [String: TrackSyncSummary] = [:]
             result.reserveCapacity(tracks.count)
             for track in tracks {
-                // Use distantPast for nil dateModified so we can detect existence
-                result[track.ratingKey] = track.dateModified ?? Date.distantPast
-            }
-            return result
-        }
-    }
-
-    /// Fetch all track ratingKey -> rating pairs for a source (for detecting rating changes)
-    public func fetchTrackRatings(forSource sourceKey: String) async throws -> [String: Int16] {
-        try await coreDataStack.performBackgroundContext { context in
-            let request: NSFetchRequest<CDTrack> = CDTrack.fetchRequest()
-            request.predicate = NSPredicate(format: "sourceCompositeKey == %@", sourceKey)
-            request.propertiesToFetch = ["ratingKey", "rating"]
-            let tracks = try context.fetch(request)
-            var result: [String: Int16] = [:]
-            result.reserveCapacity(tracks.count)
-            for track in tracks {
-                result[track.ratingKey] = track.rating
+                result[track.ratingKey] = TrackSyncSummary(
+                    // distantPast marks a stored row with no date, so existence stays detectable.
+                    dateModified: track.dateModified ?? .distantPast,
+                    rating: track.rating,
+                    albumRatingKey: track.album?.ratingKey
+                )
             }
             return result
         }
@@ -463,6 +439,33 @@ extension LibraryRepository {
     }
 
     // MARK: - Batch Upserts
+
+    public func batchUpdateAlbumTrackCounts(_ counts: [String: Int], forSource sourceKey: String) async throws -> Int {
+        guard !counts.isEmpty else { return 0 }
+        guard counts.values.allSatisfy({ $0 >= 0 && $0 <= Int(Int32.max) }) else {
+            throw NSError(domain: "LibraryRepository", code: 2, userInfo: [
+                NSLocalizedDescriptionKey: "Album track counts must fit a nonnegative Int32."
+            ])
+        }
+        return try await coreDataStack.performBackgroundContext { context in
+            let request: NSFetchRequest<CDAlbum> = CDAlbum.fetchRequest()
+            request.predicate = Self.sourceScopedPredicate(sourceKey: sourceKey, ratingKeys: Set(counts.keys))
+            request.fetchBatchSize = 200
+            let albums = try context.fetch(request)
+            let now = Date()
+            var changedCount = 0
+            for album in albums {
+                guard let count = counts[album.ratingKey], album.trackCount != Int32(count) else { continue }
+                album.trackCount = Int32(count)
+                album.updatedAt = now
+                changedCount += 1
+            }
+            if changedCount > 0 {
+                try context.save()
+            }
+            return changedCount
+        }
+    }
 
     /// Upsert all artists in a single background context with one save.
     /// Much faster than per-item upserts for full sync (eliminates N individual fetches + saves).

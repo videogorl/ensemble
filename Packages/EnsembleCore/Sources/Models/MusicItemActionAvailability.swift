@@ -85,6 +85,21 @@ public extension Track {
             return .unavailable(reason: "This action is not available for tracks.")
         }
     }
+
+    /// Whether the rating can change from `current` to `choice`. Keeping the
+    /// current rating needs no change, so only the source's favorite support matters.
+    func ratingAvailability(
+        for choice: MediaRating,
+        current: MediaRating
+    ) -> MusicItemActionAvailability {
+        let clearsRating = choice == .unrated && current != .unrated
+        let favoriteAvailability = actionAvailability(for: .favorite, isFavorited: clearsRating)
+        guard choice == .disliked, favoriteAvailability.isAvailable,
+              !sourceCapabilities.supportsDislikes else { return favoriteAvailability }
+        return .unavailable(
+            reason: "\(sourceCapabilities.displayName) songs cannot be disliked in Ensemble."
+        )
+    }
 }
 
 public extension Album {
@@ -150,6 +165,7 @@ public extension Artist {
 
 public extension Playlist {
     func actionAvailability(for action: MusicItemAction) -> MusicItemActionAvailability {
+        if cloudPlaylistID != nil, action == .download || action == .favorite { return .available }
         guard let sourceCapabilities else { return unknownSourceAvailability }
         switch action {
         case .addItems:

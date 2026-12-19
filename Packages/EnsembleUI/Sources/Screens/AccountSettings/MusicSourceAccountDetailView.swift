@@ -4,15 +4,22 @@ import SwiftUI
 
 /// Account-level source detail screen for managing server libraries and sync operations.
 public struct MusicSourceAccountDetailView: View {
-    @StateObject private var viewModel: MusicSourceAccountDetailViewModel
-    @ObservedObject private var settingsManager = DependencyContainer.shared.settingsManager
+    @Environment(DependencyContainer.self) private var dependencies
+    @State private var viewModel: MusicSourceAccountDetailViewModel
+    private var settingsManager: SettingsManager { dependencies.settingsManager }
     @Environment(\.dismiss) private var dismiss
     @State private var showingRemoveSourceAlert = false
 
-    public init(accountId: String) {
-        self._viewModel = StateObject(
-            wrappedValue: DependencyContainer.shared.makeMusicSourceAccountDetailViewModel(accountId: accountId)
-        )
+    public init(accountId: String, dependencies: DependencyContainer) {
+        self._viewModel = State(initialValue: MusicSourceAccountDetailViewModel(
+            accountId: accountId,
+            accountManager: dependencies.accountManager,
+            accountDiscoveryService: dependencies.accountDiscoveryService,
+            syncCoordinator: dependencies.syncCoordinator,
+            mutationCoordinator: dependencies.mutationCoordinator,
+            webSocketCoordinator: dependencies.webSocketCoordinator,
+            libraryRepository: dependencies.libraryRepository
+        ))
     }
 
     public var body: some View {
@@ -23,7 +30,6 @@ public struct MusicSourceAccountDetailView: View {
         } regularContent: {
             accountCardSections
         }
-        .miniPlayerBottomSpacing()
         .alert("Remove Source", isPresented: $showingRemoveSourceAlert) {
             Button("Cancel", role: .cancel) {}
             Button("Remove", role: .destructive) {
@@ -38,6 +44,7 @@ public struct MusicSourceAccountDetailView: View {
             Text("This removes the source account and clears synced library data from this source.")
         }
         .task {
+            viewModel.start()
             await viewModel.performInitialRefreshIfNeeded()
         }
     }
@@ -165,11 +172,15 @@ public struct MusicSourceAccountDetailView: View {
     }
 
     private var pendingChangesLink: some View {
+        #if os(tvOS)
+        EmptyView() // The pending-changes list is not part of the TV app.
+        #else
         NavigationLink {
-            PendingMutationsView()
+            PendingMutationsView(dependencies: dependencies)
         } label: {
             PendingChangesRow(count: viewModel.pendingMutationCount)
         }
+        #endif
     }
 
     private func serverHeader(_ server: MusicSourceAccountDetailViewModel.ServerSection) -> some View {
@@ -369,6 +380,10 @@ private struct LibrarySyncStatusRow: View {
     let row: MusicSourceAccountDetailViewModel.LibraryRow
     let onToggle: () -> Void
 
+    #if os(macOS)
+    private static let macMinimumHitHeight: CGFloat = 28
+    #endif
+
     var body: some View {
         VStack(alignment: .leading, spacing: EnsembleScaffold.UtilityRow.rowSpacing) {
             Button(action: onToggle) {
@@ -388,6 +403,9 @@ private struct LibrarySyncStatusRow: View {
                             .foregroundColor(EnsembleDesign.Color.accent)
                     }
                 }
+                #if os(macOS)
+                .frame(maxWidth: .infinity, minHeight: Self.macMinimumHitHeight, alignment: .leading)
+                #endif
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

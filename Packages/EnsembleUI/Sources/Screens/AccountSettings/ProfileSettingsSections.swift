@@ -8,25 +8,15 @@ import SwiftUI
 struct MusicSourceAccountRow: View {
     let sourceType: MusicSourceType
     let sourceName: String
-    let accountIdentifier: String
+    let subtitle: String?
 
     var body: some View {
-        Label {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(sourceName)
-                Text(accountIdentifier)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        } icon: {
-            Image(sourceType == .plex ? "PlexSourceIcon" : "AppleMusicSourceIcon")
-                .resizable()
-                .scaledToFit()
-                .padding(sourceType == .plex ? 3 : 0)
-                .frame(width: 30, height: 30)
-                .background(sourceType == .plex ? Color.black : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .frame(width: EnsembleScaffold.UtilityRow.iconLaneWidth)
+        EnsembleUtilityRowLabel(title: sourceName, subtitle: subtitle) {
+            EnsembleUtilitySourceTile(
+                imageName: sourceType == .plex ? "PlexSourceIcon" : "AppleMusicSourceIcon",
+                background: sourceType == .plex ? .black : .clear,
+                inset: sourceType == .plex ? 3 : 0
+            )
         }
     }
 }
@@ -34,7 +24,7 @@ struct MusicSourceAccountRow: View {
 // MARK: - Audio Quality Settings
 
 struct AudioQualitySettingsView: View {
-    @Environment(\.dependencies) private var deps
+    @Environment(DependencyContainer.self) private var deps
     @AppStorage(AudioQualityPreference.streamingQualityKey)
     private var streamingQuality = AudioQualityPreference.defaultStreamingQuality
     @AppStorage(AudioQualityPreference.allowStreamingOnCellularKey)
@@ -116,7 +106,7 @@ struct AudioQualitySettingsView: View {
             }
         }
         .onChange(of: allowStreamingOnCellular) { _ in
-            NotificationCenter.default.post(name: AudioQualityPreference.cellularStreamingPolicyDidChange, object: nil)
+            deps.trackAvailabilityResolver.cellularStreamingPolicyDidChange()
         }
         .onChange(of: allowCellularDownloads) { _ in
             Task {
@@ -156,10 +146,17 @@ struct AudioQualitySettingsView: View {
 // MARK: - SmartMix Settings
 
 struct SmartMixSettingsView: View {
-    private let playbackService = DependencyContainer.shared.playbackService
-    @ObservedObject private var accountManager = DependencyContainer.shared.accountManager
-    @State private var isSmartMixEnabled = DependencyContainer.shared.playbackService.isSmartMixEnabled
-    @State private var isSmartMixDisabledForAlbums = DependencyContainer.shared.playbackService.isSmartMixDisabledForAlbums
+    @Environment(DependencyContainer.self) private var dependencies
+    private var playbackService: PlaybackService { dependencies.playbackService }
+    private var accountManager: AccountManager { dependencies.accountManager }
+    // Playback is not observable: read it directly until the snapshot stream reports.
+    @State private var streamedSmartMixEnabled: Bool?
+    @State private var streamedSmartMixDisabledForAlbums: Bool?
+    @State private var streamedSmartShuffleEnabled: Bool?
+    private var isSmartMixEnabled: Bool { streamedSmartMixEnabled ?? playbackService.isSmartMixEnabled }
+    private var isSmartMixDisabledForAlbums: Bool {
+        streamedSmartMixDisabledForAlbums ?? playbackService.isSmartMixDisabledForAlbums
+    }
 
     var body: some View {
         EnsembleAdaptiveUtilityScaffold(title: "SmartMix") {
@@ -172,6 +169,12 @@ struct SmartMixSettingsView: View {
                     albumToggle
                 } footer: {
                     Text("Keep consecutive tracks from the same album gapless.")
+                }
+
+                Section {
+                    smartShuffleToggle
+                } footer: {
+                    Text(Self.smartShuffleFooter)
                 }
 
                 if let notice = accountManager.smartMixCrossSourceNotice {
@@ -194,6 +197,16 @@ struct SmartMixSettingsView: View {
                     }
                 }
 
+                EnsembleUtilityCardSection(nil) {
+                    EnsembleUtilityCardRow {
+                        smartShuffleToggle
+                    }
+                }
+
+                Text(Self.smartShuffleFooter)
+                    .font(EnsembleDesign.Typography.stateMessage)
+                    .foregroundColor(EnsembleDesign.Color.secondaryText)
+
                 if let notice = accountManager.smartMixCrossSourceNotice {
                     Text(notice)
                         .font(EnsembleDesign.Typography.stateMessage)
@@ -201,13 +214,18 @@ struct SmartMixSettingsView: View {
                 }
             }
         }
-        .onReceive(playbackService.smartMixEnabledPublisher) { isEnabled in
-            guard isSmartMixEnabled != isEnabled else { return }
-            isSmartMixEnabled = isEnabled
-        }
-        .onReceive(playbackService.smartMixDisabledForAlbumsPublisher) { isDisabled in
-            guard isSmartMixDisabledForAlbums != isDisabled else { return }
-            isSmartMixDisabledForAlbums = isDisabled
+        .task {
+            for await snapshot in playbackService.snapshots() {
+                if streamedSmartMixEnabled != snapshot.isSmartMixEnabled {
+                    streamedSmartMixEnabled = snapshot.isSmartMixEnabled
+                }
+                if streamedSmartMixDisabledForAlbums != snapshot.isSmartMixDisabledForAlbums {
+                    streamedSmartMixDisabledForAlbums = snapshot.isSmartMixDisabledForAlbums
+                }
+                if streamedSmartShuffleEnabled != snapshot.isSmartShuffleEnabled {
+                    streamedSmartShuffleEnabled = snapshot.isSmartShuffleEnabled
+                }
+            }
         }
     }
 
@@ -239,12 +257,32 @@ struct SmartMixSettingsView: View {
         }
         .disabled(!isSmartMixEnabled)
     }
+
+    private static let smartShuffleFooter =
+        "Shuffle puts songs with a similar sound, tempo and key next to each other, keeps an album or an artist "
+            + "apart, and leaves out songs you dislike."
+
+    private var smartShuffleToggle: some View {
+        Toggle(isOn: Binding(
+            get: { streamedSmartShuffleEnabled ?? playbackService.isSmartShuffleEnabled },
+            set: playbackService.setSmartShuffleEnabled
+        )) {
+            EnsembleUtilityRowLabel(
+                iconSystemName: "shuffle",
+                title: "Smart Shuffle",
+                subtitle: "Shuffle similar songs together",
+                iconColor: EnsembleDesign.Color.primaryText
+            )
+        }
+        .accessibilityIdentifier("settings.smartShuffle.toggle")
+    }
 }
 
 // MARK: - Merging Settings
 
 struct MergingSettingsView: View {
-    @ObservedObject private var settingsManager = DependencyContainer.shared.settingsManager
+    @Environment(DependencyContainer.self) private var dependencies
+    private var settingsManager: SettingsManager { dependencies.settingsManager }
 
     var body: some View {
         EnsembleAdaptiveUtilityScaffold(title: "Merging") {
@@ -315,9 +353,8 @@ struct MergingSettingsView: View {
 // MARK: - Connection Policy Settings
 
 struct ConnectionPolicySettingsView: View {
-    @ObservedObject private var settingsManager = DependencyContainer.shared.settingsManager
-    private let accountManager = DependencyContainer.shared.accountManager
-    private let syncCoordinator = DependencyContainer.shared.syncCoordinator
+    @Environment(DependencyContainer.self) private var dependencies
+    private var settingsManager: SettingsManager { dependencies.settingsManager }
 
     var body: some View {
         EnsembleAdaptiveUtilityScaffold(title: "Connection Security") {
@@ -325,13 +362,13 @@ struct ConnectionPolicySettingsView: View {
                 Section {
                     policyPicker
                 } footer: {
-                    Text("Changing this setting rebuilds server connection candidates and refreshes provider routing.")
+                    Text("Ensemble applies this setting when connecting to your servers.")
                 }
             }
         } regularContent: {
             EnsembleUtilityCardSection(
                 nil,
-                footer: "Changing this setting rebuilds server connection candidates and refreshes provider routing."
+                footer: "Ensemble applies this setting when connecting to your servers."
             ) {
                 EnsembleUtilityCardRow {
                     policyPicker
@@ -360,8 +397,6 @@ struct ConnectionPolicySettingsView: View {
             get: { settingsManager.allowInsecureConnectionsPolicy },
             set: { newPolicy in
                 settingsManager.setAllowInsecureConnectionsPolicy(newPolicy)
-                accountManager.clearAPIClientCache()
-                syncCoordinator.refreshProviders()
             }
         )
     }

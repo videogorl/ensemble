@@ -1,20 +1,23 @@
+#if !os(tvOS)
 import EnsembleDesignTokens
 import EnsembleCore
 import SwiftUI
 
 public struct DownloadManagerSettingsView: View {
-    @StateObject private var viewModel: DownloadManagerSettingsViewModel
-    @Environment(\.dependencies) private var deps
+    @State private var viewModel: DownloadManagerSettingsViewModel
+    @Environment(DependencyContainer.self) private var deps
     @AppStorage(AudioQualityPreference.downloadQualityKey)
     private var downloadQuality = AudioQualityPreference.defaultDownloadQuality
     @AppStorage(DownloadSettingsPreference.allowCellularDownloadsKey)
     private var allowCellularDownloads = DownloadSettingsPreference.defaultAllowCellularDownloads
     @State private var showRemoveAllConfirmation = false
 
-    public init() {
-        self._viewModel = StateObject(
-            wrappedValue: DependencyContainer.shared.makeDownloadManagerSettingsViewModel()
-        )
+    public init(dependencies: DependencyContainer) {
+        self._viewModel = State(initialValue: DownloadManagerSettingsViewModel(
+            offlineDownloadService: dependencies.offlineDownloadService,
+            targetRepository: dependencies.offlineDownloadTargetRepository,
+            downloadManager: dependencies.downloadManager
+        ))
     }
 
     public var body: some View {
@@ -92,7 +95,6 @@ public struct DownloadManagerSettingsView: View {
         #else
         .listStyle(.inset)
         #endif
-        .miniPlayerBottomSpacing()
         .alert("Remove All Downloads?", isPresented: $showRemoveAllConfirmation) {
             Button("Remove All", role: .destructive) {
                 Task {
@@ -108,6 +110,7 @@ public struct DownloadManagerSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .task {
+            viewModel.start()
             await viewModel.refresh()
         }
         .onChange(of: allowCellularDownloads) { _ in
@@ -139,3 +142,4 @@ public struct DownloadManagerSettingsView: View {
         }
     }
 }
+#endif

@@ -13,8 +13,69 @@ public enum EnsembleQueuePreviousNavigationTarget: Equatable, Sendable {
     case historyIndex(Int)
 }
 
+public enum EnsembleQueueRepeat: Equatable, Sendable {
+    case off
+    case all
+    case one
+}
+
+public enum EnsembleQueueAdvanceTrigger: Equatable, Sendable {
+    /// The current item finished playing.
+    case naturalEnd
+    /// The user, a remote command, or another explicit skip asked for the next item.
+    case next
+}
+
+/// What follows the current item. Every advance path on every engine asks this.
+public enum EnsembleQueueAdvance: Equatable, Sendable {
+    /// Play the current item again (natural end under Repeat One).
+    case repeatCurrent
+    /// Play the item at `index`. `wrapped` is true when it comes from the start of the queue.
+    case item(index: Int, wrapped: Bool)
+    /// Nothing queued follows; autoplay may supply the next item.
+    case continuation
+    /// Nothing follows: stay on the current item, paused at the start, and keep the queue.
+    case endOfQueue
+    /// Later items exist but none can play now; report it instead of ending.
+    case unavailable
+}
+
 public enum EnsembleQueuePolicy {
     public static let displayLimit = 50
+
+    /// The one rule for what follows the current item.
+    ///
+    /// Repeat One holds only a natural end; Next leaves the item, and at the end of
+    /// the queue wraps exactly as Repeat All does. Wrapping is decided before
+    /// autoplay, so Repeat All never hands over to a continuation.
+    public static func advance(
+        after currentIndex: Int,
+        count: Int,
+        trigger: EnsembleQueueAdvanceTrigger,
+        repeatMode: EnsembleQueueRepeat,
+        isAutoplayEnabled: Bool,
+        isPlayable: (Int) -> Bool
+    ) -> EnsembleQueueAdvance {
+        guard count > 0 else { return .endOfQueue }
+        if trigger == .naturalEnd, repeatMode == .one, (0 ..< count).contains(currentIndex) {
+            return .repeatCurrent
+        }
+
+        let searchStart = max(currentIndex + 1, 0)
+        if searchStart < count, let index = (searchStart ..< count).first(where: isPlayable) {
+            return .item(index: index, wrapped: false)
+        }
+
+        let wraps = repeatMode == .all || (repeatMode == .one && trigger == .next)
+        if wraps, let index = (0 ..< count).first(where: isPlayable) {
+            return .item(index: index, wrapped: true)
+        }
+
+        if trigger == .next, searchStart < count {
+            return .unavailable
+        }
+        return isAutoplayEnabled ? .continuation : .endOfQueue
+    }
 
     public static func nextRepeatRawValue(current: Int, caseCount: Int) -> Int {
         guard caseCount > 0 else { return 0 }
@@ -115,6 +176,37 @@ public enum EnsembleQueuePolicy {
         return ([currentItem] + candidates + autoplayItems, 0)
     }
 
+    /// Carries a reorder made while shuffled into the unshuffled order, so turning
+    /// shuffle off keeps the moved item beside the neighbour it was dropped next to.
+    public static func unshuffledOrder<Item>(
+        _ original: [Item],
+        carryingMoveOf movedIdentity: String,
+        in queue: [Item],
+        identity: (Item) -> String
+    ) -> [Item] {
+        guard let originalIndex = original.firstIndex(where: { identity($0) == movedIdentity }),
+              let queueIndex = queue.firstIndex(where: { identity($0) == movedIdentity }) else {
+            return original
+        }
+
+        var reordered = original
+        let item = reordered.remove(at: originalIndex)
+        func index(of neighbour: Int) -> Int? {
+            guard queue.indices.contains(neighbour) else { return nil }
+            let neighbourIdentity = identity(queue[neighbour])
+            return reordered.firstIndex { identity($0) == neighbourIdentity }
+        }
+
+        if let predecessor = index(of: queueIndex - 1) {
+            reordered.insert(item, at: predecessor + 1)
+        } else if let successor = index(of: queueIndex + 1) {
+            reordered.insert(item, at: successor)
+        } else {
+            reordered.insert(item, at: originalIndex)
+        }
+        return reordered
+    }
+
     public static func restoredIndex<Item>(
         in queue: [Item],
         currentIdentity: String?,
@@ -156,6 +248,22 @@ public enum EnsembleQueuePolicy {
         return lastUpNextIndex.map { $0 + 1 } ?? firstUpcomingIndex
     }
 
+    public static func autoplaySeedIndex<Item>(
+        in queue: [Item],
+        source: (Item) -> EnsembleQueueItemSource
+    ) -> Int? {
+        queue.indices.last { source(queue[$0]) == .continuePlaying }
+    }
+
+    public static func autoplayLookaheadCount<Item>(
+        in queue: [Item],
+        currentQueueIndex: Int,
+        source: (Item) -> EnsembleQueueItemSource
+    ) -> Int {
+        let firstUpcomingIndex = min(max(currentQueueIndex + 1, 0), queue.count)
+        return queue[firstUpcomingIndex...].filter { source($0) != .upNext }.count
+    }
+
     public static func firstFutureAutoplayIndex<Item>(
         in queue: [Item],
         currentQueueIndex: Int,
@@ -175,9 +283,10 @@ public enum EnsembleQueuePolicy {
         promote: (inout Item) -> Void
     ) {
         let start = currentQueueIndex + 1
-        guard start < queue.count else { return }
+        let end = min(insertionIndex, queue.count)
+        guard start < end else { return }
 
-        for index in start ..< min(insertionIndex, queue.count) where source(queue[index]) == .autoplay {
+        for index in start ..< end where source(queue[index]) == .autoplay {
             promote(&queue[index])
         }
     }

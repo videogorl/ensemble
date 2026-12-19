@@ -1,39 +1,47 @@
+#if !os(tvOS)
+import Combine
 import EnsembleCore
 import SwiftUI
 
-/// Non-interactive Now Playing view shown on an external display via AirPlay screen mirroring.
-///
-/// This wraps the same wide Now Playing layout used by iPad, adapted for TV display:
-/// - Panel selection follows `viewModel.currentPage` from the device automatically
-/// - Forces dark color scheme (better for TV viewing)
-/// - When nothing is playing, the existing `ControlsCard.emptyStateView` handles the idle state
-///
-/// The view shares the same `NowPlayingViewModel` instance as the main UI so playback,
-/// lyrics, queue, and panel selection stay in sync with zero duplicate work.
 public struct ExternalDisplayNowPlayingView: View {
-    @ObservedObject var viewModel: NowPlayingViewModel
-    @ObservedObject private var settingsManager = DependencyContainer.shared.settingsManager
+    @State private var viewModel: NowPlayingViewModel
+    @Environment(DependencyContainer.self) private var dependencies
+    @State private var sourceActionPresenter = MediaSourceActionPresenter()
+
+    private static let reference = CGSize(width: 1024, height: 768)
 
     public init(viewModel: NowPlayingViewModel) {
-        self.viewModel = viewModel
+        _viewModel = State(initialValue: viewModel)
     }
 
     public var body: some View {
-        ZStack {
-            NowPlayingBackdrop(
-                viewModel: viewModel,
-                consumer: .externalDisplay,
-                activeContentMaxWidth: EnsembleScaffold.NowPlaying.viewportContentMaxWidth,
-                forceDarkPresentation: true
-            )
+        GeometryReader { geometry in
+            let scale = min(
+                geometry.size.width / Self.reference.width, geometry.size.height / Self.reference.height)
 
-            NowPlayingWidePanelLayout(
-                viewModel: viewModel,
-                currentPage: $viewModel.currentPage,
-                centersContentInAvailableSpace: true
-            )
+            ZStack {
+                NowPlayingBackdrop(
+                    viewModel: viewModel,
+                    consumer: .externalDisplay,
+                    activeContentMaxWidth: nil,
+                    forceDarkPresentation: true
+                )
+
+                NowPlayingWideLayout(viewModel: viewModel)
+                    .frame(width: Self.reference.width, height: Self.reference.height)
+                    .scaleEffect(scale)
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+            }
         }
-        .accentColor(settingsManager.accentColor.color)
+        .ignoresSafeArea()
+        .nowPlayingAccentScope()
+        .modifier(NowPlayingArtistPhotoLoader(viewModel: viewModel))
+        .modifier(NowPlayingAccent(artwork: viewModel.artworkProjection))
+        .environment(\.colorScheme, .dark)
+        .environment(dependencies.navigationCoordinator)
+        .environment(sourceActionPresenter)
         .preferredColorScheme(.dark)
+        .onReceive(dependencies.$activeNowPlayingViewModel.compactMap { $0 }) { viewModel = $0 }
     }
 }
+#endif

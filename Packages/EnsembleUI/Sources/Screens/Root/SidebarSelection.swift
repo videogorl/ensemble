@@ -1,9 +1,11 @@
+import EnsembleCloud
 import EnsembleCore
 
 public enum SidebarSelection: Hashable {
     case library(TabItem)
     case playlist(id: String, sourceKey: String?)
     case mergedPlaylist(title: String, isSmart: Bool)
+    case cloudPlaylist(id: CloudPlaylistID)
     case pin(id: String, sourceKey: String?, type: PinnedItemType)
     case hidden
 
@@ -12,7 +14,7 @@ public enum SidebarSelection: Hashable {
         switch self {
         case .library(let tab):
             return tab
-        case .playlist, .mergedPlaylist:
+        case .playlist, .mergedPlaylist, .cloudPlaylist:
             return .playlists
         case .pin(_, _, let type):
             switch type {
@@ -31,6 +33,7 @@ public enum SidebarSelection: Hashable {
         case .library: return nil
         case .playlist(let id, let sourceKey): return .playlist(id: id, sourceKey: sourceKey)
         case .mergedPlaylist(let title, let isSmart): return .mergedPlaylist(title: title, isSmart: isSmart)
+        case .cloudPlaylist(let id): return .cloudPlaylist(id: id)
         case .pin(let id, let sourceKey, let type):
             switch type {
             case .artist: return .artist(id: id, sourceKey: sourceKey)
@@ -46,38 +49,5 @@ public enum SidebarSelection: Hashable {
             return true
         }
         return false
-    }
-
-    static func selection(
-        for destination: NavigationCoordinator.Destination,
-        fallback: SidebarSelection?
-    ) -> SidebarSelection {
-        switch destination {
-        case .displayArtist, .artistNamed, .artistDetail, .artist:
-            return .library(.artists)
-        case .displayGenre:
-            return .library(.genres)
-        case .album, .albumDetail, .song:
-            return .library(.albums)
-        case .playlist(let id, let sourceKey):
-            return .playlist(id: id, sourceKey: sourceKey)
-        case .playlistDetail(let playlist, _):
-            return .playlist(id: playlist.id, sourceKey: playlist.sourceCompositeKey)
-        case .mergedPlaylist(let title, let isSmart):
-            return .mergedPlaylist(title: title, isSmart: isSmart)
-        case .moodTracks:
-            return .library(.home)
-        case .hidden:
-            return .hidden
-        case .searchResults:
-            return .library(.search)
-        case .view(let tab):
-            switch tab {
-            case .home, .songs, .artists, .albums, .genres, .playlists, .favorites, .search:
-                return .library(tab)
-            case .downloads, .settings:
-                return fallback ?? .library(.home)
-            }
-        }
     }
 }

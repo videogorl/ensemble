@@ -81,6 +81,134 @@ final class LibraryRepositoryTests: XCTestCase {
         XCTAssertTrue(tracks.isEmpty)
     }
 
+    func testMapTracksReadsEachEnabledRowOnceAcrossBatchesAndHonoursCancellation() async throws {
+        let repository = LibraryRepository(coreDataStack: .inMemory())
+        let enabled = "plex:account:server:enabled"
+        try await repository.batchUpsertTracks(
+            (1...5).map { makeTrackInput(ratingKey: "t\($0)") },
+            sourceCompositeKey: enabled
+        )
+        try await repository.batchUpsertTracks(
+            [makeTrackInput(ratingKey: "other")],
+            sourceCompositeKey: "plex:account:server:disabled"
+        )
+
+        // One table: batch sizes below, at and above the row count read the same rows, once each.
+        for batchSize in [1, 2, 5, 50] {
+            let keys = try await repository.mapTracks(forSources: [enabled], batchSize: batchSize) { $0.ratingKey }
+            XCTAssertEqual(keys, ["t1", "t2", "t3", "t4", "t5"], "batchSize \(batchSize)")
+        }
+
+        let task = Task {
+            try await repository.mapTracks(forSources: [enabled], batchSize: 1) { $0.ratingKey }
+        }
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("A cancelled read must stop between batches")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+    }
+
+    func testTrackCandidatePagesUseOneSetOfIDsWhileTheStoreChanges() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let stack = CoreDataStack.onDisk(at: directory.appendingPathComponent("Ensemble.sqlite"))
+        let repository = LibraryRepository(coreDataStack: stack)
+        let enabled = "plex:account:server:enabled"
+        let originalIDs = (1...5).map { "t\($0)" }
+        try await repository.batchUpsertTracks(originalIDs.map { makeTrackInput(ratingKey: $0) }, sourceCompositeKey: enabled)
+        try await repository.batchUpsertTracks([makeTrackInput(ratingKey: "too-long", duration: 200_000)], sourceCompositeKey: enabled)
+        try await repository.batchUpsertTracks([makeTrackInput(ratingKey: "hidden")], sourceCompositeKey: "plex:account:server:hidden")
+        let request = TrackCandidateRequest(trackNumber: 1, discNumber: 1, durationRange: 179_000...181_000)
+        let writer = stack.newBackgroundContext()
+
+        let keys = try await repository.mapTrackCandidates(for: [request], inSources: [enabled], batchSize: 2) { row, chunk in
+            XCTAssertEqual(chunk, 0..<1)
+            if row.ratingKey == "t1" {
+                writer.performAndWait {
+                    let inserted = CDTrack(context: writer)
+                    inserted.ratingKey = "t0"
+                    inserted.key = "/library/metadata/t0"
+                    inserted.title = "Inserted during the read"
+                    inserted.sourceCompositeKey = enabled
+                    inserted.trackNumber = 1
+                    inserted.discNumber = 1
+                    inserted.duration = 180_000
+                    do {
+                        try writer.save()
+                    } catch {
+                        XCTFail("Could not insert the concurrent candidate: \(error)")
+                    }
+                }
+            }
+            return row.ratingKey
+        }
+        XCTAssertEqual(keys, originalIDs)
+        let nextKeys = try await repository.mapTrackCandidates(for: [request], inSources: [enabled], batchSize: 2) { row, _ in
+            row.ratingKey
+        }
+        XCTAssertEqual(nextKeys, ["t0"] + originalIDs)
+    }
+
+    func testBoundedNameSearchReadsAtMostTheLimitBestMatchesFirst() async throws {
+        let repository = LibraryRepository(coreDataStack: .inMemory())
+        let source = "plex:account:server:library"
+        // 30 titles that merely contain the query, 30 that start with it, and the exact title last in sort order.
+        var inputs = (1...30).map { makeTrackInput(ratingKey: "contains-\($0)", title: "A Bulk \($0)") }
+        inputs += (1...30).map { makeTrackInput(ratingKey: "prefix-\($0)", title: "Bulk Song \($0)") }
+        inputs.append(makeTrackInput(ratingKey: "exact", title: "Bulk"))
+        try await repository.batchUpsertTracks(inputs, sourceCompositeKey: source)
+
+        let cases: [(limit: Int, expected: [String])] = [
+            (1, ["exact"]),
+            (3, ["exact", "prefix-1", "prefix-10"]),
+            (100, ["exact"] + (1...30).map { "prefix-\($0)" }.sorted() + (1...30).map { "contains-\($0)" }.sorted())
+        ]
+        for testCase in cases {
+            let tracks = try await repository.findTracksByTitle("bulk", sourceCompositeKeys: [source], limit: testCase.limit, normalizedWords: [], isEligible: { _ in true })
+            XCTAssertEqual(tracks.map(\.ratingKey), testCase.expected, "limit \(testCase.limit)")
+        }
+        let none = try await repository.findTracksByTitle("bulk", sourceCompositeKeys: [], limit: 5, normalizedWords: [], isEligible: { _ in true })
+        XCTAssertTrue(none.isEmpty)
+    }
+
+    /// Rows the caller rejects (hidden media) never count toward the limit, the caller's normalized words find names
+    /// stored with punctuation, and paging through ties in name and date reads every row once, in a stable order.
+    func testBoundedNameSearchSkipsRejectedRowsMatchesWordsAndPagesStably() async throws {
+        let repository = LibraryRepository(coreDataStack: .inMemory())
+        let source = "plex:account:server:library"
+        // 12 rejected exact titles sort ahead of the accepted ones, which tie on title and date.
+        var inputs = (1...12).map { makeTrackInput(ratingKey: "hidden-\($0)", title: "Home") }
+        inputs += ["c", "a", "b"].map { makeTrackInput(ratingKey: "visible-\($0)", title: "Home") }
+        inputs += [
+            makeTrackInput(ratingKey: "words", title: "AC/DC Live"),
+            makeTrackInput(ratingKey: "ewf", title: "Earth, Wind & Fire"),
+            makeTrackInput(ratingKey: "truth", title: "Don't Believe the Truth")
+        ]
+        try await repository.batchUpsertTracks(inputs, sourceCompositeKey: source)
+
+        let cases: [(query: String, words: [String], limit: Int, expected: [String])] = [
+            ("home", [], 1, ["visible-a"]),
+            ("home", [], 2, ["visible-a", "visible-b"]),
+            ("home", [], 5, ["visible-a", "visible-b", "visible-c"]),
+            ("ac dc", ["ac", "dc"], 3, ["words"]),
+            ("dc ac", ["dc", "ac"], 3, ["words"]),
+            ("earth wind and fire", ["earth", "wind", "fire"], 3, ["ewf"]),
+            // Longer than the bound (8 words of 64 characters): truncated, still linear, no match for the cut-off words.
+            (String(repeating: "word ", count: 500), Array(repeating: String(repeating: "x", count: 500), count: 500), 3, [])
+        ]
+        for testCase in cases {
+            let rows = try await repository.findTracksByTitle(
+                testCase.query, sourceCompositeKeys: [source], limit: testCase.limit, normalizedWords: testCase.words,
+                isEligible: { !$0.ratingKey.hasPrefix("hidden") }
+            )
+            XCTAssertEqual(rows.map(\.ratingKey), testCase.expected, "'\(testCase.query)' limit \(testCase.limit)")
+        }
+    }
+
     func testNameLookupWithExplicitEmptySourceSetReturnsNothing() async throws {
         let repository = LibraryRepository(coreDataStack: .inMemory())
         try await repository.batchUpsertTracks(
@@ -116,7 +244,7 @@ final class LibraryRepositoryTests: XCTestCase {
 
         let unscopedArtist = try await repository.fetchArtist(ratingKey: ratingKey)
         let unscopedAlbum = try await repository.fetchAlbum(ratingKey: ratingKey)
-        let unscopedTrack = try await repository.fetchTrack(ratingKey: ratingKey)
+        let unscopedTrack = try await repository.fetchTrack(ratingKey: ratingKey, sourceCompositeKey: nil)
         let scopedArtist = try await repository.fetchArtist(ratingKey: ratingKey, sourceCompositeKey: sourceA)
         let scopedAlbum = try await repository.fetchAlbum(ratingKey: ratingKey, sourceCompositeKey: sourceA)
         let scopedTrack = try await repository.fetchTrack(ratingKey: ratingKey, sourceCompositeKey: sourceA)
@@ -326,61 +454,6 @@ final class LibraryRepositoryTests: XCTestCase {
         XCTAssertNil(artistsByKey["\(sourceA)|missing"])
     }
 
-    func testFetchTrackArtworkFallbackFindsEquivalentArtworkBackedDuplicate() async throws {
-        let stack = CoreDataStack.inMemory()
-        let repository = LibraryRepository(coreDataStack: stack)
-
-        _ = try await repository.upsertTrack(
-            ratingKey: "track-1",
-            key: "/library/metadata/track-1",
-            title: "2085",
-            artistName: "AJR",
-            albumName: "The Maybe Man",
-            albumRatingKey: nil,
-            trackNumber: 13,
-            discNumber: 1,
-            duration: 331_000,
-            thumbPath: "/library/metadata/album-1/thumb/1000",
-            streamKey: "/library/parts/track-1/file.m4a",
-            dateAdded: nil,
-            dateModified: nil,
-            lastPlayed: nil,
-            rating: nil,
-            playCount: nil,
-            sourceCompositeKey: "plex/account/server/library-a"
-        )
-
-        _ = try await repository.upsertTrack(
-            ratingKey: "track-2",
-            key: "/library/metadata/track-2",
-            title: "2085",
-            artistName: "AJR",
-            albumName: "The Maybe Man",
-            albumRatingKey: nil,
-            trackNumber: 13,
-            discNumber: 1,
-            duration: 331_000,
-            thumbPath: "/library/metadata/album-2/thumb/1000",
-            streamKey: "/library/parts/track-2/file.m4a",
-            dateAdded: nil,
-            dateModified: nil,
-            lastPlayed: nil,
-            rating: nil,
-            playCount: nil,
-            sourceCompositeKey: "plex/account/server/library-b"
-        )
-
-        let fallback = try await repository.fetchTrackArtworkFallback(
-            title: "2085",
-            albumName: "The Maybe Man",
-            artistName: "AJR",
-            excludingRatingKey: "track-1",
-            excludingSourceCompositeKey: "plex/account/server/library-a"
-        )
-
-        XCTAssertEqual(fallback?.thumbPath, "/library/metadata/album-2/thumb/1000")
-    }
-
     func testBatchAlbumUpsertRecordsArtworkInvalidationWhenThumbChanges() async throws {
         let stack = CoreDataStack.inMemory()
         let repository = LibraryRepository(coreDataStack: stack)
@@ -529,6 +602,30 @@ final class LibraryRepositoryTests: XCTestCase {
             sourceCompositeKey: sourceKey
         )
         XCTAssertTrue(repository.drainArtworkInvalidationInfo().isEmpty)
+    }
+
+    /// A cached image stays a hit when the playlist's pre-signed artwork URL is re-signed, and a miss for another image.
+    func testArtworkCacheMatchesAcrossSignaturesOfTheSameImage() async throws {
+        let manager = ArtworkDownloadManager()
+        let sourceKey = "appleMusic:device:system:library"
+        let ratingKey = "signed-\(UUID().uuidString)"
+        let artworkURL = ArtworkDownloadManager.artworkFileURL(ratingKey: ratingKey, type: .playlist, sourceCompositeKey: sourceKey)
+        let identityURL = artworkURL.deletingPathExtension().appendingPathExtension("identity.json")
+        defer { [artworkURL, identityURL].forEach { try? FileManager.default.removeItem(at: $0) } }
+        func url(_ image: String, _ signature: String) -> String {
+            "https://b.s3.amazonaws.com/\(image).jpg?X-Amz-Date=\(signature)&X-Amz-Signature=\(signature)"
+        }
+        try Data("image".utf8).write(to: artworkURL)
+        try JSONEncoder().encode(ArtworkIdentity(
+            ratingKey: ratingKey, type: .playlist, sourcePath: url("a", "1"), dateModifiedSeconds: 1_000, sourceCompositeKey: sourceKey
+        )).write(to: identityURL)
+
+        for (path, hit) in [(url("a", "1"), true), (url("a", "2"), true), (url("b", "2"), false)] {
+            let local = try await manager.getLocalArtworkPath(
+                ratingKey: ratingKey, type: .playlist, sourceCompositeKey: sourceKey, sourcePath: path, dateModifiedSeconds: 1_000
+            )
+            XCTAssertEqual(local != nil, hit, path)
+        }
     }
 
     func testArtworkDownloadManagerRejectsStaleIdentitySidecarsForAllArtworkTypes() async throws {
@@ -970,7 +1067,7 @@ final class LibraryRepositoryTests: XCTestCase {
             sourceCompositeKey: sourceKey
         )
         defer {
-            manager.deleteArtwork(ratingKey: ratingKey, type: .album)
+            manager.deleteArtwork(ratingKey: ratingKey, type: .album, sourceCompositeKey: nil)
             try? manager.deleteArtwork(forSourceCompositeKey: sourceKey)
         }
         try seedArtwork(
@@ -985,12 +1082,6 @@ final class LibraryRepositoryTests: XCTestCase {
             )
         )
 
-        let legacyPath = try await manager.getLocalArtworkPath(
-            ratingKey: ratingKey,
-            type: .album,
-            sourcePath: sourcePath,
-            dateModifiedSeconds: 1_000
-        )
         let scopedPath = try await manager.getLocalArtworkPath(
             ratingKey: ratingKey,
             type: .album,
@@ -1004,19 +1095,10 @@ final class LibraryRepositoryTests: XCTestCase {
             sourceCompositeKey: sourceKey
         )
 
-        XCTAssertNil(legacyPath)
         XCTAssertNil(scopedPath)
         XCTAssertNil(stalePath)
         XCTAssertTrue(FileManager.default.fileExists(atPath: legacyURL.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: scopedURL.path))
-        do {
-            try await manager.downloadAndCacheArtwork(
-                from: try XCTUnwrap(URL(string: "https://example.com/artwork.jpg")),
-                ratingKey: ratingKey,
-                type: .album
-            )
-            XCTFail("Expected unscoped durable artwork writes to be rejected")
-        } catch ArtworkDownloadError.noArtworkPath {}
     }
 
     func testArtworkDownloadManagerRejectsScopedIdentityForAnotherSource() async throws {
@@ -1078,7 +1160,7 @@ final class LibraryRepositoryTests: XCTestCase {
             )
         )
 
-        manager.deleteArtwork(ratingKey: ratingKey, type: .album)
+        manager.deleteArtwork(ratingKey: ratingKey, type: .album, sourceCompositeKey: nil)
 
         XCTAssertTrue(FileManager.default.fileExists(atPath: scopedURL.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: ArtworkDownloadManager.identityURL(for: scopedURL).path))
@@ -1345,16 +1427,10 @@ final class LibraryRepositoryTests: XCTestCase {
         ], sourceCompositeKey: sourceB)
 
         let artistMetadata = try await repository.fetchArtistSyncMetadata(forSource: sourceA)
-        let artistTimestamps = try await repository.fetchArtistTimestamps(forSource: sourceA)
-        let albumTimestamps = try await repository.fetchAlbumTimestamps(forSource: sourceA)
-        let trackTimestamps = try await repository.fetchTrackTimestamps(forSource: sourceA)
-        let trackRatings = try await repository.fetchTrackRatings(forSource: sourceA)
+        let trackSummaries = try await repository.fetchTrackSummaries(forSource: sourceA)
 
         XCTAssertEqual(artistMetadata, ["artist": ArtistSyncMetadata(artistInputA)])
-        XCTAssertEqual(artistTimestamps, ["artist": dateA])
-        XCTAssertEqual(albumTimestamps, ["album": dateA])
-        XCTAssertEqual(trackTimestamps, ["track": dateA])
-        XCTAssertEqual(trackRatings, ["track": 5])
+        XCTAssertEqual(trackSummaries, ["track": TrackSyncSummary(dateModified: dateA, rating: 5, albumRatingKey: nil)])
     }
 
     func testGenreCoverageAndCleanupUseDirectSourceScope() async throws {
@@ -1872,6 +1948,7 @@ final class LibraryRepositoryTests: XCTestCase {
 
     private func makeTrackInput(
         ratingKey: String,
+        title: String? = nil,
         dateModified: Date? = nil,
         rating: Int? = nil,
         albumRatingKey: String? = nil,
@@ -1885,7 +1962,7 @@ final class LibraryRepositoryTests: XCTestCase {
         TrackUpsertInput(
             ratingKey: ratingKey,
             key: "/library/metadata/\(ratingKey)",
-            title: "Track \(ratingKey)",
+            title: title ?? "Track \(ratingKey)",
             artistName: "Artist",
             albumName: "Album",
             albumRatingKey: albumRatingKey,
@@ -1977,4 +2054,65 @@ private final class MissingArtworkURLProtocol: URLProtocol {
     }
 
     override func stopLoading() {}
+}
+
+
+/// The Siri index reads narrow rows; they must match the full-object fetch in order and content.
+extension LibraryRepositoryTests {
+    func testSiriRowsMatchTheFullObjectFetchesOnADiskStore() async throws {
+        let names: [String?] = [
+            "abba", "ABBA", "The Beatles", "Beatles", "Édith Piaf", "Edith Piaf", "Zoë", "10", "9", "100", "!!!", "#1 Hits",
+            "", "😀 Emoji", "Björk", "ß", "ss", "Ленинград", "你好", "ひかる", "ヒカル", "AC/DC",
+            String(repeating: "Long name ", count: 40), nil
+        ]
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("siri-rows-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let stack = CoreDataStack.onDisk(at: directory.appendingPathComponent("Ensemble.sqlite"))
+        let repository = LibraryRepository(coreDataStack: stack)
+        let writer = stack.newBackgroundContext()
+        try await writer.perform {
+            for (index, name) in names.enumerated() {
+                var artist: CDArtist?
+                if let name {
+                    let created = CDArtist(context: writer)
+                    created.ratingKey = "artist-\(index)"
+                    created.key = "/library/metadata/\(index)"
+                    created.name = name
+                    created.sourceCompositeKey = index % 5 == 0 ? nil : "plex:a:s"
+                    created.thumbPath = index % 2 == 0 ? "/library/metadata/\(index)/thumb/1" : nil
+                    artist = created
+                }
+                for (offset, year) in [Int32(2024), 1999, 0, 1999].enumerated() {
+                    let album = CDAlbum(context: writer)
+                    album.ratingKey = "album-\(index)-\(offset)"
+                    album.key = "/library/metadata/\(index)/\(offset)"
+                    album.title = "Album \(offset) \(name ?? "")"
+                    // Cover both fallbacks: no artistName (use the relation) and no albumArtist.
+                    album.artistName = offset == 1 ? nil : name
+                    album.albumArtist = offset == 2 ? "Various" : nil
+                    album.year = year
+                    album.trackCount = Int32(offset + 1)
+                    album.genreNames = offset == 3 ? "Rock, Pop" : nil
+                    album.thumbPath = offset == 0 ? "/library/metadata/\(index)/thumb/9" : nil
+                    album.sourceCompositeKey = "plex:a:s"
+                    album.artist = artist
+                }
+            }
+            try writer.save()
+        }
+
+        let artistRows = try await repository.fetchSiriArtistRows()
+        let albumRows = try await repository.fetchSiriAlbumRows()
+        let artistsFromObjects = try await repository.fetchArtists().map(SiriArtistRow.init(from:))
+        let albumsFromObjects = try await repository.fetchAlbums().map(SiriAlbumRow.init(from:))
+
+        XCTAssertEqual(artistRows, artistsFromObjects)
+        XCTAssertEqual(albumRows, albumsFromObjects)
+        XCTAssertEqual(artistRows.count, names.compactMap { $0 }.count)
+        XCTAssertEqual(albumRows.count, names.count * 4)
+        XCTAssertTrue(albumRows.contains { $0.artistRatingKey != nil && $0.artistName == nil })
+        XCTAssertTrue(albumRows.contains { $0.artistRatingKey == nil })
+    }
 }

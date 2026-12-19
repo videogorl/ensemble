@@ -256,13 +256,14 @@ public actor EnsemblePlexDiscoveryService {
                 )
 
                 let sections: [PlexLibrarySection]
+                let activeServerURL: String
                 do {
                     _ = try await client.refreshConnection()
                     sections = try await client.getLibrarySections()
+                    activeServerURL = try await client.getCurrentServerURL()
                 } catch {
                     continue
                 }
-                let activeServerURL = await client.getCurrentServerURL()
                 let musicSections = sections.filter(\.isMusicLibrary)
                 let libraries = Self.mergeLibraryHints(hintedLibraries, sections: musicSections)
 
@@ -280,53 +281,6 @@ public actor EnsemblePlexDiscoveryService {
 
         guard !discovered.isEmpty else { throw EnsemblePlexError.noReachableServer }
         return discovered
-    }
-
-    public func cachedLibraries(
-        from credentials: [EnsembleAccountCredential],
-        snapshot: EnsemblePlexCatalogSnapshot
-    ) async -> [EnsemblePlexLibrary] {
-        let sourceKeys = Set(snapshot.watchSourceKeys.compactMap(Self.parseSourceKey))
-        guard !sourceKeys.isEmpty else { return [] }
-
-        var libraries: [EnsemblePlexLibrary] = []
-        for account in credentials {
-            let api = Self.bootstrapClient(token: account.authToken)
-            guard let devices = try? await api.getResources(token: account.authToken) else { continue }
-
-            for device in devices {
-                let matchedKeys = sourceKeys
-                    .filter { $0.accountId == account.accountId && $0.serverId == device.clientIdentifier }
-                    .map { $0.libraryKey }
-                guard !matchedKeys.isEmpty,
-                      let token = device.accessToken ?? account.servers.first(where: { $0.serverId == device.clientIdentifier })?.serverToken,
-                      let connection = device.bestConnection else {
-                    continue
-                }
-
-                let references = matchedKeys.sorted().map { key in
-                    EnsembleLibraryReference(
-                        id: key,
-                        key: key,
-                        title: snapshot.libraries.first(where: { $0.key == key })?.title ?? "Music",
-                        isEnabled: true
-                    )
-                }
-                let server = EnsemblePlexServer(
-                    account: account,
-                    id: device.clientIdentifier,
-                    name: device.name,
-                    token: token,
-                    url: connection.uri,
-                    connections: device.connections,
-                    libraries: references
-                )
-                libraries.append(contentsOf: references.map {
-                    EnsemblePlexLibrary(server: server, id: $0.id, key: $0.key, title: $0.title)
-                })
-            }
-        }
-        return libraries
     }
 
     public func credential(from token: String) async throws -> EnsembleAccountCredential {
@@ -443,24 +397,6 @@ public actor EnsemblePlexDiscoveryService {
             )
         }
     }
-
-    private struct SourceComponents: Hashable {
-        let accountId: String
-        let serverId: String
-        let libraryKey: String
-    }
-
-    private static func parseSourceKey(_ sourceKey: String) -> SourceComponents? {
-        let components = sourceKey.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
-        guard components.count == 4, components[0] == "plex" else { return nil }
-        return SourceComponents(accountId: components[1], serverId: components[2], libraryKey: components[3])
-    }
-}
-
-private extension EnsemblePlexCatalogSnapshot {
-    var watchSourceKeys: [String] {
-        (pins + albums + artists + playlists + recentlyAdded).map(\.sourceKey)
-    }
 }
 
 /// Loads lightweight Plex catalog data for watch browse surfaces.
@@ -500,13 +436,12 @@ public actor EnsemblePlexCatalogService {
         previousSnapshot: EnsemblePlexCatalogSnapshot? = nil
     ) async throws -> EnsemblePlexCatalogSnapshot {
         let selectedSourceKeys = Set(libraries.map(\.sourceKey))
-        let selectedServerSourceKeys = Set(libraries.map(\.server.sourceKey))
         var libraryRefs = previousSnapshot?.libraries ?? []
         var albums = previousSnapshot?.albums.filter { !selectedSourceKeys.contains($0.sourceKey) } ?? []
         var artists = previousSnapshot?.artists.filter { !selectedSourceKeys.contains($0.sourceKey) } ?? []
-        var playlists = previousSnapshot?.playlists.filter { !selectedServerSourceKeys.contains($0.sourceKey) } ?? []
+        var playlists = previousSnapshot?.playlists ?? []
         var tracks = previousSnapshot?.tracks.filter { !selectedSourceKeys.contains($0.sourceKey) } ?? []
-        var genres = previousSnapshot?.genres.filter { !selectedSourceKeys.contains($0.sourceKey) } ?? []
+        var genres = previousSnapshot?.genres ?? []
         var recentlyAdded = (previousSnapshot?.recentlyAdded ?? [])
             .filter { !selectedSourceKeys.contains($0.sourceKey) }
             .enumerated()
@@ -521,9 +456,9 @@ public actor EnsemblePlexCatalogService {
             async let libraryArtists = client.getArtists(sectionKey: library.key)
             async let libraryAlbums = client.getAlbums(sectionKey: library.key)
             async let libraryTracks = client.getTracks(sectionKey: library.key)
-            async let libraryGenres = client.getGenres(sectionKey: library.key)
+            async let libraryGenres = client.getGenreInventory(sectionKey: library.key)
             let shouldFetchPlaylists = fetchedPlaylistSourceKeys.insert(library.server.sourceKey).inserted
-            async let serverPlaylists: [PlexPlaylist] = shouldFetchPlaylists ? client.getPlaylists() : []
+            async let serverPlaylists = shouldFetchPlaylists ? client.getPlaylistList() : nil
             async let hubItems = recentlyAddedItems(client: client, library: library, limit: limits.recentlyAdded)
 
             do {
@@ -537,9 +472,7 @@ public actor EnsemblePlexCatalogService {
                 let mappedAlbums = fetchedAlbums
                     .map { $0.watchSummary(sourceKey: sourceKey) }
                     .sorted(by: { $0.title.localizedStandardCompare($1.title) == .orderedAscending })
-                let mappedPlaylists = try await serverPlaylists
-                    .map { $0.watchSummary(sourceKey: library.server.sourceKey) }
-                    .sorted(by: { $0.title.localizedStandardCompare($1.title) == .orderedAscending })
+                let playlistList = try await serverPlaylists
                 let mappedRecent = try await hubItems
 
                 libraryRefs.removeAll { $0.id == library.id && $0.key == library.key }
@@ -552,19 +485,24 @@ public actor EnsemblePlexCatalogService {
                 artists.removeAll { $0.sourceKey == sourceKey }
                 albums.removeAll { $0.sourceKey == sourceKey }
                 tracks.removeAll { $0.sourceKey == sourceKey }
-                genres.removeAll { $0.sourceKey == sourceKey }
                 recentlyAdded.removeAll { $0.summary.sourceKey == sourceKey }
                 artists.append(contentsOf: mappedArtists)
                 albums.append(contentsOf: mappedAlbums)
                 tracks.append(contentsOf: fetchedTracks.map { $0.watchTrack(sourceKey: sourceKey) })
-                genres.append(contentsOf: fetchedGenres.map {
+                let mappedGenres = fetchedGenres.items.map {
                     EnsembleGenreSummary(id: $0.id, title: $0.title, sourceKey: sourceKey)
-                })
+                }
+                Self.mergeCatalogRows(&genres, updates: mappedGenres, complete: fetchedGenres.ids != nil) {
+                    $0.sourceKey == sourceKey
+                }
                 recentlyAdded.append(contentsOf: mappedRecent)
-                if shouldFetchPlaylists {
-                    playlists.removeAll { $0.sourceKey == library.server.sourceKey }
-                    playlists.append(contentsOf: mappedPlaylists)
-                    fetchedPlaylistSourceKeys.insert(library.server.sourceKey)
+                if let playlistList {
+                    let serverKey = library.server.sourceKey
+                    let updates = playlistList.playlists.map { $0.watchSummary(sourceKey: serverKey) }
+                        .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+                    Self.mergeCatalogRows(&playlists, updates: updates, complete: playlistList.isComplete) {
+                        $0.sourceKey == serverKey
+                    }
                 }
                 successCount += 1
             } catch {
@@ -574,16 +512,10 @@ public actor EnsemblePlexCatalogService {
                 artists.append(contentsOf: previousSnapshot.artists.filter { $0.sourceKey == sourceKey })
                 albums.append(contentsOf: previousSnapshot.albums.filter { $0.sourceKey == sourceKey })
                 tracks.append(contentsOf: previousSnapshot.tracks.filter { $0.sourceKey == sourceKey })
-                genres.append(contentsOf: previousSnapshot.genres.filter { $0.sourceKey == sourceKey })
                 recentlyAdded.append(contentsOf: previousSnapshot.recentlyAdded
                     .filter { $0.sourceKey == sourceKey }
                     .enumerated()
                     .map { RecentlyAddedItem(summary: $0.element, addedAt: -$0.offset) })
-                if shouldFetchPlaylists {
-                    playlists.append(contentsOf: previousSnapshot.playlists.filter {
-                        $0.sourceKey == library.server.sourceKey
-                    })
-                }
             }
         }
 
@@ -605,6 +537,19 @@ public actor EnsemblePlexCatalogService {
             tracks: tracks,
             genres: genres
         )
+    }
+
+    static func mergeCatalogRows<Row: Identifiable>(
+        _ rows: inout [Row], updates: [Row], complete: Bool, inSource: (Row) -> Bool
+    ) where Row.ID == String {
+        var ids = Set<String>()
+        let valid = updates.filter {
+            !$0.id.isEmpty && $0.id == $0.id.trimmingCharacters(in: .whitespacesAndNewlines)
+                && ids.insert($0.id).inserted
+        }
+        let replaceSource = complete && valid.count == updates.count
+        rows.removeAll { inSource($0) && (replaceSource || ids.contains($0.id)) }
+        rows.append(contentsOf: valid)
     }
 
     static func albumArtists(_ artists: [PlexArtist], albums: [PlexAlbum]) -> [PlexArtist] {
@@ -1004,7 +949,7 @@ extension PlexTrack {
             artworkPath: thumb ?? parentThumb ?? grandparentThumb ?? art,
             streamKey: streamURL,
             sourceKey: sourceKey,
-            isFavorite: (userRating ?? 0) > 0
+            isFavorite: MediaRating(rating: Int(userRating ?? 0)) == .favorite
         )
     }
 }

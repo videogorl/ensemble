@@ -1,10 +1,14 @@
+import AsyncAlgorithms
 import Combine
 import EnsemblePersistence
+import EnsembleSupport
 import Foundation
+import Observation
 
 /// Drives account-level source management, including library selection and sync status display.
 @MainActor
-public final class MusicSourceAccountDetailViewModel: ObservableObject {
+@Observable
+public final class MusicSourceAccountDetailViewModel {
     public struct ServerSection: Identifiable, Equatable {
         public let id: String
         public let serverName: String
@@ -69,28 +73,32 @@ public final class MusicSourceAccountDetailViewModel: ObservableObject {
         }
     }
 
-    @Published public private(set) var accountIdentifier: String = ""
-    @Published public private(set) var sections: [ServerSection] = []
-    @Published public private(set) var isSyncingEnabledLibraries = false
-    @Published public private(set) var isRefreshingInventory = false
-    @Published public private(set) var isRemovingAccount = false
-    @Published public private(set) var isAccountMissing = false
-    @Published public private(set) var isReauthenticationRequired = false
-    @Published public private(set) var serverLibraryErrors: [String: String] = [:]
-    @Published public private(set) var error: String?
+    public private(set) var accountIdentifier: String = ""
+    public private(set) var sections: [ServerSection] = []
+    public private(set) var isSyncingEnabledLibraries = false
+    public private(set) var isRefreshingInventory = false
+    public private(set) var isRemovingAccount = false
+    public private(set) var isAccountMissing = false
+    public private(set) var isReauthenticationRequired = false
+    public private(set) var serverLibraryErrors: [String: String] = [:]
+    public private(set) var error: String?
     /// Number of pending offline mutations waiting to be replayed when connectivity resumes.
-    @Published public private(set) var pendingMutationCount: Int = 0
+    public private(set) var pendingMutationCount: Int = 0
     /// Active library scan progress for servers in this account (0-100), nil if no scan active.
-    @Published public private(set) var scanProgressByServer: [String: Int] = [:]
+    public private(set) var scanProgressByServer: [String: Int] = [:]
 
     private let accountId: String
     private let accountManager: AccountManager
     private let accountDiscoveryService: any PlexAccountDiscoveryServiceProtocol
     private let syncCoordinator: SyncCoordinator
     private let libraryRepository: any LibraryRepositoryProtocol
+    private let mutationCoordinator: MutationCoordinator
+    private let webSocketCoordinator: PlexWebSocketCoordinator
     private var sourceStatuses: [MusicSourceIdentifier: MusicSourceStatus] = [:]
     private var syncedTrackCounts: [MusicSourceIdentifier: Int] = [:]
     private var cancellables = Set<AnyCancellable>()
+    @ObservationIgnored private var isStarted = false
+    @ObservationIgnored private var subscriptions: [StreamSubscription] = []
     private var hasPerformedInitialRefresh = false
     private var activeLibraryOperations = Set<String>()
     internal var syncSourcesHandlerForTesting: (([MusicSourceIdentifier]) async -> Void)?
@@ -115,54 +123,56 @@ public final class MusicSourceAccountDetailViewModel: ObservableObject {
         self.accountDiscoveryService = accountDiscoveryService
         self.syncCoordinator = syncCoordinator
         self.libraryRepository = libraryRepository
+        self.mutationCoordinator = mutationCoordinator
+        self.webSocketCoordinator = webSocketCoordinator
 
-        // Subscribe to library scan progress from WebSocket events
-        webSocketCoordinator.$serverScanProgress
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] progressMap in
-                guard let self else { return }
-                // Filter to servers belonging to this account, keyed by serverId only
-                let accountPrefix = "\(accountId):"
-                var relevant: [String: Int] = [:]
-                for (key, value) in progressMap where key.hasPrefix(accountPrefix) {
-                    let serverId = String(key.dropFirst(accountPrefix.count))
-                    relevant[serverId] = value
-                }
-                self.scanProgressByServer = relevant
-            }
-            .store(in: &cancellables)
+        // Read current values synchronously so the first frame is complete.
+        scanProgressByServer = Self.scanProgress(webSocketCoordinator.serverScanProgress, accountId: accountId)
+        pendingMutationCount = mutationCoordinator.pendingCount
+        sourceStatuses = syncCoordinator.sourceStatuses
+        rebuildSections()
+    }
+
+    /// Starts following scan progress, pending mutations, accounts, and source
+    /// status, and loads synced track counts. Safe to call on every appearance.
+    public func start() {
+        guard !isStarted else { return }
+        isStarted = true
+        let accountId = accountId
+        subscriptions.append(webSocketCoordinator.scanProgressUpdates().dropFirst().observe(self) { model, progressMap in
+            model.scanProgressByServer = Self.scanProgress(progressMap, accountId: accountId)
+        })
 
         // Mirror the global pending mutation count so the view can show sync status
-        mutationCoordinator.$pendingCount
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] count in
-                self?.pendingMutationCount = count
-            }
-            .store(in: &cancellables)
+        subscriptions.append(mutationCoordinator.pendingCounts().dropFirst().observe(self) { model, count in
+            model.pendingMutationCount = count
+        })
 
-        accountManager.$plexAccounts
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                self?.rebuildSections()
-                self?.refreshSyncedTrackCounts()
-            }
-            .store(in: &cancellables)
+        subscriptions.append(accountManager.snapshots().map(\.plexAccounts).removeDuplicates().dropFirst().observe(self) { model, _ in
+            model.rebuildSections()
+            model.refreshSyncedTrackCounts()
+        })
 
-        syncCoordinator.$sourceStatuses
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] statuses in
-                guard let self else { return }
-                let previousStatuses = self.sourceStatuses
-                self.sourceStatuses = statuses
-                self.rebuildSections()
+        subscriptions.append(syncCoordinator.snapshots().map(\.sourceStatuses).removeDuplicates().dropFirst().observe(self) { model, statuses in
+                let previousStatuses = model.sourceStatuses
+                model.sourceStatuses = statuses
+                model.rebuildSections()
                 if Self.shouldRefreshSyncedTrackCounts(previous: previousStatuses, next: statuses) {
-                    self.refreshSyncedTrackCounts()
+                    model.refreshSyncedTrackCounts()
                 }
-            }
-            .store(in: &cancellables)
+        })
 
-        rebuildSections()
         refreshSyncedTrackCounts()
+    }
+
+    /// Scan progress for this account's servers, keyed by server ID.
+    private static func scanProgress(_ progressMap: [String: Int], accountId: String) -> [String: Int] {
+        let accountPrefix = "\(accountId):"
+        var relevant: [String: Int] = [:]
+        for (key, value) in progressMap where key.hasPrefix(accountPrefix) {
+            relevant[String(key.dropFirst(accountPrefix.count))] = value
+        }
+        return relevant
     }
 
     public func performInitialRefreshIfNeeded() async {

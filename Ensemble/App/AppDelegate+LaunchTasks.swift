@@ -4,6 +4,31 @@ import EnsembleCore
 import os.signpost
 
 extension AppDelegate {
+    /// Starts the launch work that needs a foreground process, never while the process is in the background.
+    /// A foreground launch calls it from `didFinishLaunching`; a process launched in the background (intent,
+    /// Siri, refresh) calls it from its `.active` scene phases. Health checks and WebSockets start once.
+    /// Startup sync, the Siri/Spotlight refresh and the iCloud bootstrap start once too, but are retried at a later activation
+    /// if the app left the foreground before they were allowed to run. A background intent that needs servers
+    /// runs its own bounded health check in `prepareForBackgroundPlayback`.
+    func startForegroundLaunchWork() {
+        let container = AppRoot.container
+        let isForeground = container.foregroundWorkScheduler.isForegroundActive
+        if foregroundLaunchWorkGate.claim(isForeground: isForeground) {
+            AppLogger.info("LAUNCH_WORK: starting foreground launch work (health checks, WebSockets, startup sync, Siri/Spotlight refresh)")
+            startEarlyHealthCheckTask()
+            startWebSocketConnectionsAfterHealthChecks()
+            startColdLaunchDiagnosticsTask()
+        }
+        if foregroundLaunchWorkGate.claimSiriRefresh(isForeground: isForeground) {
+            startSiriIndexAndContextRefreshAfterHealthChecks()
+        }
+        if foregroundLaunchWorkGate.claimStartupSync(isForeground: isForeground) {
+            startStartupSyncTaskAfterHealthChecks()
+        }
+        // A no-op unless the bootstrap was skipped while the scene was not active.
+        container.resumeDeferredCloudBootstrap()
+    }
+
     func startEarlyHealthCheckTask() {
         earlyHealthCheckTask = Task { @MainActor in
             let signpostID = OSSignpostID(log: LaunchTaskSignposts.log)
@@ -13,11 +38,11 @@ extension AppDelegate {
             }
 
             AppLogger.debug("📱 AppDelegate: Starting network monitor + early health checks at \(Date())")
-            DependencyContainer.shared.networkMonitor.startMonitoring()
+            AppRoot.container.networkMonitor.startMonitoring()
 
             // If the cached state was .unknown (first launch or cleared cache),
             // wait briefly for NWPathMonitor to report real state.
-            let nm = DependencyContainer.shared.networkMonitor
+            let nm = AppRoot.container.networkMonitor
             if nm.networkState == .unknown {
                 for _ in 0..<10 { // 1s max
                     try? await Task.sleep(nanoseconds: 100_000_000)
@@ -25,14 +50,14 @@ extension AppDelegate {
                 }
             }
 
-            let sc = DependencyContainer.shared.syncCoordinator
+            let sc = AppRoot.container.syncCoordinator
             AppLogger.debug("📱 AppDelegate: Running early health checks (network: \(nm.networkState))...")
             // Route through SyncCoordinator so lastHealthRefreshAt is set,
             // preventing the initial Unknown→Online network transition from
             // triggering a duplicate health check pass.
             await sc.performStartupHealthChecks()
-            let shc = DependencyContainer.shared.serverHealthChecker
-            AppLogger.debug("📱 AppDelegate: Early health checks complete — serverStates: \(shc.serverStates)")
+            let shc = AppRoot.container.serverHealthChecker
+            AppLogger.debug("📱 AppDelegate: Startup health wait finished — serverStates: \(shc.serverStates)")
         }
     }
 
@@ -54,7 +79,7 @@ extension AppDelegate {
 
             AppLogger.debug("📱 AppDelegate: Getting playbackService...")
             let playbackService = await MainActor.run {
-                DependencyContainer.shared.playbackService
+                AppRoot.container.playbackService
             }
             AppLogger.debug("📱 AppDelegate: Calling restorePlaybackState()...")
             await playbackService.restorePlaybackState()
@@ -63,16 +88,14 @@ extension AppDelegate {
     }
 
     func startSiriIndexAndContextRefreshAfterHealthChecks() {
-        // Siri media index and WebSocket connections are sequenced behind health checks
-        // so earlyHealthCheckTask gets uncontested MainActor time during launch.
-        // Both start immediately after health checks (~0.4s on simulator, ~3-7s on device).
         Task { @MainActor in
             await self.earlyHealthCheckTask?.value
 
-            guard DependencyContainer.shared.networkMonitor.networkState.isConnected else {
+            guard AppRoot.container.networkMonitor.networkState.isConnected else {
                 AppLogger.debug(
-                    "📱 AppDelegate: Deferring Siri media index/context refresh while network is \(DependencyContainer.shared.networkMonitor.networkState.description)"
+                    "📱 AppDelegate: Deferring Siri media index/context refresh while network is \(AppRoot.container.networkMonitor.networkState.description); the next activation retries it"
                 )
+                self.foregroundLaunchWorkGate.finishSiriRefresh(ran: false)
                 return
             }
 
@@ -82,37 +105,19 @@ extension AppDelegate {
                 os_signpost(.end, log: LaunchTaskSignposts.log, name: LaunchTaskSignposts.siriMediaRefresh, signpostID: signpostID)
             }
 
-            let foregroundWorkScheduler = DependencyContainer.shared.foregroundWorkScheduler
-            guard await foregroundWorkScheduler.waitUntilAllowed(.systemMediaIndexing, policy: .idleOnly) else {
-                AppLogger.debug("📱 AppDelegate: Siri media index/context refresh skipped because foreground work is unavailable")
-                return
-            }
-
-            if #available(iOS 16.0, *) {
-                EnsembleAppShortcutsProvider.updateAppShortcutParameters()
-                AppLogger.debug("SIRI_SHORTCUT: refreshed App Shortcuts parameter metadata")
-            }
-
-            // Refresh system media context and Spotlight from the shared media index.
-            await DependencyContainer.shared.systemMediaIntegrationService.updateMediaUserContext()
-            await DependencyContainer.shared.systemMediaIntegrationService.refreshSpotlightIndex()
+            let ran = await refreshSystemMediaSurfaces()
+            self.foregroundLaunchWorkGate.finishSiriRefresh(ran: ran)
         }
     }
 
     func startWebSocketConnectionsAfterHealthChecks() {
-        // Start WebSocket connections after health checks complete.
-        // This enables real-time push notifications from Plex servers.
         Task { @MainActor in
             await self.earlyHealthCheckTask?.value
-            DependencyContainer.shared.webSocketCoordinator.start()
+            AppRoot.container.webSocketCoordinator.start()
         }
     }
 
     func startStartupSyncTaskAfterHealthChecks() {
-        // Perform startup sync after early health checks complete so sync requests
-        // inherit the same endpoint selection as playback restore and WebSocket setup.
-        // Without this sequencing, startup sync can race a stale local URL and spend
-        // its first request budget on a timeout before failover updates the client.
         let appGroupIdentifier = Self.appGroupIdentifier
         let pendingPlaybackFilename = Self.pendingPlaybackFilename
         startupSyncTask = Task.detached(priority: .utility) {
@@ -139,12 +144,13 @@ extension AppDelegate {
             AppLogger.debug("📱 AppDelegate: Starting startup sync...")
             let (syncCoordinator, foregroundWorkScheduler) = await MainActor.run {
                 (
-                    DependencyContainer.shared.syncCoordinator,
-                    DependencyContainer.shared.foregroundWorkScheduler
+                    AppRoot.container.syncCoordinator,
+                    AppRoot.container.foregroundWorkScheduler
                 )
             }
             guard await foregroundWorkScheduler.waitUntilAllowed(.startupSync, policy: .idleOnly) else {
-                AppLogger.debug("📱 AppDelegate: Startup sync skipped because foreground work is unavailable")
+                AppLogger.debug("📱 AppDelegate: Startup sync skipped because foreground work is unavailable; the next activation retries it")
+                await MainActor.run { self.foregroundLaunchWorkGate.finishStartupSync(ran: false) }
                 return
             }
             await MainActor.run {
@@ -156,6 +162,7 @@ extension AppDelegate {
                 }
             }
             await syncCoordinator.performStartupSync()
+            await MainActor.run { self.foregroundLaunchWorkGate.finishStartupSync(ran: true) }
             AppLogger.debug("📱 AppDelegate: Startup sync complete")
         }
     }
@@ -172,7 +179,7 @@ extension AppDelegate {
             let playbackRestoreWasSuppressedForSiri = await MainActor.run {
                 self.startupRestoreWasSuppressedForSiri
             }
-            await DependencyContainer.shared.emitColdLaunchDiagnostics(
+            await AppRoot.container.emitColdLaunchDiagnostics(
                 playbackRestoreWasSuppressedForSiri: playbackRestoreWasSuppressedForSiri
             )
         }

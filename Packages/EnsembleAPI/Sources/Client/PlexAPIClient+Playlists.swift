@@ -18,31 +18,24 @@ extension PlexAPIClient {
         )
     }
 
-    /// Get playlist inventory (just ratingKeys) for orphan detection
-    public func getPlaylistInventory() async throws -> [PlexInventoryItem] {
-        try await getPlaylists().map { PlexInventoryItem(ratingKey: $0.ratingKey) }
+    /// Every audio playlist, and whether the response proves the list complete: the container reports a
+    /// size, no total or offset contradicts it, it equals the rows received, and no playlist repeats.
+    /// An unproven list is still usable for upserts, but never to delete.
+    public func getPlaylistList() async throws -> (playlists: [PlexPlaylist], isComplete: Bool) {
+        try Self.decodePlaylistList(try await serverRequest(path: "/playlists", query: ["playlistType": "audio"]))
     }
 
-    /// Get playlists added after a specific timestamp (incremental sync)
-    public func getPlaylists(addedAfter timestamp: TimeInterval) async throws -> [PlexPlaylist] {
-        let unixTime = Int(timestamp)
-        return PlexPlaylist.deduplicated(
-            try await mediaContainerItems(
-                path: "/playlists",
-                query: ["playlistType": "audio", "addedAt>": String(unixTime)]
-            )
-        )
-    }
-
-    /// Get playlists updated after a specific timestamp (incremental sync)
-    public func getPlaylists(updatedAfter timestamp: TimeInterval) async throws -> [PlexPlaylist] {
-        let unixTime = Int(timestamp)
-        return PlexPlaylist.deduplicated(
-            try await mediaContainerItems(
-                path: "/playlists",
-                query: ["playlistType": "audio", "updatedAt>": String(unixTime)]
-            )
-        )
+    static func decodePlaylistList(_ data: Data) throws -> (playlists: [PlexPlaylist], isComplete: Bool) {
+        let content = try JSONDecoder().decode(PlexMediaContainer<PlexPlaylist>.self, from: data).mediaContainer
+        let playlists = PlexPlaylist.deduplicated(content.items)
+        let isComplete =
+            content.directory == nil && content.hub == nil
+            && (content.metadata == nil || content.playlist == nil)
+            && content.size == content.items.count
+            && (content.totalSize ?? content.items.count) == content.items.count
+            && (content.offset ?? 0) == 0
+            && playlists.count == content.items.count
+        return (playlists, isComplete)
     }
 
     /// Get playlist tracks
@@ -84,7 +77,8 @@ extension PlexAPIClient {
             query["uri"] = buildMetadataURI(serverIdentifier: serverIdentifier, ratingKeys: trackRatingKeys)
         }
 
-        _ = try await serverRequestPOST(path: "/playlists", query: query)
+        // PMS may have created the playlist even if its acknowledgment was lost.
+        _ = try await serverRequestPOST(path: "/playlists", query: query, retryAfterFailover: false)
     }
 
     /// Rename an existing playlist
@@ -99,12 +93,29 @@ extension PlexAPIClient {
         )
     }
 
+    public func editPlaylistMetadata(playlistId: String, title: String?, summary: String?) async throws {
+        let query = ["title": title, "summary": summary].compactMapValues { $0 }
+        _ = try await serverRequestPUT(path: "/playlists/\(playlistId)", query: query)
+    }
+
+    public func uploadPlaylistPoster(playlistId: String, jpeg: Data) async throws {
+        _ = try await serverRequest(
+            method: "POST", path: "/library/metadata/\(playlistId)/posters", body: (jpeg, "image/jpeg")
+        )
+    }
+
+    public func removePlaylistPoster(playlistId: String) async throws {
+        _ = try await serverRequestDELETE(path: "/library/metadata/\(playlistId)/thumb")
+    }
+
     /// Add tracks to an existing playlist
     public func addItemsToPlaylist(playlistId: String, trackRatingKeys: [String], serverIdentifier: String) async throws {
         let uri = buildMetadataURI(serverIdentifier: serverIdentifier, ratingKeys: trackRatingKeys)
+        // Let the mutation owner reconcile membership before retrying an ambiguous append.
         _ = try await serverRequestPUT(
             path: "/playlists/\(playlistId)/items",
-            query: ["uri": uri]
+            query: ["uri": uri],
+            retryAfterFailover: false
         )
     }
 
@@ -120,7 +131,8 @@ extension PlexAPIClient {
 
     /// Clear all items from a playlist
     public func clearPlaylistItems(playlistId: String) async throws {
-        _ = try await serverRequestDELETE(path: "/playlists/\(playlistId)/items")
+        // A repeated clear could remove items added after an unacknowledged first clear.
+        _ = try await serverRequestDELETE(path: "/playlists/\(playlistId)/items", retryAfterFailover: false)
     }
 
     /// Move a playlist item relative to another item

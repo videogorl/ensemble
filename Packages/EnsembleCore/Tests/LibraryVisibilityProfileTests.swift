@@ -3,6 +3,38 @@ import XCTest
 
 @MainActor
 final class LibraryVisibilityProfileTests: XCTestCase {
+    /// Each row makes one change, then a sentinel (hiding another source), so
+    /// a change that must not emit is caught when the sentinel arrives instead.
+    func testSnapshotStreamTransitions() async {
+        let suiteName = "LibraryVisibilityProfileTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = LibraryVisibilityStore(userDefaults: defaults)
+        let rows: [(name: String, change: () -> Void, emits: Bool)] = [
+            ("hide a source", { store.setSourceVisibility(sourceCompositeKey: "plex:a:s:music", isVisible: false) }, true),
+            ("Focus allowlist", { store.setFocusVisibleSourceCompositeKeys(["plex:a:s:music"]) }, true),
+            ("same allowlist, keep bypass", {
+                store.setFocusVisibleSourceCompositeKeys(["plex:a:s:music"], resetsBypass: false)
+            }, false),
+            ("bypass Focus", { store.setFocusFilterEnabled(false) }, true),
+            ("bypass again", { store.setFocusFilterEnabled(false) }, false),
+            ("unknown profile", { store.setActiveProfile(id: "missing") }, false),
+            ("new profile", { _ = store.createProfile(name: "Car") }, true),
+        ]
+        var iterator = store.snapshots().makeAsyncIterator()
+        _ = await iterator.next()
+        for (index, row) in rows.enumerated() {
+            row.change()
+            if row.emits {
+                let received = await iterator.next()
+                XCTAssertEqual(received, store.snapshot, row.name)
+            }
+            store.setSourceVisibility(sourceCompositeKey: "sentinel-\(index)", isVisible: false)
+            let sentinel = await iterator.next()
+            XCTAssertEqual(sentinel, store.snapshot, "\(row.name) emitted unexpectedly")
+        }
+    }
+
     func testServerIsolationPreservesOtherPreferencesAndFocus() {
         let suiteName = "LibraryVisibilityProfileTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
@@ -416,5 +448,70 @@ final class LibraryVisibilityProfileTests: XCTestCase {
         XCTAssertEqual(filtered.count, 1)
         XCTAssertEqual(filtered[0].id, "plex:a:hub-2")
         XCTAssertEqual(filtered[0].items.map(\.id), ["item-visible"])
+    }
+
+    /// The playlist screen's source predicate, shared with system surfaces: a source the configuration no longer enables
+    /// is not shown, nor is one the profile hides.
+    func testPlaylistSourceVisibilityHonoursEnablementAndProfile() {
+        let suiteName = "LibraryVisibilityProfileTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = LibraryVisibilityStore(userDefaults: defaults)
+        let enabled = MusicSourceIdentifier(type: .plex, accountId: "account", serverId: "on", libraryId: "1")
+        let disabled = MusicSourceIdentifier(type: .plex, accountId: "account", serverId: "off", libraryId: "1")
+        let configuration = SourceConfigurationSnapshot(
+            configuredSources: [enabled, disabled], enabledSources: [enabled], authoritativeSourceTypes: [.plex],
+            hasAnySources: true, isAuthoritative: true
+        )
+
+        let isVisible = store.playlistSourceVisibility(in: configuration)
+
+        XCTAssertTrue(isVisible("plex:account:on"))
+        XCTAssertFalse(isVisible("plex:account:off"), "a disabled server's cached playlists are not shown")
+        XCTAssertFalse(isVisible(nil))
+        XCTAssertFalse(isVisible("malformed"))
+    }
+
+    func testHubVisibilityHidesServerScopedPlaylistsWhenAllServerLibrariesAreHidden() {
+        let lib1 = MusicSourceIdentifier(type: .plex, accountId: "a", serverId: "s", libraryId: "1")
+        let lib2 = MusicSourceIdentifier(type: .plex, accountId: "a", serverId: "s", libraryId: "2")
+        let config = SourceConfigurationSnapshot(
+            configuredSources: [lib1, lib2],
+            enabledSources: [lib1, lib2],
+            authoritativeSourceTypes: [.plex],
+            hasAnySources: true,
+            isAuthoritative: true
+        )
+        let playlistHubItem = HubItem(
+            id: "pl-1",
+            type: "playlist",
+            title: "Server Playlist",
+            subtitle: nil,
+            thumbPath: nil,
+            year: nil,
+            sourceCompositeKey: "plex:a:s"
+        )
+        let hub = Hub(id: "playlists", title: "Playlists", type: "playlist", items: [playlistHubItem])
+
+        let oneHiddenHome = HomeViewModel.filterHubsForVisibility(
+            [hub],
+            hiddenSourceCompositeKeys: [lib1.compositeKey],
+            sourceConfiguration: config
+        )
+        XCTAssertEqual(oneHiddenHome.first?.items.map(\.id), ["pl-1"])
+
+        let allHiddenHome = HomeViewModel.filterHubsForVisibility(
+            [hub],
+            hiddenSourceCompositeKeys: [lib1.compositeKey, lib2.compositeKey],
+            sourceConfiguration: config
+        )
+        XCTAssertTrue(allHiddenHome.isEmpty)
+
+        let allHiddenExplore = SearchViewModel.filterHubItemsForVisibility(
+            [playlistHubItem],
+            hiddenSourceCompositeKeys: [lib1.compositeKey, lib2.compositeKey],
+            sourceConfiguration: config
+        )
+        XCTAssertTrue(allHiddenExplore.isEmpty)
     }
 }

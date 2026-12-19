@@ -1,8 +1,11 @@
+import AsyncAlgorithms
 import Combine
 import EnsembleAPI
 import EnsembleDomain
 import EnsemblePersistence
+import EnsembleSupport
 import Foundation
+import Observation
 
 /// Search section types for intelligent ordering
 public enum SearchSection: String, CaseIterable, Hashable, Sendable {
@@ -37,34 +40,50 @@ public enum SearchScope: String, CaseIterable, Sendable {
 }
 
 @MainActor
-public final class SearchViewModel: ObservableObject {
+@Observable
+public final class SearchViewModel {
     // MARK: - Search Results
     
-    @Published public var searchQuery = ""
-    @Published public var scope: SearchScope = .library
-    @Published public private(set) var recentSearches: [String] = []
-    @Published public private(set) var trackResults: [Track] = []
-    @Published public private(set) var artistResults: [Artist] = []
-    @Published public private(set) var displayArtistResults: [DisplayArtist] = []
-    @Published public private(set) var albumResults: [Album] = []
-    @Published public private(set) var displayAlbumResults: [DisplayAlbum] = []
-    @Published public private(set) var playlistResults: [Playlist] = []
-    @Published public private(set) var displayPlaylistResults: [DisplayPlaylist] = []
-    @Published public private(set) var orderedSections: [SearchSection] = []
-    @Published public private(set) var isSearching = false
-    @Published public private(set) var searchError: String?
+    public var searchQuery = "" {
+        didSet {
+            guard searchQuery != oldValue else { return }
+            prepareForSearchQueryChange(searchQuery)
+            scheduleQueryDebounces()
+        }
+    }
+    public var scope: SearchScope = .library {
+        didSet {
+            prepareForSearchQueryChange(searchQuery)
+            performSearch(query: searchQuery, scope: scope)
+        }
+    }
+    /// Whether Apple Music is a source that neither the visibility profile nor a Focus filter hides.
+    public var isAppleMusicScopeAvailable: Bool {
+        accountManager.isAppleMusicVisible(in: visibilityStore)
+    }
+    public private(set) var recentSearches: [String] = []
+    public private(set) var trackResults: [Track] = []
+    public private(set) var artistResults: [Artist] = []
+    public private(set) var displayArtistResults: [DisplayArtist] = []
+    public private(set) var albumResults: [Album] = []
+    public private(set) var displayAlbumResults: [DisplayAlbum] = []
+    public private(set) var playlistResults: [Playlist] = []
+    public private(set) var displayPlaylistResults: [DisplayPlaylist] = []
+    public private(set) var orderedSections: [SearchSection] = []
+    public private(set) var isSearching = false
+    public private(set) var searchError: String?
     
     // MARK: - Explore Content
     
-    @Published public private(set) var recentlyPlayedAlbums: [Album] = []
-    @Published public private(set) var recentlyPlayedDisplayAlbums: [DisplayAlbum] = []
-    @Published public private(set) var recentlyPlayedArtists: [Artist] = []
-    @Published public private(set) var recentlyAddedAlbums: [Album] = []
-    @Published public private(set) var recentlyAddedDisplayAlbums: [DisplayAlbum] = []
-    @Published public private(set) var recommendedItems: [HubItem] = []
-    @Published public private(set) var allMoods: [Mood] = []
-    @Published public private(set) var isLoadingExplore = false
-    @Published public private(set) var exploreError: String?
+    public private(set) var recentlyPlayedAlbums: [Album] = []
+    public private(set) var recentlyPlayedDisplayAlbums: [DisplayAlbum] = []
+    public private(set) var recentlyPlayedArtists: [Artist] = []
+    public private(set) var recentlyAddedAlbums: [Album] = []
+    public private(set) var recentlyAddedDisplayAlbums: [DisplayAlbum] = []
+    public private(set) var recommendedItems: [HubItem] = []
+    public private(set) var allMoods: [Mood] = []
+    public private(set) var isLoadingExplore = false
+    public private(set) var exploreError: String?
     
     public let focusRequested = PassthroughSubject<Void, Never>()
 
@@ -75,7 +94,9 @@ public final class SearchViewModel: ObservableObject {
     private let accountManager: AccountManager
     private let visibilityStore: LibraryVisibilityStore
     private let hiddenMediaStore: HiddenMediaStore
-    private let playlistMergeDefaults: UserDefaults
+    private let settingsManager: SettingsManager
+    private let syncCoordinator: SyncCoordinator?
+    @ObservationIgnored private let trackAvailabilityResolver: TrackAvailabilityResolver?
     private let appleMusicCatalogSearch: AppleMusicCatalogSearchClient
     private var searchTask: Task<Void, Never>?
     private var searchProjectionTask: Task<Void, Never>?
@@ -83,6 +104,11 @@ public final class SearchViewModel: ObservableObject {
     private var searchGeneration: UInt64 = 0
     private var exploreGeneration: UInt64 = 0
     private var cancellables = Set<AnyCancellable>()
+    @ObservationIgnored private var isStarted = false
+    @ObservationIgnored private var subscriptions: [StreamSubscription] = []
+    @ObservationIgnored private let searchDebouncer: Debouncer
+    @ObservationIgnored private let historyDebouncer: Debouncer
+    private var lastHistoryQuery: String?
     private var lastExploreLoadTime: Date?
     private let exploreDebounceInterval: TimeInterval = 2.0
     private let recentSearchesKey = "ensemble_recent_searches"
@@ -107,7 +133,11 @@ public final class SearchViewModel: ObservableObject {
         accountManager: AccountManager,
         visibilityStore: LibraryVisibilityStore? = nil,
         hiddenMediaStore: HiddenMediaStore? = nil,
-        playlistMergeDefaults: UserDefaults = .standard
+        settingsManager: SettingsManager? = nil,
+        syncCoordinator: SyncCoordinator? = nil,
+        libraryChanges: LibraryChanges? = nil,
+        trackAvailabilityResolver: TrackAvailabilityResolver? = nil,
+        clock: any Clock<Duration>
     ) {
         self.init(
             libraryRepository: libraryRepository,
@@ -117,10 +147,16 @@ public final class SearchViewModel: ObservableObject {
             accountManager: accountManager,
             visibilityStore: visibilityStore,
             hiddenMediaStore: hiddenMediaStore,
-            playlistMergeDefaults: playlistMergeDefaults,
-            appleMusicCatalogSearch: .live
+            settingsManager: settingsManager,
+            syncCoordinator: syncCoordinator,
+            appleMusicCatalogSearch: .live,
+            libraryChanges: libraryChanges,
+            trackAvailabilityResolver: trackAvailabilityResolver,
+            clock: clock
         )
     }
+
+    @ObservationIgnored private let libraryChanges: LibraryChanges?
 
     init(
         libraryRepository: LibraryRepositoryProtocol,
@@ -130,9 +166,17 @@ public final class SearchViewModel: ObservableObject {
         accountManager: AccountManager,
         visibilityStore: LibraryVisibilityStore? = nil,
         hiddenMediaStore: HiddenMediaStore? = nil,
-        playlistMergeDefaults: UserDefaults = .standard,
-        appleMusicCatalogSearch: AppleMusicCatalogSearchClient
+        settingsManager: SettingsManager? = nil,
+        syncCoordinator: SyncCoordinator? = nil,
+        appleMusicCatalogSearch: AppleMusicCatalogSearchClient,
+        libraryChanges: LibraryChanges? = nil,
+        trackAvailabilityResolver: TrackAvailabilityResolver? = nil,
+        clock: any Clock<Duration>
     ) {
+        self.searchDebouncer = Debouncer(delay: .milliseconds(300), clock: clock)
+        self.historyDebouncer = Debouncer(delay: .milliseconds(1500), clock: clock)
+        self.libraryChanges = libraryChanges
+        self.trackAvailabilityResolver = trackAvailabilityResolver
         self.libraryRepository = libraryRepository
         self.playlistRepository = playlistRepository
         self.hubRepository = hubRepository
@@ -140,100 +184,70 @@ public final class SearchViewModel: ObservableObject {
         self.accountManager = accountManager
         self.visibilityStore = visibilityStore ?? .shared
         self.hiddenMediaStore = hiddenMediaStore ?? .shared
-        self.playlistMergeDefaults = playlistMergeDefaults
+        let settingsManager = settingsManager ?? SettingsManager()
+        self.settingsManager = settingsManager
+        self.syncCoordinator = syncCoordinator
         self.appleMusicCatalogSearch = appleMusicCatalogSearch
-        self.mergingPreferences = SettingsManager.storedMergingPreferences(in: playlistMergeDefaults)
+        self.mergingPreferences = settingsManager.mergingPreferences
         
         // Load recent searches
         self.recentSearches = UserDefaults.standard.stringArray(forKey: recentSearchesKey) ?? []
+    }
 
-        $searchQuery
-            .removeDuplicates()
-            .sink { [weak self] query in
-                self?.prepareForSearchQueryChange(query)
-            }
-            .store(in: &cancellables)
+    /// Starts source, visibility, hidden-media, merging, and metadata
+    /// observation, and prepares the current query. Safe to call on every
+    /// appearance.
+    public func start() {
+        guard !isStarted else { return }
+        isStarted = true
+        prepareForSearchQueryChange(searchQuery)
+        performSearch(query: searchQuery)
 
-        $scope
-            .dropFirst()
-            .sink { [weak self] requestedScope in
-                guard let self else { return }
-                self.prepareForSearchQueryChange(self.searchQuery)
-                self.performSearch(query: self.searchQuery, scope: requestedScope)
-            }
-            .store(in: &cancellables)
-
-        // Debounced search
-        $searchQuery
-            .removeDuplicates()
-            .debounce(for: .milliseconds(300), scheduler: DispatchQueue.main)
-            .sink { [weak self] query in
-                self?.performSearch(query: query)
-            }
-            .store(in: &cancellables)
-        
-        // Separate debouncer for committing to recent searches (longer delay)
-        $searchQuery
-            .debounce(for: .milliseconds(1500), scheduler: DispatchQueue.main)
-            .removeDuplicates()
-            .sink { [weak self] query in
-                self?.commitSearchToHistory(query: query)
-            }
-            .store(in: &cancellables)
-        
         // Reload search/explore content when any source configuration changes.
-        accountManager.sourceConfigurationPublisher
-            .dropFirst()
-            .sink { [weak self] _ in
-                guard let self else { return }
-                self.invalidateExploreLoad(resetCadence: true)
-                Task { @MainActor in
-                    await self.reloadAfterExternalLibraryChange(forceExploreReload: false)
-                }
-            }
-            .store(in: &cancellables)
+        subscriptions.append(accountManager.sourceConfigurations().dropFirst().observe(self) { model, _ in
+            model.leaveUnavailableScope()
+            model.invalidateExploreLoad(resetCadence: true)
+            Task { await model.reloadAfterExternalLibraryChange(forceExploreReload: false) }
+        })
 
-        Publishers.CombineLatest3(
-            self.visibilityStore.$profiles,
-            self.visibilityStore.$activeProfileID,
-            self.visibilityStore.$focusFilter
-        )
-            .dropFirst()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                self?.applyVisibilityToSearchResults()
-                self?.applyVisibilityToExploreContent()
-            }
-            .store(in: &cancellables)
+        subscriptions.append(visibilityStore.snapshots().dropFirst().observe(self) { model, _ in
+            model.leaveUnavailableScope()
+            model.applyVisibilityToSearchResults()
+            model.applyVisibilityToExploreContent()
+        })
 
-        self.hiddenMediaStore.$snapshot
-            .dropFirst()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                self?.applyVisibilityToSearchResults()
-                self?.applyVisibilityToExploreContent()
-            }
-            .store(in: &cancellables)
+        subscriptions.append(hiddenMediaStore.snapshots().dropFirst().observe(self) { model, _ in
+            model.applyVisibilityToSearchResults()
+            model.applyVisibilityToExploreContent()
+        })
 
-        NotificationCenter.default.publisher(
-            for: SettingsManager.mergingPreferencesDidChange,
-            object: playlistMergeDefaults
-        )
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                self?.refreshMergingPreferences()
-            }
-            .store(in: &cancellables)
+        subscriptions.append(settingsManager.snapshots().map(\.mergingPreferences).removeDuplicates().observe(self) { model, preferences in
+            model.applyMergingPreferences(preferences)
+        })
+        if let trackAvailabilityResolver {
+            subscriptions.append(
+                trackAvailabilityResolver.availabilityGenerations().dropFirst().observe(self) { model, _ in
+                    guard model.mergingPreferences.isEnabled, model.mergingPreferences.mergeTracks else { return }
+                    model.applyVisibilityToSearchResults()
+                })
+        }
 
         observeMetadataChanges()
-        ViewModelNotificationObserver.observeLibraryDataCleared(storingIn: &cancellables) { [weak self] in
-            guard let self else { return }
-            self.invalidateExploreLoad(resetCadence: true)
-            try? await self.moodRepository.deleteAllMoods()
-            await self.reloadAfterExternalLibraryChange(forceExploreReload: false)
+        subscriptions += ViewModelChangeObserver.observeLibraryDataCleared(from: libraryChanges, for: self) { model in
+            model.invalidateExploreLoad(resetCadence: true)
+            try? await model.moodRepository.deleteAllMoods()
+            await model.reloadAfterExternalLibraryChange(forceExploreReload: false)
         }
-        ViewModelNotificationObserver.observeSourceCleanupCompleted(storingIn: &cancellables) { [weak self] in
-            await self?.reloadAfterExternalLibraryChange(forceExploreReload: true)
+        if let syncCoordinator {
+            subscriptions.append(ViewModelChangeObserver.observeSourceCleanupCompleted(from: syncCoordinator, for: self) { model in
+                await model.reloadAfterExternalLibraryChange(forceExploreReload: true)
+            })
+        }
+    }
+
+    private func leaveUnavailableScope() {
+        if scope == .appleMusic, !isAppleMusicScopeAvailable {
+            scope = .library
         }
     }
 
@@ -479,8 +493,9 @@ public final class SearchViewModel: ObservableObject {
     }
 
     private func observeMetadataChanges() {
-        ViewModelNotificationObserver.observeMetadataChanges(storingIn: &cancellables) { [weak self] in
-            await self?.reloadAfterExternalLibraryChange(forceExploreReload: false)
+        subscriptions += ViewModelChangeObserver.observeDownloadAndMetadataChanges(from: libraryChanges, for: self) {
+            model in
+            await model.reloadAfterExternalLibraryChange(forceExploreReload: false)
         }
     }
 
@@ -499,6 +514,20 @@ public final class SearchViewModel: ObservableObject {
             performSearch(query: query)
         } else if hasLoadedExploreContent {
             await loadExploreContent()
+        }
+    }
+
+    /// Runs the search 300 ms after typing pauses, and records the query in
+    /// recent searches after 1.5 s, once per distinct query.
+    private func scheduleQueryDebounces() {
+        let query = searchQuery
+        searchDebouncer.schedule { [weak self] in
+            self?.performSearch(query: query)
+        }
+        historyDebouncer.schedule { [weak self] in
+            guard let self, self.lastHistoryQuery != query else { return }
+            self.lastHistoryQuery = query
+            self.commitSearchToHistory(query: query)
         }
     }
 
@@ -585,40 +614,35 @@ public final class SearchViewModel: ObservableObject {
 
     private func applyVisibilityToSearchResults() {
         let sourceConfiguration = accountManager.sourceConfigurationSnapshot
-        let hiddenSourceCompositeKeys = visibilityStore.effectiveHiddenSourceCompositeKeys(
-            enabledSourceCompositeKeys: sourceConfiguration.enabledSourceKeys
+        let snapshot = LibraryVisibilitySnapshot.capture(
+            accountManager: accountManager,
+            visibilityStore: visibilityStore,
+            hiddenMediaStore: hiddenMediaStore,
+            includesHidden: scope != .library,
+            sourceConfigurationOverride: scope == .appleMusic
+                ? sourceConfiguration
+                : sourceConfigurationForCachedFiltering(sourceConfiguration)
         )
-        let cachedSourceFilter = scope == .appleMusic
-            ? sourceConfiguration
-            : sourceConfigurationForCachedFiltering(sourceConfiguration)
-        let hiddenMedia = scope == .library ? hiddenMediaStore.snapshot : .empty
         searchProjectionTask?.cancel()
         let tracks = unfilteredTrackResults
         let artists = unfilteredArtistResults
         let albums = unfilteredAlbumResults
         let playlists = unfilteredPlaylistResults
         let preferences = mergingPreferences
+        let playability = trackAvailabilityResolver?.makePlayabilitySnapshot()
         let scope = scope
         let work = Task.detached(priority: .userInitiated) {
-            let visibleTracks = LibraryVisibilityFiltering.visibleItems(
-                tracks, hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
-                sourceConfiguration: cachedSourceFilter, hiddenMedia: hiddenMedia
-            )
-            let visibleArtists = LibraryVisibilityFiltering.visibleItems(
-                artists, hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
-                sourceConfiguration: cachedSourceFilter, hiddenMedia: hiddenMedia
-            )
-            let visibleAlbums = LibraryVisibilityFiltering.visibleItems(
-                albums, hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
-                sourceConfiguration: cachedSourceFilter, hiddenMedia: hiddenMedia
-            )
-            let visiblePlaylists = LibraryVisibilityFiltering.visibleItems(
-                playlists, hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
-                sourceConfiguration: cachedSourceFilter, hiddenMedia: hiddenMedia
-            )
+            let visibleTracks = LibraryVisibilityFiltering.visibleItems(tracks, snapshot: snapshot)
+            let visibleArtists = LibraryVisibilityFiltering.visibleItems(artists, snapshot: snapshot)
+            let visibleAlbums = LibraryVisibilityFiltering.visibleItems(albums, snapshot: snapshot)
+            let visiblePlaylists = LibraryVisibilityFiltering.visibleItems(playlists, snapshot: snapshot)
             return (
                 visibleTracks: visibleTracks,
-                tracks: MergingProjection.tracks(visibleTracks, preferences: preferences),
+                tracks: MergingProjection.tracks(
+                    visibleTracks,
+                    preferences: preferences,
+                    canPlay: playability.map { snapshot in { snapshot.canPlay($0) } }
+                ),
                 artists: visibleArtists,
                 displayArtists: DisplayArtist.group(visibleArtists, preferences: preferences),
                 albums: visibleAlbums,
@@ -656,8 +680,7 @@ public final class SearchViewModel: ObservableObject {
         )
     }
 
-    private func refreshMergingPreferences() {
-        let nextValue = SettingsManager.storedMergingPreferences(in: playlistMergeDefaults)
+    private func applyMergingPreferences(_ nextValue: EnsembleMergingPreferences) {
         guard nextValue != mergingPreferences else { return }
         mergingPreferences = nextValue
         applyVisibilityToSearchResults()
@@ -734,7 +757,11 @@ public final class SearchViewModel: ObservableObject {
         items.filter { item in
             MediaSourceIdentity.parse(item.sourceCompositeKey) != nil &&
                 (sourceConfiguration?.shouldPreserveSourceKey(item.sourceCompositeKey) ?? true) &&
-                !hiddenSourceCompositeKeys.contains(item.sourceCompositeKey) &&
+                !LibraryVisibilityFiltering.isHiddenSourceKey(
+                    item.sourceCompositeKey,
+                    hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
+                    sourceConfiguration: sourceConfiguration
+                ) &&
                 item.album.map { !hiddenMedia.isHidden($0) } ?? true &&
                 item.track.map { !hiddenMedia.isHidden($0) } ?? true &&
                 item.artist.map { !hiddenMedia.isHidden($0) } ?? true &&
@@ -771,22 +798,6 @@ public final class SearchViewModel: ObservableObject {
         }
     }
 
-    public func clearSearch() {
-        searchQuery = ""
-        unfilteredTrackResults = []
-        unfilteredArtistResults = []
-        unfilteredAlbumResults = []
-        unfilteredPlaylistResults = []
-        trackResults = []
-        artistResults = []
-        displayArtistResults = []
-        albumResults = []
-        displayAlbumResults = []
-        playlistResults = []
-        displayPlaylistResults = []
-        orderedSections = []
-    }
-    
     public func requestFocus() {
         focusRequested.send()
     }
@@ -861,7 +872,7 @@ public final class SearchViewModel: ObservableObject {
         }
 
         // Load cached moods immediately while fresh network fetch runs.
-        if let cachedMoods = try? await moodRepository.fetchMoods(), !cachedMoods.isEmpty {
+        if let cachedMoods = try? await moodRepository.fetchMoods() {
             guard isCurrentExploreLoad(generation) else { return }
             unfilteredMoods = Self.mergeMoodsForDisplay(cachedMoods)
             applyVisibilityToExploreContent()
@@ -872,60 +883,37 @@ public final class SearchViewModel: ObservableObject {
         let fetchTasks = buildExploreFetchTasks()
         guard !fetchTasks.isEmpty else { return }
 
-        // Plex mood keys are library-local. Deduplicate browse moods by title and
-        // carry each source's resolved key so detail pages can skip refetching moods.
-        var moodsByTitle: [String: Mood] = [:]
-        var moodSourceReferencesByTitle: [String: [String: String]] = [:]
+        // Cache source-local keys; merge titles only after preserving failed sources.
+        var refreshedMoods: [Mood] = []
+        var refreshedSources = Set<String>()
         for task in fetchTasks {
             guard isCurrentExploreLoad(generation) else { return }
             do {
                 let plexMoods = try await task.client.getMoods(sectionKey: task.sectionKey)
                 for plexMood in plexMoods {
                     let titleKey = Self.normalizedMoodTitleKey(plexMood.title)
-                    guard !titleKey.isEmpty else { continue }
-                    moodSourceReferencesByTitle[titleKey, default: [:]][task.sourceKey] = plexMood.key
-
-                    if moodsByTitle[titleKey] == nil {
-                        moodsByTitle[titleKey] = Mood(
-                            id: "mood:\(titleKey)",
-                            key: plexMood.key,
-                            title: plexMood.title,
-                            sourceCompositeKey: task.sourceKey
-                        )
-                    }
+                    refreshedMoods.append(Mood(
+                        id: "mood:\(titleKey)", key: plexMood.key, title: plexMood.title,
+                        sourceCompositeKey: Mood.sourceReference(sourceCompositeKey: task.sourceKey, moodKey: plexMood.key)
+                    ))
                 }
+                refreshedSources.insert(task.sourceKey)
             } catch {
                 EnsembleLogger.debug("⚠️ Failed to fetch moods: \(error)")
             }
         }
 
-        for (titleKey, sourceReferences) in moodSourceReferencesByTitle {
-            guard let mood = moodsByTitle[titleKey] else { continue }
-            let mergedSourceKey = Self.mergedMoodSourceCompositeKey(from: sourceReferences)
-            moodsByTitle[titleKey] = Mood(
-                id: mood.id,
-                key: mood.key,
-                title: mood.title,
-                sourceCompositeKey: mergedSourceKey
-            )
-        }
-
-        guard isCurrentExploreLoad(generation) else { return }
-
-        if !moodsByTitle.isEmpty {
-            let moodsToPublish = moodsByTitle.values.sorted {
-                $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
-            }
-            do {
-                try await moodRepository.saveMoods(moodsToPublish)
-            } catch is CancellationError {
-                return
-            } catch {
-                EnsembleLogger.debug("⚠️ Failed to cache moods: \(error)")
-            }
+        guard isCurrentExploreLoad(generation), !refreshedSources.isEmpty else { return }
+        do {
+            try await moodRepository.saveMoods(refreshedMoods, replacingSources: refreshedSources)
+            let cachedMoods = try await moodRepository.fetchMoods()
             guard isCurrentExploreLoad(generation) else { return }
-            unfilteredMoods = moodsToPublish
+            unfilteredMoods = Self.mergeMoodsForDisplay(cachedMoods)
             applyVisibilityToExploreContent()
+        } catch is CancellationError {
+            return
+        } catch {
+            EnsembleLogger.debug("⚠️ Failed to cache moods: \(error)")
         }
     }
 

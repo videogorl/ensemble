@@ -1,4 +1,4 @@
-import Combine
+import EnsembleSupport
 import Foundation
 
 /// The library allowlist supplied by the active system Focus filter.
@@ -14,12 +14,57 @@ public struct LibraryVisibilityFocusFilter: Equatable, Sendable {
 
 /// Persists library visibility profiles and tracks the active profile used by UI filtering surfaces.
 @MainActor
-public final class LibraryVisibilityStore: ObservableObject {
+@Observable
+public final class LibraryVisibilityStore {
     public static let shared = LibraryVisibilityStore()
 
-    @Published public private(set) var profiles: [LibraryVisibilityProfile]
-    @Published public private(set) var activeProfileID: String
-    @Published public private(set) var focusFilter: LibraryVisibilityFocusFilter?
+    public private(set) var profiles: [LibraryVisibilityProfile] {
+        didSet { publishSnapshot() }
+    }
+    public private(set) var activeProfileID: String {
+        didSet { publishSnapshot() }
+    }
+    public private(set) var focusFilter: LibraryVisibilityFocusFilter? {
+        didSet { publishSnapshot() }
+    }
+
+    /// The profiles, active profile, and Focus filter that decide what is visible.
+    public struct Snapshot: Equatable, Sendable {
+        public var profiles: [LibraryVisibilityProfile]
+        public var activeProfileID: String
+        public var focusFilter: LibraryVisibilityFocusFilter?
+    }
+
+    public var snapshot: Snapshot {
+        Snapshot(profiles: profiles, activeProfileID: activeProfileID, focusFilter: focusFilter)
+    }
+    @ObservationIgnored private let broadcast = Broadcast<Snapshot>()
+    @ObservationIgnored private var publishedSnapshot: Snapshot?
+
+    /// The current snapshot, then each change.
+    public func snapshots() -> AsyncStream<Snapshot> {
+        broadcast.stream(startingWith: snapshot)
+    }
+
+    private func publishSnapshot() {
+        let current = snapshot
+        guard current != publishedSnapshot else { return }
+        publishedSnapshot = current
+        broadcast.send(current)
+    }
+
+    /// Whether the playlist screen shows playlists of a source under the current profile and source configuration.
+    /// Playlist-hiding rules live here once, for the screen's grouping and for the system surfaces that mirror it.
+    public func playlistSourceVisibility(in configuration: SourceConfigurationSnapshot) -> @Sendable (String?) -> Bool {
+        let hiddenSourceKeys = effectiveHiddenSourceCompositeKeys(enabledSourceCompositeKeys: configuration.enabledSourceKeys)
+        return { sourceKey in
+            // As the playlist screen: a source the configuration no longer holds (disabled, removed) is not shown.
+            guard let sourceKey, configuration.shouldPreserveSourceKey(sourceKey) else { return false }
+            return !LibraryVisibilityFiltering.isHiddenSourceKey(
+                sourceKey, hiddenSourceCompositeKeys: hiddenSourceKeys, sourceConfiguration: configuration
+            )
+        }
+    }
 
     public var activeProfile: LibraryVisibilityProfile {
         profile(id: activeProfileID) ?? .default
@@ -66,6 +111,11 @@ public final class LibraryVisibilityStore: ObservableObject {
 
     public var isFocusFilterEnabled: Bool {
         focusFilter?.isEnabled == true
+    }
+
+    public var activeFocusVisibleSourceCompositeKeys: Set<String>? {
+        guard let focusFilter, focusFilter.isEnabled else { return nil }
+        return focusFilter.visibleSourceCompositeKeys
     }
 
     /// Returns the hidden sources after applying the active Focus allowlist over the manual setting.
@@ -119,27 +169,16 @@ public final class LibraryVisibilityStore: ObservableObject {
     }
 
     public func upsertProfile(_ profile: LibraryVisibilityProfile) {
-        if let index = profiles.firstIndex(where: { $0.id == profile.id }) {
-            profiles[index] = profile
+        var updated = profiles
+        if let index = updated.firstIndex(where: { $0.id == profile.id }) {
+            updated[index] = profile
         } else {
-            profiles.append(profile)
+            updated.append(profile)
         }
 
-        profiles = Self.normalizedProfiles(from: profiles)
+        profiles = Self.normalizedProfiles(from: updated)
 
         if !profiles.contains(where: { $0.id == activeProfileID }) {
-            activeProfileID = LibraryVisibilityProfile.defaultProfileID
-        }
-
-        persist()
-    }
-
-    public func deleteProfile(id: String) {
-        guard id != LibraryVisibilityProfile.defaultProfileID else { return }
-        profiles.removeAll(where: { $0.id == id })
-        profiles = Self.normalizedProfiles(from: profiles)
-
-        if activeProfileID == id {
             activeProfileID = LibraryVisibilityProfile.defaultProfileID
         }
 
@@ -153,8 +192,10 @@ public final class LibraryVisibilityStore: ObservableObject {
         let resolvedProfileID = profileID ?? activeProfileID
         guard let index = profiles.firstIndex(where: { $0.id == resolvedProfileID }) else { return }
 
-        profiles[index].hiddenSourceCompositeKeys = keys
-        profiles[index].updatedAt = Date()
+        var profile = profiles[index]
+        profile.hiddenSourceCompositeKeys = keys
+        profile.updatedAt = Date()
+        profiles[index] = profile
         persist()
     }
 
@@ -166,14 +207,14 @@ public final class LibraryVisibilityStore: ObservableObject {
         let resolvedProfileID = profileID ?? activeProfileID
         guard let index = profiles.firstIndex(where: { $0.id == resolvedProfileID }) else { return }
 
-        var hidden = profiles[index].hiddenSourceCompositeKeys
+        var profile = profiles[index]
         if isVisible {
-            hidden.remove(sourceCompositeKey)
+            profile.hiddenSourceCompositeKeys.remove(sourceCompositeKey)
         } else {
-            hidden.insert(sourceCompositeKey)
+            profile.hiddenSourceCompositeKeys.insert(sourceCompositeKey)
         }
-        profiles[index].hiddenSourceCompositeKeys = hidden
-        profiles[index].updatedAt = Date()
+        profile.updatedAt = Date()
+        profiles[index] = profile
         persist()
     }
 

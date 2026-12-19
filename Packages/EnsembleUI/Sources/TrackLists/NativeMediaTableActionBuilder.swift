@@ -98,31 +98,16 @@ enum TrackActionPresentation {
         track: Track,
         dedupeNamespace: String
     ) -> ToastPayload? {
-        let trackIdentity = track.sourceScopedID
         switch action {
-        case .playNext:
-            return ToastPayload(
-                style: .success,
-                iconSystemName: EnsembleDesign.Icon.playNext,
-                title: "Play Next",
-                message: "Added \(track.title).",
-                dedupeKey: "\(dedupeNamespace)-swipe-play-next-\(trackIdentity)"
-            )
-        case .playLast:
-            return ToastPayload(
-                style: .success,
-                iconSystemName: EnsembleDesign.Icon.playLast,
-                title: "Play Last",
-                message: "Queued \(track.title) for later.",
-                dedupeKey: "\(dedupeNamespace)-swipe-play-last-\(trackIdentity)"
-            )
+        case .playNext, .playLast:
+            return nil
         case .addToPlaylist:
             return ToastPayload(
                 style: .info,
                 iconSystemName: EnsembleDesign.Icon.addToPlaylist,
                 title: "Add to Playlist…",
                 message: "Choose a playlist to continue.",
-                dedupeKey: "\(dedupeNamespace)-swipe-add-to-playlist-\(trackIdentity)"
+                dedupeKey: "\(dedupeNamespace)-swipe-add-to-playlist-\(track.sourceScopedID)"
             )
         case .favoriteToggle:
             return nil
@@ -171,6 +156,7 @@ private func nativeMediaTableMenuAvailability(
         canEditPlaylist: false,
         canRemoveFromPlaylist: onRemoveFromPlaylist != nil,
         canRemoveFromQueue: onRemoveFromQueue != nil,
+        canRemoveFromOriginPlaylist: onRemoveFromPlaylist != nil,
         itemActions: [
             .favorite: resolvedActions.favoriteAvailability,
             .editMetadata: resolvedActions.editMetadataAvailability,
@@ -185,6 +171,8 @@ private func nativeMediaTableMenuHandlers(
     onRemoveFromQueue: (() -> Void)?
 ) -> MediaMenuHandlers {
     MediaMenuHandlers(
+        startTrackRadio: resolvedActions.onStartTrackRadio,
+        shuffleFromTrack: resolvedActions.onShuffleFromTrack,
         playNext: resolvedActions.onPlayNext,
         playLast: resolvedActions.onPlayLast,
         addToLibrary: resolvedActions.onAddToLibrary,
@@ -216,12 +204,20 @@ enum NativeMediaTableActionBuilder {
         for track: Track,
         resolvedActions: TrackRowInteractionModel.ResolvedActions,
         context: MediaMenuContext = .library,
+        interaction: @escaping () -> UIContextMenuInteraction?,
         onRemoveFromPlaylist: (() -> Void)? = nil,
+        removeFromPlaylistTitle: String? = nil,
         onRemoveFromQueue: (() -> Void)? = nil
     ) -> UIMenu? {
         guard resolvedActions.hasContextMenu || onRemoveFromPlaylist != nil || onRemoveFromQueue != nil else { return nil }
 
+        #if os(iOS)
+        let ratingRow = resolvedActions.rating.map { UIMenu.mediaRatingRow($0, interaction: interaction) }
+        #else
+        let ratingRow: UIMenu? = nil
+        #endif
         return UIKitMediaMenuRenderer.contextMenu(
+            ratingRow: ratingRow,
             sections: MediaMenuCatalog.sections(
                 for: .track,
                 context: context,
@@ -234,6 +230,7 @@ enum NativeMediaTableActionBuilder {
             ),
             state: MediaMenuState(
                 recentPlaylistTitle: resolvedActions.recentPlaylistTitle,
+                removeFromPlaylistTitle: removeFromPlaylistTitle,
                 isFavorited: resolvedActions.isFavorited,
                 isHidden: resolvedActions.isHidden,
                 hideRequiresSourceSelection: resolvedActions.hideRequiresSourceSelection
@@ -242,7 +239,8 @@ enum NativeMediaTableActionBuilder {
                 for: resolvedActions,
                 onRemoveFromPlaylist: onRemoveFromPlaylist,
                 onRemoveFromQueue: onRemoveFromQueue
-            )
+            ),
+            infoSections: context.showsInfoSections ? resolvedActions.infoSections : []
         )
     }
 }
@@ -256,6 +254,7 @@ enum NativeMediaTableActionBuilder {
         resolvedActions: TrackRowInteractionModel.ResolvedActions,
         context: MediaMenuContext = .library,
         onRemoveFromPlaylist: (() -> Void)? = nil,
+        removeFromPlaylistTitle: String? = nil,
         onRemoveFromQueue: (() -> Void)? = nil
     ) -> NSMenu? {
         guard resolvedActions.hasContextMenu || onRemoveFromPlaylist != nil || onRemoveFromQueue != nil else { return nil }
@@ -273,6 +272,7 @@ enum NativeMediaTableActionBuilder {
             ),
             state: MediaMenuState(
                 recentPlaylistTitle: resolvedActions.recentPlaylistTitle,
+                removeFromPlaylistTitle: removeFromPlaylistTitle,
                 isFavorited: resolvedActions.isFavorited,
                 isHidden: resolvedActions.isHidden,
                 hideRequiresSourceSelection: resolvedActions.hideRequiresSourceSelection
@@ -281,7 +281,8 @@ enum NativeMediaTableActionBuilder {
                 for: resolvedActions,
                 onRemoveFromPlaylist: onRemoveFromPlaylist,
                 onRemoveFromQueue: onRemoveFromQueue
-            )
+            ),
+            infoSections: context.showsInfoSections ? resolvedActions.infoSections : []
         )
     }
 }

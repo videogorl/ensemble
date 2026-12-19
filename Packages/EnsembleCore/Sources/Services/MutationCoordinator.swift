@@ -1,6 +1,8 @@
+import AsyncAlgorithms
 import Combine
 import EnsembleAPI
 import EnsemblePersistence
+import EnsembleSupport
 import Foundation
 
 // MARK: - Mutation Outcome
@@ -114,17 +116,36 @@ public struct ScrobbleMutationPayload: Codable, Sendable {
 /// Mutations are persisted in CoreData and survive app restarts. The queue drains automatically
 /// when connectivity resumes.
 @MainActor
-public final class MutationCoordinator: ObservableObject {
-    /// How many pending (non-failed) mutations are queued
-    @Published public private(set) var pendingCount: Int = 0
+@Observable
+public final class MutationCoordinator {
+    @ObservationIgnored let libraryChanges: LibraryChanges?
+    /// How many pending (non-failed) mutations are queued. Every refresh is
+    /// broadcast, even an unchanged count, since the queue's contents may differ.
+    public private(set) var pendingCount: Int = 0 {
+        didSet { pendingCountBroadcast.send(pendingCount) }
+    }
+    @ObservationIgnored private let pendingCountBroadcast = Broadcast<Int>()
+
+    /// The current pending count, then each refresh.
+    public func pendingCounts() -> AsyncStream<Int> {
+        pendingCountBroadcast.stream(startingWith: pendingCount)
+    }
+
+    /// Album and playlist ratings chosen in this session. See `rating(for:)`.
+    var chosenCollectionRatings: [String: ChosenCollectionRating] = [:]
+    @ObservationIgnored let collectionRatingChanges = LatestChangeQueue<CollectionRating>()
+    @ObservationIgnored weak var cloudPlaylistService: CloudPlaylistService?
 
     private static let maxRetries: Int16 = 3
 
     private let repository: PendingMutationRepositoryProtocol
+    let coreDataStack: CoreDataStack
+    let toastCenter: ToastCenter
     private let playlistRepository: PlaylistRepositoryProtocol?
     private let networkMonitor: NetworkMonitor
-    private let syncCoordinator: SyncCoordinator
+    let syncCoordinator: SyncCoordinator
     private var cancellables = Set<AnyCancellable>()
+    private var subscriptions: [StreamSubscription] = []
     private var isDraining = false
     private var recoveryTask: Task<Void, Never>?
     private var recoveryDelay: TimeInterval = 30
@@ -143,37 +164,26 @@ public final class MutationCoordinator: ObservableObject {
 
     public init(
         repository: PendingMutationRepositoryProtocol,
+        coreDataStack: CoreDataStack,
+        toastCenter: ToastCenter,
         networkMonitor: NetworkMonitor,
         syncCoordinator: SyncCoordinator,
-        playlistRepository: PlaylistRepositoryProtocol? = nil
+        playlistRepository: PlaylistRepositoryProtocol? = nil,
+        libraryChanges: LibraryChanges? = nil
     ) {
+        self.libraryChanges = libraryChanges
         self.repository = repository
+        self.coreDataStack = coreDataStack
+        self.toastCenter = toastCenter
         self.networkMonitor = networkMonitor
         self.syncCoordinator = syncCoordinator
         self.playlistRepository = playlistRepository
 
         // Drain queue when connectivity is restored
-        networkMonitor.$isConnected
-            .receive(on: DispatchQueue.main)
-            .removeDuplicates()
-            .sink { [weak self] isConnected in
-                guard isConnected else { return }
-                Task { @MainActor [weak self] in
-                    await self?.drainQueue()
-                }
-            }
-            .store(in: &cancellables)
-
-        NotificationCenter.default.publisher(
-            for: SourceCacheCleanupService.pendingMutationsDidChange
-        )
-        .receive(on: DispatchQueue.main)
-        .sink { [weak self] _ in
-            Task { @MainActor [weak self] in
-                await self?.refreshCount()
-            }
-        }
-        .store(in: &cancellables)
+        subscriptions.append(networkMonitor.snapshots().map(\.isConnected).removeDuplicates().observe(self) { coordinator, isConnected in
+            guard isConnected else { return }
+            Task { await coordinator.drainQueue() }
+        })
 
         // Load the initial pending count so the published value is correct from the start
         Task { @MainActor [weak self] in
@@ -186,6 +196,9 @@ public final class MutationCoordinator: ObservableObject {
     /// Rate a track (or unrate with nil). Queues when offline or server unreachable.
     @discardableResult
     public func rateTrack(_ track: Track, rating: Int?) async throws -> MutationOutcome {
+        #if DEBUG
+        if try await RatingAutomation.holdsSave(itemID: track.id) { return .completed }
+        #endif
         guard let sourceKey = track.sourceCompositeKey,
               MusicSourceIdentifier(compositeKey: sourceKey) != nil else {
             throw MusicSourceRoutingError.invalidSourceKey(track.sourceCompositeKey)
@@ -209,7 +222,9 @@ public final class MutationCoordinator: ObservableObject {
 
         // Try the server; queue on connection failure so the mutation isn't lost
         do {
+            let older = await queuedRatings(for: track.id, sourceCompositeKey: sourceKey, kind: nil)
             try await syncCoordinator.rateTrack(track: track, rating: rating)
+            await discardQueuedRatings(older)
             return .completed
         } catch where isConnectionFailure(error) && supportsQueuedMutations {
             let payload = TrackRatingMutationPayload(
@@ -248,6 +263,9 @@ public final class MutationCoordinator: ObservableObject {
         kind: CollectionRatingKind,
         rating: Int?
     ) async throws -> MutationOutcome {
+        #if DEBUG
+        if try await RatingAutomation.holdsSave(itemID: ratingKey) { return .completed }
+        #endif
         guard let sourceCompositeKey,
               let sourceIdentity = MediaSourceIdentity.parse(sourceCompositeKey) else {
             throw MusicSourceRoutingError.invalidSourceKey(sourceCompositeKey)
@@ -277,11 +295,13 @@ public final class MutationCoordinator: ObservableObject {
         }
 
         do {
+            let older = await queuedRatings(for: ratingKey, sourceCompositeKey: sourceCompositeKey, kind: kind)
             try await syncCoordinator.rateCollection(
                 ratingKey: ratingKey,
                 sourceCompositeKey: sourceCompositeKey,
                 rating: rating
             )
+            await discardQueuedRatings(older)
             return .completed
         } catch where isConnectionFailure(error) {
             guard await enqueueMutation(
@@ -312,12 +332,12 @@ public final class MutationCoordinator: ObservableObject {
 
         if syncCoordinator.isOffline {
             let payload = try makePlaylistAddPayload(tracks: tracks, playlist: playlist, sourceKey: sourceKey)
-            guard await enqueueMutation(
+            guard try await playlistEdit({ await self.enqueueMutation(
                 type: .playlistAdd,
                 payload: payload,
                 sourceCompositeKey: sourceKey,
                 relatedSourceCompositeKeys: Set(payload.trackReferences.map(\.trackSourceCompositeKey))
-            ) else {
+            ) }) else {
                 throw MusicSourceRoutingError.providerUnavailable(sourceKey: sourceKey)
             }
             return (nil, .queued)
@@ -328,12 +348,12 @@ public final class MutationCoordinator: ObservableObject {
             return (result, .completed)
         } catch where isConnectionFailure(error) && supportsQueuedMutations {
             let payload = try makePlaylistAddPayload(tracks: tracks, playlist: playlist, sourceKey: sourceKey)
-            guard await enqueueMutation(
+            guard try await playlistEdit({ await self.enqueueMutation(
                 type: .playlistAdd,
                 payload: payload,
                 sourceCompositeKey: sourceKey,
                 relatedSourceCompositeKeys: Set(payload.trackReferences.map(\.trackSourceCompositeKey))
-            ) else {
+            ) }) else {
                 throw MusicSourceRoutingError.providerUnavailable(sourceKey: sourceKey)
             }
             return (nil, .queued)
@@ -396,12 +416,12 @@ public final class MutationCoordinator: ObservableObject {
         }
 
         let payload = try makePlaylistAddPayload(tracks: tracks, playlist: playlist, sourceKey: sourceKey)
-        guard await enqueueMutation(
+        guard try await playlistEdit({ await self.enqueueMutation(
             type: .playlistAdd,
             payload: payload,
             sourceCompositeKey: sourceKey,
             relatedSourceCompositeKeys: Set(payload.trackReferences.map(\.trackSourceCompositeKey))
-        ) else {
+        ) }) else {
             throw MusicSourceRoutingError.providerUnavailable(sourceKey: sourceKey)
         }
         rememberLastPlaylistTargetIfCurrent(playlist, sourceKey: sourceKey)
@@ -433,27 +453,51 @@ public final class MutationCoordinator: ObservableObject {
             let payload = PlaylistRenameMutationPayload(
                 playlistRatingKey: playlist.id, playlistSourceCompositeKey: sourceKey, newTitle: newTitle
             )
-            guard await enqueueMutation(type: .playlistRename, payload: payload, sourceCompositeKey: sourceKey) else {
-                throw MusicSourceRoutingError.providerUnavailable(sourceKey: sourceKey)
+            let queued = try await playlistEdit(editing: (playlist.id, sourceKey)) {
+                guard await self.enqueueMutation(type: .playlistRename, payload: payload, sourceCompositeKey: sourceKey) else { return false }
+                await self.persistPlaylistRename(playlist, title: newTitle, sourceKey: sourceKey)
+                return true
             }
-            await persistPlaylistRename(playlist, title: newTitle, sourceKey: sourceKey)
+            guard queued else { throw MusicSourceRoutingError.providerUnavailable(sourceKey: sourceKey) }
+            playlistCatalogChanged()
             return .queued
         }
 
         do {
             try await syncCoordinator.renamePlaylist(playlist, to: newTitle)
-            await persistPlaylistRename(playlist, title: newTitle, sourceKey: sourceKey)
+            try await playlistEdit(editing: (playlist.id, sourceKey)) { await self.persistPlaylistRename(playlist, title: newTitle, sourceKey: sourceKey) }
+            playlistCatalogChanged()
             return .completed
         } catch where isConnectionFailure(error) && supportsQueuedMutations {
             let payload = PlaylistRenameMutationPayload(
                 playlistRatingKey: playlist.id, playlistSourceCompositeKey: sourceKey, newTitle: newTitle
             )
-            guard await enqueueMutation(type: .playlistRename, payload: payload, sourceCompositeKey: sourceKey) else {
-                throw MusicSourceRoutingError.providerUnavailable(sourceKey: sourceKey)
+            let queued = try await playlistEdit(editing: (playlist.id, sourceKey)) {
+                guard await self.enqueueMutation(type: .playlistRename, payload: payload, sourceCompositeKey: sourceKey) else { return false }
+                await self.persistPlaylistRename(playlist, title: newTitle, sourceKey: sourceKey)
+                return true
             }
-            await persistPlaylistRename(playlist, title: newTitle, sourceKey: sourceKey)
+            guard queued else { throw MusicSourceRoutingError.providerUnavailable(sourceKey: sourceKey) }
+            playlistCatalogChanged()
             return .queued
         }
+    }
+
+    /// Siri and Shortcuts list playlists from the shared media index, so a local playlist change rebuilds it.
+    public func editPlaylistDetails(_ playlist: Playlist, _ edit: PlaylistDetailsEdit) async throws {
+        _ = try requireSourceKey(for: playlist)
+        if syncCoordinator.isOffline { throw MutationError.unavailableOffline("Edit playlist details") }
+        do {
+            try await syncCoordinator.editPlaylistDetails(playlist, edit)
+        } catch PlaylistMutationError.coverNotSaved {
+            playlistCatalogChanged()
+            throw PlaylistMutationError.coverNotSaved
+        }
+        playlistCatalogChanged()
+    }
+
+    private func playlistCatalogChanged() {
+        libraryChanges?.send(.catalogChanged)
     }
 
     private func persistPlaylistRename(_ playlist: Playlist, title: String, sourceKey: String) async {
@@ -466,14 +510,10 @@ public final class MutationCoordinator: ObservableObject {
             try await playlistRepository.updatePlaylistTitle(
                 ratingKey: playlist.id,
                 sourceCompositeKey: playlist.sourceCompositeKey,
-                title: title,
-                dateModified: Date()
+                title: title
             )
-            NotificationCenter.default.post(
-                name: SyncCoordinator.playlistsDidRefresh,
-                object: nil,
-                userInfo: ["serverSourceKey": sourceKey]
-            )
+            syncCoordinator.renameLastPlaylistTarget(id: playlist.id, sourceCompositeKey: playlist.sourceCompositeKey, title: title)
+            syncCoordinator.emit(.playlistRenamedLocally(sourceKey: sourceKey))
         } catch {
             EnsembleLogger.debug("Playlist rename succeeded but local cache update failed: \(error.localizedDescription)")
         }
@@ -501,27 +541,31 @@ public final class MutationCoordinator: ObservableObject {
                 throw MutationError.unavailableOffline("Delete playlist")
             }
             try await enqueuePlaylistDelete(playlist: playlist, sourceKey: sourceKey)
+            playlistCatalogChanged()
             return .queued
         }
 
         do {
             try await syncCoordinator.deletePlaylist(playlist)
+            playlistCatalogChanged()
             return .completed
         } catch where isConnectionFailure(error) && supportsQueuedMutations {
             try await enqueuePlaylistDelete(playlist: playlist, sourceKey: sourceKey)
+            playlistCatalogChanged()
             return .queued
         }
     }
 
     /// Enqueue a playlist deletion and purge any now-irrelevant queued mutations for it
     private func enqueuePlaylistDelete(playlist: Playlist, sourceKey: String) async throws {
-        await purgePlaylistMutations(playlistRatingKey: playlist.id, playlistSourceCompositeKey: sourceKey)
         let payload = PlaylistDeleteMutationPayload(
             playlistRatingKey: playlist.id, playlistSourceCompositeKey: sourceKey
         )
-        guard await enqueueMutation(type: .playlistDelete, payload: payload, sourceCompositeKey: sourceKey) else {
-            throw MusicSourceRoutingError.providerUnavailable(sourceKey: sourceKey)
+        let queued = try await playlistEdit {
+            await self.purgePlaylistMutations(playlistRatingKey: playlist.id, playlistSourceCompositeKey: sourceKey)
+            return await self.enqueueMutation(type: .playlistDelete, payload: payload, sourceCompositeKey: sourceKey)
         }
+        guard queued else { throw MusicSourceRoutingError.providerUnavailable(sourceKey: sourceKey) }
     }
 
     /// Create a playlist. Throws `MutationError.unavailableOffline` when offline or server
@@ -535,7 +579,9 @@ public final class MutationCoordinator: ObservableObject {
             throw MutationError.unavailableOffline("Create playlist")
         }
         do {
-            return try await syncCoordinator.createPlaylist(title: title, tracks: tracks, serverSourceKey: serverSourceKey)
+            let result = try await syncCoordinator.createPlaylist(title: title, tracks: tracks, serverSourceKey: serverSourceKey)
+            playlistCatalogChanged()
+            return result
         } catch where isConnectionFailure(error) {
             throw MutationError.unavailableOffline("Create playlist")
         }
@@ -582,12 +628,35 @@ public final class MutationCoordinator: ObservableObject {
         }
     }
 
-    /// Save the current queue as a playlist snapshot. Delegates to addTracksToPlaylist.
-    public func saveQueueSnapshot(
-        _ tracks: [Track],
-        to playlist: Playlist
-    ) async throws -> (PlaylistMutationResult?, MutationOutcome) {
-        return try await addTracksToPlaylist(tracks, playlist: playlist)
+    /// Removes `track` from the stored playlist `origin` names, only when the playlist holds it exactly once,
+    /// by that entry's own identifier. Online only, never queued, and the queue and history are untouched.
+    ///
+    /// The whole stored list is sent as the original and the same list without that entry as the edit, so
+    /// the provider can only compute the removal of that one identifier, however stale the stored list is.
+    /// Only a source that removes by identifier is accepted; one that rewrites the whole body would receive
+    /// the stored list as the playlist's new contents.
+    public func removePlaylistEntry(from origin: PlaylistQueueOrigin, track: Track) async throws {
+        guard case let .source(playlistID, sourceKey) = origin.target else { throw PlaylistMutationError.invalidSource }
+        let cached = try await playlistRepository?.fetchPlaylist(ratingKey: playlistID, sourceCompositeKey: sourceKey)
+        guard let cached else { throw PlaylistMutationError.playlistNotFound }
+        let playlist = Playlist(from: cached)
+        guard playlist.supportsPlaylistEditing else { throw PlaylistMutationError.smartPlaylistReadOnly }
+        guard playlist.sourceType?.capabilities.playlistEditsRequireItemIdentifiers == true else {
+            throw PlaylistMutationError.invalidSource
+        }
+        let items = cached.playlistItemsArray.map(PlaylistItem.init(from:))
+        guard MediaSourceIdentity.playlistScopeKey(from: track.sourceCompositeKey)
+                == MediaSourceIdentity.playlistScopeKey(from: playlist.sourceCompositeKey),
+              items.contains(where: { $0.track.id == track.id }) else {
+            throw PlaylistMutationError.trackNotInPlaylist
+        }
+        // The same rule that offered it, on the list as it is stored now.
+        guard let index = PlaylistQueueOrigins.soleEntries(of: playlist, items: items)[track.id] else {
+            throw PlaylistMutationError.trackNeedsPlaylistPage
+        }
+        var edited = items
+        edited.remove(at: index)
+        try await editPlaylistItems(playlist, originalItems: items, editedItems: edited)
     }
 
     private func requireSourceKey(for playlist: Playlist) throws -> String {
@@ -719,6 +788,16 @@ public final class MutationCoordinator: ObservableObject {
 
     // MARK: - Private Enqueue Helpers
 
+    /// Runs a local playlist edit (queueing its mutation and caching its effect) in the writer's serial chain,
+    /// so a playlist pass that read the queued mutations at its start sees them unchanged to its end.
+    /// With `editing`, the playlist is also marked edited locally in the same operation (see `LibraryWriter.performPlaylistEdit`).
+    private func playlistEdit<Value: Sendable>(
+        editing target: (id: String, scope: String)? = nil,
+        _ edit: @escaping () async -> Value
+    ) async throws -> Value {
+        try await syncCoordinator.performPlaylistEdit(editing: target, edit)
+    }
+
     /// Generic enqueue method for any Codable payload
     @discardableResult
     private func enqueueMutation<T: Codable>(
@@ -749,6 +828,42 @@ public final class MutationCoordinator: ObservableObject {
             EnsembleLogger.debug("❌ MutationCoordinator: Failed to enqueue \(type.rawValue): \(error)")
             return false
         }
+    }
+
+    /// Finds ratings already waiting to sync for one item.
+    /// - Parameter kind: The collection kind, or `nil` for a song.
+    private func queuedRatings(
+        for ratingKey: String,
+        sourceCompositeKey: String,
+        kind: CollectionRatingKind?
+    ) async -> [String] {
+        let pending = (try? await repository.fetchPendingMutationRecords()) ?? []
+        return pending.filter { mutation in
+            guard mutation.sourceCompositeKey == sourceCompositeKey else { return false }
+            switch mutation.mutationType {
+            case .trackRating where kind == nil:
+                let payload = try? JSONDecoder().decode(TrackRatingMutationPayload.self, from: mutation.payload)
+                return payload?.trackRatingKey == ratingKey
+            case .collectionRating:
+                let payload = try? JSONDecoder().decode(CollectionRatingMutationPayload.self, from: mutation.payload)
+                return payload?.ratingKey == ratingKey && payload?.kind == kind
+            default:
+                return false
+            }
+        }.map(\.id)
+    }
+
+    /// Removes older queued ratings once a newer one is saved, so replay can't undo it.
+    private func discardQueuedRatings(_ ids: [String]) async {
+        guard !ids.isEmpty else { return }
+        for id in ids {
+            do {
+                try await repository.deleteMutation(id: id)
+            } catch {
+                EnsembleLogger.error("MutationCoordinator: Failed to discard a replaced rating: \(error)")
+            }
+        }
+        await refreshCount()
     }
 
     /// Remove queued mutations targeting a playlist being deleted.

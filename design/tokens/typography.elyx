@@ -1,0 +1,38 @@
+// Text sizes in points, from Packages/EnsembleUI/Sources/DesignSystem/EnsembleDesign.swift
+// (EnsembleDesign.Typography). The Swift code uses Apple text styles, so each size is the iOS
+// default for that style; the style's weight is not part of this token.
+export textSize = tokens {
+  screen-title: 34,
+  section-title: 22,
+  detail-subtitle: 20,
+  detail-description: 15,
+  card-title: 15,
+  card-subtitle: 12,
+  card-metadata: 11,
+  chip-label: 15,
+  row-primary: 17,
+  row-secondary: 12,
+  toast-title: 15,
+  toast-message: 12,
+  toast-action: 12,
+  profile-name: 22,
+  profile-placeholder-name: 22,
+  state-title: 22,
+  state-message: 15,
+  action-label: 17,
+  action-icon: 17,
+  toolbar-title: 17,
+  browse-section-header: 17,
+  popover-action: 17,
+  mini-player-title: 15,
+  mini-player-subtitle: 12,
+  utility-icon: 22,
+  status-badge-icon: 11
+}
+
+// Fixed glyph sizes in points: explicit system font sizes rather than text styles.
+export iconSize = tokens {
+  overflow-icon: 11,
+  empty-state-icon: 60,
+  media-placeholder-icon: 40
+}

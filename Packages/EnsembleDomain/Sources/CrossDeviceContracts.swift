@@ -2,6 +2,8 @@ import Foundation
 
 public enum EnsembleKVSKey {
     public static let accentColor = "ensemble.sync.accentColor"
+    public static let nowPlayingActions = "ensemble.sync.nowPlayingActions"
+    public static let nowPlayingBackdrop = "ensemble.sync.nowPlayingBackdrop"
     public static let swipeLayout = "ensemble.sync.swipeLayout"
     public static let pins = "ensemble.sync.pins"
     public static let libraryFlags = "ensemble.sync.libraryFlags"
@@ -39,7 +41,10 @@ public struct EnsembleMergingPreferences: Codable, Equatable, Sendable {
         if let exact = preferredSourceKeys.firstIndex(of: sourceKey) { return exact }
         guard let scope = EnsembleSourceScope(sourceKey: sourceKey) else { return Int.max }
         return preferredSourceKeys.firstIndex {
-            EnsembleSourceScope(sourceKey: $0)?.sharesServer(with: scope) == true
+            guard let preferred = EnsembleSourceScope(sourceKey: $0),
+                preferred.sharesServer(with: scope)
+            else { return false }
+            return scope.libraryID == nil || preferred.libraryID == nil
         } ?? Int.max
     }
 
@@ -95,16 +100,58 @@ public enum EnsembleMergeIdentity {
 
     public static func normalized(_ value: String?) -> String? {
         guard let value else { return nil }
-        let normalized = value
-            .replacingOccurrences(of: "’", with: "'")
-            .replacingOccurrences(of: "‘", with: "'")
-            .replacingOccurrences(of: "”", with: "\"")
-            .replacingOccurrences(of: "“", with: "\"")
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(value.utf8.count)
+        var needsSpace = false
+        for byte in value.utf8 {
+            guard byte < 128 else { return normalizedUnicode(value) }
+            if byte == UInt8(ascii: " ") || (9...13).contains(byte) {
+                needsSpace = !bytes.isEmpty
+                continue
+            }
+            if byte == UInt8(ascii: "I") {
+                let locale = Locale.current.identifier
+                if locale.hasPrefix("tr") || locale.hasPrefix("az") {
+                    return normalizedUnicode(value)
+                }
+            }
+            if needsSpace {
+                bytes.append(UInt8(ascii: " "))
+                needsSpace = false
+            }
+            bytes.append((UInt8(ascii: "A")...UInt8(ascii: "Z")).contains(byte) ? byte + 32 : byte)
+        }
+        return bytes.isEmpty ? nil : String(decoding: bytes, as: UTF8.self)
+    }
+
+    private static func normalizedUnicode(_ value: String) -> String? {
+        var text = value
+        if value.utf8.contains(0xE2) {
+            let quotes: [(Unicode.Scalar, String)] = [("’", "'"), ("‘", "'"), ("”", "\""), ("“", "\"")]
+            for (quote, replacement) in quotes where value.unicodeScalars.contains(quote) {
+                text = text.replacingOccurrences(of: String(quote), with: replacement)
+            }
+        }
+        let normalized =
+            text
             .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current)
             .split(whereSeparator: \.isWhitespace)
             .joined(separator: " ")
-            .lowercased()
-        return normalized.isEmpty ? nil : normalized
+        guard !normalized.isEmpty else { return nil }
+        return normalized.unicodeScalars.contains { $0.properties.changesWhenLowercased }
+            ? normalized.lowercased() : normalized
+    }
+
+    private static let artistSeparator = try? NSRegularExpression(pattern: #"(?<=[\p{L}\p{N}])[•·](?=[\p{L}\p{N}])"#)
+
+    public static func normalizedArtist(_ value: String?) -> String? {
+        guard let name = normalized(value) else { return nil }
+        guard name.unicodeScalars.contains(where: { $0 == "•" || $0 == "·" }),
+            let artistSeparator
+        else { return name }
+        return artistSeparator.stringByReplacingMatches(
+            in: name, range: NSRange(name.startIndex..., in: name), withTemplate: "-"
+        )
     }
 
     public static func albumFamily(
@@ -260,6 +307,42 @@ public enum EnsembleLibraryFlagPolicy {
             }
             return rhs
         }
+    }
+}
+
+public struct SharedPlaylistPersonalEntry: Codable, Equatable, Sendable {
+    public let rating: Int
+    public let ratedAt: Date?
+    public let lastPlayed: Date?
+
+    public init(rating: Int = 0, ratedAt: Date? = nil, lastPlayed: Date? = nil) {
+        self.rating = rating
+        self.ratedAt = ratedAt
+        self.lastPlayed = lastPlayed
+    }
+
+    public func merged(with other: Self) -> Self {
+        let rated = (ratedAt ?? .distantPast, rating) >= (other.ratedAt ?? .distantPast, other.rating) ? self : other
+        let plays = [lastPlayed, other.lastPlayed].compactMap { $0 }
+        return Self(rating: rated.rating, ratedAt: Self.known(rated.ratedAt), lastPlayed: Self.known(plays.max()))
+    }
+
+    private static func known(_ date: Date?) -> Date? {
+        date == .distantPast ? nil : date
+    }
+
+    public static func merged(_ lhs: [String: Self], _ rhs: [String: Self]) -> [String: Self] {
+        lhs.merging(rhs) { $0.merged(with: $1) }
+    }
+
+    public static func decoded(from payload: String) -> [String: Self]? {
+        try? JSONDecoder().decode([String: Self].self, from: Data(payload.utf8))
+    }
+
+    public static func payload(_ entries: [String: Self]) -> String? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return (try? encoder.encode(entries)).map { String(decoding: $0, as: UTF8.self) }
     }
 }
 

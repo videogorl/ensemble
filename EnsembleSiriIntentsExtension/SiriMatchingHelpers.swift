@@ -34,12 +34,47 @@ enum SiriMatchingHelpers {
         )
     }
 
-    /// Rank index items matching a playlist query by fuzzy score.
-    static func rankPlaylistCandidates(
-        for query: String,
-        index: SiriMediaIndex
-    ) -> [RankedItem] {
-        SiriMediaIndexResolver.rankPlaylistCandidates(for: query, index: index)
+    /// Within this score gap, a playlist competes with the best candidate.
+    static let playlistTieMargin = 0.1
+
+    /// Playlists as the app's playlist screen shows them (merge setting, hidden sources); see
+    /// `SiriPlaylistRows.presented(_:index:presentation:tieMargin:)`. Nil means the app has not published a
+    /// presentation for this index and a playlist is among the best candidates: the caller defers to the app by name.
+    static func presented(_ ranked: [RankedItem], index: SiriMediaIndex) -> [RankedItem]? {
+        SiriPlaylistRows.presented(
+            ranked, index: index, presentation: SiriPlaylistPresentation.load(), tieMargin: playlistTieMargin
+        )
+    }
+
+    /// Voice Add's answer for a spoken playlist name against the published presentation, left on the trail the app
+    /// logs (codes and counts only).
+    static func resolveVoiceAdd(
+        named name: String,
+        in index: SiriMediaIndex,
+        event: String
+    ) -> SiriPlaylistRows.VoiceAddResolution {
+        let presentation = SiriPlaylistPresentation.load()
+        let resolution = SiriPlaylistRows.resolveVoiceAdd(named: name, in: index, presentation: presentation)
+        let state = presentation.map { $0.covers(index) ? "covers" : "stale" } ?? "missing"
+        let outcome: String
+        var counts = [
+            "indexPlaylists": SiriMediaIndexResolver.items(in: index, kind: .playlist).count,
+            "nameLength": name.count
+        ]
+        switch resolution {
+        case .deferToApp: outcome = "deferToApp"
+        case .chosen: outcome = "chosen"
+        case let .choices(options): outcome = "choices"; counts["choices"] = options.count
+        case .notFound: outcome = "notFound"
+        case .notEditable: outcome = "notEditable"
+        }
+        counts["offered"] = SiriPlaylistRows.voiceAddDestinations(in: index, presentation: presentation)?.count
+        record(event, "\(outcome) presentation=\(state)", counts)
+        return resolution
+    }
+
+    static func record(_ event: String, _ outcome: String, _ counts: [String: Int] = [:]) {
+        SiriExtensionBreadcrumbs.record(SiriExtensionBreadcrumb(event: event, outcome: outcome, counts: counts))
     }
 }
 

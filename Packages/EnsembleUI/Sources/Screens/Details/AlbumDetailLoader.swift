@@ -6,23 +6,26 @@ struct AlbumDetailLoader: View {
     let albumSourceKey: String?
     let selectedTrackId: String?
     let nowPlayingVM: NowPlayingViewModel
+    let exactSource: Bool
     @State private var displayAlbum: DisplayAlbum?
     @State private var initialTracks: [Track]?
     @State private var isLoading = true
     @State private var error: Error?
     
-    @Environment(\.dependencies) private var deps
+    @Environment(DependencyContainer.self) private var deps
 
     init(
         albumId: String,
         albumSourceKey: String? = nil,
         selectedTrackId: String? = nil,
-        nowPlayingVM: NowPlayingViewModel
+        nowPlayingVM: NowPlayingViewModel,
+        exactSource: Bool = false
     ) {
         self.albumId = albumId
         self.albumSourceKey = albumSourceKey
         self.selectedTrackId = selectedTrackId
         self.nowPlayingVM = nowPlayingVM
+        self.exactSource = exactSource
     }
     
     var body: some View {
@@ -30,9 +33,10 @@ struct AlbumDetailLoader: View {
             if let displayAlbum {
                 AlbumDetailView(
                     displayAlbum: displayAlbum,
-                    nowPlayingVM: nowPlayingVM,
+                    nowPlayingVM: nowPlayingVM, dependencies: deps,
                     initialTracks: initialTracks,
-                    selectedTrackId: selectedTrackId
+                    selectedTrackId: selectedTrackId,
+                    exactSource: exactSource
                 )
             } else if isLoading {
                 MediaDetailSurface<EmptyView>.LoadingState(title: "Loading album…")
@@ -68,8 +72,12 @@ struct AlbumDetailLoader: View {
             }
 
             let loadedAlbum = Album(from: cdAlbum)
-            let displayAlbum = await resolveDisplayAlbum(containing: loadedAlbum)
             let loadedTracks = await trackFetch
+            guard let displayAlbum = await resolveDisplayAlbum(containing: loadedAlbum) else {
+                finishLoading(displayAlbum: nil, initialTracks: nil, error: nil)
+                EnsembleLogger.debug("💿 AlbumDetailLoader: album \(albumId) is not visible")
+                return
+            }
             finishLoading(
                 displayAlbum: displayAlbum,
                 initialTracks: displayAlbum.isMerged ? nil : loadedTracks,
@@ -81,15 +89,32 @@ struct AlbumDetailLoader: View {
         EnsembleLogger.debug("💿 AlbumDetailLoader: finished loading album \(albumId)")
     }
 
-    private func resolveDisplayAlbum(containing album: Album) async -> DisplayAlbum {
-        let preferences = deps.settingsManager.mergingPreferences
-        guard preferences.isEnabled, preferences.mergeAlbums,
-              let albums = try? await deps.libraryRepository.fetchAlbums().map({ Album(from: $0) }) else {
+    private func resolveDisplayAlbum(containing album: Album) async -> DisplayAlbum? {
+        if exactSource {
             return .single(album)
         }
-        return DisplayAlbum.group(albums, preferences: preferences)
-            .first { $0.albums.contains(where: { $0.sourceScopedID == album.sourceScopedID }) }
-            ?? .single(album)
+        let initialPreferences = deps.settingsManager.mergingPreferences
+        let candidateAlbums: [Album]
+        if initialPreferences.isEnabled, initialPreferences.mergeAlbums,
+            let fetched = try? await deps.libraryRepository.fetchAlbums()
+        {
+            candidateAlbums = fetched.map(Album.init(from:))
+        } else {
+            candidateAlbums = [album]
+        }
+        let preferences = deps.settingsManager.mergingPreferences
+        let visibility = deps.visibleCatalogPool.snapshot()
+        let hiddenSourceKeys = visibility.effectiveHiddenSourceKeys(
+            candidateKeys: Set(candidateAlbums.compactMap(\.sourceCompositeKey))
+        )
+        return DisplayAlbum.displayedGroup(
+            for: album,
+            among: candidateAlbums,
+            hiddenSourceCompositeKeys: hiddenSourceKeys,
+            sourceConfiguration: visibility.sourceConfiguration,
+            hiddenMedia: visibility.hiddenMedia,
+            preferences: preferences
+        )
     }
 
     private func loadCachedTracks(albumId: String, sourceKey: String?) async -> [Track]? {

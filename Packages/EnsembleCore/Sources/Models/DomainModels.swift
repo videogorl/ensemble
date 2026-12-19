@@ -1,3 +1,4 @@
+import EnsembleCloud
 import EnsembleDomain
 import EnsemblePersistence
 import Foundation
@@ -171,19 +172,41 @@ public struct Track: Identifiable, Hashable, Sendable, Codable {
         unavailableReason == nil
     }
 
+    /// Why this platform cannot play the song even though its library is synced; nil when it can.
+    public var platformUnplayableReason: String? {
+        #if os(tvOS)
+        Self.platformUnplayableReason(isAppleMusic: isAppleMusic, hasCatalogID: appleMusicCatalogID != nil, isTVOS: true)
+        #else
+        Self.platformUnplayableReason(isAppleMusic: isAppleMusic, hasCatalogID: appleMusicCatalogID != nil, isTVOS: false)
+        #endif
+    }
+
+    /// Whether the song can be queued here: its library is synced and this platform can play it.
+    public var isPlayable: Bool {
+        isLibraryAvailable && platformUnplayableReason == nil
+    }
+
+    /// MusicKit on tvOS cannot prepare a library-only Apple Music song (no catalog ID): it throws
+    /// `MPMusicPlayerControllerErrorDomain` error 1 at once, measured on a real Apple TV.
+    static func platformUnplayableReason(isAppleMusic: Bool, hasCatalogID: Bool, isTVOS: Bool) -> String? {
+        isTVOS && isAppleMusic && !hasCatalogID ? "Not playable on Apple TV" : nil
+    }
+
     public var formattedDuration: String {
         MediaFormatters.trackClock(duration)
     }
 
     /// Provider-normalized favorite state with legacy Plex rating fallback.
-    public var isFavorite: Bool {
-        favoriteState ?? (rating >= 8)
+    public var isFavorite: Bool { mediaRating == .favorite }
+
+    public var mediaRating: MediaRating {
+        MediaRating(rating: rating, isFavorite: favoriteState)
     }
 
     public func withRating(_ rating: Int) -> Track {
         copy(
             rating: rating,
-            favoriteState: favoriteState == nil ? nil : rating >= 8,
+            favoriteState: favoriteState == nil ? nil : MediaRating(rating: rating) == .favorite,
             useFavoriteStateOverride: favoriteState != nil
         )
     }
@@ -426,7 +449,7 @@ public struct Album: Identifiable, Hashable, Sendable, Codable {
         sourceScopedIdentity(ratingKey: id, sourceCompositeKey: sourceCompositeKey)
     }
 
-    public var isFavorite: Bool { rating >= 8 }
+    public var isFavorite: Bool { MediaRating(rating: rating) == .favorite }
 
     /// Includes browse metadata because equal IDs can move between source-scoped/date-sorted views.
     public static func == (lhs: Album, rhs: Album) -> Bool {
@@ -675,8 +698,11 @@ public struct DisplayGenre: Identifiable, Equatable, Sendable {
     }
 
     /// Groups visible genres by normalized display title while preserving backing source items.
-    public static func group(_ genres: [Genre]) -> [DisplayGenre] {
-        var groups: [(normalizedTitle: String, title: String, genres: [Genre])] = []
+    public static func group(
+        _ genres: [Genre],
+        preferences: EnsembleMergingPreferences = .default
+    ) -> [DisplayGenre] {
+        var groups: [(normalizedTitle: String, genres: [Genre])] = []
         var indexByTitle: [String: Int] = [:]
 
         for genre in genres {
@@ -685,18 +711,19 @@ public struct DisplayGenre: Identifiable, Equatable, Sendable {
                 groups[index].genres.append(genre)
             } else {
                 indexByTitle[normalizedTitle] = groups.count
-                groups.append((normalizedTitle: normalizedTitle, title: genre.title, genres: [genre]))
+                groups.append((normalizedTitle: normalizedTitle, genres: [genre]))
             }
         }
 
         return groups.map { group in
-            if group.genres.count == 1 {
-                return .single(group.genres[0])
+            let ordered = preferences.ordered(group.genres, sourceKey: \.sourceCompositeKey)
+            if ordered.count == 1 {
+                return .single(ordered[0])
             }
             return .merged(
-                title: group.title,
+                title: ordered[0].title,
                 normalizedTitle: group.normalizedTitle,
-                genres: group.genres
+                genres: ordered
             )
         }
     }
@@ -777,6 +804,18 @@ public struct Mood: Identifiable, Hashable, Sendable, Codable {
     }
 }
 
+extension CloudPlaylistID {
+    /// The ID of this playlist's row and its pin: the UUID for one this account owns and `<UUID>/<owner>` for one
+    /// another person shared, so the two never share an ID.
+    public var playlistRowID: String { owner.map { "\(uuid.uuidString)/\($0)" } ?? uuid.uuidString }
+
+    public init?(playlistRowID: String) {
+        let parts = playlistRowID.split(separator: "/", maxSplits: 1).map(String.init)
+        guard let uuid = parts.first.flatMap(UUID.init(uuidString:)), parts.count <= 2 else { return nil }
+        self.init(uuid: uuid, owner: parts.count == 2 ? parts[1] : nil)
+    }
+}
+
 // MARK: - Playlist
 
 public struct Playlist: Identifiable, Hashable, Sendable, Codable {
@@ -840,7 +879,7 @@ public struct Playlist: Identifiable, Hashable, Sendable, Codable {
     }
 
     /// Returns a renamed copy while preserving source-resolved metadata and capabilities.
-    public func withTitle(_ title: String, dateModified: Date? = nil) -> Playlist {
+    public func withTitle(_ title: String) -> Playlist {
         Playlist(
             id: id,
             key: key,
@@ -854,7 +893,7 @@ public struct Playlist: Identifiable, Hashable, Sendable, Codable {
             fallbackArtworkRatingKey: fallbackArtworkRatingKey,
             fallbackArtworkSourceCompositeKey: fallbackArtworkSourceCompositeKey,
             dateAdded: dateAdded,
-            dateModified: dateModified ?? self.dateModified,
+            dateModified: dateModified,
             lastPlayed: lastPlayed,
             lastRatedAt: lastRatedAt,
             rating: rating,
@@ -863,7 +902,31 @@ public struct Playlist: Identifiable, Hashable, Sendable, Codable {
         )
     }
 
-    public var isFavorite: Bool { (rating ?? 0) >= 8 }
+    public var isFavorite: Bool { MediaRating(rating: rating ?? 0) == .favorite }
+
+    /// The reserved key of a display-only Shared Playlist row. It has no source key.
+    public static let cloudPlaylistKey = "cloud-playlist"
+
+    /// A display-only row for a Shared Playlist, with `CloudPlaylistID.playlistRowID` as its `id`.
+    public init?(cloudPlaylist summary: CloudPlaylistSummary, personal: SharedPlaylistPersonalEntry? = nil) {
+        self.init(
+            id: summary.id.playlistRowID, key: Self.cloudPlaylistKey,
+            title: summary.title ?? "Shared Playlist", summary: summary.summary, trackCount: summary.itemCount,
+            duration: summary.duration,
+            dateAdded: summary.createdAt, dateModified: summary.modifiedAt,
+            lastPlayed: personal?.lastPlayed, lastRatedAt: personal?.ratedAt, rating: personal?.rating
+        )
+    }
+
+    /// The Shared Playlist this row stands for, computed from the reserved key.
+    public var cloudPlaylistID: CloudPlaylistID? {
+        guard key == Self.cloudPlaylistKey, sourceCompositeKey == nil else { return nil }
+        return CloudPlaylistID(playlistRowID: id)
+    }
+
+    public var itemSourceKey: String? {
+        sourceCompositeKey ?? (cloudPlaylistID == nil ? nil : Self.cloudPlaylistKey)
+    }
 
     /// Returns a copy with updated track-derived metadata while preserving source metadata.
     public func withTracks(_ tracks: [Track], dateModified: Date = Date()) -> Playlist {
@@ -1284,6 +1347,20 @@ public enum PlaylistSortOption: String, CaseIterable, Sendable {
             return .ascending
         case .trackCount, .duration, .dateAdded, .dateModified, .lastPlayed:
             return .descending
+        }
+    }
+}
+
+public enum PlaylistGrouping: String, Codable, CaseIterable, Sendable {
+    case none, type, dateAdded, dateModified, lastPlayed
+
+    public var title: String {
+        switch self {
+        case .none: "None"
+        case .type: "Type"
+        case .dateAdded: PlaylistSortOption.dateAdded.rawValue
+        case .dateModified: PlaylistSortOption.dateModified.rawValue
+        case .lastPlayed: PlaylistSortOption.lastPlayed.rawValue
         }
     }
 }

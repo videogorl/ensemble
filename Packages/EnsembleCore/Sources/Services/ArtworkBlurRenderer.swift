@@ -36,6 +36,14 @@ public enum ArtworkBlurRenderer {
         cache.object(forKey: cacheKey(forStableKey: stableKey))
     }
 
+    public static func loadCachedBlurredImage(forStableKey stableKey: String) async -> PlatformImage? {
+        if let image = memoryCachedBlurredImage(forStableKey: stableKey) { return image }
+        let result = await Task.detached(priority: .userInitiated) {
+            cachedBlurredImage(forStableKey: stableKey).map(SendableArtworkPlatformImage.init)
+        }.value
+        return result?.value
+    }
+
     public static func cachedBlurredImage(forStableKey stableKey: String) -> PlatformImage? {
         if let cached = memoryCachedBlurredImage(forStableKey: stableKey) {
             return cached
@@ -74,16 +82,17 @@ public enum ArtworkBlurRenderer {
     }
 
     public static func clearCache() {
-        cache.removeAllObjects()
+        clearMemoryCache()
         guard let directoryURL = diskCacheDirectoryURL() else { return }
         try? FileManager.default.removeItem(at: directoryURL)
     }
 
     public static func clearMemoryCache() {
         cache.removeAllObjects()
+        ArtworkPalette.clearCache()
     }
 
-    private static func memoryCost(of image: PlatformImage) -> Int {
+    static func memoryCost(of image: PlatformImage) -> Int {
         #if os(iOS) || os(tvOS) || os(watchOS)
             if let cgImage = image.cgImage {
                 return cgImage.bytesPerRow * cgImage.height

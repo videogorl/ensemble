@@ -75,46 +75,6 @@ final class DownloadQueueCoordinatorTests: XCTestCase {
         XCTAssertEqual(finished.withValue { $0 }, [true])
     }
 
-    func testQueueLoopRestartsWhenMorePendingWorkArrivesDuringWindDown() async {
-        let pendingCounts = LockedBox([2, 1, 0])
-        let workerRuns = LockedBox(0)
-        let runningStates = LockedBox<[Bool]>([])
-
-        let coordinator = DownloadQueueCoordinator(
-            dependencies: .init(
-                canRunAutomatically: { true },
-                setQueueRunning: { value in
-                    runningStates.set(runningStates.withValue { $0 + [value] })
-                },
-                refreshQueueStatus: {},
-                fetchPendingCount: {
-                    pendingCounts.withValue { counts in
-                        counts.first ?? 0
-                    }
-                },
-                currentWorkMode: { .foregroundIdle },
-                queueWorkerCount: { _, _ in 1 },
-                runWorker: { _ in
-                    let current = workerRuns.withValue { $0 }
-                    workerRuns.set(current + 1)
-                    let remaining = pendingCounts.withValue { Array($0.dropFirst()) }
-                    pendingCounts.set(remaining)
-                    return true
-                },
-                applyNetworkPolicy: {},
-                finishBackgroundTask: { _ in },
-                showCompletionToast: {}
-            )
-        )
-
-        coordinator.startIfNeeded()
-        try? await Task.sleep(nanoseconds: 1_200_000_000)
-
-        XCTAssertFalse(coordinator.hasActiveTask)
-        XCTAssertEqual(workerRuns.withValue { $0 }, 2)
-        XCTAssertTrue(runningStates.withValue { $0 }.contains(true))
-    }
-
     func testCancellationWaitsForWorkerShutdownBeforeClearingTask() async {
         var backgroundFinishes = 0
         let workerStarted = LockedBox(false)

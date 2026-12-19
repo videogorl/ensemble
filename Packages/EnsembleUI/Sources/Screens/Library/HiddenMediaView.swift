@@ -4,27 +4,17 @@ import SwiftUI
 
 struct HiddenMediaView: View {
     let nowPlayingVM: NowPlayingViewModel
-    @StateObject private var viewModel: HiddenMediaViewModel
-    @EnvironmentObject private var navigationCoordinator: NavigationCoordinator
+    @State private var viewModel: HiddenMediaViewModel
+    @Environment(NavigationCoordinator.self) private var navigationCoordinator
+    @Environment(DependencyContainer.self) private var deps
     @State private var expandedSections = Set<HiddenMediaKind>()
     @State private var isEditingOrder = false
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
     @State private var libraryItemInfoRequest: LibraryItemInfoRequest?
 
-    private let columns = [
-        GridItem(
-            .adaptive(
-                minimum: EnsembleScaffold.MediaCard.hubArtworkDimension,
-                maximum: EnsembleScaffold.MediaCard.hubArtworkDimension
-            ),
-            spacing: EnsembleScaffold.MediaCard.gridSpacing,
-            alignment: .top
-        )
-    ]
-
     init(nowPlayingVM: NowPlayingViewModel, viewModel: HiddenMediaViewModel) {
         self.nowPlayingVM = nowPlayingVM
-        _viewModel = StateObject(wrappedValue: viewModel)
+        _viewModel = State(initialValue: viewModel)
     }
 
     var body: some View {
@@ -47,11 +37,10 @@ struct HiddenMediaView: View {
                             }
                         }
                     }
-                    .padding()
+                    .padding(.top)
                 }
             }
         }
-        .miniPlayerBottomSpacing()
         .navigationTitle("Hidden")
         .toolbar {
             ToolbarItem(placement: .primaryActionIfAvailable) {
@@ -65,7 +54,10 @@ struct HiddenMediaView: View {
         .libraryItemInfoPresentation(request: $libraryItemInfoRequest)
         .onAppear { nowPlayingVM.beginHiddenPlaybackScope() }
         .onDisappear { nowPlayingVM.endHiddenPlaybackScope() }
-        .task { await viewModel.load() }
+        .task {
+            viewModel.start()
+            await viewModel.load()
+        }
     }
 
     @ViewBuilder
@@ -92,17 +84,28 @@ struct HiddenMediaView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .padding(.horizontal, EnsembleScaffold.MediaCard.pageMargin)
 
-            LazyVGrid(columns: columns, spacing: EnsembleScaffold.MediaCard.rowSpacing) {
+            MediaGrid {
                 ForEach(displayed) { item in
-                    HubItemCard(
-                        displayItem: DisplayHubItem(items: [item.hubItem]),
-                        nowPlayingVM: nowPlayingVM,
-                        navigationCoordinator: navigationCoordinator,
-                        includesHidden: true,
-                        playlistActionRequest: $playlistActionRequest,
-                        libraryItemInfoRequest: $libraryItemInfoRequest
-                    )
+                    if case .playlist(let playlist) = item, let id = playlist.cloudPlaylistID {
+                        navigationCoordinator.routeLink(to: .cloudPlaylist(id: id)) {
+                            MediaCard(
+                                playlist: playlist, status: deps.cloudPlaylistService.joinedStatusText(for: playlist)
+                            )
+                            .sharedPlaylistMenu(playlist, nowPlayingVM: nowPlayingVM)
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        HubItemLink(
+                            displayItem: DisplayHubItem(items: [item.hubItem]),
+                            nowPlayingVM: nowPlayingVM,
+                            navigationCoordinator: navigationCoordinator,
+                            includesHidden: true,
+                            playlistActionRequest: $playlistActionRequest,
+                            libraryItemInfoRequest: $libraryItemInfoRequest
+                        )
+                    }
                 }
             }
         }
@@ -117,7 +120,7 @@ private extension ResolvedHiddenMediaItem {
                 id: playlist.id,
                 type: "playlist",
                 title: playlist.title,
-                subtitle: "\(playlist.trackCount) songs",
+                subtitle: PlaylistActionService.songCount(playlist.trackCount),
                 thumbPath: playlist.compositePath ?? playlist.fallbackArtworkPath,
                 year: nil,
                 sourceCompositeKey: playlist.sourceCompositeKey ?? "",
@@ -161,34 +164,24 @@ private extension ResolvedHiddenMediaItem {
 }
 
 private struct HiddenSectionOrderView: View {
-    @ObservedObject var store: HiddenMediaStore
+    let store: HiddenMediaStore
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationView {
-            orderedList
+        NavigationStack {
+            ReorderList(store.sectionOrder, onMove: store.moveSections) { kind in
+                ReorderRow(iconSystemName: icon(for: kind), title: kind.title)
+            }
             .navigationTitle("Edit Hidden")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
             }
         }
-    }
-
-    @ViewBuilder
-    private var orderedList: some View {
-        let list = List {
-            ForEach(store.sectionOrder) { kind in
-                Label(kind.title, systemImage: icon(for: kind))
-            }
-            .onMove(perform: store.moveSections)
-        }
-        #if os(iOS)
-        list.environment(\.editMode, .constant(.active))
-        #else
-        list
-        #endif
     }
 
     private func icon(for kind: HiddenMediaKind) -> String {

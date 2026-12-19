@@ -5,35 +5,34 @@ import SwiftUI
 /// Home screen displaying dynamic content hubs from Plex servers
 /// Hubs include Recently Added, Recently Played, Most Played, etc.
 public struct HomeView: View {
-    @ObservedObject private var viewModel: HomeViewModel
+    @Environment(DependencyContainer.self) private var dependencies
+    private let viewModel: HomeViewModel
     let nowPlayingVM: NowPlayingViewModel
-    @ObservedObject private var profileStore = DependencyContainer.shared.userProfileStore
-    private let cacheManager: CacheManager
+    private var profileStore: UserProfileStore { dependencies.userProfileStore }
     @State private var profileBackgroundImage: PlatformImage?
     @State private var profileBackgroundBlurredImage: PlatformImage?
     @State private var profileBackgroundCacheKey: String?
-    @State private var artworkCacheInvalidationGeneration: UInt64
-    // Targeted singleton observation: only fires when sync state changes (for empty state)
-    @State private var isSyncing = DependencyContainer.shared.syncCoordinator.isSyncing
+    private var artworkCacheInvalidationGeneration: UInt64 { dependencies.cacheManager.artworkCacheInvalidationGeneration }
+    private var isSyncing: Bool { dependencies.syncCoordinator.isSyncing }
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
     @State private var libraryItemInfoRequest: LibraryItemInfoRequest?
-    @EnvironmentObject private var navigationCoordinator: NavigationCoordinator
+    @State private var isEditingOrder = false
+    @Environment(NavigationCoordinator.self) private var navigationCoordinator
     @Environment(\.scenePhase) private var scenePhase
     private let isSelectedRoot: Bool
+    /// The Stats screen's model, which a Your Stats card opens on its range.
+    private let stats: StatsViewModel?
 
     public init(
         nowPlayingVM: NowPlayingViewModel,
-        viewModel: HomeViewModel? = nil,
+        viewModel: HomeViewModel,
+        stats: StatsViewModel? = nil,
         isSelectedRoot: Bool = true
     ) {
-        let container = DependencyContainer.shared
-        self.viewModel = viewModel ?? container.makeHomeViewModel()
+        self.viewModel = viewModel
         self.nowPlayingVM = nowPlayingVM
-        self.cacheManager = container.cacheManager
+        self.stats = stats
         self.isSelectedRoot = isSelectedRoot
-        _artworkCacheInvalidationGeneration = State(
-            initialValue: container.cacheManager.artworkCacheInvalidationGeneration
-        )
     }
 
     public var body: some View {
@@ -64,6 +63,7 @@ public struct HomeView: View {
             }
         }
         .navigationTitle(feedTitle)
+        #if !os(tvOS) // Hub reordering is not part of the TV app.
         .toolbar {
             #if os(macOS)
                 EnsembleToolbarLeadingSpacer()
@@ -71,26 +71,22 @@ public struct HomeView: View {
             ToolbarItemGroup(placement: .primaryActionIfAvailable) {
                 if viewModel.hasEnabledLibraries && !viewModel.hubs.isEmpty {
                     Button("Edit") {
-                        viewModel.enterEditMode()
-                        viewModel.isEditingOrder = true
+                        isEditingOrder = true
                     }
                 }
             }
         }
-        .sheet(isPresented: $viewModel.isEditingOrder) {
+        .sheet(isPresented: $isEditingOrder) {
             HubOrderingSheet(viewModel: viewModel)
         }
+        #endif
         .playlistActionPresentation(request: $playlistActionRequest, nowPlayingVM: nowPlayingVM)
         .libraryItemInfoPresentation(request: $libraryItemInfoRequest)
+        #if os(macOS)
+        .toolbarMaterialBackground()
+        #else
         .artworkBackedToolbarBleed()
-        .onReceive(DependencyContainer.shared.syncCoordinator.$isSyncing) { syncing in
-            if syncing != isSyncing { isSyncing = syncing }
-        }
-        .onReceive(cacheManager.$artworkCacheInvalidationGeneration) { generation in
-            if generation != artworkCacheInvalidationGeneration {
-                artworkCacheInvalidationGeneration = generation
-            }
-        }
+        #endif
         .task(id: viewModel.hasEnabledLibraries) {
             await viewModel.loadHubsIfNeeded()
         }
@@ -240,25 +236,45 @@ public struct HomeView: View {
         }
     }
 
+    private func hubSection(_ hub: Hub) -> some View {
+        HubSection(
+            hub: hub,
+            nowPlayingVM: nowPlayingVM,
+            playlistActionRequest: $playlistActionRequest,
+            libraryItemInfoRequest: $libraryItemInfoRequest
+        )
+    }
+
     private var hubsScrollView: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.sectionSpacing) {
                 ForEach(viewModel.hubs) { hub in
-                    HubSection(
-                        hub: hub,
-                        nowPlayingVM: nowPlayingVM,
-                        playlistActionRequest: $playlistActionRequest,
-                        libraryItemInfoRequest: $libraryItemInfoRequest
-                    )
+                    #if !os(tvOS)
+                    if hub.id == HubOrderManager.yourStatsID {
+                        YourStatsSection(stats: stats)
+                    } else if hub.id == SharedWithYouStore.hubID {
+                        SharedWithYouSection(
+                            title: hub.title,
+                            entries: viewModel.sharedWithYouEntries,
+                            nowPlayingVM: nowPlayingVM,
+                            playlistActionRequest: $playlistActionRequest,
+                            libraryItemInfoRequest: $libraryItemInfoRequest
+                        )
+                    } else {
+                        hubSection(hub)
+                    }
+                    #else
+                    hubSection(hub)
+                    #endif
                 }
             }
-            .padding(.vertical)
+            .padding(.top)
+            .animation(.easeInOut(duration: 0.3), value: viewModel.hubs.map(\.id))
         }
         .refreshable {
             await viewModel.refresh()
         }
         .foregroundScrollActivity()
-        .miniPlayerBottomSpacing()
     }
 
     private func refreshableStateScrollView<Content: View>(
@@ -274,7 +290,6 @@ public struct HomeView: View {
                 await viewModel.refresh()
             }
             .foregroundScrollActivity()
-            .miniPlayerBottomSpacing()
         }
     }
 
@@ -308,9 +323,10 @@ public struct HomeView: View {
         }
 
         guard let image else { return }
-        let blurredImage = await DependencyContainer.shared.artworkLoader.blurredImage(
+        let blurredImage = await dependencies.artworkLoader.blurredImage(
             for: image,
-            cacheKey: cacheKey
+            cacheKey: cacheKey,
+            scheduler: dependencies.foregroundWorkScheduler
         )
 
         guard reloadKey == profileBackgroundReloadKey else { return }
@@ -327,140 +343,64 @@ struct HubSection: View {
     let nowPlayingVM: NowPlayingViewModel
     @Binding var playlistActionRequest: PlaylistActionPresentationRequest?
     @Binding var libraryItemInfoRequest: LibraryItemInfoRequest?
-    @EnvironmentObject private var navigationCoordinator: NavigationCoordinator
-    @ObservedObject private var settingsManager = DependencyContainer.shared.settingsManager
+    @Environment(NavigationCoordinator.self) private var navigationCoordinator
+    @Environment(DependencyContainer.self) private var dependencies
+    private var settingsManager: SettingsManager { dependencies.settingsManager }
 
     private var displayItems: [DisplayHubItem] {
         DisplayHubItem.group(hub.items, preferences: settingsManager.mergingPreferences)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.subsectionSpacing) {
-            // Section header — navigable when hub is artist-scoped
-            sectionHeader
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: EnsembleScaffold.Discovery.gridSpacing) {
-                    ForEach(displayItems) { item in
-                        HubItemCard(
-                            displayItem: item,
-                            nowPlayingVM: nowPlayingVM,
-                            navigationCoordinator: navigationCoordinator,
-                            includesHidden: false,
-                            playlistActionRequest: $playlistActionRequest,
-                            libraryItemInfoRequest: $libraryItemInfoRequest
-                        )
-                    }
-                }
-                .padding(.horizontal)
+        MediaShelf(hub.title, destination: artistDestination) {
+            ForEach(displayItems) { item in
+                HubItemLink(
+                    displayItem: item,
+                    nowPlayingVM: nowPlayingVM,
+                    navigationCoordinator: navigationCoordinator,
+                    includesHidden: false,
+                    playlistActionRequest: $playlistActionRequest,
+                    libraryItemInfoRequest: $libraryItemInfoRequest
+                )
             }
         }
     }
 
-    @ViewBuilder
-    private var sectionHeader: some View {
-        if let artistId = hub.contextArtistId {
-            let sourceKey = hub.contextArtistSourceCompositeKey
-            let destination = NavigationCoordinator.Destination.artist(id: artistId, sourceKey: sourceKey)
-            navigationCoordinator.routeLink(to: destination) {
-                sectionHeaderLabel
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
-        } else {
-            EnsembleContentSectionHeader(hub.title)
-                .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
-        }
-    }
-
-    private var sectionHeaderLabel: some View {
-        EnsembleContentSectionHeader(hub.title, showsDisclosure: true)
+    private var artistDestination: NavigationCoordinator.Destination? {
+        hub.contextArtistId.map { .artist(id: $0, sourceKey: hub.contextArtistSourceCompositeKey) }
     }
 }
 
-// MARK: - Hub Item Card
+// MARK: - Hub Item Link
 
-/// Card view for individual hub items (albums, artists, tracks, playlists)
-/// Uses local-first artwork loading and skeleton models for offline-friendly navigation
-struct HubItemCard: View {
+struct HubItemLink: View {
     let displayItem: DisplayHubItem
     let nowPlayingVM: NowPlayingViewModel
     let navigationCoordinator: NavigationCoordinator
     let includesHidden: Bool
     @Binding var playlistActionRequest: PlaylistActionPresentationRequest?
     @Binding var libraryItemInfoRequest: LibraryItemInfoRequest?
-    @Environment(\.dependencies) private var deps
-
-    private let artworkDimension = EnsembleScaffold.MediaCard.hubArtworkDimension
+    @Environment(DependencyContainer.self) private var deps
 
     private var item: HubItem { displayItem.primaryItem }
-
-    private var isArtist: Bool {
-        item.type == "artist"
-    }
 
     var body: some View {
         Group {
             if item.type == "track" {
                 Button(action: handleTrackTap) {
-                    cardContent
+                    MediaCard(hubItem: displayItem)
                 }
             } else if let destination = navigationDestination {
                 navigationCoordinator.routeLink(to: destination) {
-                    cardContent
+                    MediaCard(hubItem: displayItem)
                 }
             } else {
-                cardContent
+                MediaCard(hubItem: displayItem)
             }
         }
         .buttonStyle(.plain)
         .contextMenu {
             hubItemContextMenu
-        }
-    }
-
-    private var cardContent: some View {
-        VStack(alignment: isArtist ? .center : .leading, spacing: EnsembleScaffold.MediaCard.contentSpacing) {
-            // Artwork with circular corners for artists, rounded for others
-            ArtworkView(
-                path: item.thumbPath,
-                sourceKey: item.sourceCompositeKey,
-                ratingKey: item.id,
-                identity: artworkIdentity,
-                size: .card,
-                cornerRadius: isArtist
-                    ? ArtworkCornerRadius.circle(for: artworkDimension)
-                    : ArtworkCornerRadius.square(for: artworkDimension),
-                isResponsive: true
-            )
-            .frame(width: artworkDimension, height: artworkDimension)
-            .ensembleCardShadow()
-            .mediaNavigationTransitionSource(id: mediaNavigationTransitionID)
-
-            // Text content
-            VStack(alignment: isArtist ? .center : .leading, spacing: EnsembleScaffold.MediaCard.textSpacing) {
-                Text(item.title)
-                    .font(EnsembleDesign.Typography.cardTitle)
-                    .lineLimit(2)
-                    .foregroundColor(EnsembleDesign.Color.primaryText)
-                    .multilineTextAlignment(isArtist ? .center : .leading)
-
-                if let subtitle = item.subtitle {
-                    Text(subtitle)
-                        .font(EnsembleDesign.Typography.cardSubtitle)
-                        .foregroundColor(EnsembleDesign.Color.secondaryText)
-                        .lineLimit(1)
-                        .multilineTextAlignment(isArtist ? .center : .leading)
-                }
-
-                if item.type == "album", let year = item.year {
-                    Text(String(year))
-                        .font(EnsembleDesign.Typography.cardMetadata)
-                        .foregroundColor(EnsembleDesign.Color.secondaryText)
-                }
-            }
-            .frame(width: artworkDimension, alignment: isArtist ? .center : .leading)
         }
     }
 
@@ -496,44 +436,6 @@ struct HubItemCard: View {
                 return .playlistDetail(playlist, includesHidden: includesHidden)
             }
             return .playlist(id: item.id, sourceKey: item.sourceCompositeKey)
-        default:
-            return nil
-        }
-    }
-
-    private var mediaNavigationTransitionID: String? {
-        displayItem.id
-    }
-
-    private var artworkIdentity: ArtworkRequest.Identity? {
-        switch item.type {
-        case "album":
-            if let album = item.album {
-                return ArtworkRequest.Identity(album: album)
-            }
-            return ArtworkRequest.Identity(
-                ratingKey: item.id,
-                kind: .album,
-                sourcePath: item.thumbPath
-            )
-        case "artist":
-            if let artist = item.artist {
-                return ArtworkRequest.Identity(artist: artist)
-            }
-            return ArtworkRequest.Identity(
-                ratingKey: item.id,
-                kind: .artist,
-                sourcePath: item.thumbPath
-            )
-        case "playlist":
-            if let playlist = item.playlist {
-                return ArtworkRequest.Identity(playlist: playlist)
-            }
-            return ArtworkRequest.Identity(
-                ratingKey: item.id,
-                kind: .playlist,
-                sourcePath: item.thumbPath
-            )
         default:
             return nil
         }
@@ -592,18 +494,19 @@ struct HubItemCard: View {
             },
             customPinAction: { isPinned in
                 if isPinned {
-                    deps.pinMutationWorkflow.unpinAll(identities: Set(displayAlbum.albums.map(\.sourceScopedID)))
+                    deps.pinManager.unpinAll(identities: Set(displayAlbum.albums.map(\.sourceScopedID)))
                 } else {
-                    deps.pinMutationWorkflow.pinAll(items: displayAlbum.albums.map { album in
+                    deps.pinManager.pinAll(items: displayAlbum.albums.map { album in
                         (id: album.id, sourceKey: album.sourceCompositeKey ?? "", type: .album, title: displayAlbum.title)
                     })
                 }
             },
             customIsPinned: {
                 displayAlbum.albums.allSatisfy {
-                    deps.pinMutationWorkflow.isPinned(id: $0.id, sourceKey: $0.sourceCompositeKey ?? "")
+                    deps.pinManager.isPinned(id: $0.id, sourceKey: $0.sourceCompositeKey ?? "")
                 }
-            }
+            },
+            includesHidden: includesHidden
         )
     }
 
@@ -618,16 +521,16 @@ struct HubItemCard: View {
             toastNamespace: "hub-artist-menu",
             customPinAction: { isPinned in
                 if isPinned {
-                    deps.pinMutationWorkflow.unpinAll(identities: Set(displayArtist.artists.map(\.sourceScopedID)))
+                    deps.pinManager.unpinAll(identities: Set(displayArtist.artists.map(\.sourceScopedID)))
                 } else {
-                    deps.pinMutationWorkflow.pinAll(items: displayArtist.artists.map { artist in
+                    deps.pinManager.pinAll(items: displayArtist.artists.map { artist in
                         (id: artist.id, sourceKey: artist.sourceCompositeKey ?? "", type: .artist, title: displayArtist.name)
                     })
                 }
             },
             customIsPinned: {
                 displayArtist.artists.allSatisfy {
-                    deps.pinMutationWorkflow.isPinned(id: $0.id, sourceKey: $0.sourceCompositeKey ?? "")
+                    deps.pinManager.isPinned(id: $0.id, sourceKey: $0.sourceCompositeKey ?? "")
                 }
             }
         )
@@ -644,7 +547,9 @@ struct HubItemCard: View {
                 nowPlayingVM: nowPlayingVM,
                 toastNamespace: "hub-merged-playlist-menu",
                 context: .search,
-                onGetInfo: { libraryItemInfoRequest = .playlist(displayPlaylist.primaryPlaylist, sources: displayPlaylist.playlists) }
+                onGetInfo: { libraryItemInfoRequest = .playlist(displayPlaylist.primaryPlaylist, sources: displayPlaylist.playlists) },
+                presentPlaylistPicker: { playlistActionRequest = $0 },
+                includesHidden: includesHidden
             )
         } else {
             PlaylistActionsContextMenu(
@@ -653,7 +558,9 @@ struct HubItemCard: View {
                 toastNamespace: "hub-playlist-menu",
                 onGetInfo: {
                     libraryItemInfoRequest = .playlist(resolvedPlaylist)
-                }
+                },
+                presentPlaylistPicker: { playlistActionRequest = $0 },
+                includesHidden: includesHidden
             )
         }
     }

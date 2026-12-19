@@ -8,13 +8,24 @@ import UIKit
 import AppKit
 #endif
 
+extension Image {
+    init(platformImage: PlatformImage) {
+        #if canImport(UIKit)
+        self.init(uiImage: platformImage)
+        #elseif canImport(AppKit)
+        self.init(nsImage: platformImage)
+        #endif
+    }
+}
+
 public struct ArtworkView: View {
     let request: ArtworkRequest
     let size: ArtworkSize
     let cornerRadius: CGFloat
     let isResponsive: Bool
+    let allowsHiddenFallback: Bool
 
-    @Environment(\.dependencies) private var dependencies
+    @Environment(DependencyContainer.self) private var dependencies
     @State private var artworkURL: URL?
     /// Snapshot of the currently resolved image.
     @State private var resolvedImage: PlatformImage?
@@ -26,8 +37,27 @@ public struct ArtworkView: View {
     @State private var invalidationToken: Int = 0
     @State private var serverRetryTask: Task<Void, Never>?
     
+    private var activeRequest: ArtworkRequest {
+        allowsHiddenFallback
+            ? request
+            : request.strippingHiddenAlbumFallback(in: dependencies.hiddenMediaStore.snapshot)
+    }
+
     private var loadID: String {
-        request.stableBlurCacheKey
+        let current = activeRequest
+        let fallbackPart = [current.fallbackSourceKey, current.fallbackRatingKey]
+            .compactMap { $0 }
+            .joined(separator: ":")
+        return fallbackPart.isEmpty
+            ? current.stableBlurCacheKey
+            : "\(current.stableBlurCacheKey)|fb:\(fallbackPart)"
+    }
+
+    /// The load task's identity. `loadID` is stable across a re-signed URL, so a view that has no image yet also
+    /// keys on the raw path: a failed load runs again when a refreshed URL arrives. A resolved view drops the
+    /// path, so a later re-sign neither reloads it nor makes it flicker.
+    static func loadTaskID(loadID: String, invalidationToken: Int, rawPath: String?, isResolved: Bool) -> String {
+        "\(loadID)|\(invalidationToken)|\(isResolved ? "" : rawPath ?? "")"
     }
 
     private static func imagePriority(for size: ArtworkSize) -> ArtworkImagePriority {
@@ -42,6 +72,20 @@ public struct ArtworkView: View {
     }
 
     public init(
+        request: ArtworkRequest,
+        size: ArtworkSize = .medium,
+        cornerRadius: CGFloat? = nil,
+        isResponsive: Bool = false,
+        allowsHiddenFallback: Bool = true
+    ) {
+        self.request = request
+        self.size = size
+        self.cornerRadius = cornerRadius ?? ArtworkCornerRadius.square(for: size)
+        self.isResponsive = isResponsive
+        self.allowsHiddenFallback = allowsHiddenFallback
+    }
+
+    public init(
         path: String?,
         sourceKey: String? = nil,
         ratingKey: String? = nil,
@@ -52,7 +96,8 @@ public struct ArtworkView: View {
         fallbackIdentity: ArtworkRequest.Identity? = nil,
         size: ArtworkSize = .medium,
         cornerRadius: CGFloat? = nil,
-        isResponsive: Bool = false
+        isResponsive: Bool = false,
+        allowsHiddenFallback: Bool = true
     ) {
         self.request = ArtworkRequest(
             path: path,
@@ -69,6 +114,7 @@ public struct ArtworkView: View {
         self.size = size
         self.cornerRadius = cornerRadius ?? ArtworkCornerRadius.square(for: size)
         self.isResponsive = isResponsive
+        self.allowsHiddenFallback = allowsHiddenFallback
     }
 
     public var body: some View {
@@ -80,7 +126,8 @@ public struct ArtworkView: View {
         let shouldScaleCornerRadius =
             abs(cornerRadius - defaultSquareCornerRadius) < 0.5
             || abs(cornerRadius - defaultCircleCornerRadius) < 0.5
-        let cachedImage = dependencies.artworkLoader.synchronouslyCachedImage(for: request)?.image
+        let currentRequest = activeRequest
+        let cachedImage = dependencies.artworkLoader.synchronouslyCachedImage(for: currentRequest)?.image
 
         Group {
             if isResponsive {
@@ -105,34 +152,33 @@ public struct ArtworkView: View {
                     .contentShape(artworkShape)
             }
         }
-        .task(id: "\(loadID)|\(invalidationToken)") {
+        .task(id: Self.loadTaskID(
+                loadID: loadID, invalidationToken: invalidationToken, rawPath: activeRequest.path,
+                isResolved: resolvedImage != nil
+        )) {
             guard resolvedImage == nil || currentArtworkIdentity != loadID else { return }
             await loadArtwork()
         }
-        .onReceive(
-            NotificationCenter.default.publisher(for: ArtworkLoader.artworkDidInvalidate)
-        ) { notification in
-            let invalidatedKeys = notification.userInfo?["ratingKeys"] as? Set<String>
-                ?? (notification.userInfo?["ratingKey"] as? String).map { Set([$0]) }
-                ?? []
-            if !invalidatedKeys.isDisjoint(with: request.ratingKeys) {
+        .task {
+            for await invalidatedKeys in dependencies.libraryChanges.artworkInvalidations()
+            where !invalidatedKeys.isDisjoint(with: activeRequest.ratingKeys) {
                 artworkURL = nil
                 resolvedImage = nil
                 invalidationToken += 1
             }
         }
-        .onReceive(
-            NotificationCenter.default.publisher(for: ArtworkLoader.serversBecameAvailable)
-        ) { _ in
-            scheduleServerAvailabilityRetry()
+        .task {
+            for await _ in dependencies.libraryChanges.events([.artworkServersAvailable]) {
+                scheduleServerAvailabilityRetry()
+            }
         }
-        .onReceive(
-            NotificationCenter.default.publisher(for: CacheManager.artworkCachesDidClear)
-        ) { _ in
-            artworkURL = nil
-            resolvedImage = nil
-            previousImage = nil
-            invalidationToken += 1
+        .task {
+            for await _ in dependencies.libraryChanges.events([.artworkCachesCleared]) {
+                artworkURL = nil
+                resolvedImage = nil
+                previousImage = nil
+                invalidationToken += 1
+            }
         }
         .onDisappear {
             serverRetryTask?.cancel()
@@ -157,19 +203,20 @@ public struct ArtworkView: View {
             currentArtworkIdentity = loadID
         }
 
-        if let cached = dependencies.artworkLoader.synchronouslyCachedImage(for: request) {
+        let currentRequest = activeRequest
+        if let cached = dependencies.artworkLoader.synchronouslyCachedImage(for: currentRequest) {
             artworkURL = cached.url
             resolvedImage = cached.image
             return
         }
 
-        guard request.hasArtwork else {
+        guard currentRequest.hasArtwork else {
             artworkURL = nil
             resolvedImage = nil
             return
         }
 
-        let resolved = await dependencies.artworkLoader.resolvedImage(for: request)
+        let resolved = await dependencies.artworkLoader.resolvedImage(for: currentRequest)
         guard !Task.isCancelled,
               requestedInvalidationToken == invalidationToken,
               currentArtworkIdentity == loadID else { return }
@@ -183,8 +230,12 @@ public struct ArtworkView: View {
             artworkURL = resolved.url
         }
 
-        previousImage = resolvedImage ?? previousImage
-        resolvedImage = resolved.image
+        if currentRequest.prefersPrimaryArtwork, resolved.identityKey != currentRequest.stableIdentityKey {
+            previousImage = resolved.image
+        } else {
+            previousImage = resolvedImage ?? previousImage
+            resolvedImage = resolved.image
+        }
     }
 
     @MainActor
@@ -193,10 +244,11 @@ public struct ArtworkView: View {
 
         serverRetryTask?.cancel()
         let jitter = UInt64(abs(loadID.hashValue % 700)) * 1_000_000
+        let scheduler = dependencies.foregroundWorkScheduler
         serverRetryTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 300_000_000 + jitter)
             guard !Task.isCancelled else { return }
-            let canRetry = await DependencyContainer.shared.foregroundWorkScheduler.waitUntilAllowed(.visibleArtworkRetry, policy: .immediate)
+            let canRetry = await scheduler.waitUntilAllowed(.visibleArtworkRetry, policy: .immediate)
             guard canRetry else {
                 serverRetryTask = nil
                 return
@@ -210,33 +262,23 @@ public struct ArtworkView: View {
 
 struct ResolvedArtworkImageView: View {
     let image: PlatformImage?
+    var placeholderSystemName = EnsembleDesign.Icon.musicNote
 
     var body: some View {
         GeometryReader { proxy in
             ZStack {
                 EnsembleDesign.Color.placeholderArtwork
                 if let image {
-                    platformImage(image)
+                    Image(platformImage: image)
+                        .resizable()
+                        .scaledToFill()
                 } else {
-                    Image(systemName: EnsembleDesign.Icon.musicNote)
+                    Image(systemName: placeholderSystemName)
                         .font(.system(size: min(proxy.size.width, proxy.size.height) * 0.3))
                         .foregroundColor(EnsembleDesign.Color.placeholderArtworkIcon)
                 }
             }
         }
-    }
-
-    @ViewBuilder
-    private func platformImage(_ image: PlatformImage) -> some View {
-        #if canImport(UIKit)
-        Image(uiImage: image)
-            .resizable()
-            .scaledToFill()
-        #elseif canImport(AppKit)
-        Image(nsImage: image)
-            .resizable()
-            .scaledToFill()
-        #endif
     }
 }
 
@@ -244,10 +286,12 @@ struct ResolvedArtworkImageView: View {
 
 public extension ArtworkView {
     init(track: Track, size: ArtworkSize = .medium, cornerRadius: CGFloat? = nil, isResponsive: Bool = false) {
-        self.request = ArtworkRequest(track: track, tier: size.requestTier, priority: Self.imagePriority(for: size))
-        self.size = size
-        self.cornerRadius = cornerRadius ?? ArtworkCornerRadius.square(for: size)
-        self.isResponsive = isResponsive
+        self.init(
+            request: ArtworkRequest(track: track, tier: size.requestTier, priority: Self.imagePriority(for: size)),
+            size: size,
+            cornerRadius: cornerRadius,
+            isResponsive: isResponsive
+        )
     }
 
     init(album: Album, size: ArtworkSize = .medium, cornerRadius: CGFloat? = nil, isResponsive: Bool = false) {
@@ -264,22 +308,35 @@ public extension ArtworkView {
         )
     }
 
-    init(artist: Artist, size: ArtworkSize = .medium, cornerRadius: CGFloat? = nil, isResponsive: Bool = false) {
+    init(
+        displayAlbum: DisplayAlbum, size: ArtworkSize = .medium, cornerRadius: CGFloat? = nil,
+        isResponsive: Bool = false
+    ) {
+        let candidates = displayAlbum.artworkCandidates
+        let primary = candidates[0]
+        let secondary = candidates.dropFirst().first
         self.init(
-            path: artist.thumbPath,
-            sourceKey: artist.sourceCompositeKey,
-            ratingKey: artist.id,
-            fallbackPath: artist.fallbackThumbPath,
-            fallbackRatingKey: artist.fallbackRatingKey,
-            identity: ArtworkRequest.Identity(artist: artist),
-            fallbackIdentity: ArtworkRequest.Identity(
-                ratingKey: artist.fallbackRatingKey,
-                kind: .album,
-                sourcePath: artist.fallbackThumbPath
-            ),
+            path: primary.thumbPath,
+            sourceKey: primary.sourceCompositeKey,
+            ratingKey: primary.id,
+            fallbackPath: secondary?.thumbPath,
+            fallbackRatingKey: secondary?.id,
+            fallbackSourceKey: secondary?.sourceCompositeKey,
+            identity: ArtworkRequest.Identity(album: primary),
+            fallbackIdentity: secondary.flatMap(ArtworkRequest.Identity.init(album:)),
             size: size,
             cornerRadius: cornerRadius,
             isResponsive: isResponsive
+        )
+    }
+
+    init(artist: Artist, size: ArtworkSize = .medium, cornerRadius: CGFloat? = nil, isResponsive: Bool = false) {
+        self.init(
+            request: .artist(artist, tier: size.requestTier, priority: Self.imagePriority(for: size)),
+            size: size,
+            cornerRadius: cornerRadius,
+            isResponsive: isResponsive,
+            allowsHiddenFallback: false
         )
     }
 
@@ -300,7 +357,33 @@ public extension ArtworkView {
             ),
             size: size,
             cornerRadius: cornerRadius,
-            isResponsive: isResponsive
+            isResponsive: isResponsive,
+            allowsHiddenFallback: false
         )
+    }
+
+    init(
+        displayPlaylist: DisplayPlaylist, size: ArtworkSize = .medium, cornerRadius: CGFloat? = nil,
+        isResponsive: Bool = false
+    ) {
+        let candidates = displayPlaylist.artworkCandidates
+        let primary = candidates[0]
+        if let secondary = candidates.dropFirst().first {
+            self.init(
+                path: primary.compositePath,
+                sourceKey: primary.sourceCompositeKey,
+                ratingKey: primary.id,
+                fallbackPath: secondary.compositePath,
+                fallbackRatingKey: secondary.id,
+                fallbackSourceKey: secondary.sourceCompositeKey,
+                identity: ArtworkRequest.Identity(playlist: primary),
+                fallbackIdentity: ArtworkRequest.Identity(playlist: secondary),
+                size: size,
+                cornerRadius: cornerRadius,
+                isResponsive: isResponsive
+            )
+        } else {
+            self.init(playlist: primary, size: size, cornerRadius: cornerRadius, isResponsive: isResponsive)
+        }
     }
 }

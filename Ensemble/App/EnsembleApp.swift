@@ -8,10 +8,29 @@ import Intents
 import SwiftUI
 #if os(macOS)
 import AppKit
+import CloudKit
 #endif
 #if os(iOS)
 import BackgroundTasks
 #endif
+
+/// The composition root. The app target owns the one container; scenes,
+/// delegates, and intents receive it from here, and nothing in Core or UI can
+/// reach it.
+enum AppRoot {
+    static let container = DependencyContainer()
+
+    /// Starts the persistent session log and wires the app and UI loggers to it. Runs at process launch so
+    /// a launch with no scene (an App Intent, Siri) is logged too; later calls are no-ops.
+    @MainActor
+    static func startPersistentLogSession(launch: ProcessLaunchKind) {
+        let service = container.persistentLogService
+        let handler = service.logHandler
+        EnsembleUI.EnsembleLogger.fileLogHandler = handler
+        AppLogger.fileLogHandler = handler
+        service.startSession(launch: launch)
+    }
+}
 
 @main
 struct EnsembleApp: App {
@@ -20,13 +39,15 @@ struct EnsembleApp: App {
     #endif
     #if os(macOS)
     @NSApplicationDelegateAdaptor(MacDockMenuAppDelegate.self) private var macDockMenuDelegate
+    @State private var nowPlayingAccent = NowPlayingAccentState()
     #endif
 
     @Environment(\.scenePhase) private var scenePhase
     @FocusedValue(\.ensembleRefreshAction) private var focusedRefreshAction
     @State private var hasPerformedStartupSync = false
-    @State private var hasStartedLogSession = false
     @State private var hasHandledInitialIOSActivePhase = false
+    @State private var permalinkTask: Task<Void, Never>?
+    @State private var permalinkFeedbackToastID: UUID?
     #if os(macOS)
     @State private var hasStartedPlaybackRestore = false
     @State private var hasCompletedPlaybackRestore = false
@@ -37,26 +58,30 @@ struct EnsembleApp: App {
 
     @ViewBuilder
     private var rootContent: some View {
-        #if DEBUG && os(iOS)
+        #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-EnsembleAutomationToast") {
             ToastInteractionFixture()
         } else {
-            RootView()
+            RootView(dependencies: AppRoot.container)
         }
         #else
-        RootView()
+        RootView(dependencies: AppRoot.container)
         #endif
     }
 
     var body: some Scene {
         WindowGroup {
-            rootContent
-                .environment(\.dependencies, DependencyContainer.shared)
-                .installGlobalToastWindow(toastCenter: DependencyContainer.shared.toastCenter)
+            sceneContent
+                #if os(macOS)
+            .environment(nowPlayingAccent)
+                #endif
+                .installGlobalToastWindow(toastCenter: AppRoot.container.toastCenter)
+                // After the toast installer, so its window host also gets the container.
+                .environment(AppRoot.container)
                 .onAppear {
                     #if DEBUG && os(iOS)
                     if ProcessInfo.processInfo.arguments.contains("-EnsembleAutomationToastOverlay") {
-                        DependencyContainer.shared.toastCenter.show(ToastPayload(
+                        AppRoot.container.toastCenter.show(ToastPayload(
                             style: .info,
                             iconSystemName: "info.circle",
                             title: "Toast layout test",
@@ -70,11 +95,13 @@ struct EnsembleApp: App {
                     AppLogger.info("SIRI_APP: RootView.onAppear - app UI is visible")
                     UserJourneyLogger.log(context: "app", event: "rootVisible")
                     #if os(iOS)
-                    WatchCompanionBridge.shared.configure(dependencies: DependencyContainer.shared)
+                    WatchCompanionBridge.shared.configure(dependencies: AppRoot.container)
                     #endif
                 }
                 .onOpenURL { url in
-                    AppLogger.info("SIRI_APP: onOpenURL called with: \(url.absoluteString)")
+                    // Debug routes can carry a share link in their query: log only where they point.
+                    let logged = url.scheme == "ensemble" && url.host == "debug" ? "ensemble://debug\(url.path)" : url.absoluteString
+                    AppLogger.info("SIRI_APP: onOpenURL called with: \(logged)")
                     handleIncomingURL(url)
                 }
                 .onContinueUserActivity(SystemMediaSpotlightRouter.activityType) { userActivity in
@@ -111,26 +138,17 @@ struct EnsembleApp: App {
                 .task(id: scenePhase) {
                     await handleScenePhaseChange(scenePhase)
                 }
-                #if os(iOS)
                 .task {
-                    if #available(iOS 27.0, *) {
+                    if #available(iOS 27.0, macOS 27.0, *) {
                         EnsembleRelevantEntitiesPublisher.shared.start()
                     }
                 }
-                #endif
         }
         .applyBackgroundRefresh()
         .commands {
             // Settings shortcut (⌘,) — macOS app menu + iPadOS keyboard shortcut overlay
             CommandGroup(replacing: .appSettings) {
-                Button("Settings…") {
-                    guard EnsemblePlatformFeaturePolicy.currentCommandPolicy.providesSettingsShortcut else { return }
-                    NavigationCoordinator.openProfileFromActiveScene(
-                        fallback: DependencyContainer.shared.navigationCoordinator
-                    )
-                }
-                .keyboardShortcut(",", modifiers: .command)
-                .disabled(!EnsemblePlatformFeaturePolicy.currentCommandPolicy.providesSettingsShortcut)
+                SettingsCommandButton()
             }
 
             #if os(iOS)
@@ -148,6 +166,8 @@ struct EnsembleApp: App {
             #endif
 
             #if os(macOS)
+            // View > Show/Hide Sidebar (⌃⌘S) for the native split view.
+            SidebarCommands()
             CommandGroup(after: .sidebar) {
                 Button(focusedRefreshAction?.title ?? "Refresh") {
                     guard EnsemblePlatformFeaturePolicy.currentCommandPolicy.providesRefreshCommand,
@@ -172,51 +192,130 @@ struct EnsembleApp: App {
             #endif
         }
         #if os(macOS)
-        if #available(macOS 13.0, *) {
-            Window("Profile", id: NavigationCoordinator.AuxiliaryPresentation.profile.windowID) {
-                ProfilePresentationContainer()
-                    .environment(\.dependencies, DependencyContainer.shared)
-                    .environmentObject(DependencyContainer.shared.navigationCoordinator)
-                    .ensembleAuxiliaryWindowFrame(.profile)
-            }
-            .defaultSize(
-                width: EnsembleScaffold.AuxiliaryWindow.Configuration.profile.idealWidth,
-                height: EnsembleScaffold.AuxiliaryWindow.Configuration.profile.idealHeight
-            )
-            .windowResizability(.contentSize)
-
-            Window("Downloads", id: NavigationCoordinator.AuxiliaryPresentation.downloads.windowID) {
-                DownloadsPresentationContainer()
-                    .environment(\.dependencies, DependencyContainer.shared)
-                    .environmentObject(DependencyContainer.shared.navigationCoordinator)
-                    .ensembleAuxiliaryWindowFrame(.downloads)
-            }
-            .defaultSize(
-                width: EnsembleScaffold.AuxiliaryWindow.Configuration.downloads.idealWidth,
-                height: EnsembleScaffold.AuxiliaryWindow.Configuration.downloads.idealHeight
-            )
-            .windowResizability(.contentSize)
+        Window("Settings", id: NavigationCoordinator.AuxiliaryPresentation.profile.windowID) {
+            ProfilePresentationContainer()
+                .environment(nowPlayingAccent)
+                .environment(AppRoot.container)
+                .environment(AppRoot.container.navigationCoordinator)
+                .ensembleAuxiliaryWindowFrame(.profile)
         }
+        .defaultSize(
+            width: EnsembleScaffold.AuxiliaryWindow.Configuration.profile.idealWidth,
+            height: EnsembleScaffold.AuxiliaryWindow.Configuration.profile.idealHeight
+        )
+        .windowResizability(.contentSize)
+
+        Window("Downloads", id: NavigationCoordinator.AuxiliaryPresentation.downloads.windowID) {
+            DownloadsPresentationContainer(dependencies: AppRoot.container)
+                .environment(nowPlayingAccent)
+                .environment(AppRoot.container)
+                .environment(AppRoot.container.navigationCoordinator)
+                .ensembleAuxiliaryWindowFrame(.downloads)
+        }
+        .defaultSize(
+            width: EnsembleScaffold.AuxiliaryWindow.Configuration.downloads.idealWidth,
+            height: EnsembleScaffold.AuxiliaryWindow.Configuration.downloads.idealHeight
+        )
+        .windowResizability(.contentSize)
+        #endif
+    }
+
+    @ViewBuilder
+    private var sceneContent: some View {
+        #if DEBUG && os(iOS) && targetEnvironment(simulator) && ENSEMBLE_HOT_RELOAD
+        if ProcessInfo.processInfo.environment["ENSEMBLE_HOT_RELOAD_DIR"] != nil {
+            SimulatorHotReload { rootContent }
+        } else {
+            rootContent
+        }
+        #else
+        rootContent
         #endif
     }
 
     private func handleIncomingURL(_ url: URL) {
+        #if DEBUG && os(iOS)
+        if SiriPlayMediaDebugRoute.handle(url) { return }
+        #endif
+        #if DEBUG
+        if CloudPlaylistDebugRoute.handleLibrarySeed(url, container: AppRoot.container) { return }
+        if CloudPlaylistDebugRoute.handle(
+            url, service: AppRoot.container.cloudPlaylistService
+        ) { return }
+        #endif
         guard let permalink = EnsemblePermalink(url: url) else {
             _ = NavigationCoordinator.handleDeepLinkInActiveScene(
                 url,
-                fallback: DependencyContainer.shared.navigationCoordinator
+                fallback: AppRoot.container.navigationCoordinator
             )
+            applyBackgroundRefreshRequest()
             return
         }
 
-        Task { @MainActor in
+        openPermalink(permalink)
+    }
+
+    @MainActor
+    private func openPermalink(_ permalink: EnsemblePermalink, refresh: Bool = false) {
+        permalinkTask?.cancel()
+        let dependencies = AppRoot.container
+        if let permalinkFeedbackToastID {
+            dependencies.toastCenter.dismiss(id: permalinkFeedbackToastID)
+            self.permalinkFeedbackToastID = nil
+        }
+        let progressID = UUID()
+        permalinkTask = Task { @MainActor in
+            defer {
+                dependencies.toastCenter.dismiss(id: progressID)
+                if permalinkFeedbackToastID == progressID { permalinkFeedbackToastID = nil }
+            }
             do {
-                if let destination = try await DependencyContainer.shared.ensemblePermalinkResolver.resolve(permalink) {
+                if refresh {
+                    permalinkFeedbackToastID = progressID
+                    dependencies.toastCenter.show(ToastPayload(
+                        id: progressID,
+                        style: .info,
+                        iconSystemName: "arrow.clockwise",
+                        title: "Refreshing your library…",
+                        isPersistent: true,
+                        showsActivityIndicator: true
+                    ))
+                    if dependencies.accountManager.credentialLoadState != .loaded {
+                        await dependencies.accountManager.loadAccountsAsync()
+                    }
+                    try Task.checkCancellation()
+                    dependencies.syncCoordinator.refreshProviders()
+                    let enabledKeys = Set(dependencies.accountManager.enabledSources().map(\.compositeKey))
+                    let hiddenKeys = dependencies.libraryVisibilityStore.effectiveHiddenSourceCompositeKeys(
+                        enabledSourceCompositeKeys: enabledKeys
+                    )
+                    let sources = dependencies.accountManager.enabledSources().filter {
+                        !hiddenKeys.contains($0.compositeKey)
+                    }
+                    await dependencies.syncCoordinator.sync(sources: sources)
+                    try Task.checkCancellation()
+                    dependencies.toastCenter.dismiss(id: progressID)
+                }
+                let destination = try await dependencies.ensemblePermalinkResolver.resolve(permalink) { libraryName in
+                    dependencies.syncCoordinator.refreshProviders()
+                    dependencies.toastCenter.show(ToastPayload(
+                        style: .info,
+                        iconSystemName: "checkmark.circle",
+                        title: "Enabled library \(libraryName)",
+                        message: "To open this shared album.",
+                        duration: 5
+                    ))
+                }
+                try Task.checkCancellation()
+                if let destination {
                     _ = NavigationCoordinator.routeExternalSearchInActiveScene(to: destination)
                 } else {
                     showPermalinkNotFound(permalink)
                 }
+            } catch is CancellationError {
+                return
             } catch {
+                guard !Task.isCancelled else { return }
                 AppLogger.error("PERMALINK: resolution failed kind=\(permalink.kind.rawValue): \(error.localizedDescription)")
                 showPermalinkNotFound(permalink)
             }
@@ -225,25 +324,28 @@ struct EnsembleApp: App {
 
     @MainActor
     private func showPermalinkNotFound(_ permalink: EnsemblePermalink) {
-        DependencyContainer.shared.toastCenter.show(
+        let toastID = UUID()
+        permalinkFeedbackToastID = toastID
+        AppRoot.container.toastCenter.show(
             ToastPayload(
+                id: toastID,
                 style: .warning,
                 iconSystemName: "magnifyingglass",
                 title: "Couldn't find \(permalink.title)",
-                message: "Search your library for another version.",
-                dedupeKey: "permalink-not-found-\(permalink.kind.rawValue)-\(permalink.title)"
+                message: AppRoot.container.syncCoordinator.isSyncing
+                    ? "Your library is syncing. Try again after refreshing."
+                    : "Refresh your library and try again.",
+                action: ToastAction(title: "Try Again") {
+                    openPermalink(permalink, refresh: true)
+                },
+                isPersistent: true
             )
         )
-        _ = NavigationCoordinator.routeExternalSearchInActiveScene(to: .view(.search))
     }
 
+    /// iOS starts the session in `didFinishLaunching`; macOS, which has no such hook here, starts it with the scene.
     private func startPersistentLogSessionIfNeeded() {
-        guard !hasStartedLogSession else { return }
-        hasStartedLogSession = true
-        let handler = DependencyContainer.shared.persistentLogService.logHandler
-        EnsembleUI.EnsembleLogger.fileLogHandler = handler
-        AppLogger.fileLogHandler = handler
-        DependencyContainer.shared.persistentLogService.startSession()
+        AppRoot.startPersistentLogSession(launch: .foregroundScene)
     }
 
     @MainActor
@@ -253,11 +355,11 @@ struct EnsembleApp: App {
         switch phase {
             case .active:
                 UserJourneyLogger.log(context: "app", event: "scenePhase", details: ["phase": "active"])
-                if #available(iOS 16.0, *) {
-                    await EnsembleFocusFilter.refreshCurrent()
-                }
+                SiriExtensionBreadcrumbs.drain().forEach { AppLogger.info($0.logLine) }
+                await EnsembleFocusFilter.refreshCurrent()
                 guard !Task.isCancelled else { return }
-                DependencyContainer.shared.foregroundWorkScheduler.setForegroundActive(true)
+                AppRoot.container.foregroundWorkScheduler.setForegroundActive(true)
+                AppRoot.container.cloudPlaylistService.setActive(true)
                 let isInitialActivation = !hasHandledInitialIOSActivePhase
                 if isInitialActivation {
                     hasHandledInitialIOSActivePhase = true
@@ -267,74 +369,88 @@ struct EnsembleApp: App {
                 // Wire UI + App loggers here (Core/API/Persistence wired in DependencyContainer).
                 startPersistentLogSessionIfNeeded()
 
-                // Schedule background refresh on first activation (iOS 16+)
-                if #available(iOS 16.0, *) {
-                    if !hasScheduledBackgroundRefresh {
-                        BackgroundSyncScheduler.shared.scheduleAppRefresh()
-                        hasScheduledBackgroundRefresh = true
-                    }
+                // Schedule background refresh on first activation
+                if !hasScheduledBackgroundRefresh {
+                    BackgroundSyncScheduler.shared.scheduleAppRefresh()
+                    hasScheduledBackgroundRefresh = true
                 }
 
+                // A process launched in the background starts its deferred launch work now; a foreground
+                // launch already did, so this is a no-op for it and for every later activation.
+                if !appDelegate.foregroundLaunchWorkGate.hasStarted {
+                    AppLogger.info("LAUNCH_WORK: kind=\(ProcessLaunchKind.foregroundScene.rawValue) first foreground activation")
+                }
+                appDelegate.startForegroundLaunchWork()
+
                 if isInitialActivation {
-                    // Cold-launch startup already started network monitoring and queued
-                    // WebSocket startup behind early health checks in AppDelegate.
-                    // Skipping the duplicate start here keeps launch sequencing owned by
-                    // one path instead of racing the scene activation hook.
-                    AppLogger.debug("📱 EnsembleApp: Initial active phase — launch pipeline owns monitor/WebSocket startup")
+                    // Network monitoring and WebSocket startup belong to the launch work above, behind early health checks.
+                    // Skipping the duplicate start here keeps launch sequencing owned by one path.
+                    AppLogger.debug("📱 EnsembleApp: Initial active phase — launch work owns monitor/WebSocket startup")
                 } else {
                     // Resume network monitoring and WebSocket connections
-                    DependencyContainer.shared.networkMonitor.startMonitoring()
-                    DependencyContainer.shared.webSocketCoordinator.start()
+                    AppRoot.container.networkMonitor.startMonitoring()
+                    AppRoot.container.webSocketCoordinator.start()
+                await AppRoot.container.syncCoordinator.handleAppWillEnterForeground()
+                guard !Task.isCancelled else { return }
                 }
 
                 // Polling is foreground lifecycle work, independent of whether
                 // idle-budgeted startup sync has been able to run yet.
-                DependencyContainer.shared.syncCoordinator.startPeriodicSync()
+                AppRoot.container.syncCoordinator.startPeriodicSync()
 
                 // Resume persisted download work when entering the foreground.
-                await DependencyContainer.shared.offlineDownloadService.handleAppWillEnterForeground()
+                await AppRoot.container.offlineDownloadService.handleAppWillEnterForeground()
                 guard !Task.isCancelled else { return }
 
                 // Drain any pending offline mutations now that connectivity may have resumed.
-                await DependencyContainer.shared.mutationCoordinator.drainQueue()
+                await AppRoot.container.mutationCoordinator.drainQueue()
                 guard !Task.isCancelled else { return }
 
-                // Restart display timer if music was actively playing when backgrounded.
-                // Also resumes sidecar analysis so pending FFT jobs process in foreground.
-                DependencyContainer.shared.audioAnalyzer.exitBackground()
-                await DependencyContainer.shared.offlineDownloadService.resumeSidecarAnalysis()
+                // Restart the live frequency feed if an Aurora surface is visible.
+                AppRoot.container.playbackService.setVisualizerBackgrounded(false)
+                await AppRoot.container.offlineDownloadService.resumeDerivedArtifacts()
                 WatchCompanionBridge.shared.refresh()
+                if !isInitialActivation {
+                    AppRoot.container.cloudPlaylistService.scheduleRefresh(.foreground)
+                    if AppRoot.container.syncCoordinator.hasPendingBackgroundRefresh {
+                        await AppRoot.container.syncCoordinator.resumePendingBackgroundRefresh()
+                    }
+                    // A successful background pass can leave Spotlight behind the
+                    // shared Siri catalog even after the source handoff clears.
+                    await AppRoot.container.systemMediaIntegrationService.refreshSpotlightIndex()
+                }
+                // A refresh skipped while the app was in the background runs now.
+                await AppRoot.container.systemMediaIntegrationService.resumeDeferredSpotlightRefresh()
 
             case .background:
                 UserJourneyLogger.log(context: "app", event: "scenePhase", details: ["phase": "background"])
-                DependencyContainer.shared.foregroundWorkScheduler.setForegroundActive(false)
+                AppRoot.container.foregroundWorkScheduler.setForegroundActive(false)
+                AppRoot.container.cloudPlaylistService.setActive(false)
                 // Flush log session to disk but keep the file handle open so
                 // logs continue capturing during background audio playback.
-                DependencyContainer.shared.persistentLogService.flushSession()
-                DependencyContainer.shared.persistPlaybackStateSnapshot()
+                AppRoot.container.persistentLogService.flushSession()
+                AppRoot.container.playbackService.persistPlaybackStateSnapshot()
 
-                // Stop the frequency display timer to prevent it from burning main thread
-                // CPU during background audio playback (~3ms/sec saved on main thread).
-                // Uses enterBackground() rather than pauseUpdates() so the music-pause
-                // flag is preserved — exitBackground() on foreground restarts correctly.
-                DependencyContainer.shared.audioAnalyzer.enterBackground()
+                // Stop the live frequency feed so it does not burn CPU during
+                // background audio playback.
+                AppRoot.container.playbackService.setVisualizerBackgrounded(true)
 
                 // Stop foreground connectivity before suspending async work so a
                 // newer active phase cannot be overtaken by this background phase.
-                DependencyContainer.shared.networkMonitor.stopMonitoring()
-                DependencyContainer.shared.webSocketCoordinator.stop()
-                DependencyContainer.shared.syncCoordinator.stopPeriodicSync()
+                AppRoot.container.networkMonitor.stopMonitoring()
+                AppRoot.container.webSocketCoordinator.stop()
+                AppRoot.container.syncCoordinator.stopPeriodicSync()
 
-                // Suspend sidecar FFT analysis. Without this, a 75-track batch download
-                // completing in background can sustain ~95% CPU (FFT at background priority
-                // outlasts iOS's background CPU budget), triggering a SIGKILL after ~2min.
-                await DependencyContainer.shared.offlineDownloadService.suspendSidecarAnalysis()
+                // Suspend derived-artifact work so a large batch download completing
+                // in the background cannot outlast iOS's background CPU budget.
+                await AppRoot.container.offlineDownloadService.suspendDerivedArtifacts()
                 guard !Task.isCancelled else { return }
-                await DependencyContainer.shared.offlineDownloadService.handleAppDidEnterBackground()
+                await AppRoot.container.offlineDownloadService.handleAppDidEnterBackground()
 
             case .inactive:
                 UserJourneyLogger.log(context: "app", event: "scenePhase", details: ["phase": "inactive"])
-                DependencyContainer.shared.foregroundWorkScheduler.setForegroundActive(false)
+                AppRoot.container.foregroundWorkScheduler.setForegroundActive(false)
+                AppRoot.container.cloudPlaylistService.setActive(false)
                 break
             @unknown default:
                 break
@@ -345,23 +461,26 @@ struct EnsembleApp: App {
         switch phase {
             case .active:
                 let isInitialActivation = !hasStartedPlaybackRestore
-                DependencyContainer.shared.foregroundWorkScheduler.setForegroundActive(true)
+                AppRoot.container.foregroundWorkScheduler.setForegroundActive(true)
                 // Start persistent log session on first activation (macOS)
                 startPersistentLogSessionIfNeeded()
 
                 // Start monitoring when app becomes active (macOS)
-                DependencyContainer.shared.networkMonitor.startMonitoring()
-                DependencyContainer.shared.webSocketCoordinator.start()
-                DependencyContainer.shared.offlineBackgroundExecutionCoordinator.register()
+                AppRoot.container.cloudPlaylistService.setActive(true)
+                AppRoot.container.networkMonitor.startMonitoring()
+                AppRoot.container.webSocketCoordinator.start()
+                AppRoot.container.offlineBackgroundExecutionCoordinator.register()
                 if isInitialActivation {
                     AppLogger.debug("💻 EnsembleApp: Initial active phase — skipping foreground freshness before cold-launch health checks")
                 } else {
-                    await DependencyContainer.shared.syncCoordinator.handleAppWillEnterForeground()
-                    await DependencyContainer.shared.reconcileSyncOnForeground()
+                    await AppRoot.container.syncCoordinator.handleAppWillEnterForeground()
+                    await AppRoot.container.reconcileSyncOnForeground()
+                    AppRoot.container.cloudPlaylistService.scheduleRefresh(.foreground)
                 }
 
                 // Start periodic sync timer
-                DependencyContainer.shared.syncCoordinator.startPeriodicSync()
+                AppRoot.container.syncCoordinator.startPeriodicSync()
+                Task { await AppRoot.container.systemMediaIntegrationService.resumeDeferredSpotlightRefresh() }
 
                 // macOS does not go through UIApplication/AppDelegate startup,
                 // so we need to mirror the iPhone launch sequence here once:
@@ -377,7 +496,7 @@ struct EnsembleApp: App {
                             }
                         }
 
-                        let dependencyContainer = await MainActor.run { DependencyContainer.shared }
+                        let dependencyContainer = await MainActor.run { AppRoot.container }
 
                         await dependencyContainer.accountManager.loadAccountsAsync()
                         await MainActor.run {
@@ -404,6 +523,8 @@ struct EnsembleApp: App {
                         AppLogger.debug("💻 macOS: Running startup health checks after local playback restore...")
                         let syncCoordinator = await MainActor.run { dependencyContainer.syncCoordinator }
                         await syncCoordinator.performStartupHealthChecks()
+                        // Like the iPhone launch: refresh what Shortcuts, Spotlight and Siri read about the library.
+                        await refreshSystemMediaSurfaces()
                     }
                 }
 
@@ -421,8 +542,8 @@ struct EnsembleApp: App {
                         AppLogger.debug("💻 macOS: Starting startup sync...")
                         let (syncCoordinator, foregroundWorkScheduler) = await MainActor.run {
                             (
-                                DependencyContainer.shared.syncCoordinator,
-                                DependencyContainer.shared.foregroundWorkScheduler
+                                AppRoot.container.syncCoordinator,
+                                AppRoot.container.foregroundWorkScheduler
                             )
                         }
                         await MainActor.run {
@@ -435,24 +556,26 @@ struct EnsembleApp: App {
                         }
                         await syncCoordinator.performStartupSync()
                         AppLogger.debug("💻 macOS: Startup sync complete")
-                        let dependencyContainer = await MainActor.run { DependencyContainer.shared }
+                        let dependencyContainer = await MainActor.run { AppRoot.container }
                         await dependencyContainer.emitColdLaunchDiagnostics()
                     }
                 }
             case .background:
-                DependencyContainer.shared.foregroundWorkScheduler.setForegroundActive(false)
+                AppRoot.container.foregroundWorkScheduler.setForegroundActive(false)
+                AppRoot.container.cloudPlaylistService.setActive(false)
                 // Flush log session to disk but keep the file handle open so
                 // logs continue capturing during background activity.
-                DependencyContainer.shared.persistentLogService.flushSession()
+                AppRoot.container.persistentLogService.flushSession()
 
                 // Stop monitoring when app goes to background (macOS)
-                DependencyContainer.shared.networkMonitor.stopMonitoring()
-                DependencyContainer.shared.webSocketCoordinator.stop()
+                AppRoot.container.networkMonitor.stopMonitoring()
+                AppRoot.container.webSocketCoordinator.stop()
 
                 // Stop periodic sync timer
-                DependencyContainer.shared.syncCoordinator.stopPeriodicSync()
+                AppRoot.container.syncCoordinator.stopPeriodicSync()
             case .inactive:
-                DependencyContainer.shared.foregroundWorkScheduler.setForegroundActive(false)
+                AppRoot.container.foregroundWorkScheduler.setForegroundActive(false)
+                AppRoot.container.cloudPlaylistService.setActive(false)
                 break
             @unknown default:
                 break
@@ -477,7 +600,7 @@ struct EnsembleApp: App {
         if let interaction = userActivity.interaction,
            let playMediaIntent = interaction.intent as? INPlayMediaIntent {
             AppLogger.info("SIRI_APP: Found INPlayMediaIntent in interaction")
-            if let payload = extractPayload(from: playMediaIntent) {
+            if let payload = forwardedSiriPlaybackPayload(playMediaIntent) {
                 executeSiriPlaybackInBackground(payload: payload, origin: "genericActivityInteraction")
                 return
             }
@@ -492,42 +615,6 @@ struct EnsembleApp: App {
             _ = SystemMediaSpotlightRouter.route(userActivity)
         }
     }
-
-    #if os(iOS)
-    private func extractPayload(from intent: INPlayMediaIntent) -> SiriPlaybackRequestPayload? {
-        let fields = intent.ensembleSiriPlaybackFields
-        let shuffle = fields.playShuffled
-
-        // Try to decode from identifier first
-        if let identifier = fields.normalizedIdentifier,
-           let data = Data(base64Encoded: identifier),
-           var payload = try? SiriPlaybackActivityCodec.decode(from: data) {
-            // Prefer the live forwarded intent when iOS preserves an explicit shuffle value.
-            if let shuffle, payload.shuffle != shuffle {
-                payload = payload.updatingShuffle(shuffle)
-            }
-            return payload
-        }
-
-        // Fallback to query
-        guard let query = fields.queryText else {
-            return nil
-        }
-
-        let sanitizedQuery = SiriPhraseNormalizer.normalized(query)
-        guard !sanitizedQuery.isEmpty else {
-            return nil
-        }
-
-        return SiriPlaybackRequestPayload(
-            kind: fields.primaryKind(fallbackQuery: query),
-            entityID: sanitizedQuery,
-            displayName: sanitizedQuery,
-            artistHint: fields.artistHint,
-            shuffle: shuffle
-        )
-    }
-    #endif
 
     private func handleSiriPlaybackActivity(_ userActivity: NSUserActivity) {
         AppLogger.info("SIRI_APP: EnsembleApp.handleSiriPlaybackActivity ENTRY - type=\(userActivity.activityType)")
@@ -544,12 +631,12 @@ struct EnsembleApp: App {
             return
         }
 
-        AppLogger.info("SIRI_APP: EnsembleApp forwarding payload kind=\(payload.kind.rawValue) entity=\(payload.entityID)")
+        AppLogger.info("SIRI_APP: EnsembleApp forwarding payload kind=\(payload.kind.rawValue) \(payload.playbackOptionsLogDescription)")
         #if os(iOS)
         executeSiriPlaybackInBackground(payload: payload, origin: "swiftUIContinue")
         #else
         Task { @MainActor in
-            try? await DependencyContainer.shared.siriPlaybackCoordinator.execute(payload: payload)
+            try? await AppRoot.container.siriPlaybackCoordinator.execute(payload: payload)
         }
         #endif
     }
@@ -557,14 +644,14 @@ struct EnsembleApp: App {
     private func handleSiriAffinityActivity(_ userActivity: NSUserActivity) {
         AppLogger.info("SIRI_APP: handleSiriAffinityActivity ENTRY - type=\(userActivity.activityType)")
         Task { @MainActor in
-            await DependencyContainer.shared.siriAffinityCoordinator.handle(userActivity: userActivity)
+            await AppRoot.container.siriAffinityCoordinator.handle(userActivity: userActivity)
         }
     }
 
     private func handleSiriAddToPlaylistActivity(_ userActivity: NSUserActivity) {
         AppLogger.info("SIRI_APP: handleSiriAddToPlaylistActivity ENTRY - type=\(userActivity.activityType)")
         Task { @MainActor in
-            await DependencyContainer.shared.siriAddToPlaylistCoordinator.handle(userActivity: userActivity)
+            await AppRoot.container.siriAddToPlaylistCoordinator.handle(userActivity: userActivity)
         }
     }
 }
@@ -626,10 +713,11 @@ private extension View {
 
 #if os(macOS)
 private enum MacPlaybackShortcut {
+    @MainActor
     static func togglePlaybackIfAllowed() {
         guard !isTextInputActive else { return }
 
-        let service = DependencyContainer.shared.playbackService
+        let service = AppRoot.container.playbackService
         switch service.playbackState {
         case .playing:
             service.pause()
@@ -656,30 +744,28 @@ private enum MacPlaybackShortcut {
 }
 
 private final class MacDockPinAction: NSObject {
-    let id: String
-    let sourceKey: String?
-    let type: PinnedItemType
+    let destination: NavigationCoordinator.Destination
 
-    init(pin: PinnedItem) {
-        id = pin.id
-        sourceKey = pin.sourceCompositeKey
-        type = pin.type
-    }
-
-    var destination: NavigationCoordinator.Destination {
-        switch type {
+    init(pin: ResolvedPin) {
+        let item = pin.pinnedItem
+        if case .playlist(let playlist, _) = pin, let id = playlist.cloudPlaylistID {
+            destination = .cloudPlaylist(id: id)
+            return
+        }
+        switch item.type {
         case .album:
-            return .album(id: id, sourceKey: sourceKey)
+            destination = .album(id: item.id, sourceKey: item.sourceCompositeKey)
         case .artist:
-            return .artist(id: id, sourceKey: sourceKey)
+            destination = .artist(id: item.id, sourceKey: item.sourceCompositeKey)
         case .playlist:
-            return .playlist(id: id, sourceKey: sourceKey)
+            destination = .playlist(id: item.id, sourceKey: item.sourceCompositeKey)
         }
     }
 }
 
 @MainActor
 private final class MacDockMenuAppDelegate: NSObject, NSApplicationDelegate {
+    private var settingsRefreshTimer: Timer?
     private enum RepeatActionTag {
         static let off = 0
         static let all = 1
@@ -687,6 +773,52 @@ private final class MacDockMenuAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private let maxPinnedItems = 8
+
+    /// The pins as the app's Pinned list shows them (hidden sources and media dropped, same-named playlists grouped), kept
+    /// current by the view model's own observers.
+    private lazy var pinned: PinnedViewModel = {
+        let dependencies = AppRoot.container
+        return PinnedViewModel(
+            pinManager: dependencies.pinManager,
+            libraryRepository: dependencies.libraryRepository,
+            playlistRepository: dependencies.playlistRepository,
+            accountManager: dependencies.accountManager,
+            visibilityStore: dependencies.libraryVisibilityStore,
+            hiddenMediaStore: dependencies.hiddenMediaStore,
+            settingsManager: dependencies.settingsManager,
+            cloudPlaylistService: dependencies.cloudPlaylistService
+        )
+    }()
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        pinned.start() // its observers keep the Dock list current; idempotent
+        Task { await pinned.loadPinnedItemsIfNeeded() }
+        // CKSyncEngine fetches the settings zone when CloudKit pushes arrive.
+        NSApplication.shared.registerForRemoteNotifications()
+        // macOS holds these low-priority pushes for a non-waking topic until apsd's next
+        // keep-alive (up to 30 minutes, ON_DECK), so also re-read the small settings zone
+        // while the app runs.
+        settingsRefreshTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
+            Task { _ = await AppRoot.container.cloudSyncService.refresh() }
+        }
+    }
+
+    func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        AppLogger.info("Remote notifications: registered")
+    }
+
+    func application(_ application: NSApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        AppLogger.error("Remote notifications: registration failed: \(error.localizedDescription)")
+    }
+
+    func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {
+        AppLogger.info("Remote notifications: received a push")
+        Task { _ = await AppRoot.container.cloudSyncService.handleRemoteNotification(userInfo: userInfo) }
+    }
+
+    func application(_ application: NSApplication, userDidAcceptCloudKitShareWith metadata: CKShare.Metadata) {
+        handleAcceptedCloudPlaylistShare(metadata)
+    }
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         buildDockMenu()
@@ -700,18 +832,21 @@ private final class MacDockMenuAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func addPinnedItems(to menu: NSMenu) {
-        let pins = Array(DependencyContainer.shared.pinManager.pinnedItems.prefix(maxPinnedItems))
-        guard !pins.isEmpty else { return }
+        let resolvedPins = pinned.resolvedPins.prefix(maxPinnedItems)
+        guard !resolvedPins.isEmpty else { return }
 
-        for pin in pins {
+        for resolved in resolvedPins {
+            let pin = resolved.pinnedItem
+            // A playlist shows its current title; a Shared Playlist's can change on another person's device.
+            let title = if case .playlist(let playlist, _) = resolved { playlist.title } else { pin.title }
             let item = NSMenuItem(
-                title: pin.title,
+                title: title,
                 action: #selector(openPinnedItem(_:)),
                 keyEquivalent: ""
             )
             item.target = self
-            item.representedObject = MacDockPinAction(pin: pin)
-            item.toolTip = "\(pin.type.displayName): \(pin.title)"
+            item.representedObject = MacDockPinAction(pin: resolved)
+            item.toolTip = "\(pin.type.displayName): \(title)"
             item.image = fallbackImage(for: pin.type)
             menu.addItem(item)
             updateArtwork(for: pin, menuItem: item)
@@ -721,7 +856,7 @@ private final class MacDockMenuAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func addNowPlayingItems(to menu: NSMenu) {
-        let dependencies = DependencyContainer.shared
+        let dependencies = AppRoot.container
         let playbackService = dependencies.playbackService
         let currentTrack = playbackService.currentTrack
         let hasCurrentTrack = currentTrack != nil
@@ -736,7 +871,7 @@ private final class MacDockMenuAppDelegate: NSObject, NSApplicationDelegate {
             if let viewModel = dependencies.activeNowPlayingViewModel {
                 return viewModel.isTrackFavorited(track)
             }
-            return track.rating >= 8
+            return track.isFavorite
         } ?? false
 
         let favoriteItem = NSMenuItem(
@@ -812,7 +947,7 @@ private final class MacDockMenuAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func addRepeatItem(title: String, mode: RepeatMode, tag: Int, to menu: NSMenu) {
-        let playbackService = DependencyContainer.shared.playbackService
+        let playbackService = AppRoot.container.playbackService
         let item = NSMenuItem(
             title: title,
             action: #selector(setRepeatMode(_:)),
@@ -833,9 +968,9 @@ private final class MacDockMenuAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func toggleFavorite(_: NSMenuItem) {
-        let dependencies = DependencyContainer.shared
+        let dependencies = AppRoot.container
         guard let track = dependencies.playbackService.currentTrack else { return }
-        let viewModel = dependencies.activeNowPlayingViewModel ?? dependencies.makeNowPlayingViewModel()
+        let viewModel = dependencies.activeNowPlayingViewModel ?? NowPlayingViewModel(dependencies: dependencies)
 
         Task { @MainActor in
             await viewModel.toggleTrackFavorite(track)
@@ -843,7 +978,7 @@ private final class MacDockMenuAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func toggleShuffle(_: NSMenuItem) {
-        DependencyContainer.shared.playbackService.toggleShuffle()
+        AppRoot.container.playbackService.toggleShuffle()
     }
 
     @objc private func setRepeatMode(_ sender: NSMenuItem) {
@@ -857,7 +992,7 @@ private final class MacDockMenuAppDelegate: NSObject, NSApplicationDelegate {
             targetMode = .off
         }
 
-        let playbackService = DependencyContainer.shared.playbackService
+        let playbackService = AppRoot.container.playbackService
         var attempts = 0
         while playbackService.repeatMode != targetMode,
               attempts < RepeatMode.allCases.count {
@@ -867,11 +1002,11 @@ private final class MacDockMenuAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func toggleAutoplay(_: NSMenuItem) {
-        DependencyContainer.shared.playbackService.toggleAutoplay()
+        AppRoot.container.playbackService.toggleAutoplay()
     }
 
     @objc private func togglePlayPause(_: NSMenuItem) {
-        let dependencies = DependencyContainer.shared
+        let dependencies = AppRoot.container
         if let viewModel = dependencies.activeNowPlayingViewModel {
             viewModel.togglePlayPause()
             return
@@ -893,11 +1028,11 @@ private final class MacDockMenuAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func previousTrack(_: NSMenuItem) {
-        DependencyContainer.shared.playbackService.previous()
+        AppRoot.container.playbackService.previous()
     }
 
     @objc private func nextTrack(_: NSMenuItem) {
-        DependencyContainer.shared.playbackService.next()
+        AppRoot.container.playbackService.next()
     }
 
     private func updateArtwork(for pin: PinnedItem, menuItem: NSMenuItem) {
@@ -910,7 +1045,7 @@ private final class MacDockMenuAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func artworkImage(for pin: PinnedItem) async -> NSImage? {
-        let dependencies = DependencyContainer.shared
+        let dependencies = AppRoot.container
         let request: ArtworkRequest?
 
         switch pin.type {
@@ -989,7 +1124,7 @@ private final class MacDockMenuAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func canSkipForward() -> Bool {
-        let playbackService = DependencyContainer.shared.playbackService
+        let playbackService = AppRoot.container.playbackService
         guard playbackService.currentTrack != nil else { return false }
         if playbackService.repeatMode == .all, playbackService.queue.count > 1 {
             return true
@@ -1040,16 +1175,33 @@ private extension PinnedItemType {
 
 // MARK: - Background Refresh Extension
 
+extension EnsembleApp {
+    /// Runs a `debug/background-refresh` request through the system task's own handler.
+    /// The deep link only reaches here in debug or automation builds.
+    @MainActor
+    fileprivate func applyBackgroundRefreshRequest() {
+        guard let request = NavigationCoordinator.pendingBackgroundRefreshRequest else { return }
+        NavigationCoordinator.pendingBackgroundRefreshRequest = nil
+        #if os(iOS) && DEBUG
+        Task { @MainActor in
+            AppLogger.info("Background refresh started by debug route budget=\(request.budget.map { "\($0)" } ?? "default") delay=\(request.delay)")
+            let coordinator = AppRoot.container.backgroundRefreshCoordinator
+            coordinator.debugNextTimeBudget = request.budget
+            coordinator.debugNextDelay = request.delay
+            await performBackgroundRefresh()
+        }
+        #else
+        AppLogger.info("Background refresh debug route ignored: needs an iOS debug build")
+        #endif
+    }
+}
+
 extension Scene {
-    /// Adds background refresh capability on iOS 16+, no-op on iOS 15 and other platforms
+    /// Adds background refresh capability on iOS, no-op on other platforms
     func applyBackgroundRefresh() -> some Scene {
         #if os(iOS)
-        if #available(iOS 16.0, *) {
-            return self.backgroundTask(.appRefresh("com.videogorl.ensemble.refresh")) {
-                await performBackgroundRefresh()
-            }
-        } else {
-            return self
+        return self.backgroundTask(.appRefresh("com.videogorl.ensemble.refresh")) {
+            await performBackgroundRefresh()
         }
         #else
         return self
@@ -1061,22 +1213,76 @@ extension Scene {
 /// Perform background refresh - lightweight hub sync
 private func performBackgroundRefresh() async {
     AppLogger.debug("🔄 Background refresh triggered")
+    #if DEBUG
+    let writesAtStart = ProcessDiskWrites.current()
+    let startedInBackground = await MainActor.run { UIApplication.shared.applicationState == .background }
+    defer {
+        ProcessDiskWrites.logDelta(since: writesAtStart, label: "Background refresh", inBackground: startedInBackground)
+    }
+    #endif
 
     // Reschedule next refresh immediately for continuity (must be on main thread)
     await MainActor.run {
         BackgroundSyncScheduler.shared.scheduleAppRefresh()
     }
 
-    let refreshCoordinator = await MainActor.run {
-        DependencyContainer.shared.backgroundRefreshCoordinator
+    // A background launch skips the early health checks that start the monitor. Without the current path the
+    // refresh would read the previous process's cached offline state and give up before any work.
+    let startedMonitor = await startNetworkMonitorAndAwaitCurrentState(AppRoot.container.networkMonitor)
+    guard !Task.isCancelled else {
+        await stopRefreshNetworkMonitor(startedByRefresh: startedMonitor)
+        AppLogger.info("Background refresh cancelled before it started")
+        return
     }
-    await refreshCoordinator.performAppRefresh()
 
-    AppLogger.debug("✅ Background refresh complete")
+    let refreshCoordinator = await MainActor.run {
+        AppRoot.container.backgroundRefreshCoordinator
+    }
+    let result = await refreshCoordinator.performAppRefresh()
+    await stopRefreshNetworkMonitor(startedByRefresh: startedMonitor)
+    let pending = await MainActor.run { AppRoot.container.syncCoordinator.pendingBackgroundRefreshSourceCount }
+    let needsRecovery = await MainActor.run { AppRoot.container.syncCoordinator.hasPendingBackgroundRefresh }
+    AppLogger.info("Background refresh returned succeeded=\(result.succeeded && result.didRunIncrementalSync && !needsRecovery) pendingSources=\(pending) needsRecovery=\(needsRecovery) errors=\(result.errorDescriptions.count)")
+}
+
+/// The scene stops the monitor when it backgrounds; a refresh that restarted it must not leave it
+/// running in a process that is still in the background, where later path changes would start
+/// health work outside the refresh budget.
+@MainActor
+private func stopRefreshNetworkMonitor(startedByRefresh: Bool) {
+    guard startedByRefresh, UIApplication.shared.applicationState == .background else { return }
+    AppRoot.container.networkMonitor.stopMonitoring()
 }
 #endif
 
 #if DEBUG && os(iOS)
+@_silgen_name("proc_pid_rusage")
+private func ensembleProcPidRusage(_ pid: Int32, _ flavor: Int32, _ buffer: UnsafeMutablePointer<rusage_info_v4>) -> Int32
+
+/// Measures what the process wrote to disk across a unit of work, in the two counters iOS reports:
+/// bytes sent to storage and logical writes, the figure the daily disk-write limit is charged on.
+/// Debug only: `proc_pid_rusage` is not public API on iOS.
+private struct ProcessDiskWrites {
+    let storageBytes: UInt64
+    let logicalBytes: UInt64
+
+    static func current() -> ProcessDiskWrites? {
+        var info = rusage_info_v4()
+        guard ensembleProcPidRusage(getpid(), RUSAGE_INFO_V4, &info) == 0 else { return nil }
+        return ProcessDiskWrites(storageBytes: info.ri_diskio_byteswritten, logicalBytes: info.ri_logical_writes)
+    }
+
+    static func logDelta(since start: ProcessDiskWrites?, label: String, inBackground: Bool) {
+        guard let start, let end = current() else {
+            AppLogger.info("\(label) disk writes unavailable")
+            return
+        }
+        AppLogger.info("\(label) disk writes storageBytes=\(end.storageBytes &- start.storageBytes) logicalBytes=\(end.logicalBytes &- start.logicalBytes) processStorageBytes=\(end.storageBytes) processLogicalBytes=\(end.logicalBytes) startedInBackground=\(inBackground)")
+    }
+}
+#endif
+
+#if DEBUG
 /// Exercises the production overlay without library or provider mutations.
 private struct ToastInteractionFixture: View {
     @State private var result = "No action"
@@ -1098,7 +1304,10 @@ private struct ToastInteractionFixture: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Behind toast")
         }
-        .sheet(isPresented: $showingSheet) { controls(context: "sheet") }
+        .sheet(isPresented: $showingSheet) {
+            controls(context: "sheet")
+                .frame(minWidth: 320, minHeight: 320)
+        }
     }
 
     private func controls(context: String) -> some View {
@@ -1108,7 +1317,7 @@ private struct ToastInteractionFixture: View {
             Button("Outside button") { result = "Outside confirmed" }
             Button("Show toast") {
                 result = "No action"
-                DependencyContainer.shared.toastCenter.show(ToastPayload(
+                AppRoot.container.toastCenter.show(ToastPayload(
                     style: .info,
                     iconSystemName: "info.circle",
                     title: "Interaction test",
@@ -1121,3 +1330,24 @@ private struct ToastInteractionFixture: View {
     }
 }
 #endif
+
+/// The Settings… command. On macOS it opens the Settings window directly, so it works with no main window.
+private struct SettingsCommandButton: View {
+    #if os(macOS)
+    @Environment(\.openWindow) private var openWindow
+    #endif
+
+    var body: some View {
+        let isEnabled = EnsemblePlatformFeaturePolicy.currentCommandPolicy.providesSettingsShortcut
+        Button("Settings…") {
+            guard isEnabled else { return }
+            #if os(macOS)
+            openWindow(id: NavigationCoordinator.AuxiliaryPresentation.profile.windowID)
+            #else
+            NavigationCoordinator.openProfileFromActiveScene(fallback: AppRoot.container.navigationCoordinator)
+            #endif
+        }
+        .keyboardShortcut(",", modifiers: .command)
+        .disabled(!isEnabled)
+    }
+}

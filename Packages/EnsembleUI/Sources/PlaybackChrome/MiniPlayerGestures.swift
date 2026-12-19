@@ -1,3 +1,4 @@
+#if !os(tvOS)
 import EnsembleCore
 import SwiftUI
 
@@ -5,7 +6,7 @@ import SwiftUI
 import UIKit
 #endif
 
-var supportsCustomMiniPlayerSwipeGestures: Bool {
+private var supportsCustomMiniPlayerSwipeGestures: Bool {
     #if os(iOS)
     UIDevice.current.userInterfaceIdiom == .phone
     #else
@@ -13,87 +14,53 @@ var supportsCustomMiniPlayerSwipeGestures: Bool {
     #endif
 }
 
-struct MiniPlayerVerticalSwipeModifier: ViewModifier {
-    let isEnabled: Bool
-    @Binding var verticalOffset: CGFloat
-    let onOpen: () -> Void
+struct MiniPlayerSwipeModifier: ViewModifier {
+    @Environment(DependencyContainer.self) private var dependencies
+    @GestureState private var isDragging = false
+    @State private var finishInteraction: (@MainActor () -> Void)?
+
+    let animation: Animation
+    let onChange: (CGSize) -> Void
+    let onCommit: (CGSize) -> Void
+    let reset: () -> Void
 
     func body(content: Content) -> some View {
-        if isEnabled {
-            content.gesture(
-                DragGesture()
-                    .onChanged { value in
-                        DependencyContainer.shared.foregroundWorkScheduler.beginInteraction(.nowPlayingInteractive)
-                        if value.translation.height < 0 {
-                            verticalOffset = value.translation.height * EnsembleScaffold.MiniPlayer.verticalSwipeRubberBandFactor
-                        }
-                    }
-                    .onEnded { value in
-                        if value.translation.height < -EnsembleScaffold.MiniPlayer.verticalOpenThreshold {
-                            onOpen()
-                        }
-                        withAnimation(.spring()) {
-                            verticalOffset = 0
-                        }
-                        endNowPlayingInteractionAfterGesture()
-                    }
-            )
-        } else {
+        if supportsCustomMiniPlayerSwipeGestures {
             content
-        }
-    }
-}
-
-struct MiniPlayerHorizontalSwipeModifier: ViewModifier {
-    let isEnabled: Bool
-    @Binding var dragOffset: CGFloat
-    @Binding var opacity: Double
-    let onPrevious: () -> Void
-    let onNext: () -> Void
-
-    func body(content: Content) -> some View {
-        if isEnabled {
-            content.gesture(
-                DragGesture()
-                    .onChanged { value in
-                        DependencyContainer.shared.foregroundWorkScheduler.beginInteraction(.nowPlayingInteractive)
-                        if abs(value.translation.width) > abs(value.translation.height) {
-                            dragOffset = value.translation.width
-                            opacity = 1.0 - min(
-                                abs(value.translation.width) / EnsembleScaffold.MiniPlayer.horizontalSwipeFadeDistance,
-                                EnsembleScaffold.MiniPlayer.horizontalSwipeMaximumFade
-                            )
+                .gesture(
+                    DragGesture()
+                        .updating($isDragging) { _, isDragging, _ in isDragging = true }
+                        .onChanged { value in
+                            if finishInteraction == nil {
+                                finishInteraction = dependencies.foregroundWorkScheduler.beginNowPlayingInteraction()
+                            }
+                            onChange(value.translation)
                         }
-                    }
-                    .onEnded { value in
-                        let threshold = EnsembleScaffold.MiniPlayer.horizontalSwipeThreshold
-                        if value.translation.width > threshold {
-                            onPrevious()
-                        } else if value.translation.width < -threshold {
-                            onNext()
-                        } else {
+                        .onEnded { value in
+                            onCommit(value.translation)
+                            finishSwipe()
                         }
-                        reset()
-                        endNowPlayingInteractionAfterGesture()
-                    }
-            )
+                )
+                .onChange(of: isDragging) { _, dragging in
+                    if !dragging, finishInteraction != nil { finishSwipe() }
+                }
+                .onDisappear {
+                    finishInteraction?()
+                    finishInteraction = nil
+                }
         } else {
             content
         }
     }
 
-    private func reset() {
-        withAnimation(.spring(response: 0.3)) {
-            dragOffset = 0
-            opacity = 1.0
+    private func finishSwipe() {
+        let finish = finishInteraction
+        finishInteraction = nil
+        withAnimation(animation, completionCriteria: .removed) {
+            reset()
+        } completion: {
+            finish?()
         }
     }
 }
-
-private func endNowPlayingInteractionAfterGesture() {
-    let scheduler = DependencyContainer.shared.foregroundWorkScheduler
-    Task { @MainActor in
-        try? await Task.sleep(nanoseconds: 700_000_000)
-        scheduler.endInteraction(.nowPlayingInteractive)
-    }
-}
+#endif

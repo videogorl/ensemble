@@ -5,35 +5,25 @@ import SwiftUI
 #if os(macOS)
 import AppKit
 
+/// AppKit table behind `TrackListHost` on macOS.
 struct MacNativeTrackTableView: NSViewRepresentable {
     let sections: [NativeTrackListSection]
-    let showArtwork: Bool
-    let showTrackNumbers: Bool
-    let showAlbumName: Bool
+    let configuration: NativeTrackListConfiguration
     let tableHeaderContent: AnyView?
     let tableFooterContent: AnyView?
-    let currentTrackId: String?
-    let selectedTrackId: String?
-    let availabilityGeneration: UInt64
-    let activeDownloadTrackIdentities: Set<String>
-    let bottomContentInset: CGFloat
-    let tableHeaderExtraHeight: CGFloat
-    let usesDynamicTableHeaderHeight: Bool
-    let supplementalMetadataWidth: CGFloat?
-    let trackSourceLabels: [String: String]
-    let rowHeight: CGFloat
-    let interactionModel: TrackRowInteractionModel
-    let onRemoveFromPlaylist: ((Track, Int) -> Void)?
+    let onRemoveFromPlaylist: ((Track, Int, String?) -> Void)?
     let sectionScrollRequest: TrackSectionScrollRequest?
-    let onTrackTap: (Track, Int) -> Void
+    let playingTint: PlayingTint
+    let onTrackTap: (Track, Int, String?) -> Void
 
-    @Environment(\.dependencies) private var dependencies
+    @Environment(DependencyContainer.self) private var dependencies
+    @Environment(\.collapsingToolbarScrollState) private var collapsingToolbarScrollState
+    @Environment(\.trackListDisplayRatingsRevision) private var displayRatingsRevision
 
-    static func deterministicWideHeaderHeight(tableHeaderExtraHeight: CGFloat) -> CGFloat {
+    static var deterministicWideHeaderHeight: CGFloat {
         ArtworkSize.medium.cgSize.height
             + EnsembleScaffold.DetailSurface.macWideHeaderTopPadding
             + EnsembleScaffold.DetailSurface.macWideHeaderBottomPadding
-            + tableHeaderExtraHeight
     }
 
     static func appKitRowActionSlots(
@@ -53,6 +43,8 @@ struct MacNativeTrackTableView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScrollView {
         let tableView = MacNativeContextMenuTableView()
+        context.coordinator.playingTint = playingTint
+        playingTint.tableView = tableView
         tableView.headerView = nil
         tableView.backgroundColor = .clear
         tableView.selectionHighlightStyle = .regular
@@ -85,43 +77,55 @@ struct MacNativeTrackTableView: NSViewRepresentable {
         scrollView.autohidesScrollers = true
         scrollView.documentView = tableView
         context.coordinator.tableView = tableView
+        if collapsingToolbarScrollState != nil {
+            scrollView.contentView.postsBoundsChangedNotifications = true
+            NotificationCenter.default.addObserver(
+                context.coordinator,
+                selector: #selector(Coordinator.scrollBoundsDidChange(_:)),
+                name: NSView.boundsDidChangeNotification,
+                object: scrollView.contentView
+            )
+        }
         return scrollView
     }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         guard let tableView = scrollView.documentView as? NSTableView else { return }
-        context.coordinator.sections = sections
-        context.coordinator.showArtwork = showArtwork
-        context.coordinator.showTrackNumbers = showTrackNumbers
-        context.coordinator.showAlbumName = showAlbumName
-        context.coordinator.tableHeaderContent = tableHeaderContent
-        context.coordinator.tableFooterContent = tableFooterContent
-        context.coordinator.currentTrackId = currentTrackId
-        context.coordinator.availabilityGeneration = availabilityGeneration
-        context.coordinator.activeDownloadTrackIdentities = activeDownloadTrackIdentities
-        context.coordinator.bottomContentInset = bottomContentInset
-        context.coordinator.tableHeaderExtraHeight = tableHeaderExtraHeight
-        context.coordinator.usesDynamicTableHeaderHeight = usesDynamicTableHeaderHeight
-        context.coordinator.supplementalMetadataWidth = supplementalMetadataWidth
-        context.coordinator.trackSourceLabels = trackSourceLabels
-        context.coordinator.rowHeight = rowHeight
-        context.coordinator.interactionModel = interactionModel
-        context.coordinator.artworkLoader = dependencies.artworkLoader
-        context.coordinator.shareService = dependencies.shareService
-        context.coordinator.toastCenter = dependencies.toastCenter
-        context.coordinator.trackAvailabilityResolver = dependencies.trackAvailabilityResolver
-        context.coordinator.onRemoveFromPlaylist = onRemoveFromPlaylist
-        context.coordinator.rebuildRows()
+        let coordinator = context.coordinator
+        let newState = makeState()
+        let change = TrackListChange.between(coordinator.state, newState)
+        if change != .none {
+            EnsembleLogger.debug("Track table \(change) (\(newState.rows.sections.count) sections)")
+        }
+        coordinator.collapsingToolbarScrollState = collapsingToolbarScrollState
+        coordinator.state = newState
+        coordinator.configuration = configuration
+        // Hosted cells are separate SwiftUI roots and do not inherit the environment.
+        coordinator.tableHeaderContent = tableHeaderContent.map { AnyView($0.environment(dependencies)) }
+        coordinator.tableFooterContent = tableFooterContent.map { AnyView($0.environment(dependencies)) }
+        coordinator.artworkLoader = dependencies.artworkLoader
+        coordinator.shareService = dependencies.shareService
+        coordinator.toastCenter = dependencies.toastCenter
+        coordinator.trackAvailabilityResolver = dependencies.trackAvailabilityResolver
+        coordinator.settingsManager = dependencies.settingsManager
+        coordinator.onRemoveFromPlaylist = onRemoveFromPlaylist
+        coordinator.onTrackTap = onTrackTap
+        if change == .reload {
+            coordinator.rebuildRows()
+        }
 
-        if tableView.numberOfRows != context.coordinator.rows.count {
+        if change == .reload || tableView.numberOfRows != coordinator.rows.count {
             tableView.reloadData()
         } else {
-            context.coordinator.invalidateDynamicRowHeights(in: tableView)
+            // Header and footer content can change without a structural change.
+            coordinator.invalidateDynamicRowHeights(in: tableView)
             tableView.enumerateAvailableRowViews { _, row in
-                guard row < context.coordinator.rows.count else { return }
+                guard row < coordinator.rows.count else { return }
                 let view = tableView.view(atColumn: 0, row: row, makeIfNecessary: false)
-                context.coordinator.configure(view: view, row: row)
-                context.coordinator.configureHostingView(view, row: row, in: tableView)
+                if change == .reconfigureVisibleRows {
+                    coordinator.configure(view: view, row: row)
+                }
+                coordinator.configureHostingView(view, row: row, in: tableView)
             }
         }
 
@@ -132,114 +136,130 @@ struct MacNativeTrackTableView: NSViewRepresentable {
             context.coordinator.consumedSectionScrollRequestID = sectionScrollRequest.id
         }
 
-        if let selectedTrackId,
+        if let selectedTrackId = configuration.selectedTrackId,
            context.coordinator.consumedSelectedTrackId != selectedTrackId,
            let targetRow = context.coordinator.rowIndex(forTrackId: selectedTrackId) {
             tableView.selectRowIndexes(IndexSet(integer: targetRow), byExtendingSelection: false)
             tableView.scrollRowToVisible(targetRow)
             context.coordinator.consumedSelectedTrackId = selectedTrackId
         }
+        coordinator.updateToolbarTitle()
+    }
+
+    static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
+        NotificationCenter.default.removeObserver(
+            coordinator,
+            name: NSView.boundsDidChangeNotification,
+            object: scrollView.contentView
+        )
+        coordinator.collapsingToolbarScrollState?.isTitleVisible = false
+    }
+
+    private func makeState() -> TrackListChange.State {
+        TrackListChange.State(
+            rows: TrackListRows(sections: sections),
+            contentRevision: configuration.contentRevision,
+            hasHeader: tableHeaderContent != nil,
+            hasFooter: tableFooterContent != nil,
+            bottomSpacer: configuration.bottomContentInset,
+            rowState: TrackListChange.RowState(
+                configuration: configuration,
+                isOffline: !dependencies.networkMonitor.isConnected,
+                displayRatingsRevision: displayRatingsRevision
+            )
+        )
     }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
-            sections: sections,
-            showArtwork: showArtwork,
-            showTrackNumbers: showTrackNumbers,
-            showAlbumName: showAlbumName,
-            tableHeaderContent: tableHeaderContent,
-            tableFooterContent: tableFooterContent,
-            currentTrackId: currentTrackId,
-            availabilityGeneration: availabilityGeneration,
-            activeDownloadTrackIdentities: activeDownloadTrackIdentities,
-            bottomContentInset: bottomContentInset,
-            tableHeaderExtraHeight: tableHeaderExtraHeight,
-            usesDynamicTableHeaderHeight: usesDynamicTableHeaderHeight,
-            supplementalMetadataWidth: supplementalMetadataWidth,
-            trackSourceLabels: trackSourceLabels,
-            rowHeight: rowHeight,
-            interactionModel: interactionModel,
+            state: makeState(),
+            configuration: configuration,
+            tableHeaderContent: tableHeaderContent.map { AnyView($0.environment(dependencies)) },
+            tableFooterContent: tableFooterContent.map { AnyView($0.environment(dependencies)) },
             artworkLoader: dependencies.artworkLoader,
             shareService: dependencies.shareService,
             toastCenter: dependencies.toastCenter,
             trackAvailabilityResolver: dependencies.trackAvailabilityResolver,
+            settingsManager: dependencies.settingsManager,
             onRemoveFromPlaylist: onRemoveFromPlaylist,
             onTrackTap: onTrackTap
         )
     }
 
     @MainActor
+    final class PlayingTint {
+        private(set) var color: NSColor = .controlAccentColor
+        weak var tableView: NSTableView?
+
+        func update(_ accent: Color?) {
+            let color = accent.map { NSColor($0) } ?? .controlAccentColor
+            guard self.color != color else { return }
+            self.color = color
+            guard let tableView else { return }
+            tableView.enumerateAvailableRowViews { _, row in
+                let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? MacNativeTrackTableCell
+                cell?.setPlayingTint(color)
+            }
+        }
+    }
+
+    struct PlayingTintReader: View {
+        let playingTint: PlayingTint
+        @Environment(\.appAccentColor) private var accent
+
+        var body: some View {
+            Color.clear
+                .onChange(of: accent, initial: true) { _, accent in playingTint.update(accent) }
+                .allowsHitTesting(false)
+        }
+    }
+
+    @MainActor
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
-        var sections: [NativeTrackListSection]
-        var showArtwork: Bool
-        var showTrackNumbers: Bool
-        var showAlbumName: Bool
+        var state: TrackListChange.State
+        var configuration: NativeTrackListConfiguration
+        var collapsingToolbarScrollState: CollapsingToolbarScrollState?
+        var playingTint: PlayingTint?
         var tableHeaderContent: AnyView?
         var tableFooterContent: AnyView?
-        var currentTrackId: String?
-        var availabilityGeneration: UInt64
-        var activeDownloadTrackIdentities: Set<String>
-        var bottomContentInset: CGFloat
-        var tableHeaderExtraHeight: CGFloat
-        var usesDynamicTableHeaderHeight: Bool
-        var supplementalMetadataWidth: CGFloat?
-        var trackSourceLabels: [String: String]
-        var rowHeight: CGFloat
-        var interactionModel: TrackRowInteractionModel
         var artworkLoader: ArtworkLoaderProtocol
         var shareService: ShareService
         var toastCenter: ToastCenter
         var trackAvailabilityResolver: TrackAvailabilityResolver
-        var onRemoveFromPlaylist: ((Track, Int) -> Void)?
-        let onTrackTap: (Track, Int) -> Void
+        var settingsManager: SettingsManager
+        var onRemoveFromPlaylist: ((Track, Int, String?) -> Void)?
+        var onTrackTap: (Track, Int, String?) -> Void
         weak var tableView: NSTableView?
         var consumedSectionScrollRequestID: Int?
         var consumedSelectedTrackId: String?
-        private(set) var rows: [NativeTrackListFlattenedRow] = []
+        private(set) var rows: [TrackListRows.FlatRow] = []
+        // Sharing a sizing host replaces the header tree each time the footer is measured.
+        private var headerMeasuringView: NSHostingView<AnyView>?
+        private var footerMeasuringView: NSHostingView<AnyView>?
+        private var measuredHeader: (width: CGFloat, height: CGFloat)?
+        private var measuredFooter: (width: CGFloat, height: CGFloat)?
 
         init(
-            sections: [NativeTrackListSection],
-            showArtwork: Bool,
-            showTrackNumbers: Bool,
-            showAlbumName: Bool,
+            state: TrackListChange.State,
+            configuration: NativeTrackListConfiguration,
             tableHeaderContent: AnyView?,
             tableFooterContent: AnyView?,
-            currentTrackId: String?,
-            availabilityGeneration: UInt64,
-            activeDownloadTrackIdentities: Set<String>,
-            bottomContentInset: CGFloat,
-            tableHeaderExtraHeight: CGFloat,
-            usesDynamicTableHeaderHeight: Bool,
-            supplementalMetadataWidth: CGFloat?,
-            trackSourceLabels: [String: String],
-            rowHeight: CGFloat,
-            interactionModel: TrackRowInteractionModel,
             artworkLoader: ArtworkLoaderProtocol,
             shareService: ShareService,
             toastCenter: ToastCenter,
             trackAvailabilityResolver: TrackAvailabilityResolver,
-            onRemoveFromPlaylist: ((Track, Int) -> Void)?,
-            onTrackTap: @escaping (Track, Int) -> Void
+            settingsManager: SettingsManager,
+            onRemoveFromPlaylist: ((Track, Int, String?) -> Void)?,
+            onTrackTap: @escaping (Track, Int, String?) -> Void
         ) {
-            self.sections = sections
-            self.showArtwork = showArtwork
-            self.showTrackNumbers = showTrackNumbers
-            self.showAlbumName = showAlbumName
+            self.state = state
+            self.configuration = configuration
             self.tableHeaderContent = tableHeaderContent
             self.tableFooterContent = tableFooterContent
-            self.currentTrackId = currentTrackId
-            self.availabilityGeneration = availabilityGeneration
-            self.activeDownloadTrackIdentities = activeDownloadTrackIdentities
-            self.bottomContentInset = bottomContentInset
-            self.tableHeaderExtraHeight = tableHeaderExtraHeight
-            self.usesDynamicTableHeaderHeight = usesDynamicTableHeaderHeight
-            self.supplementalMetadataWidth = supplementalMetadataWidth
-            self.trackSourceLabels = trackSourceLabels
-            self.rowHeight = rowHeight
-            self.interactionModel = interactionModel
             self.artworkLoader = artworkLoader
             self.shareService = shareService
             self.toastCenter = toastCenter
+            self.settingsManager = settingsManager
             self.trackAvailabilityResolver = trackAvailabilityResolver
             self.onRemoveFromPlaylist = onRemoveFromPlaylist
             self.onTrackTap = onTrackTap
@@ -247,13 +267,27 @@ struct MacNativeTrackTableView: NSViewRepresentable {
             rebuildRows()
         }
 
+        @objc func scrollBoundsDidChange(_ notification: Notification) {
+            updateToolbarTitle()
+        }
+
+        func updateToolbarTitle() {
+            guard let collapsingToolbarScrollState, let tableView, state.hasHeader,
+                tableView.numberOfRows > 0
+            else { return }
+            let header = tableView.rect(ofRow: 0)
+            let visibleTop = tableView.visibleRect.minY + (tableView.enclosingScrollView?.contentInsets.top ?? 0)
+            collapsingToolbarScrollState.update(header: header, visibleTop: visibleTop)
+        }
+
         func rebuildRows() {
-            rows = NativeTrackListFlattening.rows(
-                sections: sections,
-                hasHeader: tableHeaderContent != nil,
-                hasFooter: tableFooterContent != nil,
-                bottomContentInset: bottomContentInset
+            rows = state.rows.flattened(
+                hasHeader: state.hasHeader,
+                hasFooter: state.hasFooter,
+                bottomContentInset: state.bottomSpacer
             )
+            measuredHeader = nil
+            measuredFooter = nil
         }
 
         func rowIndex(forSectionID id: String) -> Int? {
@@ -266,12 +300,15 @@ struct MacNativeTrackTableView: NSViewRepresentable {
         }
 
         func rowIndex(forTrackId id: String) -> Int? {
-            rows.firstIndex { row in
-                if case let .track(track, _) = row {
-                    return track.playbackIdentity == id
-                }
-                return false
-            }
+            guard let position = state.rows.position(ofTrackID: id) else { return nil }
+            return rows.firstIndex { $0 == .track(section: position.section, row: position.row) }
+        }
+
+        /// The track shown in a flat row and its global index.
+        private func indexedTrack(atRow row: Int) -> TrackListRows.IndexedTrack? {
+            guard rows.indices.contains(row),
+                  case let .track(section, sectionRow) = rows[row] else { return nil }
+            return state.rows.track(section: section, row: sectionRow)
         }
 
         func numberOfRows(in tableView: NSTableView) -> Int {
@@ -298,30 +335,39 @@ struct MacNativeTrackTableView: NSViewRepresentable {
         }
 
         func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-            guard row < rows.count else { return rowHeight }
-            if case .section = rows[row] { return 40 }
+            guard row < rows.count else { return configuration.rowHeight }
+            if case .section = rows[row] { return TrackListLayoutMetrics.nativeMacSectionHeaderRowHeight }
             if case let .bottomSpacer(height) = rows[row] { return height }
             if case .header = rows[row], let tableHeaderContent {
                 return headerHeight(for: tableHeaderContent, in: tableView)
             }
             if case .footer = rows[row], let tableFooterContent {
-                return hostingHeight(for: tableFooterContent, width: tableView.bounds.width)
+                return footerHeight(for: tableFooterContent, width: tableView.bounds.width)
             }
-            return rowHeight
+            return configuration.rowHeight
         }
 
         func invalidateDynamicRowHeights(in tableView: NSTableView) {
-            let indexes = rows.enumerated().reduce(into: IndexSet()) { result, element in
-                switch element.element {
-                case .header:
-                    if shouldInvalidateHeaderHeight(in: tableView, row: element.offset) {
-                        result.insert(element.offset)
-                    }
-                case .footer, .bottomSpacer:
-                    result.insert(element.offset)
-                case .section, .track:
-                    break
+            var indexes = IndexSet()
+            if let tableHeaderContent, !rows.isEmpty {
+                let height = headerHeight(for: tableHeaderContent, in: tableView, forceMeasure: true)
+                if abs(tableView.rect(ofRow: 0).height - height) > 0.5 {
+                    indexes.insert(0)
                 }
+            }
+            if let tableFooterContent {
+                let row = rows.count - (configuration.bottomContentInset > 0 ? 2 : 1)
+                if row >= 0 {
+                    let height = footerHeight(for: tableFooterContent, width: tableView.bounds.width, forceMeasure: true)
+                    if abs(tableView.rect(ofRow: row).height - height) > 0.5 {
+                        indexes.insert(row)
+                    }
+                }
+            }
+            let bottomContentInset = configuration.bottomContentInset
+            if bottomContentInset > 0, let row = rows.indices.last,
+               abs(tableView.rect(ofRow: row).height - bottomContentInset) > 0.5 {
+                indexes.insert(row)
             }
 
             if !indexes.isEmpty {
@@ -376,11 +422,7 @@ struct MacNativeTrackTableView: NSViewRepresentable {
         }
 
         func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
-            guard row < rows.count,
-                  case let .track(track, _) = rows[row] else {
-                return nil
-            }
-
+            guard case let (track, _, _)? = indexedTrack(atRow: row) else { return nil }
             return MediaDragPayload.trackPasteboardWriter(for: track, shareService: shareService)
         }
 
@@ -399,11 +441,7 @@ struct MacNativeTrackTableView: NSViewRepresentable {
             forRowIndexes rowIndexes: IndexSet
         ) {
             let items = rowIndexes.compactMap { row -> MediaDragPayload.Item? in
-                guard row < rows.count,
-                      case let .track(track, _) = rows[row] else {
-                    return nil
-                }
-                return MediaDragPayload.track(track).items.first
+                indexedTrack(atRow: row).flatMap { MediaDragPayload.track($0.track).items.first }
             }
             guard !items.isEmpty else { return }
             MacSidebarPlaylistDropRegistry.shared.beginDragging(MediaDragPayload(items: items))
@@ -430,31 +468,29 @@ struct MacNativeTrackTableView: NSViewRepresentable {
         }
 
         func configure(view: NSView?, row: Int) {
-            guard row < rows.count,
-                  let view = view as? MacNativeTrackTableCell,
-                  case let .track(track, globalIndex) = rows[row] else { return }
+            guard let view = view as? MacNativeTrackTableCell,
+                  case let (track, globalIndex, rowID)? = indexedTrack(atRow: row) else { return }
 
             view.configure(
                 track: track,
-                showArtwork: showArtwork,
-                showTrackNumber: showTrackNumbers,
-                showAlbumName: showAlbumName,
-                isPlaying: track.playbackIdentity == currentTrackId,
-                isUnavailableOffline: trackAvailabilityResolver.availability(for: track).shouldDim,
-                isActivelyDownloading: activeDownloadTrackIdentities.contains(track.sourceScopedID),
-                isFavorited: interactionModel.isFavorited(track),
-                supplementalMetadataWidth: supplementalMetadataWidth,
-                sourceLabel: track.sourceCompositeKey.flatMap { trackSourceLabels[$0] },
+                content: TrackRowContent(
+                    track: track,
+                    rowID: rowID,
+                    configuration: configuration,
+                    isDimmed: trackAvailabilityResolver.availability(for: track).shouldDim
+                ),
                 artworkLoader: artworkLoader,
                 menuProvider: { [weak self] in
                     guard let self else { return nil }
                     return self.makeMenu(
                         for: track,
                         globalIndex: globalIndex,
-                        resolvedActions: self.interactionModel.resolve(for: track)
+                        rowID: rowID,
+                        resolvedActions: self.configuration.interactionModel.resolve(for: track, in: self.state.rows.tracks)
                     )
                 }
             )
+            view.setPlayingTint(playingTint?.color ?? .controlAccentColor)
         }
 
         func configureHostingView(_ view: NSView?, row: Int, in tableView: NSTableView) {
@@ -474,11 +510,12 @@ struct MacNativeTrackTableView: NSViewRepresentable {
         }
 
         @objc func tableDoubleClicked(_ sender: NSTableView) {
-            let row = sender.clickedRow
-            guard row >= 0,
-                  row < rows.count,
-                  case let .track(track, globalIndex) = rows[row] else { return }
-            onTrackTap(track, globalIndex)
+            guard case let (track, globalIndex, rowID)? = indexedTrack(atRow: sender.clickedRow) else { return }
+            if configuration.rechecksPlaybackOnTap, !track.isLibraryAvailable {
+                toastCenter.show(ToastPayload.unavailablePlayback(for: track, availability: .unavailableLibraryNotSynced))
+                return
+            }
+            onTrackTap(track, globalIndex, rowID)
         }
 
         func tableView(
@@ -486,31 +523,38 @@ struct MacNativeTrackTableView: NSViewRepresentable {
             rowActionsForRow row: Int,
             edge: NSTableView.RowActionEdge
         ) -> [NSTableViewRowAction] {
-            guard row < rows.count,
-                  case let .track(track, _) = rows[row] else { return [] }
-            let layout = DependencyContainer.shared.settingsManager.trackSwipeLayout
+            guard case let (track, _, _)? = indexedTrack(atRow: row) else { return [] }
+            let layout = settingsManager.trackSwipeLayout
             let configured = edge == .leading ? layout.leading : layout.trailing
             let slots = MacNativeTrackTableView.appKitRowActionSlots(for: configured, edge: edge)
+            guard slots.contains(where: { $0 != nil }) else { return [] }
+            let resolvedActions = configuration.interactionModel.resolve(for: track)
 
             return slots.compactMap { candidate in
                 guard let action = candidate else { return nil }
-                return rowAction(for: action, track: track)
+                return rowAction(for: action, track: track, resolvedActions: resolvedActions)
             }
         }
 
-        private func rowAction(for action: TrackSwipeAction, track: Track) -> NSTableViewRowAction? {
-            let resolvedActions = interactionModel.resolve(for: track)
+        private func rowAction(
+            for action: TrackSwipeAction,
+            track: Track,
+            resolvedActions: TrackRowInteractionModel.ResolvedActions
+        ) -> NSTableViewRowAction? {
             guard TrackActionPresentation.isSupported(action, resolvedActions: resolvedActions) else { return nil }
 
             let rowAction = NSTableViewRowAction(
                 style: .regular,
                 title: TrackActionPresentation.title(for: action, resolvedActions: resolvedActions)
             ) { [weak self] _, _ in
+                guard let self else { return }
+                let currentActions = self.configuration.interactionModel.resolve(for: track)
+                guard TrackActionPresentation.isSupported(action, resolvedActions: currentActions) else { return }
                 if action == .favoriteToggle {
-                    self?.showFavoriteLoadingToast(for: track, willFavorite: !resolvedActions.isFavorited)
+                    self.showFavoriteLoadingToast(for: track, willFavorite: !currentActions.isFavorited)
                 }
-                TrackActionPresentation.execute(action, resolvedActions: resolvedActions)
-                self?.showSwipeConfirmation(for: action, track: track)
+                TrackActionPresentation.execute(action, resolvedActions: currentActions)
+                self.showSwipeConfirmation(for: action, track: track)
             }
             rowAction.backgroundColor = NSColor(TrackActionPresentation.tint(for: action, resolvedActions: resolvedActions))
             rowAction.image = NSImage(
@@ -523,68 +567,68 @@ struct MacNativeTrackTableView: NSViewRepresentable {
         private func makeMenu(
             for track: Track,
             globalIndex: Int,
+            rowID: String?,
             resolvedActions: TrackRowInteractionModel.ResolvedActions
         ) -> NSMenu? {
-            let canRemove = interactionModel.allowsRemovalFromPlaylist(track)
+            let canRemove = configuration.interactionModel.allowsRemovalFromPlaylist(track)
             return NativeMediaTableActionBuilder.contextMenu(
                 for: track,
                 resolvedActions: resolvedActions,
                 context: onRemoveFromPlaylist == nil ? .library : .playlistTrack(canRemove: canRemove),
                 onRemoveFromPlaylist: canRemove ? onRemoveFromPlaylist.map { handler in
-                    { handler(track, globalIndex) }
+                    { handler(track, globalIndex, rowID) }
                 } : nil
             )
         }
 
         func contextMenu(forRow row: Int) -> NSMenu? {
-            guard row >= 0,
-                  row < rows.count,
-                  case let .track(track, globalIndex) = rows[row] else {
-                return nil
-            }
+            guard case let (track, globalIndex, rowID)? = indexedTrack(atRow: row) else { return nil }
             return makeMenu(
                 for: track,
                 globalIndex: globalIndex,
-                resolvedActions: interactionModel.resolve(for: track)
+                rowID: rowID,
+                resolvedActions: configuration.interactionModel.resolve(for: track, in: state.rows.tracks)
             )
         }
 
-        private func hostingHeight(for rootView: AnyView, width: CGFloat) -> CGFloat {
-            let hostingView = NSHostingView(rootView: rootView.frame(width: max(width, 1)))
-            return max(1, hostingView.fittingSize.height)
+        private static func hostingHeight(
+            for rootView: AnyView,
+            width: CGFloat,
+            measuringView: inout NSHostingView<AnyView>?
+        ) -> CGFloat {
+            let content = AnyView(rootView.frame(width: max(width, 1)))
+            if let measuringView {
+                measuringView.rootView = content
+            } else {
+                measuringView = NSHostingView(rootView: content)
+            }
+            return max(1, measuringView?.fittingSize.height ?? 1)
         }
 
-        private func headerHeight(for rootView: AnyView, in tableView: NSTableView) -> CGFloat {
+        private func headerHeight(for rootView: AnyView, in tableView: NSTableView, forceMeasure: Bool = false) -> CGFloat {
             let width = effectiveTableWidth(tableView)
-            if usesDynamicTableHeaderHeight {
-                return hostingHeight(for: headerRootView(rootView, width: width), width: width)
+            if !configuration.usesDynamicTableHeaderHeight, width >= EnsembleScaffold.DetailSurface.wideHeaderThreshold {
+                return MacNativeTrackTableView.deterministicWideHeaderHeight
             }
 
-            let wideHeaderHeight = MacNativeTrackTableView.deterministicWideHeaderHeight(
-                tableHeaderExtraHeight: tableHeaderExtraHeight
+            if !forceMeasure, let measuredHeader, measuredHeader.width == width {
+                return measuredHeader.height
+            }
+            let height = Self.hostingHeight(
+                for: headerRootView(rootView, width: width), width: width,
+                measuringView: &headerMeasuringView
             )
-            guard width > 1, width < EnsembleScaffold.DetailSurface.wideHeaderThreshold else {
-                return wideHeaderHeight
-            }
-
-            return hostingHeight(for: headerRootView(rootView, width: width), width: width)
+            measuredHeader = (width, height)
+            return height
         }
 
-        private func shouldInvalidateHeaderHeight(in tableView: NSTableView, row: Int) -> Bool {
-            if usesDynamicTableHeaderHeight {
-                return true
+        private func footerHeight(for rootView: AnyView, width: CGFloat, forceMeasure: Bool = false) -> CGFloat {
+            if !forceMeasure, let measuredFooter, measuredFooter.width == width {
+                return measuredFooter.height
             }
-
-            let width = effectiveTableWidth(tableView)
-            guard width >= EnsembleScaffold.DetailSurface.wideHeaderThreshold else {
-                return true
-            }
-
-            let expectedHeight = MacNativeTrackTableView.deterministicWideHeaderHeight(
-                tableHeaderExtraHeight: tableHeaderExtraHeight
-            )
-            let currentHeight = tableView.rect(ofRow: row).height
-            return currentHeight <= 1 || abs(currentHeight - expectedHeight) > 0.5
+            let height = Self.hostingHeight(for: rootView, width: width, measuringView: &footerMeasuringView)
+            measuredFooter = (width, height)
+            return height
         }
 
         private func effectiveTableWidth(_ tableView: NSTableView) -> CGFloat {
@@ -739,8 +783,7 @@ private final class MacNativeTrackTableCell: NSTableCellView {
     private var albumTrailingToDurationConstraint: NSLayoutConstraint?
     private var artistWidthConstraint: NSLayoutConstraint?
     private var albumWidthConstraint: NSLayoutConstraint?
-    private var artworkLoadTask: Task<Void, Never>?
-    private var currentTrackID: String?
+    private let artwork = TrackCellArtwork()
     private var menuProvider: (() -> NSMenu?)?
 
     override init(frame frameRect: NSRect) {
@@ -755,66 +798,50 @@ private final class MacNativeTrackTableCell: NSTableCellView {
 
     override func prepareForReuse() {
         super.prepareForReuse()
-        artworkLoadTask?.cancel()
-        artworkLoadTask = nil
-        currentTrackID = nil
+        artwork.reset()
         menuProvider = nil
+    }
+
+    func setPlayingTint(_ color: NSColor) {
+        guard !playingImageView.isHidden else { return }
+        playingImageView.contentTintColor = color
     }
 
     func configure(
         track: Track,
-        showArtwork: Bool,
-        showTrackNumber: Bool,
-        showAlbumName: Bool,
-        isPlaying: Bool,
-        isUnavailableOffline: Bool,
-        isActivelyDownloading: Bool,
-        isFavorited: Bool,
-        supplementalMetadataWidth: CGFloat?,
-        sourceLabel: String?,
+        content: TrackRowContent,
         artworkLoader: ArtworkLoaderProtocol,
         menuProvider: @escaping () -> NSMenu?
     ) {
         self.menuProvider = menuProvider
-        titleField.stringValue = track.title
-        trackNumberField.stringValue = isPlaying ? "" : "\(track.trackNumber)"
-        artistField.stringValue = [track.artistName ?? "Unknown Artist", sourceLabel]
-            .compactMap { $0 }
-            .joined(separator: " · ")
-        albumField.stringValue = track.albumName ?? "Unknown Album"
-        durationField.stringValue = track.formattedDuration
+        setText(content.title, on: titleField)
+        setText(content.trackNumber, on: trackNumberField)
+        setText(content.artistColumn, on: artistField)
+        setText(content.albumColumn, on: albumField)
+        setText(content.duration, on: durationField)
 
-        let showsArtist = Self.showsArtistMetadataColumn(for: supplementalMetadataWidth)
-        let showsAlbum = showAlbumName && Self.showsAlbumMetadataColumn(for: supplementalMetadataWidth)
-        applySupplementalMetadataLayout(width: supplementalMetadataWidth, showsArtist: showsArtist, showsAlbum: showsAlbum)
-        applyPrimaryLeadingLayout(showArtwork: showArtwork, showTrackNumber: showTrackNumber)
+        let showsArtist = content.artistColumnWidth != nil
+        applySupplementalMetadataLayout(artistWidth: content.artistColumnWidth, albumWidth: content.albumColumnWidth)
+        applyPrimaryLeadingLayout(showArtwork: content.showsArtwork, showTrackNumber: content.showsTrackNumber)
 
-        var subtitleParts: [String] = []
-        if let artist = track.artistName { subtitleParts.append(artist) }
-        if showAlbumName, let album = track.albumName { subtitleParts.append(album) }
-        if let unavailableReason = track.unavailableReason { subtitleParts.append(unavailableReason) }
-        if let sourceLabel { subtitleParts.append(sourceLabel) }
-        subtitleField.stringValue = showsArtist ? "" : subtitleParts.joined(separator: " · ")
+        setText(showsArtist ? "" : content.subtitle, on: subtitleField)
         subtitleField.isHidden = showsArtist
 
-        artworkImageView.isHidden = !showArtwork
-        trackNumberField.isHidden = !showTrackNumber
-        favoriteImageView.isHidden = !isFavorited
-        downloadImageView.isHidden = !(track.isDownloaded || isActivelyDownloading)
-        playingImageView.isHidden = !isPlaying
-        durationField.isHidden = isPlaying
-        alphaValue = isUnavailableOffline ? 0.45 : 1
+        artworkImageView.isHidden = !content.showsArtwork
+        trackNumberField.isHidden = !content.showsTrackNumber
+        favoriteImageView.isHidden = !content.isFavorited
+        downloadImageView.isHidden = content.downloadState == .none
+        playingImageView.isHidden = !content.isPlaying
+        durationField.isHidden = content.isPlaying
+        alphaValue = content.isDimmed ? TrackListLayoutMetrics.unavailableRowAlpha : 1
 
-        let playbackIdentity = track.playbackIdentity
-        if !showArtwork {
-            artworkLoadTask?.cancel()
-            artworkLoadTask = nil
-            currentTrackID = playbackIdentity
+        if content.showsArtwork {
+            artwork.show(track, artworkLoader: artworkLoader) { [weak artworkImageView] image in
+                artworkImageView?.image = image
+            }
+        } else {
+            artwork.reset()
             artworkImageView.image = nil
-        } else if currentTrackID != playbackIdentity {
-            currentTrackID = playbackIdentity
-            artworkImageView.image = nil
-            loadArtwork(for: track, artworkLoader: artworkLoader)
         }
     }
 
@@ -886,7 +913,6 @@ private final class MacNativeTrackTableCell: NSTableCellView {
         addSubview(overflowButton)
 
         playingImageView.image = NSImage(systemSymbolName: EnsembleDesign.Icon.speakerPlaying, accessibilityDescription: "Playing")
-        playingImageView.contentTintColor = .systemBlue
         playingImageView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(playingImageView)
 
@@ -969,70 +995,44 @@ private final class MacNativeTrackTableCell: NSTableCellView {
         addSubview(field)
     }
 
-    private func applySupplementalMetadataLayout(
-        width: CGFloat?,
-        showsArtist: Bool,
-        showsAlbum: Bool
-    ) {
+    private func setText(_ text: String, on field: NSTextField) {
+        if field.stringValue != text { field.stringValue = text }
+    }
+
+    private func setActive(_ constraint: NSLayoutConstraint?, _ isActive: Bool) {
+        if let constraint, constraint.isActive != isActive { constraint.isActive = isActive }
+    }
+
+    private func applySupplementalMetadataLayout(artistWidth: CGFloat?, albumWidth: CGFloat?) {
+        let showsArtist = artistWidth != nil
+        let showsAlbum = albumWidth != nil
         artistField.isHidden = !showsArtist
         albumField.isHidden = !showsAlbum
-        artistWidthConstraint?.constant = showsArtist ? Self.artistMetadataColumnWidth(for: width) : 0
-        albumWidthConstraint?.constant = showsAlbum ? Self.albumMetadataColumnWidth(for: width) : 0
+        artistWidthConstraint?.constant = artistWidth ?? 0
+        albumWidthConstraint?.constant = albumWidth ?? 0
 
-        titleTopConstraint?.isActive = !showsArtist
-        titleCenterYConstraint?.isActive = showsArtist
-        titleTrailingToDurationConstraint?.isActive = !showsArtist
-        titleTrailingToArtistConstraint?.isActive = showsArtist
-        artistTrailingToAlbumConstraint?.isActive = showsArtist && showsAlbum
-        artistTrailingToDurationConstraint?.isActive = showsArtist && !showsAlbum
-        albumTrailingToDurationConstraint?.isActive = showsAlbum
+        setActive(titleTopConstraint, !showsArtist)
+        setActive(titleCenterYConstraint, showsArtist)
+        setActive(titleTrailingToDurationConstraint, !showsArtist)
+        setActive(titleTrailingToArtistConstraint, showsArtist)
+        setActive(artistTrailingToAlbumConstraint, showsArtist && showsAlbum)
+        setActive(artistTrailingToDurationConstraint, showsArtist && !showsAlbum)
+        setActive(albumTrailingToDurationConstraint, showsAlbum)
     }
 
     private func applyPrimaryLeadingLayout(showArtwork: Bool, showTrackNumber: Bool) {
-        titleLeadingToArtworkConstraint?.isActive = showArtwork
-        titleLeadingToTrackNumberConstraint?.isActive = !showArtwork && showTrackNumber
-        titleLeadingToContentConstraint?.isActive = !showArtwork && !showTrackNumber
-    }
-
-    private func loadArtwork(for track: Track, artworkLoader: ArtworkLoaderProtocol) {
-        artworkLoadTask?.cancel()
-        artworkLoadTask = Task { @MainActor in
-            let image = await TrackArtworkThumbnailLoader.image(
-                for: track,
-                artworkLoader: artworkLoader
-            ) {
-                currentTrackID == track.playbackIdentity
-            }
-
-            if currentTrackID == track.playbackIdentity {
-                artworkImageView.image = image
-            }
-        }
-    }
-
-    private static func showsArtistMetadataColumn(for width: CGFloat?) -> Bool {
-        TrackListLayoutMetrics.showsArtistMetadataColumn(for: width)
-    }
-
-    private static func showsAlbumMetadataColumn(for width: CGFloat?) -> Bool {
-        TrackListLayoutMetrics.showsAlbumMetadataColumn(for: width)
-    }
-
-    private static func artistMetadataColumnWidth(for width: CGFloat?) -> CGFloat {
-        TrackListLayoutMetrics.artistMetadataColumnWidth(for: width)
-    }
-
-    private static func albumMetadataColumnWidth(for width: CGFloat?) -> CGFloat {
-        TrackListLayoutMetrics.albumMetadataColumnWidth(for: width)
+        setActive(titleLeadingToArtworkConstraint, showArtwork)
+        setActive(titleLeadingToTrackNumberConstraint, !showArtwork && showTrackNumber)
+        setActive(titleLeadingToContentConstraint, !showArtwork && !showTrackNumber)
     }
 }
 
 private extension NSUserInterfaceItemIdentifier {
-    static let track = NSUserInterfaceItemIdentifier("SongsTrackListHost.TrackColumn")
-    static let trackRow = NSUserInterfaceItemIdentifier("SongsTrackListHost.TrackRow")
-    static let hostingRow = NSUserInterfaceItemIdentifier("SongsTrackListHost.HostingRow")
-    static let sectionHeader = NSUserInterfaceItemIdentifier("SongsTrackListHost.SectionHeader")
-    static let bottomSpacer = NSUserInterfaceItemIdentifier("SongsTrackListHost.BottomSpacer")
-    static let nonClippingRow = NSUserInterfaceItemIdentifier("SongsTrackListHost.NonClippingRow")
+    static let track = NSUserInterfaceItemIdentifier("TrackListHost.TrackColumn")
+    static let trackRow = NSUserInterfaceItemIdentifier("TrackListHost.TrackRow")
+    static let hostingRow = NSUserInterfaceItemIdentifier("TrackListHost.HostingRow")
+    static let sectionHeader = NSUserInterfaceItemIdentifier("TrackListHost.SectionHeader")
+    static let bottomSpacer = NSUserInterfaceItemIdentifier("TrackListHost.BottomSpacer")
+    static let nonClippingRow = NSUserInterfaceItemIdentifier("TrackListHost.NonClippingRow")
 }
 #endif

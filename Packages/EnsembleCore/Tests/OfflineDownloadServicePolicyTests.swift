@@ -119,6 +119,7 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
         }
         func getLocalFilePath(forTrackRatingKey trackRatingKey: String, sourceCompositeKey: String) async throws -> String? { nil }
         func getTotalDownloadSize() async throws -> Int64 { 0 }
+        func downloadUsageBySource() async throws -> [String: DownloadUsage] { [:] }
         func deleteDownloads(forSourceCompositeKey sourceCompositeKey: String) async throws {}
         func deleteAllDownloads() async throws {}
         func removeOrphanedDownloadFiles() async throws -> Int {
@@ -134,7 +135,10 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
 
         func fetchTargets() async throws -> [CDOfflineDownloadTarget] { [] }
         func fetchTarget(key: String) async throws -> CDOfflineDownloadTarget? { nil }
-        func upsertTarget(key: String, kind: CDOfflineDownloadTarget.Kind, ratingKey: String?, sourceCompositeKey: String?, displayName: String?) async throws -> CDOfflineDownloadTarget { throw MockError.unimplemented }
+        func upsertTarget(
+            key: String, kind: CDOfflineDownloadTarget.Kind, ratingKey: String?, sourceCompositeKey: String?,
+            displayName: String?, cloudAccount: String?
+        ) async throws -> CDOfflineDownloadTarget { throw MockError.unimplemented }
         func updateTarget(key: String, status: CDOfflineDownloadTarget.Status, totalTrackCount: Int, completedTrackCount: Int, progress: Float, lastError: String?) async throws {}
         func deleteTarget(key: String) async throws {
             deletedTargetKeys.append(key)
@@ -149,6 +153,9 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
             referencesByTarget[targetKey] ?? []
         }
         func replaceMemberships(targetKey: String, trackReferences: [OfflineTrackReference]) async throws {}
+        func fetchKeyedTrackReferences(targetKey: String) async throws -> [String: OfflineTrackReference] { [:] }
+        func replaceMemberships(targetKey: String, keyedReferences: [String: OfflineTrackReference]) async throws {}
+        func cloudAccount(ofTarget key: String) async throws -> String? { nil }
         func hasAnyMembership(for reference: OfflineTrackReference) async throws -> Bool { false }
         func membershipCount(for reference: OfflineTrackReference) async throws -> Int {
             membershipCounts[reference] ?? 0
@@ -186,7 +193,7 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
 
     private func makeService(
         downloadManager: DownloadManagerProtocol = MockDownloadManager(),
-        targetRepository: MockTargetRepository = MockTargetRepository(),
+        targetRepository: OfflineDownloadTargetRepositoryProtocol = MockTargetRepository(),
         backgroundCoordinator: OfflineDownloadBackgroundCoordinating? = nil,
         networkMonitor suppliedNetworkMonitor: NetworkMonitor? = nil,
         launchRecoveryStartedAt: Date = Date()
@@ -195,6 +202,7 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
         let libraryRepository = EmptyLibraryRepository()
         let playlistRepository = EmptyPlaylistRepository()
         let networkMonitor = suppliedNetworkMonitor ?? NetworkMonitor(
+                defaults: .isolated(),
             debounceNanoseconds: 1_000,
             monitorQueue: DispatchQueue(label: "test.network.monitor"),
             monitorFactory: { SystemNetworkPathMonitor() }
@@ -229,9 +237,39 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
         return service
     }
 
+    func testBatchDownloadsFillMissingEligibleSourcesThenRemoveUnavailableEnabledCopies() async throws {
+        let targets = OfflineDownloadTargetRepository(coreDataStack: .inMemory())
+        let service = await makeService(targetRepository: targets)
+        await service.pauseQueue()
+        let first = Album(id: "shared", key: "/library/metadata/shared", title: "Album", sourceCompositeKey: "plex:a:server:library")
+        let second = Album(id: "shared", key: "/library/metadata/shared", title: "Album", sourceCompositeKey: "plex:b:server:library")
+        let apple = Album(id: "apple", key: "apple", title: "Album", sourceCompositeKey: MusicSourceIdentifier.appleMusic.compositeKey)
+        await service.setAlbumDownloadEnabled(first, isEnabled: true)
+
+        XCTAssertTrue(service.isAlbumDownloadEnabled(first))
+        XCTAssertFalse(service.isAlbumDownloadEnabled(second))
+        XCTAssertEqual(service.batchState(for: [first, second, apple]), DownloadBatchState(eligibleCount: 2, enabledCount: 1))
+
+        await service.toggleDownloads(for: [first, second, apple])
+        XCTAssertTrue(service.batchState(for: [first, second, apple]).isEnabled)
+        let enabledTargets = try await targets.fetchTargets()
+        XCTAssertEqual(Set(enabledTargets.compactMap(\.sourceCompositeKey)), [first.sourceCompositeKey!, second.sourceCompositeKey!])
+
+        let unavailableFirst = Album(
+            id: first.id, key: first.key, title: first.title, sourceCompositeKey: first.sourceCompositeKey,
+            actionCapabilities: MusicItemActionCapabilities([.download: .unavailable(reason: "No longer available")])
+        )
+        XCTAssertEqual(service.batchState(for: [unavailableFirst, second, apple]), DownloadBatchState(eligibleCount: 2, enabledCount: 2))
+        await service.toggleDownloads(for: [unavailableFirst, second, apple])
+        let remainingTargets = try await targets.fetchTargets()
+        XCTAssertTrue(remainingTargets.isEmpty)
+        XCTAssertEqual(service.batchState(for: [unavailableFirst, second, apple]), DownloadBatchState(eligibleCount: 1, enabledCount: 0))
+    }
+
     func testLowDataModePausesActiveDownloads() async {
         let downloadManager = MockDownloadManager()
         let networkMonitor = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 0,
             monitorQueue: DispatchQueue(label: "test.network.low-data"),
             monitorFactory: { SystemNetworkPathMonitor() }
@@ -255,8 +293,8 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
             debounced: false
         )
         await fulfillment(of: [paused], timeout: 1)
+        await waitUntil { service.queueStatusReason == .lowDataMode }
 
-        XCTAssertEqual(service.queueStatusReason, .lowDataMode)
         XCTAssertTrue(downloadManager.statusUpdates.contains { statuses, status in
             statuses == [.downloading] && status == .paused
         })
@@ -317,7 +355,12 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
             let manager = MockDownloadManager()
             manager.pendingCount = 3
             let background = MockBackgroundExecutionCoordinator()
-            let network = NetworkMonitor(debounceNanoseconds: 0, monitorQueue: DispatchQueue(label: "grant-policy"), monitorFactory: { SystemNetworkPathMonitor() })
+            let network = NetworkMonitor(
+                defaults: .isolated(),
+                debounceNanoseconds: 0,
+                monitorQueue: DispatchQueue(label: "grant-policy"),
+                monitorFactory: { SystemNetworkPathMonitor() }
+            )
             let service = await makeService(downloadManager: manager, backgroundCoordinator: background, networkMonitor: network)
             if offline { network.simulateOffline(true) } else { await service.pauseQueue() }
             await service.handleAppDidEnterBackground()
@@ -370,6 +413,7 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
     func testResumeTemporarilyOverridesLowDataModeAndExpires() async {
         let downloadManager = MockDownloadManager()
         let networkMonitor = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 0,
             monitorQueue: DispatchQueue(label: "test.network.low-data-override"),
             monitorFactory: { SystemNetworkPathMonitor() }
@@ -423,6 +467,7 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
 
         let downloadManager = MockDownloadManager()
         let networkMonitor = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 0,
             monitorQueue: DispatchQueue(label: "test.network.cellular-override"),
             monitorFactory: { SystemNetworkPathMonitor() }
@@ -455,6 +500,7 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
     func testResumeDoesNotOverrideOfflinePolicy() async {
         let downloadManager = MockDownloadManager()
         let networkMonitor = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 0,
             monitorQueue: DispatchQueue(label: "test.network.offline-override"),
             monitorFactory: { SystemNetworkPathMonitor() }
@@ -517,13 +563,19 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
             downloadManager: downloadManager,
             targetRepository: targetRepository
         )
-        var progressUpdates: [RemovalProgress] = []
-        let progressCancellable = service.$removalInProgress
-            .compactMap { $0[targetKey] }
-            .sink { progressUpdates.append($0) }
-        defer { progressCancellable.cancel() }
+        var snapshots = service.snapshots().makeAsyncIterator()
 
         await service.removeTarget(key: targetKey)
+
+        // Every snapshot is buffered in order; read until the removal entry clears.
+        var progressUpdates: [RemovalProgress] = []
+        while let snapshot = await snapshots.next() {
+            if let progress = snapshot.removalInProgress[targetKey] {
+                progressUpdates.append(progress)
+            } else if !progressUpdates.isEmpty {
+                break
+            }
+        }
 
         XCTAssertEqual(targetRepository.deletedTargetKeys, [targetKey])
         XCTAssertEqual(downloadManager.deletedReferences, [orphaned])
@@ -668,23 +720,112 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
 
     func testPlaybackStateSwitchesWorkMode() async {
         let service = await makeService()
-        let trackPublisher = CurrentValueSubject<Track?, Never>(nil)
-        let playbackStatePublisher = CurrentValueSubject<PlaybackState, Never>(.stopped)
+        let (snapshots, playback) = AsyncStream.makeStream(of: PlaybackSnapshot.self)
+        service.observePlayback(snapshots)
+        playback.yield(PlaybackSnapshot(playbackState: .stopped))
 
-        service.observePlayback(
-            trackPublisher: trackPublisher.eraseToAnyPublisher(),
-            playbackStatePublisher: playbackStatePublisher.eraseToAnyPublisher()
+        XCTAssertEqual(service.currentDownloadWorkMode, .foregroundIdle)
+
+        playback.yield(PlaybackSnapshot(playbackState: .playing))
+        await waitUntil { service.currentDownloadWorkMode == .interactivePlayback }
+
+        playback.yield(PlaybackSnapshot(playbackState: .paused))
+        await waitUntil { service.currentDownloadWorkMode == .foregroundIdle }
+    }
+
+    func testVerifiedDownloadRequiresMatchingSizeModificationTimeAndAppBuild() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let directory = root.appendingPathComponent("Downloads")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = directory.appendingPathComponent("track.m4a")
+        let store = root.appendingPathComponent("verification.plist")
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        func write(_ size: Int, modified: Date) throws {
+            try Data(repeating: 1, count: size).write(to: url)
+            try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
+        }
+
+        try write(4, modified: date)
+        let cache = DownloadVerificationCache(url: store, build: "1")
+        let first = try await cache.inspect(in: directory)
+        XCTAssertTrue(first.verified.isEmpty)
+        _ = await cache.recordInstall(url, duration: 30_000)
+        await cache.save()
+
+        let restored = DownloadVerificationCache(url: store, build: "1")
+        let hit = try await restored.inspect(in: directory)
+        XCTAssertEqual(hit.verified[url.lastPathComponent]?.duration, 30_000)
+        XCTAssertFalse(hit.recentlyHealed)
+        await restored.finish(hit)
+        let repeated = try await restored.inspect(in: directory)
+        XCTAssertTrue(repeated.recentlyHealed)
+        let updated = try await DownloadVerificationCache(url: store, build: "2").inspect(in: directory)
+        XCTAssertTrue(updated.verified.isEmpty)
+
+        try write(5, modified: date)
+        let resized = try await restored.inspect(in: directory)
+        XCTAssertTrue(resized.verified.isEmpty)
+        XCTAssertFalse(resized.recentlyHealed)
+        _ = await restored.recordInstall(url, duration: 30_000)
+        try write(5, modified: date.addingTimeInterval(1))
+        let touched = try await restored.inspect(in: directory)
+        XCTAssertTrue(touched.verified.isEmpty)
+        _ = await restored.recordInstall(url, duration: 30_000)
+        try FileManager.default.removeItem(at: url)
+        let deleted = try await restored.inspect(in: directory)
+        XCTAssertTrue(deleted.verified.isEmpty)
+        await restored.save()
+        try write(4, modified: date)
+        let reloaded = try await DownloadVerificationCache(url: store, build: "1").inspect(in: directory)
+        XCTAssertTrue(reloaded.verified.isEmpty)
+    }
+
+    func testRemovingArtworkOrLyricStateOnlyInvalidatesArtifactVerification() async throws {
+        let id = UUID().uuidString
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        let directory = root.appendingPathComponent("Downloads")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let audio = directory.appendingPathComponent("song.mp3")
+        try Data([1]).write(to: audio)
+        let source = "plex:test"
+        let reference = OfflineTrackReference(trackRatingKey: id, trackSourceCompositeKey: source)
+        let artwork = ArtworkDownloadManager.artworkDirectory.appendingPathComponent(
+            ArtworkDownloadManager.cacheFilename(ratingKey: id, type: .track, sourceCompositeKey: source)
         )
-
-        XCTAssertEqual(service.currentDownloadWorkMode, .foregroundIdle)
-
-        playbackStatePublisher.send(.playing)
-        await Task.yield()
-        XCTAssertEqual(service.currentDownloadWorkMode, .interactivePlayback)
-
-        playbackStatePublisher.send(.paused)
-        await Task.yield()
-        XCTAssertEqual(service.currentDownloadWorkMode, .foregroundIdle)
+        let lyrics = URL.applicationSupportDirectory.appendingPathComponent("Ensemble/LyricsCache")
+            .appendingPathComponent(lyricsCacheFilenamePrefix(for: reference) + "artifact-state.json")
+        try FileManager.default.createDirectory(
+            at: lyrics.deletingLastPathComponent(), withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: lyrics)
+            try? FileManager.default.removeItem(at: artwork)
+        }
+        try Data([2]).write(to: artwork)
+        try Data([3]).write(to: lyrics)
+        let store = root.appendingPathComponent("verification.plist")
+        let cache = DownloadVerificationCache(url: store)
+        let name = audio.lastPathComponent
+        let identity = DownloadVerificationCache.Artifacts(
+            source: source, track: id, modified: nil, trackThumb: "art", album: nil, albumThumb: nil
+        )
+        let stamp = try DownloadFileStamp(at: audio)
+        await cache.recordAudio(name, stamp: stamp, duration: 30_000)
+        await cache.recordArtifacts(identity, for: name, stamp: stamp)
+        await cache.save()
+        for file in [lyrics, artwork] {
+            let restored = DownloadVerificationCache(url: store)
+            let hit = try await restored.inspect(in: directory)
+            XCTAssertEqual(hit.verified[name]?.artifacts, identity)
+            await restored.finish(hit)
+            try FileManager.default.removeItem(at: file)
+            let miss = try await restored.inspect(in: directory)
+            XCTAssertEqual(miss.verified[name]?.stamp, stamp)
+            XCTAssertNil(miss.verified[name]?.artifacts)
+            XCTAssertFalse(miss.recentlyHealed)
+            try Data([1]).write(to: file)
+        }
     }
 
     func testLaunchRecoveryDoesNotRunHeavyDownloadHealingBeforeFirstInteraction() async {
@@ -722,17 +863,23 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
         )
     }
 
+    func testBackgroundLaunchSeedMatchesBackgroundedAppUntilForeground() async {
+        let service = await makeService()
+        XCTAssertEqual(service.currentDownloadWorkMode, .foregroundIdle)
+
+        service.beginInBackground()
+        XCTAssertEqual(service.currentDownloadWorkMode, .background)
+
+        await service.handleAppWillEnterForeground()
+        XCTAssertEqual(service.currentDownloadWorkMode, .foregroundIdle)
+    }
+
     func testBackgroundLifecycleOverridesPlaybackWorkMode() async {
         let service = await makeService()
-        let trackPublisher = CurrentValueSubject<Track?, Never>(nil)
-        let playbackStatePublisher = CurrentValueSubject<PlaybackState, Never>(.playing)
-
-        service.observePlayback(
-            trackPublisher: trackPublisher.eraseToAnyPublisher(),
-            playbackStatePublisher: playbackStatePublisher.eraseToAnyPublisher()
-        )
-        await Task.yield()
-        XCTAssertEqual(service.currentDownloadWorkMode, .interactivePlayback)
+        let (snapshots, playback) = AsyncStream.makeStream(of: PlaybackSnapshot.self)
+        service.observePlayback(snapshots)
+        playback.yield(PlaybackSnapshot(playbackState: .playing))
+        await waitUntil { service.currentDownloadWorkMode == .interactivePlayback }
 
         await service.handleAppDidEnterBackground()
         XCTAssertEqual(service.currentDownloadWorkMode, .background)

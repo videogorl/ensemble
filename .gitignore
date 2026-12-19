@@ -40,6 +40,7 @@ playground.xcworkspace
 
 .build/
 .SourcePackages/
+__pycache__/
 
 # CocoaPods
 #

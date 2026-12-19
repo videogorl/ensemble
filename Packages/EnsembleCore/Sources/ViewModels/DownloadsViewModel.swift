@@ -1,6 +1,9 @@
+import AsyncAlgorithms
 import Combine
 import EnsemblePersistence
+import EnsembleSupport
 import Foundation
+import Observation
 
 // MARK: - Library Download Summary
 
@@ -41,34 +44,37 @@ public struct DownloadedItemSummary: Identifiable, Equatable {
 }
 
 @MainActor
-public final class DownloadsViewModel: ObservableObject {
-    @Published public private(set) var items: [DownloadedItemSummary] = []
-    @Published public private(set) var isLoading = false
-    @Published public private(set) var error: String?
+@Observable
+public final class DownloadsViewModel {
+    public private(set) var items: [DownloadedItemSummary] = []
+    public private(set) var isLoading = false
+    public private(set) var error: String?
     /// Per-target removal progress — mirrors OfflineDownloadService state
-    @Published public private(set) var removalInProgress: [String: RemovalProgress] = [:]
+    public private(set) var removalInProgress: [String: RemovalProgress] = [:]
     /// Number of pending offline mutations (favorites, playlist adds) awaiting sync
-    @Published public private(set) var pendingMutationCount: Int = 0
+    public private(set) var pendingMutationCount: Int = 0
     /// Whether the download queue is actively processing tracks
-    @Published public private(set) var isQueueRunning = false
+    public private(set) var isQueueRunning = false
     /// Current queue policy state used by the Downloads toolbar.
-    @Published public private(set) var queueStatusReason: QueueStatusReason = .idle
+    public private(set) var queueStatusReason: QueueStatusReason = .idle
     /// Aggregated download stats for each sync-enabled library
-    @Published public private(set) var librarySummaries: [LibraryDownloadSummary] = []
+    public private(set) var librarySummaries: [LibraryDownloadSummary] = []
     /// Library sourceCompositeKeys currently toggling (for spinner feedback)
-    @Published public private(set) var libraryTogglesInProgress: Set<String> = []
+    public private(set) var libraryTogglesInProgress: Set<String> = []
 
     private let offlineDownloadService: OfflineDownloadService
-    private let downloadMutationWorkflow: DownloadMutationWorkflow
     private let libraryRepository: LibraryRepositoryProtocol
     private let playlistRepository: PlaylistRepositoryProtocol
     private let accountManager: AccountManager
     private let downloadManager: DownloadManagerProtocol
+    private let mutationCoordinator: MutationCoordinator
     private var cancellables = Set<AnyCancellable>()
+    @ObservationIgnored private var isStarted = false
+    @ObservationIgnored private var subscriptions: [StreamSubscription] = []
+    @ObservationIgnored private var summaryRebuildTask: Task<Void, Never>?
 
     public init(
         offlineDownloadService: OfflineDownloadService,
-        downloadMutationWorkflow: DownloadMutationWorkflow? = nil,
         libraryRepository: LibraryRepositoryProtocol,
         playlistRepository: PlaylistRepositoryProtocol,
         mutationCoordinator: MutationCoordinator,
@@ -76,82 +82,90 @@ public final class DownloadsViewModel: ObservableObject {
         downloadManager: DownloadManagerProtocol
     ) {
         self.offlineDownloadService = offlineDownloadService
-        self.downloadMutationWorkflow = downloadMutationWorkflow ?? DownloadMutationWorkflow(mutator: offlineDownloadService)
         self.libraryRepository = libraryRepository
         self.playlistRepository = playlistRepository
         self.accountManager = accountManager
         self.downloadManager = downloadManager
+        self.mutationCoordinator = mutationCoordinator
 
-        // Map snapshots to summaries, preserving previously resolved thumbPaths.
-        // Without this, every publish creates items with thumbPath=nil which always
-        // differs from existing items that have resolved paths, causing artwork flashing.
-        offlineDownloadService.$targets
-            .combineLatest(accountManager.$plexAccounts)
-            .sink { [weak self] snapshots, _ in
-                guard let self else { return }
-                var mapped = Self.mapItems(from: snapshots, accountManager: self.accountManager)
+        // Read current values synchronously so the first frame is complete.
+        items = Self.mapItems(from: offlineDownloadService.targets, accountManager: accountManager)
+        removalInProgress = offlineDownloadService.removalInProgress
+        pendingMutationCount = mutationCoordinator.pendingCount
+        isQueueRunning = offlineDownloadService.isQueueRunning
+        queueStatusReason = offlineDownloadService.queueStatusReason
+        publishLibrarySummaryShells()
+    }
 
-                // Carry forward thumbPaths from existing items to avoid nil→resolved flicker
-                let existingThumbs = Dictionary(
-                    self.items.compactMap { item in
-                        item.thumbPath.map { (item.id, $0) }
-                    },
-                    uniquingKeysWith: { first, _ in first }
-                )
-                for i in mapped.indices {
-                    if mapped[i].thumbPath == nil, let existing = existingThumbs[mapped[i].id] {
-                        mapped[i].thumbPath = existing
-                    }
-                }
+    /// Starts following download, account, and mutation changes, and fills in
+    /// thumbnails and library summaries. Safe to call on every appearance.
+    public func start() {
+        guard !isStarted else { return }
+        isStarted = true
+        subscriptions.append(offlineDownloadService.snapshots().map(\.targets).removeDuplicates().dropFirst().observe(self) { model, targets in
+            model.targetsOrAccountsChanged(targets)
+        })
+        subscriptions.append(accountManager.snapshots().map(\.plexAccounts).removeDuplicates().dropFirst().observe(self) { model, _ in
+            model.targetsOrAccountsChanged(model.offlineDownloadService.targets)
+        })
+        startMirroring()
+    }
 
-                if mapped != self.items {
-                    self.items = mapped
-                    // Still resolve thumbs for any new items that don't have paths yet
-                    Task { [weak self] in
-                        await self?.resolveThumbPaths()
-                    }
-                }
-            }
-            .store(in: &cancellables)
-
-        // Mirror removal progress from the service
-        offlineDownloadService.$removalInProgress
-            .receive(on: DispatchQueue.main)
-            .assign(to: &$removalInProgress)
-
-        // Track pending mutation count for the "Pending Changes" entry point
-        mutationCoordinator.$pendingCount
-            .receive(on: DispatchQueue.main)
-            .assign(to: &$pendingMutationCount)
-
-        // Mirror queue running state for pause/resume UI
-        offlineDownloadService.$isQueueRunning
-            .receive(on: DispatchQueue.main)
-            .assign(to: &$isQueueRunning)
-
-        offlineDownloadService.$queueStatusReason
-            .removeDuplicates()
-            .receive(on: DispatchQueue.main)
-            .assign(to: &$queueStatusReason)
-
-        // Rebuild library summaries when targets or accounts change
-        offlineDownloadService.$targets
-            .combineLatest(accountManager.$plexAccounts)
-            .sink { [weak self] _, _ in
-                self?.publishLibrarySummaryShells()
-            }
-            .store(in: &cancellables)
-
+    private func targetsOrAccountsChanged(_ snapshots: [OfflineDownloadTargetSnapshot]) {
+        applyTargets(snapshots)
+        publishLibrarySummaryShells()
         // Fill in heavier counts and size estimates after the stable shell rows exist.
-        offlineDownloadService.$targets
-            .combineLatest(accountManager.$plexAccounts)
-            .debounce(for: .milliseconds(200), scheduler: DispatchQueue.main)
-            .sink { [weak self] _, _ in
-                Task { [weak self] in
-                    await self?.rebuildLibrarySummaries()
-                }
+        summaryRebuildTask?.cancel()
+        summaryRebuildTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !Task.isCancelled else { return }
+            await self?.rebuildLibrarySummaries()
+        }
+    }
+
+    /// Maps snapshots to summaries, preserving previously resolved thumbPaths.
+    /// Without this, every publish creates items with thumbPath=nil which always
+    /// differs from existing items that have resolved paths, causing artwork flashing.
+    private func applyTargets(_ snapshots: [OfflineDownloadTargetSnapshot]) {
+        var mapped = Self.mapItems(from: snapshots, accountManager: accountManager)
+
+        // Carry forward thumbPaths from existing items to avoid nil→resolved flicker
+        let existingThumbs = Dictionary(
+            self.items.compactMap { item in
+                item.thumbPath.map { (item.id, $0) }
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+        for i in mapped.indices {
+            if mapped[i].thumbPath == nil, let existing = existingThumbs[mapped[i].id] {
+                mapped[i].thumbPath = existing
             }
-            .store(in: &cancellables)
+        }
+
+        if mapped != self.items {
+            self.items = mapped
+            // Still resolve thumbs for any new items that don't have paths yet
+            Task { [weak self] in
+                await self?.resolveThumbPaths()
+            }
+        }
+    }
+
+    private func startMirroring() {
+        // Mirror removal progress, pending mutations, queue state, and status reason
+        subscriptions.append(offlineDownloadService.snapshots().dropFirst().observe(self) { model, downloads in
+            if model.removalInProgress != downloads.removalInProgress { model.removalInProgress = downloads.removalInProgress }
+            if model.isQueueRunning != downloads.isQueueRunning { model.isQueueRunning = downloads.isQueueRunning }
+            if model.queueStatusReason != downloads.queueStatusReason { model.queueStatusReason = downloads.queueStatusReason }
+        })
+        subscriptions.append(mutationCoordinator.pendingCounts().dropFirst().observe(self) { model, count in
+            model.pendingMutationCount = count
+        })
+
+        Task { [weak self] in
+            await self?.resolveThumbPaths()
+            await self?.rebuildLibrarySummaries()
+        }
     }
 
     public func refresh() async {
@@ -164,18 +178,18 @@ public final class DownloadsViewModel: ObservableObject {
     }
 
     public func removeDownloadTarget(key: String) async {
-        await downloadMutationWorkflow.removeTarget(key: key)
+        await offlineDownloadService.removeTarget(key: key)
         await refresh()
     }
 
     /// Pauses the download queue — active downloads are stopped and marked paused.
     public func pauseQueue() async {
-        await downloadMutationWorkflow.pauseQueue()
+        await offlineDownloadService.pauseQueue()
     }
 
     /// Resumes a paused download queue.
     public func resumeQueue() async {
-        await downloadMutationWorkflow.resumeQueue()
+        await offlineDownloadService.resumeQueue()
     }
 
     /// The network policy that Resume can temporarily override.
@@ -236,7 +250,7 @@ public final class DownloadsViewModel: ObservableObject {
     /// Toggle library-level download on or off
     public func setLibraryEnabled(sourceCompositeKey: String, title: String, isEnabled: Bool) async {
         libraryTogglesInProgress.insert(sourceCompositeKey)
-        await downloadMutationWorkflow.setLibraryDownloadEnabled(
+        await offlineDownloadService.setLibraryDownloadEnabled(
             sourceCompositeKey: sourceCompositeKey,
             displayName: title,
             isEnabled: isEnabled

@@ -2,6 +2,7 @@ import AVFoundation
 import Combine
 import CloudKit
 import EnsembleAPI
+import EnsembleCloud
 import EnsembleDomain
 import EnsemblePersistence
 import EnsemblePlex
@@ -73,6 +74,30 @@ public struct WatchSourceLibraryRow: Identifiable, Equatable, Sendable {
 
     public static func flagKey(accountId: String, serverId: String, libraryKey: String) -> String {
         "\(accountId):\(serverId):\(libraryKey)"
+    }
+}
+
+/// The songs under one index letter of the Songs list.
+public struct WatchSongSection: Equatable, Sendable {
+    public let letter: String
+    public var tracks: [EnsembleTrack]
+
+    /// `tracks` arranged in `order` and split into runs of the same index letter.
+    public static func sections(_ tracks: [EnsembleTrack], order: EnsembleCompanionCollection.Order) -> [WatchSongSection] {
+        var sections: [WatchSongSection] = []
+        let arranged = EnsembleCompanionCollection.arranged(
+            tracks, order: order, favoritesOnly: false,
+            id: \.id, title: \.title, artist: \.artistName, isFavorite: { $0.isFavorite == true }
+        )
+        for track in arranged {
+            let letter = track.title.ensembleIndexingLetter
+            if sections.last?.letter == letter {
+                sections[sections.count - 1].tracks.append(track)
+            } else {
+                sections.append(WatchSongSection(letter: letter, tracks: [track]))
+            }
+        }
+        return sections
     }
 }
 
@@ -157,7 +182,7 @@ public struct WatchMediaGroup: Identifiable, Equatable, Sendable {
             ) else { return nil }
             return "album:\(identity)"
         case .artist where preferences.mergeArtists:
-            return EnsembleMergeIdentity.normalized(item.title).map { "artist:\($0)" }
+            return EnsembleMergeIdentity.normalizedArtist(item.title).map { "artist:\($0)" }
         case .playlist where preferences.mergePlaylists:
             return "playlist:\(PlexPlaylistMergeRules.key(title: item.title, isSmart: item.isSmart ?? false))"
         default:
@@ -171,7 +196,7 @@ public struct WatchMediaGroup: Identifiable, Equatable, Sendable {
             return EnsembleMergeIdentity.albumFamily(title: item.title, artist: item.subtitle, year: item.year)
                 .map { "album:\($0)" }
         case .artist:
-            return EnsembleMergeIdentity.normalized(item.title).map { "artist:\($0)" }
+            return EnsembleMergeIdentity.normalizedArtist(item.title).map { "artist:\($0)" }
         case .playlist:
             return "playlist:\(PlexPlaylistMergeRules.key(title: item.title, isSmart: item.isSmart ?? false))"
         case .track:
@@ -207,41 +232,74 @@ public struct WatchPinnedReference: Codable, Equatable, Sendable {
     }
 }
 
+/// The watch's synced preferences. Reads come from the `EnsembleSettings` zone's
+/// local snapshot, so launch stays synchronous; the key-value store is the
+/// fallback for records the zone does not have yet and is still written for one release.
 public actor WatchCloudPreferenceStore {
-    public init() {}
+    public nonisolated let settings: SettingsCloudStore
+    private let keyValueStore: NSUbiquitousKeyValueStore
 
-    public func synchronize() {
-        guard #available(watchOS 9.0, *) else { return }
-        NSUbiquitousKeyValueStore.default.synchronize()
+    public init(
+        settings: SettingsCloudStore = WatchCloudPreferenceStore.defaultSettingsStore(),
+        keyValueStore: NSUbiquitousKeyValueStore = .default
+    ) {
+        self.settings = settings
+        self.keyValueStore = keyValueStore
     }
 
-    public func selectedLibraryFlagEntries() -> [String: EnsembleLibraryFlagEntry] {
-        guard #available(watchOS 9.0, *) else { return [:] }
-        synchronize()
-        let store = NSUbiquitousKeyValueStore.default
-        guard let data = store.data(forKey: EnsembleKVSKey.libraryFlags) else { return [:] }
+    /// CloudKit only on the watch; the macOS test host lacks the container entitlement.
+    public static func defaultSettingsStore() -> SettingsCloudStore {
+        #if os(watchOS)
+        SettingsCloudStore()
+        #else
+        SettingsCloudStore(isEnabled: false)
+        #endif
+    }
+
+    /// Fetches zone changes; the change handler then reports what moved.
+    public func refresh() async {
+        keyValueStore.synchronize()
+        do {
+            try await settings.fetchChanges()
+        } catch {
+            WatchCloudLog.logger.info("Watch settings fetch failed; keeping the local snapshot")
+        }
+    }
+
+    public func setChangeHandler(_ handler: @escaping @Sendable () async -> Void) async {
+        await settings.setChangeHandler { _ in await handler() }
+    }
+
+    private func payload(for key: String) async -> Data? {
+        if let payload = await settings.settingPayload(for: key) {
+            return Data(payload.utf8)
+        }
+        return keyValueStore.data(forKey: key)
+    }
+
+    private func save(_ data: Data, for key: String) async {
+        await settings.saveSetting(String(decoding: data, as: UTF8.self), for: key)
+        keyValueStore.set(data, forKey: key)
+        keyValueStore.synchronize()
+    }
+
+    public func selectedLibraryFlagEntries() async -> [String: EnsembleLibraryFlagEntry] {
+        guard let data = await payload(for: EnsembleKVSKey.libraryFlags) else { return [:] }
         return EnsembleLibraryFlagPolicy.decodedEntries(from: data) ?? [:]
     }
 
-    public func saveSelectedLibraryFlagEntries(_ entries: [String: EnsembleLibraryFlagEntry]) {
-        guard #available(watchOS 9.0, *) else { return }
-        let store = NSUbiquitousKeyValueStore.default
-        let existingEntries = store.data(forKey: EnsembleKVSKey.libraryFlags)
-            .flatMap(EnsembleLibraryFlagPolicy.decodedEntries) ?? [:]
+    public func saveSelectedLibraryFlagEntries(_ entries: [String: EnsembleLibraryFlagEntry]) async {
         let mergedEntries = EnsembleLibraryFlagPolicy.merged(
-            local: existingEntries,
+            local: await selectedLibraryFlagEntries(),
             remote: entries
         )
         let sortedEntries = mergedEntries.values.sorted { $0.key < $1.key }
         guard let data = try? JSONEncoder().encode(sortedEntries) else { return }
-        store.set(data, forKey: EnsembleKVSKey.libraryFlags)
-        synchronize()
+        await save(data, for: EnsembleKVSKey.libraryFlags)
     }
 
-    public func pinnedReferences() -> [WatchPinnedReference]? {
-        guard #available(watchOS 9.0, *) else { return nil }
-        synchronize()
-        return Self.decodePinnedReferences(NSUbiquitousKeyValueStore.default.data(forKey: EnsembleKVSKey.pins))
+    public func pinnedReferences() async -> [WatchPinnedReference]? {
+        Self.decodePinnedReferences(await payload(for: EnsembleKVSKey.pins))
     }
 
     nonisolated static func decodePinnedReferences(_ data: Data?) -> [WatchPinnedReference]? {
@@ -249,38 +307,41 @@ public actor WatchCloudPreferenceStore {
         return try? JSONDecoder().decode([WatchPinnedReference].self, from: data)
     }
 
-    public func savePinnedReferences(_ pins: [WatchPinnedReference]) {
-        guard #available(watchOS 9.0, *) else { return }
-        if pins.isEmpty {
-            NSUbiquitousKeyValueStore.default.removeObject(forKey: EnsembleKVSKey.pins)
-            synchronize()
-            return
-        }
+    /// No pins is written as an explicit empty list, never as a missing record.
+    public func savePinnedReferences(_ pins: [WatchPinnedReference]) async {
         guard let data = try? JSONEncoder().encode(pins) else { return }
-        NSUbiquitousKeyValueStore.default.set(data, forKey: EnsembleKVSKey.pins)
-        synchronize()
+        await settings.saveSetting(String(decoding: data, as: UTF8.self), for: EnsembleKVSKey.pins)
+        if pins.isEmpty {
+            keyValueStore.removeObject(forKey: EnsembleKVSKey.pins)
+        } else {
+            keyValueStore.set(data, forKey: EnsembleKVSKey.pins)
+        }
+        keyValueStore.synchronize()
     }
 
-    public func accentColorName() -> String {
-        guard #available(watchOS 9.0, *) else { return "blue" }
-        synchronize()
-        return NSUbiquitousKeyValueStore.default.string(forKey: EnsembleKVSKey.accentColor) ?? "blue"
+    public func accentColorName() async -> String {
+        if let name = await settings.settingPayload(for: EnsembleKVSKey.accentColor) {
+            return name
+        }
+        return keyValueStore.string(forKey: EnsembleKVSKey.accentColor) ?? "blue"
     }
 
-    public func mergingPreferences() -> EnsembleMergingPreferences {
-        guard #available(watchOS 9.0, *) else { return .default }
-        synchronize()
-        guard let data = NSUbiquitousKeyValueStore.default.data(forKey: EnsembleKVSKey.mergingPreferences),
+    public func mergingPreferences() async -> EnsembleMergingPreferences {
+        guard let data = await payload(for: EnsembleKVSKey.mergingPreferences),
               let preferences = try? JSONDecoder().decode(EnsembleMergingPreferences.self, from: data)
         else { return .default }
         return preferences
     }
 
-    public func saveAccentColorName(_ name: String) {
-        guard #available(watchOS 9.0, *) else { return }
-        NSUbiquitousKeyValueStore.default.set(name, forKey: EnsembleKVSKey.accentColor)
-        synchronize()
+    public func saveAccentColorName(_ name: String) async {
+        await settings.saveSetting(name, for: EnsembleKVSKey.accentColor)
+        keyValueStore.set(name, forKey: EnsembleKVSKey.accentColor)
+        keyValueStore.synchronize()
     }
+}
+
+private enum WatchCloudLog {
+    static let logger = Logger(subsystem: "com.videogorl.ensemble", category: "watch.cloud")
 }
 
 struct WatchPlaybackQueue {
@@ -712,10 +773,6 @@ public final class WatchPlaybackController: ObservableObject {
         status == .playing
     }
 
-    public var hasActivePlayer: Bool {
-        player != nil
-    }
-
     public var progress: Double {
         guard let duration = currentTrack?.duration, duration > 0 else { return 0 }
         return min(max(currentTime / duration, 0), 1)
@@ -828,6 +885,15 @@ public final class WatchPlaybackController: ObservableObject {
         if status != .playing {
             player.play()
         }
+    }
+
+    /// End of queue: stay on the current track, paused at the start.
+    public func settleAtStart() {
+        player?.pause()
+        player?.seek(to: .zero)
+        currentTime = 0
+        if player != nil { status = .paused }
+        updateNowPlayingInfo()
     }
 
     public func stop() {
@@ -1194,11 +1260,15 @@ public final class WatchPlaybackController: ObservableObject {
 }
 
 actor WatchHiddenMediaCloudStore {
-    private let recordID = CKRecord.ID(recordName: "currentHiddenMediaState")
+    private let settings: SettingsCloudStore
     private let cacheURL: URL
 
-    init(cacheURL: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("ensemble.watch.hiddenMedia.json")) {
+    init(
+        settings: SettingsCloudStore,
+        cacheURL: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("ensemble.watch.hiddenMedia.json")
+    ) {
+        self.settings = settings
         self.cacheURL = cacheURL
     }
 
@@ -1214,20 +1284,16 @@ actor WatchHiddenMediaCloudStore {
         try data.write(to: cacheURL, options: .atomic)
     }
 
+    /// Throws when iCloud's answer is unknown, so the caller keeps its cache.
     func activeIdentities() async throws -> Set<HiddenMediaIdentity> {
         #if os(watchOS)
-        let database = CKContainer(identifier: "iCloud.com.videogorl.ensemble").privateCloudDatabase
-        let identities: Set<HiddenMediaIdentity>
-        do {
-            let record = try await database.record(for: recordID)
-            guard let data = record["mutations"] as? Data else {
-                throw CocoaError(.coderReadCorrupt)
-            }
-            let mutations = try JSONDecoder().decode([HiddenMediaMutation].self, from: data)
-            identities = Set(mutations.filter(\.isHidden).map(\.identity))
-        } catch let error as CKError where error.code == .unknownItem {
-            identities = []
-        }
+        try await settings.fetchChanges()
+        // Only a readable zone record replaces the cache. A missing one means the
+        // phone has not migrated yet (or the record is gone): keep what was verified.
+        guard await settings.hasServerRecord(SettingsCloudRecord.hiddenMediaName),
+              case let .hiddenMedia(mutations)? = await settings.value(for: SettingsCloudRecord.hiddenMediaName)
+        else { return cachedIdentities() }
+        let identities = Set(mutations.filter(\.isHidden).map(\.identity))
         try Task.checkCancellation()
         try save(identities)
         return identities
@@ -1250,7 +1316,7 @@ public final class WatchExperienceModel: ObservableObject {
     @Published public private(set) var detailTracks: [EnsembleTrack] = []
     @Published public private(set) var pinnedItemIDs: Set<String> = []
     @Published public private(set) var statusMessage = "Loading Ensemble"
-    @Published public private(set) var isCatalogSyncing = false
+    @Published public private(set) var isCatalogRefreshing = false
     @Published public private(set) var detailStatusMessage = "Loading"
     @Published public private(set) var playbackStatusMessage = "Ready"
     @Published public private(set) var playlistTargets: [EnsemblePlexPlaylistTarget] = []
@@ -1265,6 +1331,12 @@ public final class WatchExperienceModel: ObservableObject {
             UserDefaults.standard.set(playbackTarget.rawValue, forKey: "ensemble.watch.playbackTarget")
         }
     }
+    /// Chosen with Control iPhone: the Watch is a remote, and all new playback goes to the iPhone.
+    @Published public var controlsPhone = UserDefaults.standard.bool(forKey: "ensemble.watch.controlsPhone") {
+        didSet {
+            UserDefaults.standard.set(controlsPhone, forKey: "ensemble.watch.controlsPhone")
+        }
+    }
     @Published public private(set) var queueRevision = 0
 
     public let playback = WatchPlaybackController()
@@ -1276,11 +1348,12 @@ public final class WatchExperienceModel: ObservableObject {
     private let playbackQueueStore: WatchPlaybackQueueStore
     private let cloudPreferences: WatchCloudPreferenceStore
     private let authService: PlexAuthService
-    private let hiddenMediaCloud = WatchHiddenMediaCloudStore()
+    private let hiddenMediaCloud: WatchHiddenMediaCloudStore
     private let detailStore = WatchDetailStore()
     private var hiddenIdentities: Set<HiddenMediaIdentity> = []
     private var allCatalogSnapshot: EnsemblePlexCatalogSnapshot?
     private var libraryTrackCache: [EnsembleTrack]?
+    private var songSectionCache: [String: [WatchSongSection]] = [:]
     private var albumGroupCache: [WatchMediaGroup]?
     private var artistGroupCache: [WatchMediaGroup]?
     private var playlistGroupCache: [WatchPlaylistGroup]?
@@ -1323,6 +1396,7 @@ public final class WatchExperienceModel: ObservableObject {
         self.playbackQueueStore = playbackQueueStore
         self.playbackQueue = WatchPlaybackQueue()
         self.cloudPreferences = cloudPreferences
+        self.hiddenMediaCloud = WatchHiddenMediaCloudStore(settings: cloudPreferences.settings)
         self.authService = authService
         playback.playbackEndedHandler = { [weak self] in
             self?.advanceAfterPlaybackEnded()
@@ -1402,6 +1476,7 @@ public final class WatchExperienceModel: ObservableObject {
 
     private func invalidateBrowseProjections() {
         libraryTrackCache = nil
+        songSectionCache = [:]
         albumGroupCache = nil
         artistGroupCache = nil
         playlistGroupCache = nil
@@ -1412,6 +1487,22 @@ public final class WatchExperienceModel: ObservableObject {
         let groups = WatchPlaylistGroup.grouped(catalogSnapshot?.playlists ?? [], preferences: mergingPreferences)
         playlistGroupCache = groups
         return groups
+    }
+
+    /// Songs or Favorites by index letter, in the Watch's list order. Sorting every song takes a noticeable
+    /// fraction of a second, so it runs once per catalog, order and filter, not on every redraw.
+    public func librarySongSections(
+        favoritesOnly: Bool,
+        order: EnsembleCompanionCollection.Order
+    ) -> [WatchSongSection] {
+        let key = "\(favoritesOnly)-\(order.rawValue)"
+        if let cached = songSectionCache[key] { return cached }
+        let sections = WatchSongSection.sections(
+            favoritesOnly ? libraryTracks.filter { $0.isFavorite == true } : libraryTracks,
+            order: order
+        )
+        songSectionCache[key] = sections
+        return sections
     }
 
     public var libraryTracks: [EnsembleTrack] {
@@ -1481,6 +1572,21 @@ public final class WatchExperienceModel: ObservableObject {
     public func start() {
         guard bootstrapTask == nil else { return }
         startBootstrapTask(forceRefresh: false)
+        Task { [weak self, cloudPreferences] in
+            await cloudPreferences.setChangeHandler { [weak self] in
+                await self?.cloudPreferencesDidChange()
+            }
+            await cloudPreferences.refresh()
+            self?.refreshHiddenMedia()
+        }
+    }
+
+    /// Fetches settings-zone changes when the watch app comes forward.
+    public func refreshCloudPreferences() {
+        Task { [cloudPreferences, weak self] in
+            await cloudPreferences.refresh()
+            self?.refreshHiddenMedia()
+        }
     }
 
     public func refresh() {
@@ -1488,7 +1594,7 @@ public final class WatchExperienceModel: ObservableObject {
         startBootstrapTask(forceRefresh: true)
     }
 
-    /// Applies pin preferences after iCloud delivers an external KVS update.
+    /// Applies synced preferences after the settings zone or the key-value store changes.
     public func cloudPreferencesDidChange() {
         Task { [weak self] in
             guard let self else { return }
@@ -1882,23 +1988,8 @@ public final class WatchExperienceModel: ObservableObject {
     }
 
     public func playNext() {
-        guard let track = playbackQueue.nextTrack else {
-            switch playbackQueue.repeatMode {
-            case .one:
-                playback.restart()
-            case .all:
-                guard let firstTrack = playbackQueue.select(index: 0) else { return }
-                markQueueChanged()
-                startPlayback(firstTrack)
-            case .off:
-                break
-            }
-            return
-        }
-        if playback.advanceToPreloadedTrack(track) { return }
-        _ = playbackQueue.advance()
-        markQueueChanged()
-        startPlayback(track)
+        if let track = playbackQueue.nextTrack, playback.advanceToPreloadedTrack(track) { return }
+        performQueueAdvance(.next)
     }
 
     private func replacePlaybackQueue(
@@ -2002,26 +2093,47 @@ public final class WatchExperienceModel: ObservableObject {
     }
 
     private func advanceAfterPlaybackEnded() {
-        if playbackQueue.repeatMode == .one {
-            playback.restart()
-        } else if let track = playbackQueue.advance() {
-            markQueueChanged()
-            startPlayback(track)
-        } else if playbackQueue.repeatMode == .all,
-                  let track = playbackQueue.select(index: 0) {
-            markQueueChanged()
-            startPlayback(track)
-        }
+        performQueueAdvance(.naturalEnd)
         if playbackQueue.isAutoplayEnabled {
             refreshAutoplayQueue()
         }
     }
 
+    /// Applies the shared queue rule that the iPhone player also follows.
+    private func performQueueAdvance(_ trigger: EnsembleQueueAdvanceTrigger) {
+        guard let currentIndex = playbackQueue.currentIndex else { return }
+        let advance = EnsembleQueuePolicy.advance(
+            after: currentIndex,
+            count: playbackQueue.items.count,
+            trigger: trigger,
+            repeatMode: playbackQueue.repeatMode.queueRepeat,
+            isAutoplayEnabled: playbackQueue.isAutoplayEnabled,
+            isPlayable: { _ in true }
+        )
+        switch advance {
+        case .repeatCurrent:
+            playback.restart()
+        case let .item(index, _):
+            let track = index == currentIndex + 1 ? playbackQueue.advance() : playbackQueue.select(index: index)
+            guard let track else { return }
+            markQueueChanged()
+            startPlayback(track)
+        case .continuation:
+            refreshAutoplayQueue()
+            playback.settleAtStart()
+        case .endOfQueue, .unavailable:
+            playback.settleAtStart()
+        }
+    }
+
     private func refreshAutoplayQueue() {
         autoplayTask?.cancel()
+        let items = playbackQueue.items
         guard playbackQueue.isAutoplayEnabled,
               !libraries.isEmpty,
-              let seed = playbackQueue.items.last(where: { $0.source != .autoplay })?.track else { return }
+            let seedIndex = EnsembleQueuePolicy.autoplaySeedIndex(in: items, source: { $0.source })
+        else { return }
+        let seed = items[seedIndex].track
         let catalog = catalog
         let libraries = libraries
         let revision = queueRevision
@@ -2198,11 +2310,11 @@ public final class WatchExperienceModel: ObservableObject {
         sourceAccounts = Self.buildSourceAccounts(from: discoveredServers)
         libraries = (try? catalog.selectedLibraries(from: discoveredServers, fallbackToAllDiscovered: false)) ?? []
         pruneMediaToSelectedLibraries()
-        statusMessage = libraries.isEmpty ? "Enable at least one library." : "Selection saved. Sync selected libraries to refresh."
+        statusMessage = libraries.isEmpty ? "Enable at least one library." : "Selection saved. Refresh to update the library."
     }
 
-    public func syncSelectedLibraries() {
-        guard !isCatalogSyncing else { return }
+    public func refreshSelectedLibraries() {
+        guard !isCatalogRefreshing else { return }
         refresh()
     }
 
@@ -2409,7 +2521,17 @@ public final class WatchExperienceModel: ObservableObject {
         }
         if catalogSnapshot == nil {
             hiddenIdentities = await hiddenMediaCloud.cachedIdentities()
-            if let cached = try? await catalogStore.loadSnapshot(), !Task.isCancelled {
+            let snapshot: EnsemblePlexCatalogSnapshot?
+            do {
+                snapshot = try await catalogStore.loadSnapshot()
+            } catch {
+                guard !Task.isCancelled else { return }
+                isCatalogRefreshing = false
+                bootstrapState = .failed(error.localizedDescription)
+                statusMessage = error.localizedDescription
+                return
+            }
+            if let cached = snapshot, !Task.isCancelled {
                 allCatalogSnapshot = cached
                 applyHiddenMediaFilter()
                 pinnedItemIDs = Set(cached.pins.map { Self.pinIdentity(id: $0.id, sourceKey: $0.sourceKey) })
@@ -2420,13 +2542,13 @@ public final class WatchExperienceModel: ObservableObject {
         Self.logger.info("WATCH_STARTUP cachedAlbums=\(self.catalogSnapshot?.albums.count ?? 0) cachedTracks=\(self.catalogSnapshot?.tracks.count ?? 0) elapsedMs=\(Int((ProcessInfo.processInfo.systemUptime - startTime) * 1000))")
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "EnsembleAutomationDisableNetwork") {
-            isCatalogSyncing = false
+            isCatalogRefreshing = false
             statusMessage = "Using cached library (offline simulation)"
             return
         }
         #endif
-        isCatalogSyncing = true
-        defer { if !Task.isCancelled { isCatalogSyncing = false } }
+        isCatalogRefreshing = true
+        defer { if !Task.isCancelled { isCatalogRefreshing = false } }
         refreshHiddenMedia()
         statusMessage = "Checking iCloud credentials"
 
@@ -2512,7 +2634,7 @@ public final class WatchExperienceModel: ObservableObject {
             return
         }
 
-        statusMessage = "Syncing selected libraries"
+        statusMessage = "Updating library"
         let cachedPins = (allCatalogSnapshot ?? catalogSnapshot)?.pins ?? []
         let pinnedReferences = await cloudPreferences.pinnedReferences()
         let snapshot = try await catalog.refreshSnapshot(

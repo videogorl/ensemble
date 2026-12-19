@@ -10,7 +10,7 @@ public struct ScrollIndex: View {
     let onLetterTap: (String) -> Void
 
     #if os(iOS)
-    @StateObject private var scrollInterrupter = ScrollIndexScrollInterrupter()
+    @State private var scrollInterrupter = ScrollIndexScrollInterrupter()
     #endif
     
     @State private var dragLetter: String?
@@ -27,6 +27,8 @@ public struct ScrollIndex: View {
 
     public static func isVisible(forContainerWidth width: CGFloat) -> Bool {
         #if os(macOS)
+        return false
+        #elseif os(tvOS)
         return false
         #elseif os(iOS)
         guard UIDevice.current.userInterfaceIdiom == .phone else { return false }
@@ -56,6 +58,7 @@ public struct ScrollIndex: View {
             }
             .padding(.vertical, verticalPadding)
 
+            #if !os(tvOS)
             Color.clear
                 .frame(width: hitTargetWidth, height: indexHeight)
                 .contentShape(Rectangle())
@@ -72,6 +75,7 @@ public struct ScrollIndex: View {
                         }
                 )
                 .accessibilityHidden(true)
+            #endif
         }
         .padding(.trailing, EnsembleDesign.Spacing.none)
         #if os(iOS)
@@ -140,7 +144,7 @@ public struct ScrollIndex: View {
 
 #if os(iOS)
 @MainActor
-private final class ScrollIndexScrollInterrupter: ObservableObject {
+private final class ScrollIndexScrollInterrupter {
     weak var probeView: UIView?
 
     func stopDeceleration() {

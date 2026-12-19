@@ -1,8 +1,10 @@
+import EnsembleCloud
 import XCTest
 @testable import EnsembleUI
 import EnsembleCore
 
 final class NavigationRootHelperTests: XCTestCase {
+    #if !os(tvOS) // PhoneBrowseNavigation is not part of the TV app.
     @MainActor
     func testPhoneBrowseRoundTripPreservesRoutesAndHonorsCompactBackNavigation() {
         for (size, expanded) in [
@@ -43,7 +45,7 @@ final class NavigationRootHelperTests: XCTestCase {
         for selection: SidebarSelection in [
             .pin(id: "album", sourceKey: "server/library", type: .album),
             .playlist(id: "playlist", sourceKey: "server/library"),
-            .mergedPlaylist(title: "Mix", isSmart: true), .hidden
+            .mergedPlaylist(title: "Mix", isSmart: true), .cloudPlaylist(id: CloudPlaylistID(uuid: UUID())), .hidden
         ] {
             let coordinator = NavigationCoordinator()
             let tab = selection.correspondingTab ?? .settings
@@ -65,6 +67,7 @@ final class NavigationRootHelperTests: XCTestCase {
         XCTAssertEqual(handoff.enterSidebar(coordinator: coordinator).selection, pin)
         XCTAssertTrue(coordinator.artistsPath.isEmpty)
     }
+    #endif
 
     func testStageFlowOnlyActivatesForEligibleCompactLandscapeWindows() {
         let cases: [(CGSize, Bool, Bool, Bool)] = [
@@ -119,71 +122,11 @@ final class NavigationRootHelperTests: XCTestCase {
         XCTAssertTrue(coordinator.pathSnapshot(for: .artists).isEmpty)
     }
 
-    func testSidebarSelectionMappingForDestinations() {
-        XCTAssertEqual(
-            SidebarSelection.selection(for: .displayArtist(id: "merged:ajr"), fallback: nil),
-            .library(.artists)
-        )
-        XCTAssertEqual(
-            SidebarSelection.selection(for: .displayGenre(id: "merged:rock"), fallback: nil),
-            .library(.genres)
-        )
-        XCTAssertEqual(
-            SidebarSelection.selection(for: .artistDetail(Self.artist()), fallback: nil),
-            .library(.artists)
-        )
-        XCTAssertEqual(
-            SidebarSelection.selection(for: .artist(id: "artist", sourceKey: "server/library"), fallback: nil),
-            .library(.artists)
-        )
-        XCTAssertEqual(
-            SidebarSelection.selection(for: .album(id: "album", sourceKey: nil), fallback: nil),
-            .library(.albums)
-        )
-        XCTAssertEqual(
-            SidebarSelection.selection(for: .albumDetail(.single(Self.album())), fallback: nil),
-            .library(.albums)
-        )
-        XCTAssertEqual(
-            SidebarSelection.selection(for: .playlist(id: "playlist", sourceKey: "server/library"), fallback: nil),
-            .playlist(id: "playlist", sourceKey: "server/library")
-        )
-        XCTAssertEqual(
-            SidebarSelection.selection(for: .playlistDetail(Self.playlist()), fallback: nil),
-            .playlist(id: "playlist", sourceKey: "server/library")
-        )
-        XCTAssertEqual(
-            SidebarSelection.selection(for: .mergedPlaylist(title: "Mix", isSmart: true), fallback: nil),
-            .mergedPlaylist(title: "Mix", isSmart: true)
-        )
-        XCTAssertEqual(
-            SidebarSelection.selection(
-                for: .moodTracks(mood: Mood(id: "focus", key: "/moods/focus", title: "Focus")),
-                fallback: nil
-            ),
-            .library(.home)
-        )
-        XCTAssertEqual(
-            SidebarSelection.selection(for: .searchResults(section: .songs), fallback: nil),
-            .library(.search)
-        )
-        XCTAssertEqual(
-            SidebarSelection.selection(for: .view(.favorites), fallback: nil),
-            .library(.favorites)
-        )
-    }
-
-    func testSidebarSelectionFallsBackForAuxiliaryViewDestinations() {
-        let fallback = SidebarSelection.pin(id: "album", sourceKey: "server/library", type: .album)
-
-        XCTAssertEqual(SidebarSelection.selection(for: .view(.downloads), fallback: fallback), fallback)
-        XCTAssertEqual(SidebarSelection.selection(for: .view(.settings), fallback: nil), .library(.home))
-    }
-
     func testSidebarSelectionCorrespondingTabs() {
         XCTAssertEqual(SidebarSelection.library(.artists).correspondingTab, .artists)
         XCTAssertEqual(SidebarSelection.playlist(id: "playlist", sourceKey: nil).correspondingTab, .playlists)
         XCTAssertEqual(SidebarSelection.mergedPlaylist(title: "Mix", isSmart: false).correspondingTab, .playlists)
+        XCTAssertEqual(SidebarSelection.cloudPlaylist(id: CloudPlaylistID(uuid: UUID())).correspondingTab, .playlists)
         XCTAssertEqual(
             SidebarSelection.pin(id: "artist", sourceKey: "server/library", type: .artist).correspondingTab,
             .artists
@@ -545,48 +488,6 @@ final class NavigationRootHelperTests: XCTestCase {
         XCTAssertEqual(
             SearchView.resultNavigationTab(isMoreSearchRootActive: false),
             .search
-        )
-    }
-
-    func testLegacyNestedNavigationResolvesDestinationAtDepth() {
-        let album = Self.album()
-        let path: [NavigationCoordinator.Destination] = [
-            .view(.albums),
-            .albumDetail(.single(album)),
-            .artist(id: "artist", sourceKey: "server/library")
-        ]
-
-        XCTAssertEqual(NestedNavigationLink.destination(in: path, at: 0), .view(.albums))
-        XCTAssertEqual(
-            NestedNavigationLink.destination(in: path, at: 1),
-            .albumDetail(.single(album))
-        )
-        XCTAssertEqual(
-            NestedNavigationLink.destination(in: path, at: 2),
-            .artist(id: "artist", sourceKey: "server/library")
-        )
-        XCTAssertNil(NestedNavigationLink.destination(in: path, at: 3))
-    }
-
-    func testLegacyNestedNavigationTrimsPathWhenNestedLinkDeactivates() {
-        let album = Self.album()
-        let path: [NavigationCoordinator.Destination] = [
-            .view(.albums),
-            .albumDetail(.single(album)),
-            .artist(id: "artist", sourceKey: "server/library")
-        ]
-
-        XCTAssertEqual(
-            NestedNavigationLink.pathAfterDeactivatingLink(at: 2, in: path),
-            [.view(.albums), .albumDetail(.single(album))]
-        )
-        XCTAssertEqual(
-            NestedNavigationLink.pathAfterDeactivatingLink(at: 1, in: path),
-            [.view(.albums)]
-        )
-        XCTAssertEqual(
-            NestedNavigationLink.pathAfterDeactivatingLink(at: 0, in: path),
-            []
         )
     }
 

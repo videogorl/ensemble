@@ -42,6 +42,15 @@ enum MediaMenuContext: Equatable {
             return false
         }
     }
+
+    var showsInfoSections: Bool {
+        switch self {
+        case .nowPlayingControls, .queue, .history:
+            return false
+        case .library, .detail, .search, .pinned, .sidebar, .miniPlayer, .playlistTrack, .stageFlow:
+            return true
+        }
+    }
 }
 
 /// The supported media item families for shared menu policy.
@@ -57,6 +66,8 @@ enum MediaMenuItemKind: Equatable {
 enum MediaMenuActionID: String, Equatable, Hashable {
     case play
     case shuffle
+    case startTrackRadio
+    case shuffleFromTrack
     case toggleShuffle
     case repeatAll
     case repeatOne
@@ -80,11 +91,13 @@ enum MediaMenuActionID: String, Equatable, Hashable {
     case shareEnsembleLink
     case shareLink
     case shareAudioFile
+    case sharePlaylist
     case removeFromPlaylist
     case removeFromQueue
     case deleteTrack
     case deleteAlbum
     case deletePlaylist
+    case leavePlaylist
 }
 
 enum MediaMenuSectionID: String, Equatable, Hashable {
@@ -133,6 +146,8 @@ struct MediaMenuLabel: Equatable {
 struct MediaMenuHandlers {
     var play: (() -> Void)?
     var shuffle: (() -> Void)?
+    var startTrackRadio: (() -> Void)?
+    var shuffleFromTrack: (() -> Void)?
     var toggleShuffle: (() -> Void)?
     var repeatAll: (() -> Void)?
     var repeatOne: (() -> Void)?
@@ -155,17 +170,21 @@ struct MediaMenuHandlers {
     var shareEnsembleLink: (() -> Void)?
     var shareLink: (() -> Void)?
     var shareAudioFile: (() -> Void)?
+    var sharePlaylist: (() -> Void)?
     var removeFromPlaylist: (() -> Void)?
     var removeFromQueue: (() -> Void)?
     var deleteTrack: (() -> Void)?
     var deleteAlbum: (() -> Void)?
     var deletePlaylist: (() -> Void)?
+    var leavePlaylist: (() -> Void)?
     var toggleHidden: (() -> Void)?
 
     func handler(for actionID: MediaMenuActionID) -> (() -> Void)? {
         switch actionID {
         case .play: return play
         case .shuffle: return shuffle
+        case .startTrackRadio: return startTrackRadio
+        case .shuffleFromTrack: return shuffleFromTrack
         case .toggleShuffle: return toggleShuffle
         case .repeatAll: return repeatAll
         case .repeatOne: return repeatOne
@@ -189,11 +208,13 @@ struct MediaMenuHandlers {
         case .shareEnsembleLink: return shareEnsembleLink
         case .shareLink: return shareLink
         case .shareAudioFile: return shareAudioFile
+        case .sharePlaylist: return sharePlaylist
         case .removeFromPlaylist: return removeFromPlaylist
         case .removeFromQueue: return removeFromQueue
         case .deleteTrack: return deleteTrack
         case .deleteAlbum: return deleteAlbum
         case .deletePlaylist: return deletePlaylist
+        case .leavePlaylist: return leavePlaylist
         }
     }
 }
@@ -217,8 +238,12 @@ struct MediaMenuAvailability: Equatable {
     var canDelete = true
     var canRename = true
     var canEditPlaylist = true
+    var canSharePlaylist = false
+    var canLeavePlaylist = false
     var canRemoveFromPlaylist = true
     var canRemoveFromQueue = true
+    /// The song came from a playlist it can leave, outside a playlist's own track list.
+    var canRemoveFromOriginPlaylist = false
     var itemActions: [MediaMenuActionID: EnsembleDomain.MusicItemActionAvailability] = [:]
 
     static let full = MediaMenuAvailability(
@@ -246,16 +271,35 @@ struct MediaMenuAvailability: Equatable {
 /// Runtime values used by labels once an action is selected by the catalog.
 struct MediaMenuState: Equatable {
     var recentPlaylistTitle: String?
+    /// The playlist the song would leave; unnamed, the label is generic.
+    var removeFromPlaylistTitle: String?
     var isFavorited = false
     var isDownloaded = false
     var isPinned = false
     var isHidden = false
+    var isSharingActive = false
     var hideRequiresSourceSelection = false
     var isShuffleEnabled = false
     var repeatMode: RepeatMode = .off
 }
 
 /// Shared policy for media menu action order, grouping, and context gating.
+#if os(tvOS)
+// The TV app has no downloads and no share sheet.
+private let platformSupportsDownloads = false
+private let platformSupportsSharing = false
+#else
+private let platformSupportsDownloads = true
+private let platformSupportsSharing = true
+#endif
+
+#if os(iOS)
+// The rating row replaces the Favorite item on iPhone and iPad.
+private let platformShowsFavoriteItem = false
+#else
+private let platformShowsFavoriteItem = true
+#endif
+
 enum MediaMenuCatalog {
     static func sections(
         for itemKind: MediaMenuItemKind,
@@ -307,7 +351,7 @@ enum MediaMenuCatalog {
         availability: MediaMenuAvailability
     ) -> [MediaMenuSection] {
         var sections: [MediaMenuSection] = [
-            section(.playback, [.playNext, .playLast])
+            section(.playback, context.allowsTrackEditing ? [.startTrackRadio, .shuffleFromTrack, .playNext, .playLast] : [.playNext, .playLast])
         ]
 
         var playlistActions: [MediaMenuActionID] = []
@@ -318,7 +362,7 @@ enum MediaMenuCatalog {
             playlistActions.append(.addToRecentPlaylist)
         }
         playlistActions.append(.addToPlaylist)
-        if availability.canFavorite {
+        if availability.canFavorite && platformShowsFavoriteItem {
             playlistActions.append(.favorite)
         }
         sections.append(section(.playlist, playlistActions))
@@ -333,13 +377,13 @@ enum MediaMenuCatalog {
         sections.append(section(.navigation, navigationActions))
 
         var shareActions: [MediaMenuActionID] = []
-        if availability.canShareEnsembleLink {
+        if availability.canShareEnsembleLink && platformSupportsSharing {
             shareActions.append(.shareEnsembleLink)
         }
-        if availability.canShareLink {
+        if availability.canShareLink && platformSupportsSharing {
             shareActions.append(.shareLink)
         }
-        if availability.canShareAudioFile {
+        if availability.canShareAudioFile && platformSupportsSharing {
             shareActions.append(.shareAudioFile)
         }
         sections.append(section(.sharing, shareActions))
@@ -348,12 +392,17 @@ enum MediaMenuCatalog {
             sections.append(section(.transport, [.toggleShuffle, .repeatAll, .repeatOne]))
         }
 
-        if case .playlistTrack(let canRemove) = context, canRemove, availability.canRemoveFromPlaylist {
-            sections.append(section(.destructive, [.removeFromPlaylist], role: .destructive))
-        }
-
+        var removalActions: [MediaMenuActionID] = []
         if case .queue(let canRemove) = context, canRemove, availability.canRemoveFromQueue {
-            sections.append(section(.destructive, [.removeFromQueue], role: .destructive))
+            removalActions.append(.removeFromQueue)
+        }
+        if case .playlistTrack(let canRemove) = context {
+            if canRemove, availability.canRemoveFromPlaylist { removalActions.append(.removeFromPlaylist) }
+        } else if availability.canRemoveFromOriginPlaylist {
+            removalActions.append(.removeFromPlaylist)
+        }
+        if !removalActions.isEmpty {
+            sections.append(section(.destructive, removalActions, role: .destructive))
         }
 
         var managementActions: [MediaMenuActionID] = []
@@ -393,10 +442,10 @@ enum MediaMenuCatalog {
         sections.append(section(.navigation, navigationActions))
 
         var shareActions: [MediaMenuActionID] = []
-        if availability.canShareEnsembleLink {
+        if availability.canShareEnsembleLink && platformSupportsSharing {
             shareActions.append(.shareEnsembleLink)
         }
-        if availability.canShareLink {
+        if availability.canShareLink && platformSupportsSharing {
             shareActions.append(.shareLink)
         }
         if !shareActions.isEmpty {
@@ -404,7 +453,7 @@ enum MediaMenuCatalog {
         }
 
         var offlinePinning: [MediaMenuActionID] = []
-        if availability.canDownload {
+        if availability.canDownload && platformSupportsDownloads {
             offlinePinning.append(.download)
         }
         if availability.canPin {
@@ -436,7 +485,7 @@ enum MediaMenuCatalog {
         ]
 
         var offlinePinning: [MediaMenuActionID] = []
-        if availability.canDownload {
+        if availability.canDownload && platformSupportsDownloads {
             offlinePinning.append(.download)
         }
         if availability.canPin {
@@ -444,7 +493,7 @@ enum MediaMenuCatalog {
         }
         sections.append(section(.offline, offlinePinning))
 
-        if availability.canShareEnsembleLink {
+        if availability.canShareEnsembleLink && platformSupportsSharing {
             sections.append(section(.sharing, [.shareEnsembleLink]))
         }
 
@@ -463,11 +512,12 @@ enum MediaMenuCatalog {
         availability: MediaMenuAvailability
     ) -> [MediaMenuSection] {
         var sections = [
-            section(.playback, [.play, .shuffle, .playNext, .playLast])
+            section(.playback, [.play, .shuffle, .playNext, .playLast]),
+            section(.playlist, [.addToPlaylist])
         ]
 
         var offlinePinning: [MediaMenuActionID] = []
-        if availability.canDownload {
+        if availability.canDownload && platformSupportsDownloads {
             offlinePinning.append(.download)
         }
         if availability.canPin {
@@ -475,9 +525,14 @@ enum MediaMenuCatalog {
         }
         sections.append(section(.offline, offlinePinning))
 
-        if availability.canShareEnsembleLink {
-            sections.append(section(.sharing, [.shareEnsembleLink]))
+        var sharing: [MediaMenuActionID] = []
+        if availability.canShareEnsembleLink && platformSupportsSharing {
+            sharing.append(.shareEnsembleLink)
         }
+        if availability.canSharePlaylist && platformSupportsSharing {
+            sharing.append(.sharePlaylist)
+        }
+        sections.append(section(.sharing, sharing))
 
         var management: [MediaMenuActionID] = []
         if availability.canGetInfo {
@@ -493,7 +548,10 @@ enum MediaMenuCatalog {
         if context.allowsPlaylistManagement, availability.canDelete {
             management.append(.deletePlaylist)
         }
-        sections.append(section(.management, management, destructive: [.deletePlaylist]))
+        if context.allowsPlaylistManagement, availability.canLeavePlaylist {
+            management.append(.leavePlaylist)
+        }
+        sections.append(section(.management, management, destructive: [.deletePlaylist, .leavePlaylist]))
         return sections.filter { !$0.actions.isEmpty }
     }
 
@@ -502,16 +560,16 @@ enum MediaMenuCatalog {
         context: MediaMenuContext,
         availability: MediaMenuAvailability
     ) -> [MediaMenuSection] {
-        var sections = [
-            section(.playback, [.play, .shuffle, .playNext, .playLast]),
-            section(.offline, [.download])
-        ]
+        var sections = [section(.playback, [.play, .shuffle, .playNext, .playLast]), section(.playlist, [.addToPlaylist])]
+        if platformSupportsDownloads {
+            sections.append(section(.offline, [.download]))
+        }
 
         if context == .pinned || context == .sidebar {
             sections.append(section(.pinning, [.unpinAll], role: .destructive))
         }
 
-        if availability.canShareEnsembleLink {
+        if availability.canShareEnsembleLink && platformSupportsSharing {
             sections.append(section(.sharing, [.shareEnsembleLink]))
         }
 
@@ -593,6 +651,10 @@ extension MediaMenuActionDescriptor {
             return MediaMenuLabel(title: "Play", systemImage: EnsembleDesign.Icon.play)
         case .shuffle:
             return MediaMenuLabel(title: "Shuffle", systemImage: EnsembleDesign.Icon.shuffle)
+        case .startTrackRadio:
+            return MediaMenuLabel(title: "Start Track Radio", systemImage: EnsembleDesign.Icon.radio)
+        case .shuffleFromTrack:
+            return MediaMenuLabel(title: "Shuffle from Here", systemImage: EnsembleDesign.Icon.shuffle)
         case .toggleShuffle:
             return MediaMenuLabel(
                 title: state.isShuffleEnabled ? "Turn Shuffle Off" : "Turn Shuffle On",
@@ -630,7 +692,7 @@ extension MediaMenuActionDescriptor {
         case .editMetadata:
             return MediaMenuLabel(title: "Edit Metadata…", systemImage: EnsembleDesign.Icon.edit)
         case .rename:
-            return MediaMenuLabel(title: "Rename…", systemImage: EnsembleDesign.Icon.edit)
+            return MediaMenuLabel(title: "Edit Details…", systemImage: EnsembleDesign.Icon.edit)
         case .editPlaylist:
             return MediaMenuLabel(title: "Edit Playlist…", systemImage: EnsembleDesign.Icon.editPlaylist)
         case .download:
@@ -661,8 +723,17 @@ extension MediaMenuActionDescriptor {
             return MediaMenuLabel(title: "Share Link…", systemImage: EnsembleDesign.Icon.shareLink)
         case .shareAudioFile:
             return MediaMenuLabel(title: "Share Audio File…", systemImage: EnsembleDesign.Icon.shareAudioFile)
+        case .sharePlaylist:
+            return MediaMenuLabel(
+                title: state.isSharingActive ? "Manage Sharing…" : "Share Playlist…",
+                systemImage: state.isSharingActive
+                    ? "person.crop.circle.badge.checkmark" : "person.crop.circle.badge.plus"
+            )
         case .removeFromPlaylist:
-            return MediaMenuLabel(title: "Remove from Playlist", systemImage: EnsembleDesign.Icon.removeFromPlaylist)
+            return MediaMenuLabel(
+                title: MediaActionLabel.removeFromPlaylistTitle(named: state.removeFromPlaylistTitle),
+                systemImage: EnsembleDesign.Icon.removeFromPlaylist
+            )
         case .removeFromQueue:
             return MediaMenuLabel(title: "Remove from Queue", systemImage: EnsembleDesign.Icon.removeCircle)
         case .deleteTrack:
@@ -671,8 +742,13 @@ extension MediaMenuActionDescriptor {
             return MediaMenuLabel(title: "Delete Album", systemImage: EnsembleDesign.Icon.delete)
         case .deletePlaylist:
             return MediaMenuLabel(title: "Delete Playlist", systemImage: EnsembleDesign.Icon.delete)
+        case .leavePlaylist:
+            return MediaMenuLabel(title: "Leave", systemImage: "rectangle.portrait.and.arrow.right")
         }
     }
+
+    /// Stable per action, for tests and automation.
+    var accessibilityIdentifier: String { "menu.\(id.rawValue)" }
 
     private var sharedDescriptor: EnsembleMediaActionDescriptor? {
         guard let action = id.ensembleAction else { return nil }
@@ -683,6 +759,8 @@ extension MediaMenuActionDescriptor {
         switch id {
         case .play: return .play
         case .shuffle: return .shuffle
+        case .startTrackRadio: return .startTrackRadio
+        case .shuffleFromTrack: return .shuffleFromTrack
         case .toggleShuffle: return .toggleShuffle(isEnabled: state.isShuffleEnabled)
         case .repeatAll: return .repeatAll(isEnabled: state.repeatMode == .all)
         case .repeatOne: return .repeatOne(isEnabled: state.repeatMode == .one)
@@ -712,21 +790,30 @@ extension MediaMenuActionDescriptor {
         case .shareEnsembleLink: return .shareEnsembleLink
         case .shareLink: return .shareLink
         case .shareAudioFile: return .shareAudioFile
-        case .removeFromPlaylist: return .removeFromPlaylist
+        case .sharePlaylist: return .sharePlaylist(isActive: state.isSharingActive)
+        case .removeFromPlaylist: return .removeFromPlaylist(named: state.removeFromPlaylistTitle)
         case .removeFromQueue: return .removeFromQueue
         case .deleteTrack: return .deleteTrack
         case .deleteAlbum: return .deleteAlbum
         case .deletePlaylist: return .deletePlaylist
+        case .leavePlaylist: return .leavePlaylist
         }
     }
 }
 
 struct SwiftUIMediaMenuRenderer: View {
+    var info: MediaMenuInfoSections?
+    var rating: MediaRatingControl?
     let sections: [MediaMenuSection]
     let state: MediaMenuState
     let handlers: MediaMenuHandlers
 
     var body: some View {
+        #if os(iOS)
+        if let rating {
+            MediaRatingMenuRow(control: rating)
+        }
+        #endif
         ForEach(renderableSections, id: \.id) { section in
             Section {
                 ForEach(section.actions, id: \.id) { descriptor in
@@ -735,13 +822,17 @@ struct SwiftUIMediaMenuRenderer: View {
                         Button(role: descriptor.role == .destructive ? .destructive : nil) {
                             handler()
                         } label: {
-                            MediaActionLabel(kind: labelKind)
+                            MediaActionLabel(kind: labelKind, subtitle: descriptor.availability.reason)
                         }
                         .disabled(!descriptor.availability.isAvailable)
                         .accessibilityHint(descriptor.availability.reason ?? "")
+                        .accessibilityIdentifier(descriptor.accessibilityIdentifier)
                     }
                 }
             }
+        }
+        if let info {
+            info
         }
     }
 
@@ -753,11 +844,13 @@ struct SwiftUIMediaMenuRenderer: View {
 #if canImport(UIKit)
 enum UIKitMediaMenuRenderer {
     static func contextMenu(
+        ratingRow: UIMenu? = nil,
         sections: [MediaMenuSection],
         state: MediaMenuState,
-        handlers: MediaMenuHandlers
+        handlers: MediaMenuHandlers,
+        infoSections: [MediaMenuInfoSection] = []
     ) -> UIMenu? {
-        let children = MediaMenuCatalog.renderableSections(sections, state: state, handlers: handlers).map { section in
+        let sectionMenus = MediaMenuCatalog.renderableSections(sections, state: state, handlers: handlers).map { section in
             UIMenu(
                 title: "",
                 options: .displayInline,
@@ -768,7 +861,7 @@ enum UIKitMediaMenuRenderer {
                     if !descriptor.availability.isAvailable {
                         attributes.insert(.disabled)
                     }
-                    return UIAction(
+                    let action = UIAction(
                         title: label.title,
                         subtitle: descriptor.availability.reason,
                         image: UIImage(systemName: label.systemImage),
@@ -776,10 +869,27 @@ enum UIKitMediaMenuRenderer {
                     ) { _ in
                         handler()
                     }
+                    action.accessibilityIdentifier = descriptor.accessibilityIdentifier
+                    return action
                 }
             )
         }
 
+        let infoMenus = infoSections.map { section in
+            UIMenu(
+                title: section.title,
+                options: .displayInline,
+                children: section.rows.map { row in
+                    UIAction(
+                        title: row.title,
+                        subtitle: row.subtitle,
+                        attributes: .disabled
+                    ) { _ in }
+                }
+            )
+        }
+
+        let children = [ratingRow].compactMap { $0 } + sectionMenus + infoMenus
         return children.isEmpty ? nil : UIMenu(children: children)
     }
 }
@@ -790,7 +900,8 @@ enum AppKitMediaMenuRenderer {
     static func contextMenu(
         sections: [MediaMenuSection],
         state: MediaMenuState,
-        handlers: MediaMenuHandlers
+        handlers: MediaMenuHandlers,
+        infoSections: [MediaMenuInfoSection] = []
     ) -> NSMenu? {
         let menu = NSMenu()
 
@@ -803,6 +914,18 @@ enum AppKitMediaMenuRenderer {
                 item.image = NSImage(systemSymbolName: label.systemImage, accessibilityDescription: label.title)
                 item.isEnabled = descriptor.availability.isAvailable
                 item.toolTip = descriptor.availability.reason
+                item.setAccessibilityIdentifier(descriptor.accessibilityIdentifier)
+                menu.addItem(item)
+            }
+        }
+
+        for section in infoSections {
+            addSeparatorIfNeeded(to: menu)
+            menu.addItem(.sectionHeader(title: section.title))
+            for row in section.rows {
+                let item = NSMenuItem(title: row.title, action: nil, keyEquivalent: "")
+                item.subtitle = row.subtitle
+                item.isEnabled = false
                 menu.addItem(item)
             }
         }

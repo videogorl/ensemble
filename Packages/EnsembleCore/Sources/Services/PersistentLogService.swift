@@ -1,6 +1,9 @@
 import EnsembleAPI
+import EnsembleCloud
 import EnsemblePersistence
+import EnsembleSupport
 import Foundation
+import Observation
 import OSLog
 
 // MARK: - Log Session Model
@@ -13,28 +16,70 @@ public struct LogSession: Identifiable, Equatable {
     public let fileSize: Int64
 }
 
+// MARK: - Launch Kind
+
+/// How the process was started, recorded on the first line of a session log so a log can be read as a
+/// foreground launch or as the cost of a background request.
+///
+/// `UIApplication.applicationState` is `.background` inside `didFinishLaunching` of a scene-based app even for a
+/// foreground launch (no scene exists yet), so a plain launch cannot be told from an intent or system launch
+/// there. It stays `.noLaunchRequest` until a window scene posts `UIScene.willEnterForegroundNotification`,
+/// which only a process shown to the user receives.
+public enum ProcessLaunchKind: String, Equatable {
+    /// A window scene entered the foreground: the user is launching or opening the app.
+    case foregroundScene = "foreground scene"
+    case userActivity = "user activity (Spotlight or Handoff)"
+    case url = "URL"
+    case remoteNotification = "remote notification"
+    /// No launch option and no foreground scene yet: a plain launch, an App Intent, SiriKit, a background
+    /// refresh or other system work. A foreground scene resolves it; otherwise the request that follows logs its origin.
+    case noLaunchRequest = "no launch request yet (a foreground scene or the request that follows resolves it)"
+
+    /// Picks the most specific kind from the launch options UIKit supplies.
+    public static func classify(
+        hasUserActivity: Bool, hasURL: Bool, hasRemoteNotification: Bool
+    ) -> ProcessLaunchKind {
+        if hasUserActivity { return .userActivity }
+        if hasURL { return .url }
+        if hasRemoteNotification { return .remoteNotification }
+        return .noLaunchRequest
+    }
+
+    /// Whether launch work may start at `didFinishLaunching`. A user activity or URL is a user action. A remote
+    /// notification is foreground only when the user opened it: a silent push launches the process in the
+    /// background with the same launch option. Anything else waits for a foreground scene.
+    public func isForegroundLaunch(applicationIsBackground: Bool) -> Bool {
+        switch self {
+        case .userActivity, .url: return true
+        case .remoteNotification: return !applicationIsBackground
+        case .foregroundScene, .noLaunchRequest: return false
+        }
+    }
+}
+
 // MARK: - PersistentLogService
 
 #if !os(watchOS)
 
 /// Manages persistent session logging by writing log entries to disk in real-time.
-/// Each app session gets its own log file; the service keeps the last 5 sessions
+/// Each app session gets its own log file; the service keeps the last 15 sessions
 /// and provides UI access for viewing, sharing, and deleting log files.
 ///
 /// Thread-safe: logger callbacks fire from any thread; file writes serialize
 /// on a private DispatchQueue. Force-quit safe: writes go through the OS write
 /// buffer and are flushed periodically via synchronizeFile().
 @MainActor
-public final class PersistentLogService: ObservableObject {
+@Observable
+public final class PersistentLogService {
 
     // MARK: - Published State
 
-    @Published public private(set) var sessions: [LogSession] = []
+    public private(set) var sessions: [LogSession] = []
 
     // MARK: - Configuration
 
     /// Maximum number of session files to retain on disk.
-    private static let maxSessions = 5
+    private static let maxSessions = 15
 
     /// UserDefaults key for the logging toggle.
     nonisolated public static let enabledDefaultsKey = "persistentLoggingEnabled"
@@ -58,10 +103,7 @@ public final class PersistentLogService: ObservableObject {
 
     /// Directory where session log files are stored.
     private static let logsDirectory: URL = {
-        let appSupport = FileManager.default.urls(
-            for: .applicationSupportDirectory, in: .userDomainMask
-        )[0]
-        let logsDir = appSupport
+        let logsDir = EnsembleDirectories.applicationSupport
             .appendingPathComponent("Ensemble", isDirectory: true)
             .appendingPathComponent("Logs", isDirectory: true)
         try? FileManager.default.createDirectory(
@@ -99,10 +141,11 @@ public final class PersistentLogService: ObservableObject {
 
     // MARK: - Session Lifecycle
 
-    /// Start a new logging session. Called once per app launch.
-    /// Creates a new log file and writes a header with device/app info.
-    public func startSession() {
-        guard isEnabled else { return }
+    /// Start a new logging session. Called once per process, at launch, for every launch kind; later calls
+    /// while a session is open do nothing. Creates a new log file and writes a header with device/app info,
+    /// naming how the process was launched on its first line.
+    public func startSession(launch: ProcessLaunchKind? = nil) {
+        guard isEnabled, currentSessionURL == nil else { return }
 
         let now = Date()
         let filename = "session-\(Self.filenameDateFormatter.string(from: now)).log"
@@ -110,7 +153,7 @@ public final class PersistentLogService: ObservableObject {
         currentSessionURL = fileURL
 
         // Build session header
-        let header = buildSessionHeader(startDate: now)
+        let header = buildSessionHeader(startDate: now, launch: launch)
 
         writer.open(fileURL: fileURL, header: header)
 
@@ -208,6 +251,8 @@ public final class PersistentLogService: ObservableObject {
 
         // EnsemblePersistence logger (imported at top of file)
         EnsemblePersistence.EnsembleLogger.fileLogHandler = handler
+
+        EnsembleCloudLogger.fileLogHandler = handler
     }
 
     /// Returns the log handler closure for external callers to wire
@@ -219,12 +264,12 @@ public final class PersistentLogService: ObservableObject {
     // MARK: - Private Helpers
 
     /// Build the header block written at the top of each session file.
-    private func buildSessionHeader(startDate: Date) -> String {
+    private func buildSessionHeader(startDate: Date, launch: ProcessLaunchKind?) -> String {
         let displayFormatter = DateFormatter()
         displayFormatter.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
         displayFormatter.locale = Locale(identifier: "en_US_POSIX")
 
-        var header = "Ensemble Session Log\n"
+        var header = "Ensemble Session Log (launch: \(launch?.rawValue ?? "logging enabled during run"))\n"
         header += "Session start: \(displayFormatter.string(from: startDate))\n"
         header += "Device: \(deviceDescription())\n"
         header += "App version: \(appVersionString)\n"
@@ -271,7 +316,7 @@ public final class PersistentLogService: ObservableObject {
 
     /// Human-readable device description for the session header.
     private func deviceDescription() -> String {
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
         var systemInfo = utsname()
         uname(&systemInfo)
         let machine = withUnsafePointer(to: &systemInfo.machine) {
@@ -280,7 +325,12 @@ public final class PersistentLogService: ObservableObject {
             }
         }
         let version = ProcessInfo.processInfo.operatingSystemVersion
-        return "\(machine) (iOS \(version.majorVersion).\(version.minorVersion).\(version.patchVersion))"
+        #if os(tvOS)
+        let platform = "tvOS"
+        #else
+        let platform = "iOS"
+        #endif
+        return "\(machine) (\(platform) \(version.majorVersion).\(version.minorVersion).\(version.patchVersion))"
         #elseif os(macOS)
         let version = ProcessInfo.processInfo.operatingSystemVersion
         return "macOS \(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
@@ -388,14 +438,15 @@ private final class LogFileWriter: @unchecked Sendable {
 
 /// No-op stub for watchOS where persistent logging is not supported.
 @MainActor
-public final class PersistentLogService: ObservableObject {
-    @Published public private(set) var sessions: [LogSession] = []
+@Observable
+public final class PersistentLogService {
+    public private(set) var sessions: [LogSession] = []
     public var isEnabled: Bool {
         get { false }
         set { }
     }
     public init() {}
-    public func startSession() {}
+    public func startSession(launch: ProcessLaunchKind? = nil) {}
     public func endSession() {}
     public func loadSessions() {}
     public func deleteSession(_ session: LogSession) {}

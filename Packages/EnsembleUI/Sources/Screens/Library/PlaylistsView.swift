@@ -3,15 +3,6 @@ import EnsembleCore
 import Combine
 import SwiftUI
 
-private extension Notification.Name {
-    static let playlistDeletionStarted = Notification.Name("playlistDeletionStarted")
-    static let playlistDeletionSucceeded = Notification.Name("playlistDeletionSucceeded")
-    static let playlistDeletionFailed = Notification.Name("playlistDeletionFailed")
-    static let playlistRenameStarted = Notification.Name("playlistRenameStarted")
-    static let playlistRenameSucceeded = Notification.Name("playlistRenameSucceeded")
-    static let playlistRenameFailed = Notification.Name("playlistRenameFailed")
-}
-
 private enum PlaylistMutationEvent {
     case deletionStarted(playlistIdentity: String)
     case deletionSucceeded(playlistIdentity: String)
@@ -20,59 +11,57 @@ private enum PlaylistMutationEvent {
     case renameSucceeded(playlistIdentity: String, newTitle: String)
     case renameFailed(playlistIdentity: String)
 
+    private static let notificationName = Notification.Name("playlistMutationEvent")
+
     static var publisher: AnyPublisher<PlaylistMutationEvent, Never> {
-        Publishers.MergeMany([
-            notificationPublisher(for: .playlistDeletionStarted) { note in
-                guard let playlistIdentity = note.playlistIdentity else { return nil }
-                return .deletionStarted(playlistIdentity: playlistIdentity)
-            },
-            notificationPublisher(for: .playlistDeletionSucceeded) { note in
-                guard let playlistIdentity = note.playlistIdentity else { return nil }
-                return .deletionSucceeded(playlistIdentity: playlistIdentity)
-            },
-            notificationPublisher(for: .playlistDeletionFailed) { note in
-                guard let playlistIdentity = note.playlistIdentity else { return nil }
-                return .deletionFailed(playlistIdentity: playlistIdentity)
-            },
-            notificationPublisher(for: .playlistRenameStarted) { note in
-                guard let playlistIdentity = note.playlistIdentity,
-                      let newTitle = note.newTitle else {
-                    return nil
-                }
-                return .renameStarted(playlistIdentity: playlistIdentity, newTitle: newTitle)
-            },
-            notificationPublisher(for: .playlistRenameSucceeded) { note in
-                guard let playlistIdentity = note.playlistIdentity,
-                      let newTitle = note.newTitle else {
-                    return nil
-                }
-                return .renameSucceeded(playlistIdentity: playlistIdentity, newTitle: newTitle)
-            },
-            notificationPublisher(for: .playlistRenameFailed) { note in
-                guard let playlistIdentity = note.playlistIdentity else { return nil }
-                return .renameFailed(playlistIdentity: playlistIdentity)
-            }
-        ])
-        .eraseToAnyPublisher()
+        NotificationCenter.default.publisher(for: notificationName)
+            .compactMap { $0.object as? PlaylistMutationEvent }
+            .eraseToAnyPublisher()
     }
 
-    private static func notificationPublisher(
-        for name: Notification.Name,
-        transform: @escaping (Notification) -> PlaylistMutationEvent?
-    ) -> AnyPublisher<PlaylistMutationEvent, Never> {
-        NotificationCenter.default.publisher(for: name)
-            .compactMap(transform)
-            .eraseToAnyPublisher()
+    func post() {
+        NotificationCenter.default.post(name: Self.notificationName, object: self)
     }
 }
 
-private extension Notification {
-    var playlistIdentity: String? {
-        userInfo?["playlistIdentity"] as? String
-    }
+/// What the New Playlist controls offer. The Shared Playlist options are hidden when iCloud can't hold them
+/// (signed out, iCloud Sync off, no CloudKit) and disabled while the account check is unfinished.
+private struct PlaylistCreateOptions: Equatable {
+    /// Offer a source playlist. Without sources it is hidden, unless Shared Playlists are hidden too (the sheet then explains).
+    let offersSource: Bool
+    let offersShared: Bool
+    /// The account generation under which the Shared Playlist control was shown.
+    let sharedGeneration: Int?
 
-    var newTitle: String? {
-        userInfo?["newTitle"] as? String
+    @MainActor
+    init(hasSources: Bool, service: CloudPlaylistService) {
+        offersShared = service.editBlockedReason() == nil
+        sharedGeneration = offersShared ? service.generation : nil
+        offersSource = hasSources || !offersShared
+    }
+}
+
+struct PlaylistBrowseControls: View {
+    @Bindable var viewModel: PlaylistViewModel
+    fileprivate let options: PlaylistCreateOptions
+    let onNewPlaylist: () -> Void
+    let onNewShared: (Int) -> Void
+
+    var body: some View {
+        PlaylistsNewButton(options: options, onNewPlaylist: onNewPlaylist, onNewShared: onNewShared)
+        EnsembleBrowseSortMenu(
+            model: viewModel,
+            options: PlaylistSortOption.allCases,
+            option: \.playlistSortOption,
+            filterOptions: \.filterOptions,
+            toggles: [("Shared Playlists Only", $viewModel.filterOptions.showsSharedPlaylistsOnly)],
+            grouping: EnsembleBrowseGrouping(
+                "Group By",
+                options: PlaylistGrouping.allCases.map { ($0.title, $0) },
+                selection: $viewModel.filterOptions.groupBy
+            )
+        )
+        .accessibilityLabel("Sort Playlists")
     }
 }
 
@@ -82,70 +71,45 @@ public struct PlaylistsView: View {
         case selectionColumn
     }
 
-    @StateObject private var viewModel: PlaylistViewModel
+    @State private var viewModel: PlaylistViewModel
     let nowPlayingVM: NowPlayingViewModel
     private let presentationMode: PresentationMode
     private let externalSelectedPlaylist: Binding<DisplayPlaylist?>?
     @State private var localSelectedPlaylist: DisplayPlaylist?
+    @State private var cloudSurfaceID = UUID()
+    /// Whether a pushed page or another tab covers this list, and the Shared Playlist account generation it saw then.
+    @State private var isCovered = false
+    @State private var coveredGeneration: Int?
     @State private var pendingDeletionPlaylistIdentities: Set<String> = []
     @State private var playlistPendingSwipeDelete: Playlist?
-    @State private var deletingToastIDsByPlaylistIdentity: [String: UUID] = [:]
-    @State private var creatingPlaylistToastID: UUID?
     @State private var playlistForEditSheet: Playlist?
     @State private var libraryItemInfoRequest: LibraryItemInfoRequest?
-    @State private var showCreatePlaylistPush = false
-    @State private var renamePushPlaylists: [Playlist] = []
-    @State private var renamePushPlaylistTitle = ""
-    // Cached merge-aware playlist list — avoids recomputing grouping on every body evaluation
+    @State private var detailsTarget: PlaylistDetailsTarget?
+    @State private var sharedDeleting: SharedPlaylistActionTarget?
+    @State private var sharedLeaving: SharedPlaylistActionTarget?
+    @State private var playlistActionRequest: PlaylistActionPresentationRequest?
+    @State private var sourceCreate: SourceCreateRequest?
+    @State private var sharedCreate: SharedCreateRequest?
+    @State private var sharedCreateName = ""
+    @State private var isCreatingShared = false
+    // Frozen during a server refresh so partial projections can't drop rows or clear the selection.
     @State private var cachedDisplayedPlaylists: [DisplayPlaylist]?
-    @State private var isRestoringCloudSources = DependencyContainer.shared.accountManager.isAwaitingCloudSources
-    @State private var demoModeEnabled = DependencyContainer.shared.settingsManager.demoModeEnabled
-    private let settingsManager = DependencyContainer.shared.settingsManager
-    private let accountManager = DependencyContainer.shared.accountManager
-    private let syncCoordinator = DependencyContainer.shared.syncCoordinator
-    @Environment(\.dependencies) private var deps
-    @EnvironmentObject private var sourceActionPresenter: MediaSourceActionPresenter
+    private var isRestoringCloudSources: Bool { deps.accountManager.isAwaitingCloudSources }
+    private var demoModeEnabled: Bool { deps.settingsManager.demoModeEnabled }
+    @Environment(DependencyContainer.self) private var deps
+    private var settingsManager: SettingsManager { deps.settingsManager }
+    private var accountManager: AccountManager { deps.accountManager }
+    private var syncCoordinator: SyncCoordinator { deps.syncCoordinator }
+    @Environment(MediaSourceActionPresenter.self) private var sourceActionPresenter
     @Environment(\.isStageFlowActive) private var rootStageFlowActive
-    @EnvironmentObject private var navigationCoordinator: NavigationCoordinator
+    @Environment(NavigationCoordinator.self) private var navigationCoordinator
 
     private var isStageFlowActive: Bool {
         presentationMode == .compactRoot && rootStageFlowActive
     }
 
     private var shouldShowPlaylistSearch: Bool {
-        guard !isStageFlowActive else { return false }
-        #if os(macOS)
-        return selectedPlaylist == nil
-        #else
-        return true
-        #endif
-    }
-
-    private var playlistSortMenu: some View {
-        Menu {
-            ForEach(PlaylistSortOption.allCases, id: \.self) { option in
-                Button {
-                    if viewModel.playlistSortOption == option {
-                        viewModel.filterOptions.sortDirection =
-                            viewModel.filterOptions.sortDirection == .ascending ? .descending : .ascending
-                    } else {
-                        viewModel.playlistSortOption = option
-                        viewModel.filterOptions.sortDirection = option.defaultDirection
-                    }
-                } label: {
-                    HStack {
-                        Text(option.rawValue)
-                        if viewModel.playlistSortOption == option {
-                            Image(systemName: viewModel.filterOptions.sortDirection == .ascending
-                                  ? EnsembleDesign.Icon.chevronUp : EnsembleDesign.Icon.chevronDown)
-                        }
-                    }
-                }
-            }
-        } label: {
-            Label("Sort By", systemImage: EnsembleDesign.Icon.sort)
-        }
-        .accessibilityLabel("Sort Playlists")
+        !isStageFlowActive
     }
 
     private func filteredDisplayedPlaylists(_ displayPlaylists: [DisplayPlaylist]) -> [DisplayPlaylist] {
@@ -186,14 +150,8 @@ public struct PlaylistsView: View {
         case .deletionFailed(let playlistIdentity):
             pendingDeletionPlaylistIdentities.remove(playlistIdentity)
             refreshCachedDisplayedPlaylists()
-            if let toastID = deletingToastIDsByPlaylistIdentity.removeValue(forKey: playlistIdentity) {
-                deps.toastCenter.dismiss(id: toastID)
-            }
 
         case .deletionSucceeded(let playlistIdentity):
-            if let toastID = deletingToastIDsByPlaylistIdentity.removeValue(forKey: playlistIdentity) {
-                deps.toastCenter.dismiss(id: toastID)
-            }
             Task {
                 await viewModel.loadPlaylists()
                 pendingDeletionPlaylistIdentities.remove(playlistIdentity)
@@ -221,31 +179,61 @@ public struct PlaylistsView: View {
 
     public init(
         nowPlayingVM: NowPlayingViewModel,
-        viewModel: PlaylistViewModel? = nil,
+        viewModel: PlaylistViewModel,
         presentationMode: PresentationMode = .compactRoot,
         selectedPlaylist: Binding<DisplayPlaylist?>? = nil
     ) {
-        self._viewModel = StateObject(
-            wrappedValue: viewModel ?? DependencyContainer.shared.makePlaylistViewModel()
-        )
+        self._viewModel = State(initialValue: viewModel)
         self.nowPlayingVM = nowPlayingVM
         self.presentationMode = presentationMode
         self.externalSelectedPlaylist = selectedPlaylist
     }
 
     public var body: some View {
-        Group {
-            if viewModel.isLoading && effectivePlaylists.isEmpty {
-                loadingView
-            } else if effectivePlaylists.isEmpty {
-                emptyView
-            } else if presentationMode == .compactRoot && isStageFlowActive {
-                landscapeStageFlowView
-            } else {
-                rootContent
+        LibraryBrowseScreen(
+            title: "Playlists",
+            state: LibraryBrowseState(isLoading: viewModel.isLoading, hasContent: !effectivePlaylists.isEmpty || showsFilterCreateRows),
+            empty: LibraryBrowseEmptyState(
+                title: "No Playlists",
+                icon: EnsembleDesign.Icon.playlist,
+                recovery: EnsembleLibraryEmptyStateScaffold.recovery(
+                    isRestoringCloudSources: isRestoringCloudSources,
+                    hasAnySources: accountManager.hasAnySources,
+                    isSyncing: syncCoordinator.isSyncing,
+                    hasEnabledLibraries: hasEnabledLibraries,
+                    emptyMessage: createOptions.offersShared
+                        ? "Create a Shared Playlist to get started."
+                        : "Create playlists in your music sources to see them here"
+                )
+            ),
+            search: LibraryBrowseSearch(
+                text: $viewModel.filterOptions.searchText,
+                prompt: "Filter playlists",
+                isVisible: shouldShowPlaylistSearch
+            ),
+            hidesChrome: isStageFlowActive,
+            controlsVisible: !isStageFlowActive,
+            refresh: { await viewModel.refreshFromServer() },
+            loading: { loadingView },
+            controls: {
+                PlaylistBrowseControls(
+                    viewModel: viewModel,
+                    options: createOptions,
+                    onNewPlaylist: { sourceCreate = SourceCreateRequest(name: "") },
+                    onNewShared: presentSharedCreate
+                )
+            },
+            content: {
+                if presentationMode == .compactRoot && isStageFlowActive {
+                    landscapeStageFlowView
+                } else {
+                    rootContent
+                }
             }
-        }
-            .alert("Delete Playlist?", isPresented: Binding(
+        )
+        .alert(
+            playlistPendingSwipeDelete.map { "Delete “\($0.title)”?" } ?? "Delete Playlist?",
+            isPresented: Binding(
                 get: { playlistPendingSwipeDelete != nil },
                 set: { isPresented in
                     if !isPresented {
@@ -262,107 +250,213 @@ public struct PlaylistsView: View {
                     startOptimisticDelete(for: playlist)
                 }
             } message: {
-                Text("This will permanently delete \"\(playlistPendingSwipeDelete?.title ?? "this playlist")\" from its source.")
-            }
-            .onReceive(accountManager.$isAwaitingCloudSources) { awaiting in
-                if awaiting != isRestoringCloudSources { isRestoringCloudSources = awaiting }
-            }
-            .onReceive(settingsManager.objectWillChange) { _ in
-                let latest = settingsManager.demoModeEnabled
-                if latest != demoModeEnabled { demoModeEnabled = latest }
+                Text(playlistDeleteMessage(playlistPendingSwipeDelete, deps: deps))
             }
             .sheet(item: $playlistForEditSheet) { playlist in
                 PlaylistDetailView(
                     playlist: playlist,
-                    nowPlayingVM: nowPlayingVM,
+                    nowPlayingVM: nowPlayingVM, dependencies: deps,
                     startInEditMode: true
                 )
                 .nativeSheetNavigationContainer()
             }
             .libraryItemInfoPresentation(request: $libraryItemInfoRequest)
-            #if os(iOS)
-            .navigationBarHidden(isStageFlowActive)
-            .if(isStageFlowActive) { view in
-                if #available(iOS 16.0, *) {
-                    view.toolbar(.hidden, for: .navigationBar)
-                } else {
-                    view
-                }
+        .sharedPlaylistEditing(deleting: $sharedDeleting, leaving: $sharedLeaving)
+            .playlistActionPresentation(request: $playlistActionRequest, nowPlayingVM: nowPlayingVM)
+            .sheet(item: $sourceCreate) { request in
+                CreatePlaylistView(
+                    initialName: request.name,
+                    serverOptions: playlistServerOptionsForDisplay(),
+                    isMergeEnabled: viewModel.isMergeEnabled,
+                    onCreate: createPlaylistOnServers
+                )
             }
-            .statusBar(hidden: isStageFlowActive)
-            #endif
-            .navigationTitle(isStageFlowActive ? "" : "Playlists")
-            .if(shouldShowPlaylistSearch) { view in
-                view.searchable(text: $viewModel.filterOptions.searchText, prompt: "Filter playlists")
+            .alert("New Shared Playlist", isPresented: Binding(
+                get: { sharedCreate != nil },
+                set: { if !$0 { sharedCreate = nil } }
+            ), presenting: sharedCreate) { request in
+                TextField("Playlist name", text: $sharedCreateName)
+                Button("Cancel", role: .cancel) {}
+                Button("Create") { createSharedPlaylist(named: sharedCreateName, generation: request.generation, opensIt: true) }
+                    .disabled(sharedCreateName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            } message: { _ in
+                Text("Holds songs from all your music. You can share it with people.")
+            }
+            // An open alert can't redraw, so a prompt from another account closes and says why.
+            .onChange(of: deps.cloudPlaylistService.generation) { _, generation in
+                guard let request = sharedCreate, request.generation != generation else { return }
+                sharedCreate = nil
+                deps.toastCenter.show(ToastPayload(
+                    style: .warning,
+                    iconSystemName: EnsembleDesign.Icon.sharedPlaylist,
+                    title: "Reopen New Shared Playlist to use the current iCloud account."
+                ))
             }
             .task {
+                viewModel.start()
                 await viewModel.loadPlaylistsIfNeeded()
             }
+            // A covered list takes no row changes, or a Shared Playlist its owner stopped sharing would be removed
+            // from the list as the page above it closes, which crashes SwiftUI's List. It catches up when shown.
+            .onAppear {
+                isCovered = false
+                if !viewModel.isRefreshingFromServer { refreshCachedDisplayedPlaylists() }
+            }
+            .onDisappear {
+                isCovered = true
+                coveredGeneration = deps.cloudPlaylistService.generation
+            }
+            #if !os(tvOS)
+            .onAppear { deps.cloudPlaylistService.setSurface(.list, visible: true, id: cloudSurfaceID) }
+            .onDisappear { deps.cloudPlaylistService.setSurface(.list, visible: false, id: cloudSurfaceID) }
+            .task { await deps.cloudPlaylistService.refresh(.listOpened) }
+            #endif
             // Keep cached displayed playlists in sync (avoids recomputing grouping on every body eval)
-            .onReceive(viewModel.$displayPlaylists) { displayPlaylists in
+            .onChange(of: viewModel.displayPlaylists, initial: true) { _, displayPlaylists in
+                // A covered list waits to catch up, except for an account change.
+                if isCovered, coveredGeneration == deps.cloudPlaylistService.generation { return }
                 // During pull-to-refresh, freeze the cached list so intermediate
                 // CoreData states (partial data while sync rebuilds records) can't
                 // clobber the display. The ViewModel does its own loadPlaylists()
                 // after sync finishes, which emits the final correct data.
-                guard !viewModel.isRefreshingFromServer else { return }
+                // An account change is the exception: the old account's rows must go at once.
+                let leftCloudRows = cachedDisplayedPlaylists?.contains { cached in
+                    cached.cloudPlaylistID != nil && !displayPlaylists.contains { $0.id == cached.id }
+                } ?? false
+                guard !viewModel.isRefreshingFromServer || leftCloudRows else { return }
 
                 let next = filteredDisplayedPlaylists(displayPlaylists)
                 updateDisplayedPlaylists(next)
             }
             // When refresh completes, catch up immediately rather than waiting for the
             // Combine pipeline's 150ms debounce to produce the next displayPlaylists emission.
-            .onReceive(viewModel.$isRefreshingFromServer) { isRefreshing in
+            .onChange(of: viewModel.isRefreshingFromServer, initial: true) { _, isRefreshing in
                 guard !isRefreshing else { return }
                 refreshCachedDisplayedPlaylists()
             }
             .onReceive(PlaylistMutationEvent.publisher) { event in
                 handlePlaylistMutationEvent(event)
             }
-            .refreshable {
-                await viewModel.refreshFromServer()
-            }
-            .refreshCommand {
-                await viewModel.refreshFromServer()
-            }
-            .toolbar {
-                EnsembleBrowseToolbar(isVisible: !isStageFlowActive) {
-                    PlaylistsNewButton {
-                        showCreatePlaylistPush = true
-                    }
-                    playlistSortMenu
+        .playlistDetailsEditing($detailsTarget, renameSource: renamePlaylist(_:to:))
+    }
+
+    private struct SourceCreateRequest: Identifiable {
+        let id = UUID()
+        let name: String
+    }
+
+    /// The iCloud account generation the tapped create control showed.
+    private struct SharedCreateRequest: Equatable {
+        let generation: Int
+    }
+
+    private var hasPlaylistSources: Bool { !nowPlayingVM.playlistServerOptions().isEmpty }
+
+    private var createOptions: PlaylistCreateOptions {
+        PlaylistCreateOptions(hasSources: hasPlaylistSources, service: deps.cloudPlaylistService)
+    }
+
+    private func presentSharedCreate(generation: Int) {
+        sharedCreateName = ""
+        sharedCreate = SharedCreateRequest(generation: generation)
+    }
+
+    /// The filter text, when it matches no playlist: the New Playlist controls then become rows.
+    private var filterCreateName: String? {
+        let text = viewModel.filterOptions.searchText
+        guard !text.isEmpty, text == text.trimmingCharacters(in: .whitespacesAndNewlines),
+              !viewModel.isLoading, !viewModel.isRefreshingFromServer, effectivePlaylists.isEmpty,
+              viewModel.hasCurrentSearchProjection, filteredDisplayedPlaylists(viewModel.displayPlaylists).isEmpty else { return nil }
+        return text
+    }
+
+    private var showsFilterCreateRows: Bool {
+        filterCreateName != nil && (hasPlaylistSources || createOptions.offersShared)
+    }
+
+    @ViewBuilder
+    private var filterCreateRows: some View {
+        if let name = filterCreateName {
+            let options = createOptions
+            // Offline, these rows are off like the New Playlist button.
+            let isOffline = deps.syncCoordinator.isOffline
+            if hasPlaylistSources {
+                Button {
+                    guard filterCreateName == name, hasPlaylistSources, !deps.syncCoordinator.isOffline else { return }
+                    sourceCreate = SourceCreateRequest(name: name)
+                } label: {
+                    CreateRowLabel(title: "Create Playlist \"\(name)\"", systemImage: EnsembleDesign.Icon.add, isOffline: isOffline)
                 }
+                .disabled(isOffline)
+                .accessibilityIdentifier("playlists.createFromFilter.source")
             }
-            .ensembleBrowseToolbarMinimization()
-            // Keep modal presenters outside search/toolbar/chrome modifiers so
-            // field focus does not rebuild the sheet host.
-            .sheet(isPresented: $showCreatePlaylistPush) {
-                CreatePlaylistView(
-                    serverOptions: playlistServerOptionsForDisplay(),
-                    isMergeEnabled: viewModel.isMergeEnabled
-                ) { name, serverKeys in
-                    createPlaylistOnServers(named: name, serverSourceKeys: serverKeys)
+            if options.offersShared {
+                Button {
+                    guard filterCreateName == name, !deps.syncCoordinator.isOffline,
+                          let generation = options.sharedGeneration else { return }
+                    createSharedPlaylist(named: name, generation: generation)
+                } label: {
+                    CreateRowLabel(title: "Create Shared Playlist \"\(name)\"", systemImage: EnsembleDesign.Icon.sharedPlaylist, isOffline: isOffline)
                 }
+                .disabled(options.sharedGeneration == nil || isOffline || isCreatingShared)
+                .accessibilityIdentifier("playlists.createFromFilter.shared")
             }
-            .alert("Rename Playlist", isPresented: Binding(
-                get: { !renamePushPlaylists.isEmpty },
-                set: { if !$0 { renamePushPlaylists = [] } }
-            )) {
-                TextField("Playlist name", text: $renamePushPlaylistTitle)
-                Button("Cancel", role: .cancel) {
-                    renamePushPlaylists = []
-                }
-                Button("Save") {
-                    let playlists = renamePushPlaylists
-                    let title = renamePushPlaylistTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                    renamePushPlaylists = []
-                    for playlist in playlists {
-                        renamePlaylist(playlist, to: title)
-                    }
-                }
-                .disabled(renamePushPlaylistTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            } message: {
-                Text("Choose a new playlist name.")
+        }
+    }
+
+    private func playlistServerOptionsForDisplay() -> [PlaylistServerOption] {
+        nowPlayingVM.playlistServerOptions().map { option in
+            PlaylistServerOption(
+                id: option.id,
+                name: DemoModeRedaction.serverName(option.name, isEnabled: deps.settingsManager.demoModeEnabled)
+            )
+        }
+    }
+
+    /// - Parameter opensIt: the name prompt opens the new playlist's page. The filter's create row leaves the
+    ///   list in place, where the new row takes the create rows' place.
+    private func createSharedPlaylist(named title: String, generation: Int, opensIt: Bool = false) {
+        guard !isCreatingShared else { return }
+        isCreatingShared = true
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let creatingToast = ToastPayload(
+            style: .info,
+            iconSystemName: EnsembleDesign.Icon.sharedPlaylist,
+            title: "Creating \(title)…",
+            isPersistent: true,
+            dedupeKey: "cloud-create-pending-\(title.lowercased())",
+            showsActivityIndicator: true
+        )
+        deps.toastCenter.show(creatingToast)
+        Task {
+            defer {
+                isCreatingShared = false
+                deps.toastCenter.dismiss(id: creatingToast.id)
             }
+            let id = await deps.mutationCoordinator.createCloudPlaylist(
+                title: title, items: [], service: deps.cloudPlaylistService, generation: generation
+            )
+            if let id, opensIt { navigationCoordinator.route(to: .cloudPlaylist(id: id)) }
+        }
+    }
+
+    /// Creates a playlist on one or more sources with a single aggregate toast.
+    /// When merge is enabled, the callback may pass multiple source keys.
+    private func createPlaylistOnServers(named title: String, serverSourceKeys: [String]) {
+        let creatingToast = ToastPayload(
+            style: .info,
+            iconSystemName: EnsembleDesign.Icon.addCircleOutline,
+            title: "Creating \(title)…",
+            isPersistent: true,
+            dedupeKey: "playlist-create-pending-\(title.lowercased())",
+            showsActivityIndicator: true
+        )
+        deps.toastCenter.show(creatingToast)
+
+        Task {
+            defer { deps.toastCenter.dismiss(id: creatingToast.id) }
+            _ = await viewModel.createPlaylists(title: title, serverSourceKeys: serverSourceKeys)
+        }
     }
 
     /// StageFlow carousel for landscape mode. MainTabView owns rotation and
@@ -381,47 +475,35 @@ public struct PlaylistsView: View {
         .redacted(reason: .placeholder)
         .disabled(true)
         .accessibilityLabel("Loading playlists")
-        .miniPlayerBottomSpacing()
-    }
-
-    private var emptyView: some View {
-        EnsembleLibraryEmptyStateScaffold(
-            title: "No Playlists",
-            iconSystemName: EnsembleDesign.Icon.playlist,
-            recovery: EnsembleLibraryEmptyStateScaffold.recovery(
-                isRestoringCloudSources: isRestoringCloudSources,
-                hasAnySources: accountManager.hasAnySources,
-                isSyncing: syncCoordinator.isSyncing,
-                hasEnabledLibraries: hasEnabledLibraries,
-                emptyMessage: "Create playlists in your music sources to see them here"
-            ),
-            addSource: { navigationCoordinator.showingAddAccount = true },
-            manageSources: { navigationCoordinator.openProfile() }
-        )
     }
 
     @ViewBuilder
     private var rootContent: some View {
         switch presentationMode {
         case .compactRoot:
-            adaptivePlaylistView
+            playlistListView
         case .selectionColumn:
-            if #available(iOS 18.0, macOS 15.0, *) {
-                NativeBrowseScrollView {
-                    ForEach(effectivePlaylists) { playlist in
-                        playlistSelectionRow(playlist)
-                            .padding(.horizontal, EnsembleScaffold.BrowseSelection.horizontalPadding)
-                            .padding(.vertical, EnsembleScaffold.BrowseSelection.verticalPadding)
-                            .browseSelectionBackground(isSelected: selectedPlaylist?.id == playlist.id)
-                            .padding(.horizontal, EnsembleScaffold.BrowseSelection.outerHorizontalPadding)
-                            .id(playlist.id)
+            NativeBrowseScrollView {
+                ForEach(playlistSections(effectivePlaylists)) { section in
+                    Section {
+                        ForEach(section.rows) { playlist in
+                            playlistRow(playlist) { setSelectedPlaylist(playlist) }
+                                .padding(.horizontal, EnsembleScaffold.BrowseSelection.horizontalPadding)
+                                .padding(.vertical, EnsembleScaffold.BrowseSelection.verticalPadding)
+                                .browseSelectionBackground(isSelected: selectedPlaylist?.id == playlist.id)
+                                .padding(.horizontal, EnsembleScaffold.BrowseSelection.outerHorizontalPadding)
+                                .id(playlist.id)
+                        }
+                    } header: {
+                        if let title = section.title { EnsembleBrowseSectionHeader(title) }
                     }
-                    playlistCountFooter(count: effectivePlaylists.count)
                 }
-                .accessibilityIdentifier("browse.playlists")
-            } else {
-                playlistSelectionList
+                filterCreateRows
+                    .padding(.horizontal, EnsembleScaffold.BrowseSelection.horizontalPadding)
+                    .padding(.vertical, EnsembleScaffold.BrowseSelection.verticalPadding)
+                playlistCountFooter(count: effectivePlaylists.count)
             }
+            .accessibilityIdentifier("browse.playlists")
         }
     }
 
@@ -444,130 +526,114 @@ public struct PlaylistsView: View {
         }
     }
 
-    private var adaptivePlaylistView: some View {
-        LargeScreenBrowseSplitView(
-            selection: selectedPlaylistBinding,
-            configuration: .rootBrowse,
-            compact: {
-                playlistListView
-            },
-            sidebar: {
-                playlistSelectionList
-            },
-            detail: { displayPlaylist in
-                if displayPlaylist.isMerged {
-                    MergedPlaylistDetailView(displayPlaylist: displayPlaylist, nowPlayingVM: nowPlayingVM)
-                    .id(displayPlaylist.id)
-                } else {
-                    PlaylistDetailView(playlist: displayPlaylist.primaryPlaylist, nowPlayingVM: nowPlayingVM)
-                    .id(displayPlaylist.id)
-                }
-            },
-            placeholder: {
-                LargeScreenPlaceholderView(systemImage: EnsembleDesign.Icon.playlist, title: "Select a Playlist")
-            }
-        )
+    private func sharedActionTarget(for playlist: DisplayPlaylist) -> SharedPlaylistActionTarget? {
+        playlist.cloudPlaylistID.flatMap { SharedPlaylistActionTarget(id: $0, service: deps.cloudPlaylistService) }
     }
 
-    private func playlistSelectionRow(_ playlist: DisplayPlaylist) -> some View {
-        let isPendingCreation = viewModel.isDisplayPlaylistPendingCreation(playlist)
-        return PlaylistRow(
-            displayPlaylist: playlist,
-            chipStyle: chipStyle(for: playlist),
-            onTap: isPendingCreation ? nil : { setSelectedPlaylist(playlist) },
-            isDisabled: isPendingCreation,
-            statusText: isPendingCreation ? "Creating..." : nil
+    private func sharedActionsMenu(for playlist: DisplayPlaylist) -> some View {
+        SharedPlaylistActionsMenu(
+            playlist: playlist.primaryPlaylist, nowPlayingVM: nowPlayingVM,
+            editingDetails: $detailsTarget, deleting: $sharedDeleting, leaving: $sharedLeaving,
+            presentPlaylistPicker: { playlistActionRequest = $0 },
+            onGetInfo: { libraryItemInfoRequest = .playlist(playlist.primaryPlaylist) }
         )
-    }
-
-    private var playlistSelectionList: some View {
-        List {
-            ForEach(effectivePlaylists) { dp in
-                playlistSelectionRow(dp)
-                .listRowBackground(
-                    RoundedRectangle(
-                        cornerRadius: EnsembleScaffold.BrowseSelection.cornerRadius,
-                        style: .continuous
-                    )
-                    .fill(selectedPlaylist?.id == dp.id ? EnsembleScaffold.BrowseSelection.fillColor : Color.clear)
-                )
-            }
-
-            playlistCountFooter(count: effectivePlaylists.count)
-        }
-        .listStyle(.plain)
-        .foregroundScrollActivity()
-        .miniPlayerBottomSpacing()
     }
 
     private var playlistListView: some View {
         let displayedPlaylists = effectivePlaylists
 
         return List {
-            ForEach(displayedPlaylists) { dp in
-                let isPendingCreation = viewModel.isDisplayPlaylistPendingCreation(dp)
-                PlaylistRow(
-                    displayPlaylist: dp,
-                    chipStyle: chipStyle(for: dp),
-                    onTap: isPendingCreation ? nil : { openPlaylist(dp) },
-                    isDisabled: isPendingCreation,
-                    statusText: isPendingCreation ? "Creating..." : nil
-                )
-                    .contextMenu {
-                        if !isPendingCreation {
-                            if dp.isMerged {
-                                // Merged playlist context menu — actions apply to all constituents
-                                MergedPlaylistActionsContextMenu(
-                                    displayPlaylist: dp,
-                                    nowPlayingVM: nowPlayingVM,
-                                    onGetInfo: { libraryItemInfoRequest = .playlist(dp.primaryPlaylist, sources: dp.playlists) },
-                                    onRename: { playlists in
-                                        presentRenameAlert(for: playlists)
-                                    },
-                                    onDelete: { playlistPendingSwipeDelete = $0 }
-                                )
-                            } else {
-                                PlaylistActionsContextMenu(
-                                    playlist: dp.primaryPlaylist,
-                                    nowPlayingVM: nowPlayingVM,
-                                    onGetInfo: {
-                                        libraryItemInfoRequest = .playlist(dp.primaryPlaylist)
-                                    },
-                                    onRename: { playlist in
-                                        presentRenameAlert(for: [playlist])
-                                    },
-                                    onEdit: { playlistForEditSheet = $0 },
-                                    onDelete: { playlistPendingSwipeDelete = $0 }
-                                )
-                            }
-                        }
+            ForEach(playlistSections(displayedPlaylists)) { section in
+                Section {
+                    ForEach(section.rows) { dp in
+                        playlistRow(dp) { openPlaylist(dp) }
                     }
-                    .if(!dp.deletablePlaylists.isEmpty && !isPendingCreation) { row in
-                        row.standardDeleteSwipeAction {
-                            if dp.isMerged {
-                                sourceMutationAction(
-                                    title: "Delete Playlist",
-                                    items: dp.deletablePlaylists,
-                                    id: \.sourceScopedID,
-                                    itemTitle: \.title,
-                                    sourceKey: \.sourceCompositeKey,
-                                    presenter: sourceActionPresenter,
-                                    deps: deps
-                                ) { playlist in
-                                    playlistPendingSwipeDelete = playlist
-                                }?()
-                            } else {
-                                playlistPendingSwipeDelete = dp.primaryPlaylist
-                            }
-                        }
+                } header: {
+                    if let title = section.title { Text(title) }
                 }
             }
 
+            filterCreateRows
             playlistCountFooter(count: displayedPlaylists.count)
         }
         .listStyle(.plain)
+        #if os(iOS)
+        .environment(\.closesMenuAfterRating, true)
+        #endif
         .foregroundScrollActivity()
-        .miniPlayerBottomSpacing()
+    }
+
+    private func playlistSections(_ playlists: [DisplayPlaylist]) -> [PlaylistSection] {
+        DisplayPlaylist.sections(playlists, by: viewModel.filterOptions.groupBy, now: Date(), calendar: .current)
+    }
+
+    @ViewBuilder
+    private func playlistRow(_ dp: DisplayPlaylist, onOpen: @escaping () -> Void) -> some View {
+        let isPendingCreation = viewModel.isDisplayPlaylistPendingCreation(dp)
+        let sharedTarget = sharedActionTarget(for: dp)
+        PlaylistRow(
+            displayPlaylist: dp,
+            chipStyle: chipStyle(for: dp),
+            onTap: isPendingCreation ? nil : onOpen,
+            isDisabled: isPendingCreation,
+            statusText: isPendingCreation ? "Creating…" : sharedTarget?.summary.joinedStatusText,
+            showsKindGlyph: viewModel.filterOptions.groupBy != .type
+        )
+        .contextMenu {
+            if dp.cloudPlaylistID != nil {
+                sharedActionsMenu(for: dp)
+            } else if !isPendingCreation {
+                if dp.isMerged {
+                    MergedPlaylistActionsContextMenu(
+                        displayPlaylist: dp,
+                        nowPlayingVM: nowPlayingVM,
+                        onGetInfo: { libraryItemInfoRequest = .playlist(dp.primaryPlaylist, sources: dp.playlists) },
+                        onRename: { playlists in
+                            presentRenameAlert(for: playlists)
+                        },
+                        onDelete: { playlistPendingSwipeDelete = $0 },
+                        presentPlaylistPicker: { playlistActionRequest = $0 }
+                    )
+                } else {
+                    PlaylistActionsContextMenu(
+                        playlist: dp.primaryPlaylist,
+                        nowPlayingVM: nowPlayingVM,
+                        onGetInfo: {
+                            libraryItemInfoRequest = .playlist(dp.primaryPlaylist)
+                        },
+                        onRename: { playlist in
+                            presentRenameAlert(for: [playlist])
+                        },
+                        onEdit: { playlistForEditSheet = $0 },
+                        onDelete: { playlistPendingSwipeDelete = $0 },
+                        presentPlaylistPicker: { playlistActionRequest = $0 }
+                    )
+                }
+            }
+        }
+        .prefetchingMenuStats { dp.cloudPlaylistID == nil ? .playlists(dp.playlists, deps: $0) : nil }
+        .if(sharedTarget?.canDelete == true) { row in
+            row.standardDeleteSwipeAction { sharedDeleting = sharedTarget }
+        }
+        .if(!dp.deletablePlaylists.isEmpty && !isPendingCreation) { row in
+            row.standardDeleteSwipeAction {
+                if dp.isMerged {
+                    sourceMutationAction(
+                        title: "Delete Playlist",
+                        items: dp.deletablePlaylists,
+                        id: \.sourceScopedID,
+                        itemTitle: \.title,
+                        sourceKey: \.sourceCompositeKey,
+                        presenter: sourceActionPresenter,
+                        deps: deps
+                    ) { playlist in
+                        playlistPendingSwipeDelete = playlist
+                    }?()
+                } else {
+                    playlistPendingSwipeDelete = dp.primaryPlaylist
+                }
+            }
+        }
     }
 
     @ViewBuilder
@@ -575,18 +641,13 @@ public struct PlaylistsView: View {
         let footer = LibraryBrowseCountFooter(
             count: count,
             singular: "playlist",
-            plural: "playlists",
-            bottomClearance: TrackListLayoutMetrics.miniPlayerBottomSpacing
+            plural: "playlists"
         )
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)
 
-        #if os(macOS)
-        if #available(macOS 13.0, *) {
-            footer.listRowSeparator(.hidden)
-        } else {
-            footer
-        }
+        #if os(tvOS)
+        footer
         #else
         footer.listRowSeparator(.hidden)
         #endif
@@ -594,7 +655,7 @@ public struct PlaylistsView: View {
     
     private var stageFlowView: some View {
         StageFlowView(
-            items: effectivePlaylists,
+            items: effectivePlaylists.filter { $0.cloudPlaylistID == nil },
             nowPlayingVM: nowPlayingVM,
             itemView: { dp in
                 StageFlowItemView(displayPlaylist: dp)
@@ -613,9 +674,14 @@ public struct PlaylistsView: View {
                 }
             },
             titleContent: { $0.title },
-            subtitleContent: { "\($0.trackCount) tracks" },
-            resolvePlaybackTracks: { dp in
-                (try? await dp.resolvedTracks(using: deps.playlistRepository)) ?? []
+            subtitleContent: { PlaylistActionService.songCount($0.trackCount) },
+            resolvePlayback: { dp in
+                let (tracks, origins) =
+                    (try? await dp.resolvedTracksWithOrigins(using: deps.playlistRepository)) ?? (
+                        [], PlaylistQueueOrigins()
+                    )
+                let visible = deps.visibleCatalogPool.filterPlaylistTracks(tracks)
+                return (visible, origins)
             },
             selectedItem: selectedPlaylistBinding
         )
@@ -633,6 +699,7 @@ public struct PlaylistsView: View {
 
     /// Determines the chip style for a DisplayPlaylist row
     private func chipStyle(for dp: DisplayPlaylist) -> PlaylistRowChip.Style? {
+        if dp.cloudPlaylistID != nil { return nil }
         if dp.isMerged { return .merged }
         if viewModel.hasNameCollision(dp.title) {
             let name = accountManager.serverName(for: dp.primaryPlaylist.sourceCompositeKey ?? "") ?? "Unknown"
@@ -650,58 +717,34 @@ public struct PlaylistsView: View {
     }
 
     private func openPlaylist(_ displayPlaylist: DisplayPlaylist) {
-        let destination: NavigationCoordinator.Destination = displayPlaylist.isMerged
-            ? .mergedPlaylist(title: displayPlaylist.title, isSmart: displayPlaylist.isSmart)
-            : .playlistDetail(displayPlaylist.primaryPlaylist)
-        navigationCoordinator.route(to: destination)
-    }
-
-    private func playlistServerOptionsForDisplay() -> [PlaylistServerOption] {
-        nowPlayingVM.playlistServerOptions().map { option in
-            PlaylistServerOption(
-                id: option.id,
-                name: DemoModeRedaction.serverName(option.name, isEnabled: settingsManager.demoModeEnabled)
-            )
-        }
+        navigationCoordinator.route(to: .playlist(for: displayPlaylist))
     }
 
     private func startOptimisticDelete(for playlist: Playlist) {
         let playlistIdentity = playlist.sourceScopedID
         guard !pendingDeletionPlaylistIdentities.contains(playlistIdentity) else { return }
-        guard let start = deps.playlistMutationWorkflow.beginDelete(playlist: playlist) else { return }
+        guard let start = deps.mutationCoordinator.beginDelete(playlist: playlist) else { return }
 
         viewModel.applyOptimisticDelete(for: playlist)
 
-        let deletingToast = start.pendingToast
-        deletingToastIDsByPlaylistIdentity[playlistIdentity] = deletingToast.id
+        let deletingToast = start
         deps.toastCenter.show(deletingToast)
 
-        NotificationCenter.default.post(
-            name: .playlistDeletionStarted,
-            object: nil,
-            userInfo: ["playlistIdentity": playlistIdentity]
-        )
+        PlaylistMutationEvent.deletionStarted(playlistIdentity: playlistIdentity).post()
 
         Task {
+            defer { deps.toastCenter.dismiss(id: deletingToast.id) }
             do {
-                let result = try await deps.playlistMutationWorkflow.finishDelete(playlist: playlist)
-                deps.pinMutationWorkflow.unpin(id: playlist.id, sourceKey: playlist.sourceCompositeKey ?? "")
-                NotificationCenter.default.post(
-                    name: .playlistDeletionSucceeded,
-                    object: nil,
-                    userInfo: ["playlistIdentity": playlistIdentity]
-                )
+                let result = try await deps.mutationCoordinator.finishDelete(playlist: playlist)
+                deps.pinManager.unpin(id: playlist.id, sourceKey: playlist.sourceCompositeKey ?? "")
+                PlaylistMutationEvent.deletionSucceeded(playlistIdentity: playlistIdentity).post()
                 deps.toastCenter.show(result.successToast)
             } catch {
-                NotificationCenter.default.post(
-                    name: .playlistDeletionFailed,
-                    object: nil,
-                    userInfo: ["playlistIdentity": playlistIdentity]
-                )
+                PlaylistMutationEvent.deletionFailed(playlistIdentity: playlistIdentity).post()
                 viewModel.clearOptimisticDelete(forPlaylistIdentity: playlistIdentity)
                 await viewModel.loadPlaylists()
                 deps.toastCenter.show(
-                    deps.playlistMutationWorkflow.deleteFailureToast(
+                    deps.mutationCoordinator.deleteFailureToast(
                         playlist: playlist,
                         error: error
                     )
@@ -710,78 +753,8 @@ public struct PlaylistsView: View {
         }
     }
 
-    /// Creates a playlist on one or more sources with a single aggregate toast.
-    /// When merge is enabled, the callback may pass multiple source keys.
-    private func createPlaylistOnServers(named title: String, serverSourceKeys: [String]) {
-        let creatingToast = ToastPayload(
-            style: .info,
-            iconSystemName: EnsembleDesign.Icon.addCircleOutline,
-            title: "Creating \(title)...",
-            isPersistent: true,
-            dedupeKey: "playlist-create-pending-\(title.lowercased())",
-            showsActivityIndicator: true
-        )
-        creatingPlaylistToastID = creatingToast.id
-        deps.toastCenter.show(creatingToast)
-
-        Task {
-            var successCount = 0
-            var lastError: String?
-
-            for key in serverSourceKeys {
-                let didCreate = await viewModel.createPlaylist(title: title, serverSourceKey: key)
-                if didCreate {
-                    successCount += 1
-                } else {
-                    lastError = viewModel.error
-                }
-            }
-
-            // Always dismiss the persistent toast regardless of outcome
-            if let toastID = creatingPlaylistToastID {
-                deps.toastCenter.dismiss(id: toastID)
-            }
-            creatingPlaylistToastID = nil
-
-            if successCount == serverSourceKeys.count {
-                // All sources succeeded
-                deps.toastCenter.show(
-                    ToastPayload(
-                        style: .success,
-                        iconSystemName: EnsembleDesign.Icon.addCircle,
-                        title: "Created \(title)",
-                        dedupeKey: "playlist-create-success-\(title.lowercased())"
-                    )
-                )
-            } else if successCount > 0 {
-                // Partial success — some sources created it, others failed
-                deps.toastCenter.show(
-                    ToastPayload(
-                        style: .warning,
-                        iconSystemName: EnsembleDesign.Icon.error,
-                        title: "Created \(title) on \(successCount)/\(serverSourceKeys.count) sources",
-                        message: lastError ?? "Some sources could not create this playlist.",
-                        dedupeKey: "playlist-create-partial-\(title.lowercased())"
-                    )
-                )
-            } else {
-                // All failed
-                deps.toastCenter.show(
-                    ToastPayload(
-                        style: .error,
-                        iconSystemName: EnsembleDesign.Icon.failure,
-                        title: "Could not create \(title)",
-                        message: lastError ?? "Try again later.",
-                        dedupeKey: "playlist-create-error-\(title.lowercased())"
-                    )
-                )
-            }
-        }
-    }
-
-
     private func renamePlaylist(_ playlist: Playlist, to newTitle: String) {
-        guard let start = deps.playlistMutationWorkflow.beginRename(playlist: playlist, to: newTitle) else {
+        guard let start = deps.mutationCoordinator.beginRename(playlist: playlist, to: newTitle) else {
             return
         }
 
@@ -790,8 +763,9 @@ public struct PlaylistsView: View {
         deps.toastCenter.show(renamingToast)
 
         Task {
+            defer { deps.toastCenter.dismiss(id: renamingToast.id) }
             do {
-                let result = try await deps.playlistMutationWorkflow.finishRename(
+                let result = try await deps.mutationCoordinator.finishRename(
                     playlist: playlist,
                     trimmedTitle: start.trimmedTitle
                 )
@@ -800,20 +774,18 @@ public struct PlaylistsView: View {
                         forPlaylistIdentity: playlist.sourceScopedID,
                         expectedTitle: start.trimmedTitle
                     )
-                    deps.pinMutationWorkflow.updateTitle(
+                    deps.pinManager.updateTitle(
                         id: playlist.id,
                         sourceKey: playlist.sourceCompositeKey ?? "",
                         title: start.trimmedTitle
                     )
                 }
-                deps.toastCenter.dismiss(id: renamingToast.id)
                 deps.toastCenter.show(result.successToast)
             } catch {
                 viewModel.clearOptimisticRename(forPlaylistIdentity: playlist.sourceScopedID)
                 await viewModel.loadPlaylists()
-                deps.toastCenter.dismiss(id: renamingToast.id)
                 deps.toastCenter.show(
-                    deps.playlistMutationWorkflow.renameFailureToast(
+                    deps.mutationCoordinator.renameFailureToast(
                         playlist: playlist,
                         error: error
                     )
@@ -823,9 +795,7 @@ public struct PlaylistsView: View {
     }
 
     private func presentRenameAlert(for playlists: [Playlist]) {
-        guard let first = playlists.first else { return }
-        renamePushPlaylistTitle = first.title
-        renamePushPlaylists = playlists
+        detailsTarget = playlists.first.map(PlaylistDetailsTarget.source)
     }
 
 }
@@ -835,22 +805,42 @@ public struct PlaylistsView: View {
 /// Scopes syncCoordinator observation so only this button re-renders on sync state changes,
 /// not the entire PlaylistsView list.
 private struct PlaylistsNewButton: View {
-    let action: () -> Void
-    private let syncCoordinator = DependencyContainer.shared.syncCoordinator
-    @State private var isOffline = DependencyContainer.shared.syncCoordinator.isOffline
+    @Environment(DependencyContainer.self) private var dependencies
+    fileprivate let options: PlaylistCreateOptions
+    let onNewPlaylist: () -> Void
+    let onNewShared: (Int) -> Void
+    private var syncCoordinator: SyncCoordinator { dependencies.syncCoordinator }
 
     var body: some View {
-        Button {
-            action()
-        } label: {
-            Label("New Playlist", systemImage: EnsembleDesign.Icon.add)
-        }
-        .disabled(isOffline)
-        .onReceive(syncCoordinator.$isOffline) { newValue in
-            if newValue != isOffline {
-                isOffline = newValue
+        Group {
+            if options.offersSource && options.offersShared {
+                KeyedMenu(rebuildsOn: [options]) {
+                    Button(action: onNewPlaylist) { Label("New Playlist…", systemImage: EnsembleDesign.Icon.add) }
+                        .accessibilityIdentifier("playlists.new.source")
+                    sharedButton
+                } label: {
+                    Label("New Playlist", systemImage: EnsembleDesign.Icon.add)
+                }
+                .accessibilityIdentifier("playlists.new")
+            } else if options.offersShared {
+                sharedButton
+            } else {
+                Button(action: onNewPlaylist) { Label("New Playlist", systemImage: EnsembleDesign.Icon.add) }
+                    .accessibilityIdentifier("playlists.new")
             }
         }
+        .disabled(syncCoordinator.isOffline)
+    }
+
+    private var sharedButton: some View {
+        Button {
+            guard let generation = options.sharedGeneration else { return }
+            onNewShared(generation)
+        } label: {
+            Label("New Shared Playlist…", systemImage: EnsembleDesign.Icon.sharedPlaylist)
+        }
+        .disabled(options.sharedGeneration == nil)
+        .accessibilityIdentifier("playlists.new.shared")
     }
 }
 
@@ -882,42 +872,39 @@ private struct PlaylistLoadingRow: View {
 // MARK: - Playlist Detail View
 
 public struct PlaylistDetailView: View {
-    @StateObject private var viewModel: PlaylistDetailViewModel
+    @State private var viewModel: PlaylistDetailViewModel
     let nowPlayingVM: NowPlayingViewModel
 
-    @State private var showRenamePrompt = false
-    @State private var renamePromptText = ""
+    @State private var detailsTarget: PlaylistDetailsTarget?
     @State private var showDeleteConfirmation = false
     @State private var isEditingPlaylist: Bool
     @State private var editedItems: [PlaylistItem] = []
     @State private var isSavingPlaylistEdits = false
     @State private var isDeletingPlaylist = false
-    @State private var deletingToastID: UUID?
-    @State private var favoriteOverride: Bool?
     /// When true, Cancel in edit mode dismisses the sheet instead of just toggling edit off
     private let startedInEditMode: Bool
     private let initialArtworkImage: PlatformImage?
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.dependencies) private var deps
+    @Environment(DependencyContainer.self) private var deps
 
     public init(
         playlist: Playlist,
         nowPlayingVM: NowPlayingViewModel,
+        dependencies: DependencyContainer,
         startInEditMode: Bool = false,
         initialTracks: [Track]? = nil,
         initialItems: [PlaylistItem]? = nil,
         initialArtworkImage: PlatformImage? = nil,
         includesHidden: Bool = false
     ) {
-        self._viewModel = StateObject(
-            wrappedValue: DependencyContainer.shared.makePlaylistDetailViewModel(
-                playlist: playlist,
-                initialTracks: initialTracks,
-                initialItems: initialItems,
-                observesExternalChanges: !startInEditMode,
-                includesHidden: includesHidden
-            )
-        )
+        self._viewModel = State(initialValue: PlaylistDetailViewModel(
+            playlist: playlist,
+            dependencies: dependencies,
+            initialTracks: initialTracks,
+            initialItems: initialItems,
+            observesExternalChanges: !startInEditMode,
+            includesHidden: includesHidden
+        ))
         self.nowPlayingVM = nowPlayingVM
         self._isEditingPlaylist = State(initialValue: startInEditMode)
         self.startedInEditMode = startInEditMode
@@ -929,7 +916,7 @@ public struct PlaylistDetailView: View {
         nowPlayingVM: NowPlayingViewModel,
         startInEditMode: Bool = false
     ) {
-        self._viewModel = StateObject(wrappedValue: viewModel)
+        self._viewModel = State(initialValue: viewModel)
         self.nowPlayingVM = nowPlayingVM
         self._isEditingPlaylist = State(initialValue: startInEditMode)
         self.startedInEditMode = startInEditMode
@@ -940,184 +927,112 @@ public struct PlaylistDetailView: View {
         let isDownloaded = deps.offlineDownloadService.isPlaylistDownloadEnabled(viewModel.playlist)
         Group {
             if isEditingPlaylist {
-                inlinePlaylistEditor
+                PlaylistItemsEditor(
+                    title: viewModel.playlist.title, items: $editedItems, isSaving: isSavingPlaylistEdits,
+                    onSave: saveEdits, onCancel: cancelEdits
+                )
             } else {
                 MediaDetailView(
                     viewModel: viewModel,
                     nowPlayingVM: nowPlayingVM,
                     headerData: headerData,
                     navigationTitle: viewModel.playlist.title,
-                    showArtwork: true,
-                    showTrackNumbers: false,
-                    groupByDisc: false,
-                    mediaType: .playlist,
-                    hiddenCandidates: viewModel.playlist.hiddenCandidate(deps: deps).map { [$0] } ?? [],
-                    hiddenIdentity: HiddenMediaIdentity(viewModel.playlist),
-                    playlistMenuActions: PlaylistDetailMenuActions(
-                        favoriteAvailability: viewModel.playlist.actionAvailability(for: .favorite),
-                        isFavorite: isFavorite,
-                        downloadAvailability: resolvedDownloadMenuAvailability(
-                            isDownloaded: isDownloaded,
-                            sourceAvailability: viewModel.playlist.actionAvailability(for: .download)
+                    configuration: DetailConfiguration(
+                        mediaType: .playlist,
+                        menu: .playlist(
+                            PlaylistDetailMenuActions(
+                                rating: MediaRatingControl(playlists: [viewModel.playlist], deps: deps),
+                                favoriteAvailability: viewModel.playlist.actionAvailability(for: .favorite),
+                                isFavorite: isFavorite,
+                                downloadAvailability: resolvedDownloadMenuAvailability(
+                                    isDownloaded: isDownloaded,
+                                    sourceAvailability: viewModel.playlist.actionAvailability(for: .download)
+                                ),
+                                isDownloaded: isDownloaded,
+                                renameAvailability: viewModel.playlist.actionAvailability(for: .rename),
+                                addItemsAvailability: viewModel.playlist.actionAvailability(for: .addItems),
+                                editAvailability: resolvedPlaylistDetailEditAvailability(
+                                    actionAvailability: viewModel.playlist.actionAvailability(for: .reorder),
+                                    canEditContents: viewModel.canEditPlaylistItems,
+                                    unavailableReason: "Playlist contents are not available to edit."
+                                ),
+                                deleteAvailability: viewModel.playlist.actionAvailability(for: .delete),
+                                onToggleFavorite: {
+                                    setFavorite(!isFavorite)
+                                },
+                                onFavorite: {
+                                    guard !isFavorite else { return }
+                                    setFavorite(true)
+                                },
+                                onToggleDownload: {
+                                    Task {
+                                        await deps.offlineDownloadService.setPlaylistDownloadEnabled(
+                                            viewModel.playlist,
+                                            isEnabled: !isDownloaded
+                                        )
+                                    }
+                                },
+                                onRename: {
+                                    detailsTarget = .source(viewModel.playlist)
+                                },
+                                onEdit: {
+                                    editedItems = viewModel.playlistItems
+                                    isEditingPlaylist = true
+                                },
+                                onDelete: {
+                                    showDeleteConfirmation = true
+                                },
+                                onPlayNext: {
+                                    nowPlayingVM.playNext(
+                                        viewModel.filteredTracks.filter(\.isLibraryAvailable),
+                                        playlistOrigins: viewModel.playlistOrigins
+                                    )
+                                },
+                                onPlayLast: {
+                                    nowPlayingVM.playLast(
+                                        viewModel.filteredTracks.filter(\.isLibraryAvailable),
+                                        playlistOrigins: viewModel.playlistOrigins
+                                    )
+                                }
+                            )
                         ),
-                        isDownloaded: isDownloaded,
-                        renameAvailability: viewModel.playlist.actionAvailability(for: .rename),
-                        editAvailability: resolvedPlaylistDetailEditAvailability(
-                            actionAvailability: viewModel.playlist.actionAvailability(for: .reorder),
-                            canEditContents: viewModel.canEditPlaylistItems,
-                            unavailableReason: "Playlist contents are not available to edit."
-                        ),
-                        deleteAvailability: viewModel.playlist.actionAvailability(for: .delete),
-                        onToggleFavorite: {
-                            setFavorite(!isFavorite)
-                        },
-                        onFavorite: {
-                            guard !isFavorite else { return }
-                            setFavorite(true)
-                        },
-                        onToggleDownload: {
-                            Task {
-                                await deps.downloadMutationWorkflow.setPlaylistDownloadEnabled(
-                                    viewModel.playlist,
-                                    isEnabled: !isDownloaded
-                                )
-                            }
-                        },
-                        onRename: {
-                            renamePromptText = viewModel.playlist.title
-                            showRenamePrompt = true
-                        },
-                        onEdit: {
-                            editedItems = viewModel.playlistItems
-                            isEditingPlaylist = true
-                        },
-                        onDelete: {
-                            showDeleteConfirmation = true
-                        },
-                        onPlayNext: {
-                            nowPlayingVM.playNext(viewModel.filteredTracks.filter(\.isLibraryAvailable))
-                        },
-                        onPlayLast: {
-                            nowPlayingVM.playLast(viewModel.filteredTracks.filter(\.isLibraryAvailable))
-                        }
+                        hiddenCandidates: viewModel.playlist.hiddenCandidate(deps: deps).map { [$0] } ?? [],
+                        hiddenIdentity: HiddenMediaIdentity(viewModel.playlist),
+                        menuInfo: .playlists([viewModel.playlist], deps: deps)
                     ),
                     initialArtworkImage: initialArtworkImage
                 )
             }
         }
-        .toolbar {
-            #if os(iOS)
-            ToolbarItem(placement: .navigationBarTrailing) {
-                if isEditingPlaylist {
-                    Button("Save") {
-                        let editedSnapshot = editedItems
-                        isSavingPlaylistEdits = true
-                        isEditingPlaylist = false
-                        editedItems = []
-                        Task {
-                            await viewModel.saveEditedItems(editedSnapshot)
-                            isSavingPlaylistEdits = false
-                        }
-                    }
-                    .disabled(isSavingPlaylistEdits)
-                }
-            }
-            ToolbarItem(placement: .navigationBarLeading) {
-                if isEditingPlaylist {
-                    Button("Cancel") {
-                        if startedInEditMode {
-                            dismiss()
-                        } else {
-                            isEditingPlaylist = false
-                            editedItems = []
-                        }
-                    }
-                }
-            }
-            #else
-            ToolbarItemGroup(placement: .primaryActionIfAvailable) {
-                if isEditingPlaylist {
-                    Button("Save") {
-                        let editedSnapshot = editedItems
-                        isSavingPlaylistEdits = true
-                        isEditingPlaylist = false
-                        editedItems = []
-                        Task {
-                            await viewModel.saveEditedItems(editedSnapshot)
-                            isSavingPlaylistEdits = false
-                        }
-                    }
-                    .disabled(isSavingPlaylistEdits)
-
-                    Button("Cancel") {
-                        if startedInEditMode {
-                            dismiss()
-                        } else {
-                            isEditingPlaylist = false
-                            editedItems = []
-                        }
-                    }
-                }
-            }
-            #endif
-        }
-        .alert("Rename Playlist", isPresented: $showRenamePrompt) {
-            TextField("Playlist name", text: $renamePromptText)
-            Button("Cancel", role: .cancel) {}
-            Button("Save") {
-                renamePlaylistFromPrompt()
-            }
-            .disabled(renamePromptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        } message: {
-            Text("Choose a new playlist name.")
-        }
-        .alert("Delete Playlist?", isPresented: $showDeleteConfirmation) {
+        .playlistDetailsEditing($detailsTarget) { _, title in renamePlaylist(to: title) }
+        .alert("Delete “\(viewModel.playlist.title)”?", isPresented: $showDeleteConfirmation) {
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) {
                 guard !isDeletingPlaylist else { return }
-                guard let start = deps.playlistMutationWorkflow.beginDelete(
+                guard let start = deps.mutationCoordinator.beginDelete(
                     playlist: viewModel.playlist
                 ) else { return }
                 isDeletingPlaylist = true
                 let playlistIdentity = viewModel.playlist.sourceScopedID
-                let deletingToast = start.pendingToast
-                deletingToastID = deletingToast.id
+                let deletingToast = start
                 deps.toastCenter.show(deletingToast)
-                NotificationCenter.default.post(
-                    name: .playlistDeletionStarted,
-                    object: nil,
-                    userInfo: ["playlistIdentity": playlistIdentity]
-                )
+                PlaylistMutationEvent.deletionStarted(playlistIdentity: playlistIdentity).post()
                 dismiss()
                 Task {
+                    defer {
+                        isDeletingPlaylist = false
+                        deps.toastCenter.dismiss(id: deletingToast.id)
+                    }
                     do {
-                        let deleteResult = try await deps.playlistMutationWorkflow.finishDelete(
+                        let deleteResult = try await deps.mutationCoordinator.finishDelete(
                             playlist: viewModel.playlist
                         )
-                        isDeletingPlaylist = false
-                        if let deletingToastID {
-                            deps.toastCenter.dismiss(id: deletingToastID)
-                        }
-                        deletingToastID = nil
-                        NotificationCenter.default.post(
-                            name: .playlistDeletionSucceeded,
-                            object: nil,
-                            userInfo: ["playlistIdentity": playlistIdentity]
-                        )
+                        PlaylistMutationEvent.deletionSucceeded(playlistIdentity: playlistIdentity).post()
                         deps.toastCenter.show(deleteResult.successToast)
                     } catch {
-                        isDeletingPlaylist = false
-                        if let deletingToastID {
-                            deps.toastCenter.dismiss(id: deletingToastID)
-                        }
-                        deletingToastID = nil
-                        NotificationCenter.default.post(
-                            name: .playlistDeletionFailed,
-                            object: nil,
-                            userInfo: ["playlistIdentity": playlistIdentity]
-                        )
+                        PlaylistMutationEvent.deletionFailed(playlistIdentity: playlistIdentity).post()
                         deps.toastCenter.show(
-                            deps.playlistMutationWorkflow.deleteFailureToast(
+                            deps.mutationCoordinator.deleteFailureToast(
                                 playlist: viewModel.playlist,
                                 error: error
                             )
@@ -1126,7 +1041,7 @@ public struct PlaylistDetailView: View {
                 }
             }
         } message: {
-            Text("This will permanently delete \"\(viewModel.playlist.title)\" from its source.")
+            Text(playlistDeleteMessage(viewModel.playlist, deps: deps))
         }
         .refreshable {
             await viewModel.refreshFromServer()
@@ -1150,74 +1065,69 @@ public struct PlaylistDetailView: View {
                 editedItems = items
             }
         }
-        #if os(iOS)
-        .navigationBarBackButtonHidden(isEditingPlaylist)
-        #endif
+    }
+
+    private func saveEdits() {
+        let editedSnapshot = editedItems
+        isSavingPlaylistEdits = true
+        isEditingPlaylist = false
+        editedItems = []
+        Task {
+            await viewModel.saveEditedItems(editedSnapshot)
+            isSavingPlaylistEdits = false
+        }
+    }
+
+    private func cancelEdits() {
+        if startedInEditMode {
+            dismiss()
+        } else {
+            isEditingPlaylist = false
+            editedItems = []
+        }
     }
 
     private var isFavorite: Bool {
-        favoriteOverride ?? viewModel.playlist.isFavorite
+        deps.mutationCoordinator.rating(for: viewModel.playlist) == .favorite
     }
 
     private func setFavorite(_ isFavorite: Bool) {
         let playlist = viewModel.playlist
-        let previous = self.isFavorite
-        favoriteOverride = isFavorite
         Task {
-            do {
-                try await deps.collectionFavoriteMutationWorkflow.setFavorite(isFavorite, for: playlist)
-            } catch {
-                favoriteOverride = previous
-            }
+            _ = try? await deps.mutationCoordinator.setRating(isFavorite ? .favorite : .unrated, for: playlist)
         }
     }
     
-    private func renamePlaylistFromPrompt() {
-        let newTitle = renamePromptText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !newTitle.isEmpty else { return }
+    private func renamePlaylist(to newTitle: String) {
 
         let playlistIdentity = viewModel.playlist.sourceScopedID
-        guard let start = deps.playlistMutationWorkflow.beginRename(
+        guard let start = deps.mutationCoordinator.beginRename(
             playlist: viewModel.playlist,
             to: newTitle
         ) else { return }
 
         let renamingToast = start.pendingToast
         deps.toastCenter.show(renamingToast)
-        NotificationCenter.default.post(
-            name: .playlistRenameStarted,
-            object: nil,
-            userInfo: [
-                "playlistIdentity": playlistIdentity,
-                "newTitle": start.trimmedTitle
-            ]
-        )
+        PlaylistMutationEvent.renameStarted(
+            playlistIdentity: playlistIdentity,
+            newTitle: start.trimmedTitle
+        ).post()
 
         Task {
+            defer { deps.toastCenter.dismiss(id: renamingToast.id) }
             do {
                 let renameResult = try await viewModel.renamePlaylist(
-                    toTrimmedTitle: start.trimmedTitle,
-                    using: deps.playlistMutationWorkflow
+                    toTrimmedTitle: start.trimmedTitle
                 )
-                deps.toastCenter.dismiss(id: renamingToast.id)
-                NotificationCenter.default.post(
-                    name: .playlistRenameSucceeded,
-                    object: nil,
-                    userInfo: [
-                        "playlistIdentity": playlistIdentity,
-                        "newTitle": start.trimmedTitle
-                    ]
-                )
+                PlaylistMutationEvent.renameSucceeded(
+                    playlistIdentity: playlistIdentity,
+                    newTitle: start.trimmedTitle
+                ).post()
                 deps.toastCenter.show(renameResult.successToast)
             } catch {
-                deps.toastCenter.dismiss(id: renamingToast.id)
-                NotificationCenter.default.post(
-                    name: .playlistRenameFailed,
-                    object: nil,
-                    userInfo: ["playlistIdentity": playlistIdentity]
-                )
+                PlaylistMutationEvent.renameFailed(playlistIdentity: playlistIdentity).post()
                 deps.toastCenter.show(
-                    deps.playlistMutationWorkflow.renameFailureToast(
+                    deps.mutationCoordinator.renameFailureToast(
                         playlist: viewModel.playlist,
                         error: error
                     )
@@ -1227,121 +1137,20 @@ public struct PlaylistDetailView: View {
     }
 
     private var headerData: MediaHeaderData {
-        var metadataParts: [String] = []
         let playlist = viewModel.playlist
-        
-        if playlist.isSmart {
-            metadataParts.append("Smart Playlist")
-        }
-        
-        let displayedTrackCount = viewModel.tracks.isEmpty ? playlist.trackCount : viewModel.tracks.count
-        if displayedTrackCount > 0 {
-            let duration = viewModel.tracks.isEmpty ? playlist.formattedDuration : viewModel.totalDuration
-            metadataParts.append("\(displayedTrackCount) songs, \(duration)")
-        }
-        
+        let hasTracks = !viewModel.tracks.isEmpty
         return MediaHeaderData(
             title: playlist.title,
-            subtitle: playlist.summary,
-            metadataLine: metadataParts.joined(separator: " · "),
+            metadataLine: MediaHeaderData.playlistMetadataLine(
+                kind: playlist.isSmart ? "Smart Playlist" : nil,
+                songCount: hasTracks ? viewModel.tracks.count : playlist.trackCount,
+                duration: hasTracks ? viewModel.totalDuration : playlist.formattedDuration
+            ),
+            description: playlist.summary,
             artworkPath: playlist.compositePath,
             sourceKey: playlist.sourceCompositeKey,
             ratingKey: playlist.id
         )
-    }
-
-    private var inlinePlaylistEditor: some View {
-        EnsembleAdaptiveUtilityScaffold(title: viewModel.playlist.title) {
-            List {
-                ForEach(editedItems) { item in
-                    editableTrackSummary(item.track)
-                }
-                .onMove { source, destination in
-                    editedItems.move(fromOffsets: source, toOffset: destination)
-                }
-                .onDelete { offsets in
-                    editedItems.remove(atOffsets: offsets)
-                }
-            }
-            .listStyle(.plain)
-            #if os(iOS)
-            .environment(\.editMode, .constant(.active))
-            #endif
-        } regularContent: {
-            EnsembleUtilityCardSection {
-                if editedItems.isEmpty {
-                    EnsembleUtilityCardRow {
-                        Text("No tracks in this playlist.")
-                            .foregroundColor(EnsembleDesign.Color.secondaryText)
-                    }
-                } else {
-                    ForEach(Array(editedItems.enumerated()), id: \.element.id) { index, item in
-                        EnsembleUtilityCardRow {
-                            editableTrackCardRow(item.track, index: index)
-                        }
-
-                        if index < editedItems.count - 1 {
-                            EnsembleUtilityCardDivider()
-                        }
-                    }
-                }
-            }
-        }
-        .miniPlayerBottomSpacing(TrackListLayoutMetrics.compactMiniPlayerBottomSpacing)
-    }
-
-    private func editableTrackSummary(_ track: Track) -> some View {
-        HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
-            ArtworkView(track: track, size: .tiny, cornerRadius: ArtworkCornerRadius.square(for: .tiny))
-            VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xs) {
-                Text(track.title)
-                Text(track.unavailableReason ?? track.artistName ?? "")
-                    .font(EnsembleDesign.Typography.rowSecondary)
-                    .foregroundColor(EnsembleDesign.Color.secondaryText)
-            }
-        }
-    }
-
-    private func editableTrackCardRow(_ track: Track, index: Int) -> some View {
-        HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
-            editableTrackSummary(track)
-
-            Spacer()
-
-            HStack(spacing: EnsembleDesign.Spacing.xs) {
-                Button {
-                    moveEditedTrack(from: index, to: max(0, index - 1))
-                } label: {
-                    Image(systemName: EnsembleDesign.Icon.chevronUp)
-                }
-                .disabled(index == 0)
-                .accessibilityLabel("Move Track Up")
-
-                Button {
-                    moveEditedTrack(from: index, to: min(editedItems.count - 1, index + 1))
-                } label: {
-                    Image(systemName: EnsembleDesign.Icon.chevronDown)
-                }
-                .disabled(index >= editedItems.count - 1)
-                .accessibilityLabel("Move Track Down")
-
-                Button(role: .destructive) {
-                    editedItems.remove(at: index)
-                } label: {
-                    Image(systemName: EnsembleDesign.Icon.delete)
-                }
-                .accessibilityLabel("Remove Track")
-            }
-            .buttonStyle(.borderless)
-        }
-    }
-
-    private func moveEditedTrack(from sourceIndex: Int, to destinationIndex: Int) {
-        guard editedItems.indices.contains(sourceIndex),
-              editedItems.indices.contains(destinationIndex),
-              sourceIndex != destinationIndex else { return }
-        let item = editedItems.remove(at: sourceIndex)
-        editedItems.insert(item, at: destinationIndex)
     }
 }
 
@@ -1356,7 +1165,20 @@ private struct CreatePlaylistView: View {
     let isMergeEnabled: Bool
     let onCreate: (String, [String]) -> Void
 
-    @State private var playlistName = ""
+    @State private var playlistName: String
+
+    init(
+        initialName: String,
+        serverOptions: [PlaylistServerOption],
+        isMergeEnabled: Bool,
+        onCreate: @escaping (String, [String]) -> Void
+    ) {
+        _playlistName = State(initialValue: initialName)
+        self.serverOptions = serverOptions
+        self.isMergeEnabled = isMergeEnabled
+        self.onCreate = onCreate
+    }
+
     @State private var selectedServerIDs: Set<String> = []
     @FocusState private var isFocused: Bool
     @Environment(\.dismiss) private var dismiss
@@ -1364,6 +1186,7 @@ private struct CreatePlaylistView: View {
     private var isCreateDisabled: Bool {
         let trimmed = playlistName.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return true }
+        if serverOptions.isEmpty { return true }
         if serverOptions.count > 1 && selectedServerIDs.isEmpty { return true }
         return false
     }
@@ -1371,9 +1194,7 @@ private struct CreatePlaylistView: View {
     var body: some View {
         formContent
             .nativeSheetNavigationContainer()
-            .onAppear {
-                initializeSelection()
-            }
+            .onAppear { initializeSelection() }
     }
 
     private var formContent: some View {
@@ -1419,7 +1240,7 @@ private struct CreatePlaylistView: View {
             Section {
                 compactServerSelectionRows
             } header: {
-                Text("Sources")
+                Text("Create On")
             } footer: {
                 Text(serverSelectionFooter)
             }
@@ -1436,7 +1257,7 @@ private struct CreatePlaylistView: View {
 
         if serverOptions.count > 1 {
             EnsembleUtilityCardSection(
-                "Sources",
+                "Create On",
                 footer: serverSelectionFooter
             ) {
                 serverSelectionRows(cardRows: true)
@@ -1445,7 +1266,7 @@ private struct CreatePlaylistView: View {
     }
 
     private var serverSelectionFooter: String {
-        "\(selectedServerIDs.count) of \(serverOptions.count) sources selected. Selected sources will receive the new playlist."
+        "The playlist is created on each one you select."
     }
 
     private var playlistNameField: some View {
@@ -1453,7 +1274,7 @@ private struct CreatePlaylistView: View {
             .focused($isFocused)
             .submitLabel(serverOptions.count <= 1 ? .done : .next)
             .onSubmit {
-                if serverOptions.count <= 1 { submit() }
+                if serverOptions.count <= 1 && !isCreateDisabled { submit() }
             }
             #if os(macOS)
             .textFieldStyle(.roundedBorder)
@@ -1505,7 +1326,7 @@ private struct CreatePlaylistView: View {
         }
         .accessibilityLabel(option.name)
         .accessibilityValue(isSelected ? "Selected" : "Not selected")
-        .accessibilityHint("Toggles whether this source receives the new playlist.")
+        .accessibilityHint("Creates the playlist here too.")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
@@ -1520,4 +1341,15 @@ private struct CreatePlaylistView: View {
         dismiss()
         onCreate(trimmed, keys)
     }
+}
+
+/// A server playlist's delete confirmation, naming its server when it is known.
+@MainActor
+func playlistDeleteMessage(_ playlist: Playlist?, deps: DependencyContainer) -> String {
+    guard let playlist else { return "This will permanently delete this playlist." }
+    guard let key = playlist.sourceCompositeKey, let name = deps.accountManager.serverName(for: key) else {
+        return "This will permanently delete “\(playlist.title)”."
+    }
+    let server = DemoModeRedaction.serverName(name, isEnabled: deps.settingsManager.demoModeEnabled)
+    return "This will permanently delete “\(playlist.title)” from \(server)."
 }

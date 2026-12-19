@@ -13,31 +13,6 @@ extension EnvironmentValues {
     }
 }
 
-/// Centralizes the lightweight runtime values every native track list needs to
-/// redraw visible rows for download and availability changes.
-@MainActor
-struct TrackListRuntimeObservationModifier: ViewModifier {
-    @Binding var activeDownloadTrackIdentities: Set<String>
-    @Binding var availabilityGeneration: UInt64
-
-    private let offlineDownloadService = DependencyContainer.shared.offlineDownloadService
-    private let trackAvailabilityResolver = DependencyContainer.shared.trackAvailabilityResolver
-
-    func body(content: Content) -> some View {
-        content
-            .onReceive(offlineDownloadService.$activeDownloadTrackIdentities) { keys in
-                if keys != activeDownloadTrackIdentities {
-                    activeDownloadTrackIdentities = keys
-                }
-            }
-            .onReceive(trackAvailabilityResolver.$availabilityGeneration) { generation in
-                if generation != availabilityGeneration {
-                    availabilityGeneration = generation
-                }
-            }
-    }
-}
-
 /// Centralizes Now Playing projections used by persistent track-list surfaces.
 /// The modifier subscribes to narrow publishers without observing the whole
 /// view model, so high-churn Now Playing state does not invalidate the caller.
@@ -52,21 +27,17 @@ private struct NowPlayingTrackListObservationModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.trackListDisplayRatingsRevision, displayRatingsRevision)
-            .onReceive(nowPlayingVM.$currentTrack.map { $0?.playbackIdentity }.removeDuplicates()) { id in
+            .onChange(of: nowPlayingVM.currentTrack?.playbackIdentity, initial: true) { _, id in
                 if id != currentTrackId {
                     currentTrackId = id
                 }
             }
-            .onReceive(nowPlayingVM.ratingProjection.$displayRatingsRevision.removeDuplicates()) { revision in
+            .onChange(of: nowPlayingVM.ratingProjection.displayRatingsRevision, initial: true) { _, revision in
                 if revision != displayRatingsRevision {
                     displayRatingsRevision = revision
                 }
             }
-            .onReceive(
-                nowPlayingVM.$lastPlaylistTarget
-                    .map { lastPlaylistProjection.value(from: $0) }
-                    .removeDuplicates()
-            ) { value in
+            .onChange(of: lastPlaylistProjection.value(from: nowPlayingVM.lastPlaylistTarget), initial: true) { _, value in
                 lastPlaylistProjection.update(value)
             }
     }
@@ -82,7 +53,8 @@ private enum LastPlaylistProjection {
         case .title:
             return target?.title
         case .id:
-            return target?.id
+            // The title rides along so a rename of the target refreshes its "Add to <playlist>" label.
+            return target.map { "\($0.id)\u{0}\($0.title)" }
         }
     }
 
@@ -97,19 +69,6 @@ private enum LastPlaylistProjection {
 }
 
 extension View {
-    @MainActor
-    func trackListRuntimeObservation(
-        activeDownloadTrackIdentities: Binding<Set<String>>,
-        availabilityGeneration: Binding<UInt64>
-    ) -> some View {
-        modifier(
-            TrackListRuntimeObservationModifier(
-                activeDownloadTrackIdentities: activeDownloadTrackIdentities,
-                availabilityGeneration: availabilityGeneration
-            )
-        )
-    }
-
     @MainActor
     func nowPlayingTrackListObservation(
         nowPlayingVM: NowPlayingViewModel,

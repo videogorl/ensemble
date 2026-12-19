@@ -227,16 +227,17 @@ final class NormalizedBrowseSortingTests: XCTestCase {
             ),
             Playlist(id: "missing-playlist", key: "missing-playlist", title: "Missing")
         ]
+        let rows = playlists.map(DisplayPlaylist.single)
         XCTAssertEqual(
-            PlaylistViewModel.sortPlaylists(playlists, by: .dateAdded, ascending: true).map(\.id),
+            PlaylistViewModel.sortDisplayPlaylists(rows, by: .dateAdded, ascending: true).map(\.primaryPlaylist.id),
             ["plex-playlist", "apple-playlist", "missing-playlist"]
         )
         XCTAssertEqual(
-            PlaylistViewModel.sortPlaylists(playlists, by: .dateModified, ascending: false).first?.id,
+            PlaylistViewModel.sortDisplayPlaylists(rows, by: .dateModified, ascending: false).first?.primaryPlaylist.id,
             "plex-playlist"
         )
         XCTAssertEqual(
-            PlaylistViewModel.sortPlaylists(playlists, by: .lastPlayed, ascending: false).first?.id,
+            PlaylistViewModel.sortDisplayPlaylists(rows, by: .lastPlayed, ascending: false).first?.primaryPlaylist.id,
             "plex-playlist"
         )
     }

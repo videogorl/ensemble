@@ -1,3 +1,4 @@
+#if !os(tvOS)
 import Foundation
 import UniformTypeIdentifiers
 #if os(macOS)
@@ -52,3 +53,4 @@ struct MediaDragExportPolicy {
     }
     #endif
 }
+#endif

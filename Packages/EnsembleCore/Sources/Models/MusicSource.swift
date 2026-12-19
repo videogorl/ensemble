@@ -42,6 +42,7 @@ public struct MusicSourceCapabilities: Sendable, Equatable {
     public let supportsMetadataEditing: Bool
     public let supportsTrackDeletion: Bool
     public let supportsFavoriteRemoval: Bool
+    public let supportsDislikes: Bool
     public let supportsCollectionRatings: Bool
     public let supportsCatalogLibraryAdds: Bool
     /// Whether rating mutations can be persisted and replayed after connectivity returns.
@@ -51,8 +52,11 @@ public struct MusicSourceCapabilities: Sendable, Equatable {
     /// Fallback for regular cached playlists that predate item-level capability persistence.
     public let supportsRegularPlaylistMutationsByDefault: Bool
     public let playlistEditsRequireItemIdentifiers: Bool
+    public let playlistDetails: PlaylistDetailsCapabilities
     public let playlistsAreServerScoped: Bool
     public let supportsOfflineDownloads: Bool
+    public let supportsAnimatedLockScreenArtwork: Bool
+    public let supportsRemoteArtistAlbumSupplement: Bool
     /// Whether provider-owned Feed items remain actionable without a matching local library row.
     public let retainsHubItemsWithoutLocalCache: Bool
     public let smartMixCrossSourceNotice: String?
@@ -72,14 +76,18 @@ public struct MusicSourceCapabilities: Sendable, Equatable {
         supportsMetadataEditing: false,
         supportsTrackDeletion: false,
         supportsFavoriteRemoval: false,
+        supportsDislikes: false,
         supportsCollectionRatings: false,
         supportsCatalogLibraryAdds: false,
         supportsQueuedRatingMutations: false,
         supportsQueuedPlaylistMutations: false,
         supportsRegularPlaylistMutationsByDefault: false,
         playlistEditsRequireItemIdentifiers: true,
+        playlistDetails: .nameOnly,
         playlistsAreServerScoped: false,
         supportsOfflineDownloads: false,
+        supportsAnimatedLockScreenArtwork: false,
+        supportsRemoteArtistAlbumSupplement: false,
         retainsHubItemsWithoutLocalCache: false,
         smartMixCrossSourceNotice: nil
     )
@@ -104,14 +112,18 @@ public extension MusicSourceType {
                 supportsMetadataEditing: true,
                 supportsTrackDeletion: true,
                 supportsFavoriteRemoval: true,
+                supportsDislikes: true,
                 supportsCollectionRatings: true,
                 supportsCatalogLibraryAdds: false,
                 supportsQueuedRatingMutations: true,
                 supportsQueuedPlaylistMutations: true,
                 supportsRegularPlaylistMutationsByDefault: true,
                 playlistEditsRequireItemIdentifiers: true,
+                playlistDetails: .all,
                 playlistsAreServerScoped: true,
                 supportsOfflineDownloads: true,
+                supportsAnimatedLockScreenArtwork: true,
+                supportsRemoteArtistAlbumSupplement: true,
                 retainsHubItemsWithoutLocalCache: false,
                 smartMixCrossSourceNotice: nil
             )
@@ -131,14 +143,18 @@ public extension MusicSourceType {
                 supportsMetadataEditing: false,
                 supportsTrackDeletion: false,
                 supportsFavoriteRemoval: false,
+                supportsDislikes: false,
                 supportsCollectionRatings: false,
                 supportsCatalogLibraryAdds: true,
                 supportsQueuedRatingMutations: false,
                 supportsQueuedPlaylistMutations: false,
                 supportsRegularPlaylistMutationsByDefault: false,
                 playlistEditsRequireItemIdentifiers: false,
+                playlistDetails: .init(canEditSummary: true, canEditCover: false),
                 playlistsAreServerScoped: false,
                 supportsOfflineDownloads: false,
+                supportsAnimatedLockScreenArtwork: false,
+                supportsRemoteArtistAlbumSupplement: false,
                 retainsHubItemsWithoutLocalCache: true,
                 smartMixCrossSourceNotice: "SmartMix cannot transition between songs from Apple Music and other services"
             )

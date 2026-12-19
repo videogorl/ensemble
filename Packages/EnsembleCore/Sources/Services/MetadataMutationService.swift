@@ -78,7 +78,7 @@ public struct MetadataEditRequest: Sendable, Equatable {
 
 @MainActor
 public final class MetadataMutationService {
-    public static let metadataDidChange = Notification.Name("MetadataMutationService.metadataDidChange")
+    private let libraryChanges: LibraryChanges?
 
     private struct SourceContext {
         let accountId: String
@@ -105,8 +105,10 @@ public final class MetadataMutationService {
         canManageServer: @escaping (_ accountId: String, _ serverId: String) -> Bool,
         makeClient: @escaping (_ accountId: String, _ serverId: String) -> MetadataMutationClient?,
         clearLyricsCache: @escaping (_ ratingKey: String, _ sourceCompositeKey: String) async -> Void,
-        removeDeletedTracksFromPlayback: @escaping @MainActor (Set<String>) -> Void
+        removeDeletedTracksFromPlayback: @escaping @MainActor (Set<String>) -> Void,
+        libraryChanges: LibraryChanges? = nil
     ) {
+        self.libraryChanges = libraryChanges
         self.libraryRepository = libraryRepository
         self.downloadManager = downloadManager
         self.targetRepository = targetRepository
@@ -118,7 +120,11 @@ public final class MetadataMutationService {
         self.removeDeletedTracksFromPlayback = removeDeletedTracksFromPlayback
     }
 
-    public func deleteTrack(_ track: Track) async throws {
+    @discardableResult
+    public func deleteTrack(
+        _ track: Track,
+        scope: MetadataMutationToastScope = .track
+    ) async throws -> ToastPayload {
         try ensureOnline(action: "Delete Track")
         let source = try sourceContext(for: track.sourceCompositeKey)
         logServerCapabilityIfUnknown(source: source)
@@ -135,9 +141,14 @@ public final class MetadataMutationService {
         try await libraryRepository.deleteTrack(ratingKey: track.id, sourceCompositeKey: track.sourceCompositeKey)
         removeDeletedTracksFromPlayback(Set([track.sourceScopedID]))
         postMetadataDidChange()
+        return deleteSuccessToast(noun: "Track", itemID: track.sourceScopedID, itemTitle: track.title, scope: scope)
     }
 
-    public func deleteAlbum(_ album: Album) async throws {
+    @discardableResult
+    public func deleteAlbum(
+        _ album: Album,
+        scope: MetadataMutationToastScope = .album
+    ) async throws -> ToastPayload {
         try ensureOnline(action: "Delete Album")
         let source = try sourceContext(for: album.sourceCompositeKey)
         logServerCapabilityIfUnknown(source: source)
@@ -169,6 +180,7 @@ public final class MetadataMutationService {
         try await libraryRepository.deleteAlbum(ratingKey: album.id, sourceCompositeKey: album.sourceCompositeKey)
         removeDeletedTracksFromPlayback(Set(trackModels.map(\.sourceScopedID)))
         postMetadataDidChange()
+        return deleteSuccessToast(noun: "Album", itemID: album.sourceScopedID, itemTitle: album.title, scope: scope)
     }
 
     public func editTrack(_ track: Track, request: MetadataEditRequest) async throws {
@@ -289,13 +301,13 @@ public final class MetadataMutationService {
     private func removeTrackMemberships(_ reference: OfflineTrackReference) async throws {
         let targetKeys = try await targetRepository.fetchTargetKeys(containing: reference)
         for targetKey in targetKeys {
-            let remaining = try await targetRepository.fetchTrackReferences(targetKey: targetKey)
-                .filter { $0 != reference }
+            let remaining = try await targetRepository.fetchKeyedTrackReferences(targetKey: targetKey)
+                .filter { $0.value != reference }
 
             if remaining.isEmpty {
                 try await targetRepository.deleteTarget(key: targetKey)
             } else {
-                try await targetRepository.replaceMemberships(targetKey: targetKey, trackReferences: remaining)
+                try await targetRepository.replaceMemberships(targetKey: targetKey, keyedReferences: remaining)
             }
         }
     }
@@ -328,7 +340,7 @@ public final class MetadataMutationService {
     }
 
     private func postMetadataDidChange() {
-        NotificationCenter.default.post(name: Self.metadataDidChange, object: nil)
+        libraryChanges?.send(.metadataChanged)
     }
 
     private func sourceContext(for sourceCompositeKey: String?) throws -> SourceContext {

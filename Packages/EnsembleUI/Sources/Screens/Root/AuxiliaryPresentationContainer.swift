@@ -1,21 +1,18 @@
 import EnsembleCore
+import EnsembleDesignTokens
 import SwiftUI
 
 private struct AuxiliaryDismissToolbarModifier: ViewModifier {
-    @EnvironmentObject private var navigationCoordinator: NavigationCoordinator
+    @Environment(NavigationCoordinator.self) private var navigationCoordinator
 
     func body(content: Content) -> some View {
         #if os(iOS)
-        if UIDevice.current.userInterfaceIdiom == .phone {
-            content.toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Done") {
-                        navigationCoordinator.dismissAuxiliaryPresentation()
-                    }
+        content.toolbar {
+            ToolbarItem(placement: .navigationBarLeading) {
+                Button("Done") {
+                    navigationCoordinator.dismissAuxiliaryPresentation()
                 }
             }
-        } else {
-            content
         }
         #else
         content
@@ -24,7 +21,10 @@ private struct AuxiliaryDismissToolbarModifier: ViewModifier {
 }
 
 public struct ProfilePresentationContainer: View {
-    @ObservedObject private var settingsManager = DependencyContainer.shared.settingsManager
+    #if os(tvOS)
+    @Environment(DependencyContainer.self) private var dependencies
+    private var settingsManager: SettingsManager { dependencies.settingsManager }
+    #endif
 
     public init() {}
 
@@ -36,33 +36,40 @@ public struct ProfilePresentationContainer: View {
             ProfileView()
                 .nativeSheetNavigationContainer()
         }
-        .accentColor(settingsManager.accentColor.color)
+        .modifier(AppAccent())
         #else
         ProfileView()
             .modifier(AuxiliaryDismissToolbarModifier())
             .nativeSheetNavigationContainer()
-            .accentColor(settingsManager.accentColor.color)
+            #if os(tvOS)
+        .easedAccent(EasedAccentColor(settingsManager.accentColor))
+            #else
+        .modifier(AppAccent())
+            #endif
         #endif
     }
 }
 
+#if !os(tvOS)
 public struct DownloadsPresentationContainer: View {
-    @StateObject private var nowPlayingVM: NowPlayingViewModel
-    @ObservedObject private var settingsManager = DependencyContainer.shared.settingsManager
+    @Environment(DependencyContainer.self) private var dependencies
+    @StateObject private var holder: NowPlayingHolder
 
-    public init() {
-        _nowPlayingVM = StateObject(wrappedValue: DependencyContainer.shared.makeNowPlayingViewModel())
+    public init(dependencies: DependencyContainer) {
+        _holder = StateObject(wrappedValue: NowPlayingHolder(dependencies: dependencies))
     }
+
+    private var nowPlayingVM: NowPlayingViewModel { holder.nowPlaying }
 
     public var body: some View {
         #if os(macOS)
         MacAuxiliaryWindowScaffold(
             configuration: .downloads
         ) {
-            DownloadsView(nowPlayingVM: nowPlayingVM)
+            DownloadsView(nowPlayingVM: nowPlayingVM, dependencies: dependencies)
                 .nativeSheetNavigationContainer()
         }
-        .accentColor(settingsManager.accentColor.color)
+        .modifier(AppAccent())
         .alert("Replace Queue?", isPresented: queueReplacementConfirmationBinding) {
             Button("Cancel", role: .cancel) {
                 nowPlayingVM.cancelQueueReplacement()
@@ -74,10 +81,10 @@ public struct DownloadsPresentationContainer: View {
             Text("This will replace the songs you added to the current queue.")
         }
         #else
-        DownloadsView(nowPlayingVM: nowPlayingVM)
+        DownloadsView(nowPlayingVM: nowPlayingVM, dependencies: dependencies)
             .modifier(AuxiliaryDismissToolbarModifier())
             .nativeSheetNavigationContainer()
-            .accentColor(settingsManager.accentColor.color)
+            .modifier(AppAccent())
             .alert("Replace Queue?", isPresented: queueReplacementConfirmationBinding) {
                 Button("Cancel", role: .cancel) {
                     nowPlayingVM.cancelQueueReplacement()
@@ -103,8 +110,11 @@ public struct DownloadsPresentationContainer: View {
     }
 }
 
+#endif
+
 private struct AuxiliaryPresentationSheetsModifier: ViewModifier {
-    @EnvironmentObject private var navigationCoordinator: NavigationCoordinator
+    @Environment(NavigationCoordinator.self) private var navigationCoordinator
+    @Environment(DependencyContainer.self) private var dependencies
 
     private var presentationBinding: Binding<NavigationCoordinator.AuxiliaryPresentation?> {
         Binding(
@@ -127,7 +137,7 @@ private struct AuxiliaryPresentationSheetsModifier: ViewModifier {
                 case .profile:
                     ProfilePresentationContainer()
                 case .downloads:
-                    DownloadsPresentationContainer()
+                    DownloadsPresentationContainer(dependencies: dependencies)
                 }
             }
         #else
@@ -144,9 +154,10 @@ public extension View {
 }
 
 private struct AddAccountPresentationSheetModifier: ViewModifier {
-    @EnvironmentObject private var navigationCoordinator: NavigationCoordinator
+    @Environment(NavigationCoordinator.self) private var navigationCoordinator
 
     func body(content: Content) -> some View {
+        @Bindable var navigationCoordinator = navigationCoordinator
         content
             .sheet(isPresented: $navigationCoordinator.showingAddAccount) {
                 AddSourceView()
@@ -164,5 +175,17 @@ public extension View {
     /// Presents the root add-account sheet from the active navigation shell.
     func addAccountPresentationSheet() -> some View {
         modifier(AddAccountPresentationSheetModifier())
+    }
+}
+
+/// Builds the window's Now Playing model once; `@StateObject` gives the lazy,
+/// once-per-window ownership that `@State` cannot on iOS 17.
+@MainActor
+private final class NowPlayingHolder: ObservableObject {
+    let nowPlaying: NowPlayingViewModel
+
+    init(dependencies: DependencyContainer) {
+        nowPlaying = NowPlayingViewModel(dependencies: dependencies)
+        nowPlaying.start()
     }
 }

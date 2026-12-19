@@ -7,6 +7,34 @@ import XCTest
 @MainActor
 final class NowPlayingViewModelFavoriteTests: XCTestCase {
 
+    private final class TestArtworkLoader: ArtworkLoaderProtocol {
+        var image: PlatformImage?
+        var usesCache = false
+        private(set) var resolvedRequests = 0
+
+        private func artwork(for request: ArtworkRequest) -> ArtworkResolvedImage? {
+            guard let image, let identity = request.candidateIdentityKeys.first else { return nil }
+            return ArtworkResolvedImage(
+                url: URL(fileURLWithPath: "/tmp/injected-artwork.jpg"),
+                image: image,
+                blurCacheKey: request.stableBlurCacheKey,
+                identityKey: identity
+            )
+        }
+
+        func synchronouslyCachedImage(for request: ArtworkRequest) -> ArtworkResolvedImage? {
+            usesCache ? artwork(for: request) : nil
+        }
+
+        func resolve(_ request: ArtworkRequest, policy: ArtworkResolutionPolicy) async -> ArtworkImageResolutionOutcome {
+            resolvedRequests += 1
+            return artwork(for: request).map(ArtworkImageResolutionOutcome.resolved) ?? .unavailable(.noArtworkURL)
+        }
+
+        func invalidateURLCache() async {}
+        func clearCaches() async throws {}
+    }
+
     private final class MockPlaybackService: PlaybackServiceProtocol {
         private let currentTrackSubject = CurrentValueSubject<Track?, Never>(nil)
         private let playbackStateSubject = CurrentValueSubject<PlaybackState, Never>(.stopped)
@@ -23,7 +51,6 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         private let smartMixDisabledForAlbumsSubject = CurrentValueSubject<Bool, Never>(true)
         private let smartMixTransitionActiveSubject = CurrentValueSubject<Bool, Never>(false)
         private let autoplayTracksSubject = CurrentValueSubject<[Track], Never>([])
-        private let autoplayActiveSubject = CurrentValueSubject<Bool, Never>(false)
         private let radioModeSubject = CurrentValueSubject<RadioMode, Never>(.off)
         private let recommendationsSubject = CurrentValueSubject<Bool, Never>(false)
         private let historySubject = CurrentValueSubject<[QueueItem], Never>([])
@@ -87,10 +114,6 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
             waveformSubject.value
         }
 
-        var frequencyBands: [Double] {
-            []
-        }
-
         var isExternalPlaybackActive: Bool {
             false
         }
@@ -115,9 +138,6 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
             autoplayTracksSubject.value
         }
 
-        var isAutoplayActive: Bool {
-            autoplayActiveSubject.value
-        }
 
         var radioMode: RadioMode {
             radioModeSubject.value
@@ -131,13 +151,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
             historySubject.value
         }
 
-        var currentTrackPublisher: AnyPublisher<Track?, Never> {
-            currentTrackSubject.eraseToAnyPublisher()
-        }
 
-        var playbackStatePublisher: AnyPublisher<PlaybackState, Never> {
-            playbackStateSubject.eraseToAnyPublisher()
-        }
 
         var currentTimePublisher: AnyPublisher<TimeInterval, Never> {
             currentTimeSubject.eraseToAnyPublisher()
@@ -155,79 +169,83 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
             presentationTimeSubject.value
         }
 
-        var queuePublisher: AnyPublisher<[QueueItem], Never> {
-            queueSubject.eraseToAnyPublisher()
-        }
 
-        var currentQueueIndexPublisher: AnyPublisher<Int, Never> {
-            queueIndexSubject.eraseToAnyPublisher()
-        }
 
-        var shufflePublisher: AnyPublisher<Bool, Never> {
-            shuffleSubject.eraseToAnyPublisher()
-        }
 
-        var repeatModePublisher: AnyPublisher<RepeatMode, Never> {
-            repeatModeSubject.eraseToAnyPublisher()
-        }
 
         var waveformPublisher: AnyPublisher<[Double], Never> {
             waveformSubject.eraseToAnyPublisher()
         }
 
-        var frequencyBandsPublisher: AnyPublisher<[Double], Never> {
-            Just([]).eraseToAnyPublisher()
-        }
+        func currentStereoSpectrumBands() -> StereoSpectrumBands { .silent }
 
-        var isExternalPlaybackActivePublisher: AnyPublisher<Bool, Never> {
-            Just(false).eraseToAnyPublisher()
-        }
 
-        var autoplayEnabledPublisher: AnyPublisher<Bool, Never> {
-            autoplayEnabledSubject.eraseToAnyPublisher()
-        }
 
-        var smartMixEnabledPublisher: AnyPublisher<Bool, Never> {
-            smartMixEnabledSubject.eraseToAnyPublisher()
-        }
 
-        var smartMixDisabledForAlbumsPublisher: AnyPublisher<Bool, Never> {
-            smartMixDisabledForAlbumsSubject.eraseToAnyPublisher()
-        }
 
-        var smartMixTransitionActivePublisher: AnyPublisher<Bool, Never> {
-            smartMixTransitionActiveSubject.eraseToAnyPublisher()
-        }
 
-        var autoplayTracksPublisher: AnyPublisher<[Track], Never> {
-            autoplayTracksSubject.eraseToAnyPublisher()
-        }
 
-        var autoplayActivePublisher: AnyPublisher<Bool, Never> {
-            autoplayActiveSubject.eraseToAnyPublisher()
-        }
 
-        var radioModePublisher: AnyPublisher<RadioMode, Never> {
-            radioModeSubject.eraseToAnyPublisher()
-        }
 
-        var recommendationsExhaustedPublisher: AnyPublisher<Bool, Never> {
-            recommendationsSubject.eraseToAnyPublisher()
-        }
 
-        var historyPublisher: AnyPublisher<[QueueItem], Never> {
-            historySubject.eraseToAnyPublisher()
-        }
 
         var isInstrumentalModeActive: Bool {
             false
         }
 
-        var instrumentalModeActivePublisher: AnyPublisher<Bool, Never> {
-            Just(false).eraseToAnyPublisher()
-        }
 
         func setInstrumentalMode(_: Bool) {}
+
+        var snapshot: PlaybackSnapshot {
+            PlaybackSnapshot(
+                currentTrack: currentTrack,
+                playbackState: playbackState,
+                queue: queue,
+                currentQueueIndex: queueIndexSubject.value,
+                history: playbackHistory,
+                isShuffleEnabled: isShuffleEnabled,
+                repeatMode: repeatMode,
+                isAutoplayEnabled: isAutoplayEnabled,
+                autoplayTracks: autoplayTracks,
+                radioMode: radioMode,
+                recommendationsExhausted: recommendationsExhausted,
+                isSmartMixEnabled: isSmartMixEnabled,
+                isSmartMixDisabledForAlbums: isSmartMixDisabledForAlbums,
+                isSmartMixTransitionActive: isSmartMixTransitionActive,
+                isInstrumentalModeActive: isInstrumentalModeActive,
+                isExternalPlaybackActive: isExternalPlaybackActive
+            )
+        }
+
+        func snapshots() -> AsyncStream<PlaybackSnapshot> {
+            AsyncStream { continuation in
+                let subscription = snapshotPublisher.sink { continuation.yield($0) }
+                continuation.onTermination = { _ in subscription.cancel() }
+            }
+        }
+
+        /// Re-emits the snapshot whenever any field subject changes.
+        private var snapshotPublisher: AnyPublisher<PlaybackSnapshot, Never> {
+            let changes: [AnyPublisher<Void, Never>] = [
+                currentTrackSubject.map { _ in () }.eraseToAnyPublisher(),
+                playbackStateSubject.map { _ in () }.eraseToAnyPublisher(),
+                queueSubject.map { _ in () }.eraseToAnyPublisher(),
+                queueIndexSubject.map { _ in () }.eraseToAnyPublisher(),
+                historySubject.map { _ in () }.eraseToAnyPublisher(),
+                shuffleSubject.map { _ in () }.eraseToAnyPublisher(),
+                repeatModeSubject.map { _ in () }.eraseToAnyPublisher(),
+                autoplayEnabledSubject.map { _ in () }.eraseToAnyPublisher(),
+                autoplayTracksSubject.map { _ in () }.eraseToAnyPublisher(),
+                radioModeSubject.map { _ in () }.eraseToAnyPublisher(),
+                recommendationsSubject.map { _ in () }.eraseToAnyPublisher(),
+                smartMixEnabledSubject.map { _ in () }.eraseToAnyPublisher(),
+                smartMixDisabledForAlbumsSubject.map { _ in () }.eraseToAnyPublisher(),
+                smartMixTransitionActiveSubject.map { _ in () }.eraseToAnyPublisher()
+            ]
+            return Publishers.MergeMany(changes)
+                .map { [unowned self] in self.snapshot }
+                .eraseToAnyPublisher()
+        }
 
         var isScreenMirroringActive: Bool = false
 
@@ -309,8 +327,6 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
             presentationTimeSubject.send(time)
         }
 
-        func startFastSeeking(forward _: Bool) {}
-        func stopFastSeeking() {}
         func addToQueue(_: Track) {}
         func addToQueue(_: [Track]) {}
         func playNext(_: Track) {}
@@ -322,6 +338,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         func moveQueueItem(byId _: String, from _: Int, to _: Int, destinationSource _: QueueItemSource?) {}
         func toggleShuffle() {}
         func cycleRepeatMode() {}
+        func setRepeatMode(_ mode: RepeatMode) { repeatModeSubject.send(mode) }
         func toggleAutoplay() {}
         func toggleSmartMix() {
             smartMixEnabledSubject.send(!smartMixEnabledSubject.value)
@@ -337,8 +354,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
             appliedRatings.append((trackIdentity: track.sourceScopedID, rating: rating))
         }
 
-        func updateVisualizerPosition(_: TimeInterval) {}
-        func setVisualizationConsumer(_: VisualizationConsumer, isVisible _: Bool) {}
+        func setVisualizationConsumer(_: VisualizationConsumer, id _: UUID, isVisible _: Bool) {}
         func currentPlaybackFileInfo() -> PlaybackFileInfo? { nil }
     }
 
@@ -349,7 +365,11 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
     private final class MockLibraryRepository: LibraryRepositoryProtocol, @unchecked Sendable {
         private let coreDataStack = CoreDataStack.inMemory()
         var fetchedTrack: CDTrack?
-        private(set) var fetchTrackRequests: [(ratingKey: String, sourceCompositeKey: String?)] = []
+        private let recordedRequests = NSLock()
+        private var _fetchTrackRequests: [(ratingKey: String, sourceCompositeKey: String?)] = []
+        var fetchTrackRequests: [(ratingKey: String, sourceCompositeKey: String?)] {
+            recordedRequests.withLock { _fetchTrackRequests }
+        }
 
         func setFetchedTrack(id: String, sourceCompositeKey: String, thumbPath: String) {
             let track = CDTrack(context: coreDataStack.viewContext)
@@ -423,7 +443,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         }
 
         func fetchTrack(ratingKey: String, sourceCompositeKey: String?) async throws -> CDTrack? {
-            fetchTrackRequests.append((ratingKey, sourceCompositeKey))
+            recordedRequests.withLock { _fetchTrackRequests.append((ratingKey, sourceCompositeKey)) }
             guard let fetchedTrack, fetchedTrack.ratingKey == ratingKey else { return nil }
             if let sourceCompositeKey {
                 return fetchedTrack.sourceCompositeKey == sourceCompositeKey ? fetchedTrack : nil
@@ -494,19 +514,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
             0
         }
 
-        func fetchTrackRatings(forSource _: String) async throws -> [String: Int16] {
-            [:]
-        }
-
         func fetchArtistTimestamps(forSource _: String) async throws -> [String: Date] {
-            [:]
-        }
-
-        func fetchAlbumTimestamps(forSource _: String) async throws -> [String: Date] {
-            [:]
-        }
-
-        func fetchTrackTimestamps(forSource _: String) async throws -> [String: Date] {
             [:]
         }
 
@@ -548,15 +556,10 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         }
 
         func setPlaylistTracks(_: [String], forPlaylist _: String, sourceCompositeKey _: String?) async throws {}
-        func deletePlaylist(ratingKey _: String) async throws {}
         func deletePlaylists(sourceCompositeKey _: String) async throws {}
-        func removeDuplicatePlaylists() async throws {}
+        func deletePlaylist(ratingKey: String, sourceCompositeKey: String) async throws -> Bool { false }
         func removeOrphanedPlaylists(notIn _: Set<String>, forSource _: String) async throws -> Int {
             0
-        }
-
-        func fetchPlaylistTimestamps(forSource _: String) async throws -> [String: Date] {
-            [:]
         }
     }
 
@@ -652,6 +655,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         func getTotalDownloadSize() async throws -> Int64 {
             0
         }
+        func downloadUsageBySource() async throws -> [String: DownloadUsage] { [:] }
 
         func deleteDownloads(forSourceCompositeKey _: String) async throws {}
         func deleteAllDownloads() async throws {}
@@ -659,6 +663,9 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
 
     private func makeViewModel(
         initialTrack: Track? = nil,
+        artworkLoader: ArtworkLoaderProtocol = TestArtworkLoader(),
+        isForegroundActive: Bool = true,
+        playlistRepository: PlaylistRepositoryProtocol = MockPlaylistRepository(),
         configureLibraryRepository: ((MockLibraryRepository) -> Void)? = nil
     ) -> (
         viewModel: NowPlayingViewModel,
@@ -668,10 +675,9 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
     ) {
         let libraryRepository = MockLibraryRepository()
         configureLibraryRepository?(libraryRepository)
-        let playlistRepository = MockPlaylistRepository()
         let accountManager = AccountManager(keychain: TestKeychain())
         let playbackService = MockPlaybackService(initialTrack: initialTrack)
-        let networkMonitor = NetworkMonitor()
+        let networkMonitor = NetworkMonitor(defaults: .isolated())
         let serverHealthChecker = ServerHealthChecker(accountManager: accountManager, networkMonitor: networkMonitor)
         let syncCoordinator = SyncCoordinator(
             accountManager: accountManager,
@@ -683,6 +689,8 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         )
         let mutationCoordinator = MutationCoordinator(
             repository: MockPendingMutationRepository(),
+            coreDataStack: .inMemory(),
+            toastCenter: ToastCenter(),
             networkMonitor: networkMonitor,
             syncCoordinator: syncCoordinator
         )
@@ -694,6 +702,8 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         let lyricsService = LyricsService(
             syncCoordinator: syncCoordinator
         )
+        let foregroundWorkScheduler = ForegroundWorkScheduler()
+        foregroundWorkScheduler.setForegroundActive(isForegroundActive)
 
         let viewModel = NowPlayingViewModel(
             playbackService: playbackService,
@@ -703,8 +713,12 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
             toastCenter: ToastCenter(),
             mutationCoordinator: mutationCoordinator,
             trackAvailabilityResolver: trackAvailabilityResolver,
-            lyricsService: lyricsService
+            lyricsService: lyricsService,
+            artworkLoader: artworkLoader,
+            foregroundWorkScheduler: foregroundWorkScheduler
         )
+
+        viewModel.start()
         viewModel.isArtworkLoadingEnabledForTesting = false
 
         return (
@@ -732,6 +746,51 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
             await Task.yield()
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
+    }
+
+    func testArtworkUsesInjectedLoaderForCachedAndAsyncResolution() async {
+        for usesCache in [true, false] {
+            let loader = TestArtworkLoader()
+            loader.image = PlatformImage()
+            loader.usesCache = usesCache
+            let harness = makeViewModel(artworkLoader: loader)
+            harness.viewModel.isArtworkLoadingEnabledForTesting = true
+            let track = Track(
+                id: "injected-artwork",
+                key: "/library/metadata/injected-artwork",
+                title: "Injected Artwork",
+                thumbPath: "/library/metadata/injected-artwork/thumb",
+                sourceCompositeKey: "plex:account:server:1"
+            )
+
+            harness.playbackService.setCurrentTrack(track)
+            await waitForProjectionPropagation()
+
+            XCTAssertTrue(harness.viewModel.artworkProjection.artworkImage === loader.image)
+            XCTAssertEqual(loader.resolvedRequests, usesCache ? 0 : 1)
+        }
+    }
+
+    func testArtworkPaletteFinishesWhenForegroundWorkIsUnavailable() async {
+        let loader = TestArtworkLoader()
+        loader.image = PlatformImage()
+        let harness = makeViewModel(artworkLoader: loader, isForegroundActive: false)
+        harness.viewModel.isArtworkLoadingEnabledForTesting = true
+        let track = Track(
+            id: "background-artwork",
+            key: "/library/metadata/background-artwork",
+            title: "Background Artwork",
+            thumbPath: "/library/metadata/background-artwork/thumb",
+            sourceCompositeKey: "plex:account:server:1"
+        )
+
+        harness.playbackService.setCurrentTrack(track)
+        let projection = harness.viewModel.artworkProjection
+        await waitUntil(timeout: 2) { projection.artworkPalette != nil }
+
+        XCTAssertTrue(projection.artworkImage === loader.image)
+        XCTAssertNotNil(projection.artworkPalette)
+        XCTAssertFalse(projection.isPreparingBackdrop)
     }
 
     func testCurrentTrackMissingArtworkRefreshesFromLibraryCache() async {
@@ -874,6 +933,61 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
 
         XCTAssertEqual(storedRatings, [10, 0])
         XCTAssertEqual(playback.appliedRatings.map(\.rating), [10, 0])
+    }
+
+    func testQuickRatingChangesSaveOnlyTheLastChoiceAndRestoreTheLastSavedRating() async throws {
+        struct TestError: Error {}
+        // Each row: the sends that fail, what is sent, and what is shown at the end.
+        let rows: [(failing: [Int?], sent: [Int?], shown: MediaRating)] = [
+            ([], [10, nil], .unrated),
+            ([nil], [10, nil], .favorite),
+            ([10], [10, nil], .unrated),
+            ([10, nil], [10, nil], .disliked)
+        ]
+        for row in rows {
+            let harness = makeViewModel()
+            let viewModel = harness.viewModel
+            let track = Track(id: "1", key: "/library/metadata/1", title: "Test", rating: 2)
+            var sent: [Int?] = []
+            var stored: [Int] = []
+            var firstSend: CheckedContinuation<Void, Never>?
+            viewModel.trackRatingStoreHandlerForTesting = { _, rating in stored.append(rating) }
+            viewModel.trackRatingMutationHandlerForTesting = { _, rating in
+                sent.append(rating)
+                if sent.count == 1 { await withCheckedContinuation { firstSend = $0 } }
+                if row.failing.contains(rating) { throw TestError() }
+            }
+
+            let first = Task { await viewModel.setTrackRating(.favorite, for: track) }
+            while firstSend == nil { await Task.yield() }
+            let skipped = Task { await viewModel.setTrackRating(.disliked, for: track) }
+            while viewModel.trackRating(track) != .disliked { await Task.yield() }
+            let last = Task { await viewModel.setTrackRating(.unrated, for: track) }
+            while viewModel.trackRating(track) != .unrated { await Task.yield() }
+            firstSend?.resume()
+
+            let accepted = await [first.value, skipped.value, last.value]
+            XCTAssertEqual(accepted, [!row.failing.contains(10), false, !row.failing.contains(nil)], "\(row)")
+            XCTAssertEqual(sent, row.sent, "\(row)")
+            XCTAssertEqual(viewModel.trackRating(track), row.shown, "\(row)")
+            XCTAssertEqual(stored.last, row.shown.storedRating, "\(row)")
+        }
+    }
+
+    func testLockScreenRatingReplacesAnEarlierChoice() async {
+        let track = Track(id: "1", key: "/library/metadata/1", title: "Test", rating: 10)
+        let harness = makeViewModel(initialTrack: track)
+        let viewModel = harness.viewModel
+        viewModel.trackRatingMutationHandlerForTesting = { _, _ in }
+        viewModel.trackRatingStoreHandlerForTesting = { _, _ in }
+        await waitForProjectionPropagation()
+        await viewModel.setTrackRating(.favorite, for: track)
+
+        harness.playbackService.setCurrentTrack(track.withRating(2))
+        await waitForProjectionPropagation()
+
+        XCTAssertEqual(viewModel.trackRating(track), .disliked)
+        XCTAssertEqual(viewModel.currentRating, .disliked)
     }
 
     func testPlayUsesOptimisticFavoriteRating() async {
@@ -1067,7 +1181,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         playback.setCurrentTrack(track)
         await waitForProjectionPropagation()
         await viewModel.setTrackFavorite(true, for: track)
-        viewModel.currentRating = .loved
+        viewModel.currentRating = .favorite
 
         await viewModel.toggleRatingForTesting()
         viewModel.play(track: track)
@@ -1107,7 +1221,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
 
         playback.setCurrentTrack(freeAccountTrack)
         await waitForProjectionPropagation()
-        viewModel.currentRating = .loved
+        viewModel.currentRating = .favorite
 
         await viewModel.toggleRatingForTesting()
 
@@ -1233,6 +1347,29 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         cancellable.cancel()
     }
 
+    func testDrawerPullCommitsOrRestoresSelection() {
+        let viewModel = makeViewModel().viewModel
+        XCTAssertNil(viewModel.drawer)
+        viewModel.updateDrawerPull(for: .queue, progress: 0.25)
+        XCTAssertEqual(viewModel.drawerPull?.progress, 0.25)
+        XCTAssertNil(viewModel.drawer)
+
+        viewModel.finishDrawerPull(open: false)
+        XCTAssertNil(viewModel.drawer)
+        XCTAssertNil(viewModel.drawerPull)
+
+        viewModel.updateDrawerPull(for: .lyrics, progress: 1.5)
+        XCTAssertEqual(viewModel.drawerPull?.progress, 1)
+        viewModel.finishDrawerPull(open: true)
+        XCTAssertEqual(viewModel.drawer, .lyrics)
+        XCTAssertNil(viewModel.drawerPull)
+
+        viewModel.updateDrawerPull(for: .queue, progress: 0.2)
+        viewModel.setDrawer(nil)
+        XCTAssertNil(viewModel.drawer)
+        XCTAssertNil(viewModel.drawerPull)
+    }
+
     func testQueueProjectionTracksQueueAndHistory() async {
         let viewModelTuple = makeViewModel()
         let viewModel = viewModelTuple.viewModel
@@ -1255,6 +1392,65 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         XCTAssertEqual(viewModel.queueProjection.currentQueueIndex, 1)
         XCTAssertEqual(viewModel.queueProjection.currentQueueItem?.id, "queue-2")
         XCTAssertEqual(viewModel.queueProjection.playbackHistory, history)
+    }
+
+    /// The playlist action follows the queue item at the current index, and only while it is the displayed song.
+    func testPlaylistRemovalIsOfferedOnlyForTheDisplayedQueueItem() async {
+        let viewModelTuple = makeViewModel()
+        let viewModel = viewModelTuple.viewModel
+        let playback = viewModelTuple.playbackService
+        let a = Track(id: "1", key: "/library/metadata/1", title: "A", rating: 0)
+        let b = Track(id: "2", key: "/library/metadata/2", title: "B", rating: 0)
+        func origin(_ playlist: String) -> PlaylistQueueOrigin {
+            PlaylistQueueOrigin(playlistID: playlist, sourceCompositeKey: "plex:account-1:server-1", title: playlist)
+        }
+        let queue = [
+            QueueItem(id: "qa1", track: a, playlistOrigin: origin("p1")),
+            QueueItem(id: "qa2", track: a, playlistOrigin: origin("p2")),
+            QueueItem(id: "qb", track: b),
+        ]
+        let cases: [(name: String, index: Int, shown: Track, expected: String?)] = [
+            ("the item at the index is the shown song", 0, a, "p1"),
+            ("the same song from the second playlist", 1, a, "p2"),
+            ("the index moved on before the shown song did", 1, b, nil),
+            ("the shown song has no playlist", 2, b, nil),
+        ]
+        for testCase in cases {
+            playback.setQueue(queue, currentIndex: testCase.index)
+            playback.setCurrentTrack(testCase.shown)
+            await waitForProjectionPropagation()
+            XCTAssertEqual(viewModel.currentPlaylistRemoval?.origin.playlistID, testCase.expected, testCase.name)
+        }
+    }
+
+    func testPlaylistRemovalUsesCurrentTitleOfExactSourcePlaylist() async throws {
+        let repository = PlaylistRepository(coreDataStack: .inMemory())
+        let source = "plex:account-1:server-1"
+        let otherSource = "plex:account-1:server-2"
+        let playlistID = "playlist-1"
+        for (sourceKey, title) in [(source, "Before"), (otherSource, "Other Server")] {
+            _ = try await repository.upsertPlaylist(
+                ratingKey: playlistID, key: "/playlists/playlist-1/items", title: title,
+                summary: nil, compositePath: nil, isSmart: false, duration: nil,
+                trackCount: 1, dateAdded: nil, dateModified: nil, lastPlayed: nil,
+                sourceCompositeKey: sourceKey
+            )
+        }
+        let track = Track(id: "1", key: "/library/metadata/1", title: "Song")
+        let savedOrigin = PlaylistQueueOrigin(playlistID: playlistID, sourceCompositeKey: source, title: "Before")
+        let item = QueueItem(id: "queued-song", track: track, playlistOrigin: savedOrigin)
+        let (viewModel, playback, _, _) = makeViewModel(initialTrack: track, playlistRepository: repository)
+        playback.setQueue([item], currentIndex: 0)
+        await waitForProjectionPropagation()
+        XCTAssertEqual(viewModel.currentPlaylistRemoval?.origin.title, "Before")
+
+        try await repository.updatePlaylistTitle(ratingKey: playlistID, sourceCompositeKey: source, title: "After")
+        XCTAssertEqual(viewModel.currentPlaylistRemoval?.origin.title, "After")
+        XCTAssertEqual(viewModel.currentPlaylistRemoval?.origin.target, savedOrigin.target)
+        XCTAssertEqual(playback.queue, [item])
+
+        _ = try await repository.deletePlaylist(ratingKey: playlistID, sourceCompositeKey: source)
+        XCTAssertEqual(viewModel.currentPlaylistRemoval?.origin.title, "Before")
     }
 
     func testQueueProjectionTracksSmartMixControlState() async {

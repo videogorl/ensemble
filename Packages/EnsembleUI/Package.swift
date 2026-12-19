@@ -1,13 +1,14 @@
-// swift-tools-version: 5.7
+// swift-tools-version: 5.9
 
 import PackageDescription
 
 let package = Package(
     name: "EnsembleUI",
     platforms: [
-        .iOS(.v15),
-        .macOS(.v12),
-        .watchOS(.v8)
+        .iOS(.v17),
+        .macOS("15.0"),
+        .watchOS(.v10),
+        .tvOS("26.0")
     ],
     products: [
         .library(
@@ -20,6 +21,7 @@ let package = Package(
         ),
     ],
     dependencies: [
+        .package(path: "../EnsembleCloud"),
         .package(path: "../EnsembleSupport"),
         .package(path: "../EnsembleCore"),
         .package(path: "../EnsembleDomain"),
@@ -34,6 +36,7 @@ let package = Package(
         .target(
             name: "EnsembleUI",
             dependencies: [
+                "EnsembleCloud",
                 "EnsembleSupport",
                 "EnsembleCore",
                 "EnsembleDomain",

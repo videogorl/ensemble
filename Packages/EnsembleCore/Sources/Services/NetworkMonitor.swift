@@ -1,6 +1,7 @@
-import Combine
+import EnsembleSupport
 import Foundation
 import Network
+import EnsembleAPI
 
 protocol NetworkPathMonitoring: AnyObject {
     var pathUpdateHandler: ((NWPath) -> Void)? { get set }
@@ -25,32 +26,108 @@ final class SystemNetworkPathMonitor: NetworkPathMonitoring {
     }
 }
 
+/// What `NetworkMonitor` knows about connectivity.
+public struct NetworkSnapshot: Equatable, Sendable {
+    public var state: NetworkState
+    public var isConstrained: Bool
+    public var isConnected: Bool { state.isConnected }
+
+    public init(state: NetworkState = .unknown, isConstrained: Bool = false) {
+        self.state = state
+        self.isConstrained = isConstrained
+    }
+}
+
+/// What makes one network path a different route for a download: whether it is usable and which
+/// interface is preferred. Extra interfaces appearing (cellular while Wi-Fi stays primary) and the
+/// expensive or constrained flags do not change the route.
+struct PathSignature: Equatable {
+    let status: NWPath.Status
+    let primaryInterfaceType: NWInterface.InterfaceType?
+    let primaryInterfaceName: String?
+
+    init(status: NWPath.Status, primaryInterfaceType: NWInterface.InterfaceType?, primaryInterfaceName: String?) {
+        self.status = status
+        self.primaryInterfaceType = primaryInterfaceType
+        self.primaryInterfaceName = primaryInterfaceName
+    }
+
+    init(_ path: NWPath) {
+        self.init(
+            status: path.status,
+            primaryInterfaceType: path.availableInterfaces.first?.type,
+            primaryInterfaceName: path.availableInterfaces.first?.name
+        )
+    }
+}
+
 /// Monitors network connectivity state using NWPathMonitor
 @MainActor
-public final class NetworkMonitor: ObservableObject {
-    @Published public private(set) var networkState: NetworkState = .unknown
-    @Published public private(set) var isConnected: Bool = false
-    @Published public private(set) var isConstrained: Bool = false
+@Observable
+public final class NetworkMonitor {
+    public private(set) var snapshot = NetworkSnapshot() {
+        didSet {
+            if snapshot != oldValue { broadcast.send(snapshot) }
+        }
+    }
+    public var networkState: NetworkState { snapshot.state }
+    /// True once the running monitor has delivered a path of its own. Until then `networkState` may be the cached
+    /// state from the previous process, which a background launch must not mistake for the current one.
+    public var hasLivePath: Bool { hasReceivedLivePath }
+    @ObservationIgnored private var hasReceivedLivePath = false
+    public var isConnected: Bool { snapshot.isConnected }
+    public var isConstrained: Bool { snapshot.isConstrained }
+    @ObservationIgnored private let broadcast = Broadcast<NetworkSnapshot>()
+    @ObservationIgnored private let pathBroadcast = Broadcast<UInt64>()
+    @ObservationIgnored private var lastPathSignature: PathSignature?
+    @ObservationIgnored private var pathChangePending = false
+    /// Counts debounced changes of the network path, including a new route on the same interface
+    /// type (another Wi-Fi network), which `snapshot` does not show.
+    public private(set) var pathGeneration: UInt64 = 0
+
+    /// Each debounced path change, as its new `pathGeneration`.
+    public func pathChanges() -> AsyncStream<UInt64> {
+        pathBroadcast.stream()
+    }
+
+    /// The current snapshot, then each change.
+    public func snapshots() -> AsyncStream<NetworkSnapshot> {
+        broadcast.stream(startingWith: snapshot)
+    }
 
     private let monitorFactory: () -> any NetworkPathMonitoring
     private let monitorQueue: DispatchQueue
     private let debounceNanoseconds: UInt64
+    private let defaults: UserDefaults
 
-    private var monitor: (any NetworkPathMonitoring)?
+    @ObservationIgnored private var monitor: (any NetworkPathMonitoring)?
     private var isMonitoring = false
     /// When true, NWPathMonitor updates are ignored so the simulated state sticks
     private var isSimulatingOffline = false
-    private var debounceTask: Task<Void, Never>?
+    @ObservationIgnored private var debounceTask: Task<Void, Never>?
 
     // UserDefaults key for persisting last-known network state across launches
     private static let cachedStateKey = "lastKnownNetworkState"
     private static let cachedConstrainedKey = "lastKnownNetworkWasConstrained"
 
     internal private(set) var monitorGeneration = 0
+    public private(set) var routingGeneration: UInt64 = 0
+    /// Runs synchronously on every routing change, before stream listeners,
+    /// so `AccountManager` re-resolves server connections before sync or
+    /// playback react to the new network.
+    var onRoutingChanged: (() -> Void)?
+    var reachabilityContext: NetworkReachabilityContext {
+        switch networkState {
+        case .online(.wifi), .online(.wired): return .localNetwork
+        case .online(.cellular), .online(.other): return .remoteNetwork
+        case .offline, .limited, .unknown: return .unknown
+        }
+    }
     internal var isMonitoringForTesting: Bool { isMonitoring }
 
-    public convenience init() {
+    public convenience init(defaults: UserDefaults) {
         self.init(
+            defaults: defaults,
             debounceNanoseconds: 1_000_000_000,
             monitorQueue: DispatchQueue(label: "com.ensemble.networkmonitor"),
             monitorFactory: { SystemNetworkPathMonitor() }
@@ -58,22 +135,25 @@ public final class NetworkMonitor: ObservableObject {
     }
 
     internal init(
+        defaults: UserDefaults,
         debounceNanoseconds: UInt64,
         monitorQueue: DispatchQueue,
         monitorFactory: @escaping () -> any NetworkPathMonitoring
     ) {
         self.debounceNanoseconds = debounceNanoseconds
+        self.defaults = defaults
         self.monitorQueue = monitorQueue
         self.monitorFactory = monitorFactory
 
         // Seed initial state from cached value so dependents don't wait for
         // NWPathMonitor's first callback (~1-5s). The monitor will correct
         // this if the real state differs.
-        let cached = Self.loadCachedState()
+        let cached = loadCachedState()
         if cached != .unknown {
-            networkState = cached
-            isConnected = cached.isConnected
-            isConstrained = UserDefaults.standard.bool(forKey: Self.cachedConstrainedKey)
+            snapshot = NetworkSnapshot(
+                state: cached,
+                isConstrained: defaults.bool(forKey: Self.cachedConstrainedKey)
+            )
             EnsembleLogger.debug("📡 NetworkMonitor: Restored cached state: \(cached.description)")
         }
     }
@@ -95,13 +175,13 @@ public final class NetworkMonitor: ObservableObject {
         case .limited: raw = "limited"
         case .unknown: raw = "unknown"
         }
-        UserDefaults.standard.set(raw, forKey: Self.cachedStateKey)
-        UserDefaults.standard.set(isConstrained, forKey: Self.cachedConstrainedKey)
+        defaults.set(raw, forKey: Self.cachedStateKey)
+        defaults.set(isConstrained, forKey: Self.cachedConstrainedKey)
     }
 
     /// Load cached network state from UserDefaults
-    private static func loadCachedState() -> NetworkState {
-        guard let raw = UserDefaults.standard.string(forKey: cachedStateKey) else {
+    private func loadCachedState() -> NetworkState {
+        guard let raw = defaults.string(forKey: Self.cachedStateKey) else {
             return .unknown
         }
         switch raw {
@@ -117,25 +197,33 @@ public final class NetworkMonitor: ObservableObject {
 
     // MARK: - Public Methods
 
-    /// Start monitoring network state changes
-    public func startMonitoring() {
-        guard !isMonitoring else { return }
+    /// Start monitoring network state changes. Returns whether this call started the monitor,
+    /// so a caller that only needs it briefly can stop what it started.
+    @discardableResult
+    public func startMonitoring() -> Bool {
+        guard !isMonitoring else { return false }
 
         let newMonitor = monitorFactory()
+        let generation = monitorGeneration + 1
         newMonitor.pathUpdateHandler = { [weak self] path in
             Task { @MainActor [weak self] in
-                self?.debounceStateUpdate(path: path)
+                guard let self, self.isMonitoring, self.monitorGeneration == generation else { return }
+                self.debounceStateUpdate(path: path)
             }
         }
         newMonitor.start(queue: monitorQueue)
         monitor = newMonitor
         isMonitoring = true
+        hasReceivedLivePath = false
         monitorGeneration += 1
+        routingGeneration &+= 1
+        onRoutingChanged?()
 
         EnsembleLogger.debug("📡 NetworkMonitor: Started monitoring (generation \(monitorGeneration))")
         #if DEBUG
         restoreDebugSimulationIfNeeded()
         #endif
+        return true
     }
 
     /// Stop monitoring network state changes (for battery optimization)
@@ -156,30 +244,32 @@ public final class NetworkMonitor: ObservableObject {
     // MARK: - Testing Helpers
 
     #if DEBUG
-    /// Simulate an offline or online state for manual testing from the Settings Developer section.
-    /// Sets a flag so NWPathMonitor updates don't overwrite the simulated state.
-    public func simulateOffline(_ offline: Bool) {
-        isSimulatingOffline = offline
-        let state: NetworkState = offline ? .offline : .online(.wifi)
-        injectNetworkStateForTesting(state, isConstrained: false, debounced: false)
-    }
-
-    /// Re-apply debug simulation on cold start if the toggle was left on.
-    /// Called from `startMonitoring()` after the monitor is up.
-    public func restoreDebugSimulationIfNeeded() {
-        let persisted = UserDefaults.standard.bool(forKey: "debugSimulateOffline")
-        if persisted {
-            EnsembleLogger.debug("📡 NetworkMonitor: Restoring debug offline simulation from cold start")
-            simulateOffline(true)
+        /// Simulate an offline or online state for manual testing from the Settings Developer section.
+        /// Sets a flag so NWPathMonitor updates don't overwrite the simulated state.
+        public func simulateOffline(_ offline: Bool) {
+            isSimulatingOffline = offline
+            let state: NetworkState = offline ? .offline : .online(.wifi)
+            injectNetworkStateForTesting(state, isConstrained: false, debounced: false)
         }
-    }
+
+        /// Re-apply debug simulation on cold start if the toggle was left on.
+        /// Called from `startMonitoring()` after the monitor is up.
+        public func restoreDebugSimulationIfNeeded() {
+            let persisted = defaults.bool(forKey: "debugSimulateOffline")
+            if persisted {
+                EnsembleLogger.debug("📡 NetworkMonitor: Restoring debug offline simulation from cold start")
+                simulateOffline(true)
+            }
+        }
     #endif
 
     internal func injectNetworkStateForTesting(
         _ state: NetworkState,
         isConstrained: Bool = false,
+        pathChanged: Bool = false,
         debounced: Bool = true
     ) {
+        pathChangePending = pathChangePending || pathChanged
         if debounced {
             debounceStateUpdate(state: state, isConstrained: isConstrained)
         } else {
@@ -193,6 +283,9 @@ public final class NetworkMonitor: ObservableObject {
     /// Ignored when offline simulation is active so the monitor doesn't overwrite the simulated state.
     private func debounceStateUpdate(path: NWPath) {
         guard !isSimulatingOffline else { return }
+        let signature = PathSignature(path)
+        if let lastPathSignature, lastPathSignature != signature { pathChangePending = true }
+        lastPathSignature = signature
         debounceStateUpdate(
             state: networkState(from: path),
             isConstrained: path.status == .satisfied && path.isConstrained
@@ -203,27 +296,41 @@ public final class NetworkMonitor: ObservableObject {
     private func debounceStateUpdate(state: NetworkState, isConstrained: Bool = false) {
         debounceTask?.cancel()
 
+        if isMonitoring && !hasReceivedLivePath, case .online = state {
+            applyLivePath(state, isConstrained: isConstrained)
+            return
+        }
         debounceTask = Task { @MainActor [weak self] in
             if let self, self.debounceNanoseconds > 0 {
                 try? await Task.sleep(nanoseconds: self.debounceNanoseconds)
             }
 
-            guard !Task.isCancelled else { return }
-            self?.updateState(to: state, isConstrained: isConstrained)
+            guard !Task.isCancelled, let self else { return }
+            self.applyLivePath(state, isConstrained: isConstrained)
+        }
+    }
+
+    private func applyLivePath(_ state: NetworkState, isConstrained: Bool) {
+        hasReceivedLivePath = true
+        updateState(to: state, isConstrained: isConstrained)
+        if pathChangePending {
+            pathChangePending = false
+            pathGeneration &+= 1
+            pathBroadcast.send(pathGeneration)
         }
     }
 
     /// Update the published state and persist for optimistic startup.
     private func updateState(to newState: NetworkState, isConstrained newIsConstrained: Bool) {
-        let newIsConnected = newState.isConnected
-        guard newState != networkState || newIsConnected != isConnected || newIsConstrained != isConstrained else { return }
+        let newSnapshot = NetworkSnapshot(state: newState, isConstrained: newIsConstrained)
+        guard newSnapshot != snapshot else { return }
 
         EnsembleLogger.debug("📡 NetworkMonitor: State changed to \(newState.description)")
 
-        networkState = newState
-        isConnected = newIsConnected
-        isConstrained = newIsConstrained
+        snapshot = newSnapshot
         persistState(newState, isConstrained: newIsConstrained)
+        routingGeneration &+= 1
+        onRoutingChanged?()
     }
 
     /// Convert NWPath to NetworkState

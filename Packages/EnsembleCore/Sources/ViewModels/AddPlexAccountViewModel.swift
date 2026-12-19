@@ -1,6 +1,7 @@
 import Combine
 import EnsembleAPI
 import Foundation
+import Observation
 
 public enum AddAccountState: Equatable {
     case ready
@@ -11,16 +12,19 @@ public enum AddAccountState: Equatable {
 }
 
 @MainActor
-public final class AddPlexAccountViewModel: ObservableObject {
-    @Published public private(set) var state: AddAccountState = .ready
-    @Published public private(set) var servers: [Server] = []
-    @Published public private(set) var selectedServer: Server?
-    @Published public private(set) var libraries: [Library] = []
-    @Published public private(set) var serverLibraryErrors: [String: String] = [:]
-    @Published public var selectedLibraryKeys: Set<String> = []
-    @Published public var selectedLibraryCompositeKeys: Set<String> = []
-    @Published public private(set) var error: String?
-    @Published public private(set) var isLoading = false
+@Observable
+public final class AddPlexAccountViewModel {
+    public private(set) var state: AddAccountState = .ready
+    public private(set) var servers: [Server] = []
+    public private(set) var selectedServer: Server?
+    public private(set) var libraries: [Library] = []
+    public private(set) var serverLibraryErrors: [String: String] = [:]
+    public var selectedLibraryKeys: Set<String> = []
+    public var selectedLibraryCompositeKeys: Set<String> = []
+    public private(set) var error: String?
+    public private(set) var isLoading = false
+    /// The TV has no way to retry by hand, so an expired code is replaced with a fresh one.
+    public var renewsExpiredPIN = false
 
     private let authService: PlexAuthService
     private let accountDiscoveryService: any PlexAccountDiscoveryServiceProtocol
@@ -80,6 +84,10 @@ public final class AddPlexAccountViewModel: ObservableObject {
             await loadServers()
         } catch {
             if !Task.isCancelled {
+                if renewsExpiredPIN, case PlexAuthError.pinExpired = error {
+                    await startAuth()
+                    return
+                }
                 self.error = error.localizedDescription
                 state = .ready
             }
@@ -109,12 +117,6 @@ public final class AddPlexAccountViewModel: ObservableObject {
         }
 
         isLoading = false
-    }
-
-    public func selectServer(_ server: Server) async {
-        selectedServer = server
-        state = .selectingLibraries
-        await loadLibraries(for: server.id)
     }
 
     // MARK: - Library Selection
@@ -256,9 +258,34 @@ public final class AddPlexAccountViewModel: ObservableObject {
         state = .complete
     }
 
+    #if DEBUG
+    /// Automation sign-in: discovers the account for a token and adds the first music library of
+    /// the first owned server (else the first server with one), as the confirm button would.
+    /// Returns a status for `AutomationSignIn.status`.
+    public func signInForAutomation(token: String) async -> String {
+        guard accountManager.plexAccounts.isEmpty else { return "existing" }
+        authToken = token
+        await loadServers()
+        if let error { return "failed:\(error)" }
+        let candidates = discoveredServers.filter { !$0.libraries.isEmpty }
+        // A server can hold several artist-type libraries (audiobooks, for one); prefer the one named.
+        let wanted = ProcessInfo.processInfo.environment[AutomationSignIn.libraryEnvironmentKey] ?? "Music"
+        guard let server = candidates.first(where: \.owned) ?? candidates.first,
+              let library = server.libraries.first(where: { $0.title.caseInsensitiveCompare(wanted) == .orderedSame })
+                ?? server.libraries.first else {
+            return "failed:noMusicLibrary"
+        }
+        selectedLibraryCompositeKeys = [Self.selectionKey(serverId: server.id, libraryKey: library.key)]
+        confirmLibraries()
+        if let error { return "failed:\(error)" }
+        return state == .complete ? "signedIn" : "failed:incomplete"
+    }
+    #endif
+
     // MARK: - Cancel
 
     public func cancelAuth() {
+        if pollTask != nil { EnsembleLogger.debug("AddPlexAccount: PIN polling cancelled") }
         pollTask?.cancel()
         pollTask = nil
         state = .ready

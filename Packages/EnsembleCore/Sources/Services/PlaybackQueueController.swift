@@ -83,19 +83,6 @@ final class PlaybackQueueController {
         )
     }
 
-    func nextPlayableIndex(
-        in queue: [QueueItem],
-        after startIndex: Int,
-        isPlayable: (Track) -> Bool
-    ) -> Int? {
-        let searchStart = startIndex + 1
-        guard searchStart < queue.count else { return nil }
-
-        return queue.indices.first {
-            $0 >= searchStart && isPlayable(queue[$0].track)
-        }
-    }
-
     func restorePreviousHistoryItem(
         at historyIndex: Int,
         queue: inout [QueueItem],
@@ -257,22 +244,20 @@ final class PlaybackQueueController {
         return item
     }
 
-    func clear(
+    /// Clear Queue (G20): drops every item after the current one. The current
+    /// item, the items already played before it, and history stay.
+    func clearUpcoming(
         queue: inout [QueueItem],
         originalQueue: inout [QueueItem],
-        playbackHistory: inout [QueueItem],
         currentQueueIndex: inout Int
     ) {
-        if queue.indices.contains(currentQueueIndex) {
-            queue = [queue[currentQueueIndex]]
-            currentQueueIndex = 0
-        } else {
-            queue = []
+        let keptCount = queue.indices.contains(currentQueueIndex) ? currentQueueIndex + 1 : 0
+        let removedIDs = Set(queue.dropFirst(keptCount).map(\.id))
+        queue.removeLast(queue.count - keptCount)
+        originalQueue.removeAll { removedIDs.contains($0.id) }
+        if keptCount == 0 {
             currentQueueIndex = -1
         }
-
-        originalQueue = queue
-        playbackHistory.removeAll()
     }
 
     @discardableResult
@@ -293,6 +278,7 @@ final class PlaybackQueueController {
             return nil
         }
 
+        let currentItemID = queue.indices.contains(currentQueueIndex) ? queue[currentQueueIndex].id : nil
         var item = queue.remove(at: sourceIndex)
         if let destinationSource {
             item.source = destinationSource
@@ -305,12 +291,8 @@ final class PlaybackQueueController {
             : destinationIndex
         queue.insert(item, at: adjustedDestination)
 
-        if sourceIndex == currentQueueIndex {
-            currentQueueIndex = adjustedDestination
-        } else if adjustedDestination <= currentQueueIndex, sourceIndex > currentQueueIndex {
-            currentQueueIndex -= 1
-        } else if adjustedDestination > currentQueueIndex, sourceIndex < currentQueueIndex {
-            currentQueueIndex += 1
+        if let currentItemID, let index = queue.firstIndex(where: { $0.id == currentItemID }) {
+            currentQueueIndex = index
         }
 
         flattenAutoplayItemsBeforeIndex(
@@ -319,6 +301,25 @@ final class PlaybackQueueController {
             queue: &queue
         )
         return PlaybackQueueMoveResult(item: item, destinationIndex: adjustedDestination)
+    }
+
+    /// Keeps a reorder made while shuffled, including a changed source, when
+    /// shuffle is turned off.
+    func unshuffledOrder(
+        _ originalQueue: [QueueItem],
+        carryingMove movedItem: QueueItem,
+        in queue: [QueueItem]
+    ) -> [QueueItem] {
+        var reordered = EnsembleQueuePolicy.unshuffledOrder(
+            originalQueue,
+            carryingMoveOf: movedItem.id,
+            in: queue,
+            identity: \.id
+        )
+        if let index = reordered.firstIndex(where: { $0.id == movedItem.id }) {
+            reordered[index] = movedItem
+        }
+        return reordered
     }
 
     static func pruneDuplicateFutureAutoplayItems(
@@ -411,7 +412,11 @@ final class PlaybackQueueController {
         currentQueueIndex: Int,
         maximumFutureCount: Int
     ) -> [Track] {
-        let futureCount = max(0, queue.count - currentQueueIndex - 1)
+        let futureCount = EnsembleQueuePolicy.autoplayLookaheadCount(
+            in: queue,
+            currentQueueIndex: currentQueueIndex,
+            source: { $0.source }
+        )
         let openSlots = max(0, maximumFutureCount - futureCount)
         guard openSlots > 0 else { return [] }
 
@@ -419,6 +424,21 @@ final class PlaybackQueueController {
         return Array(recommendations.lazy
             .filter { !existingTrackIDs.contains($0.playbackIdentity) }
             .prefix(openSlots))
+    }
+
+    /// Removes matching items and keeps the index on the current item, or on the
+    /// first remaining item after it when the current item was removed.
+    static func removingItems(
+        from queue: [QueueItem],
+        currentQueueIndex: Int,
+        where shouldRemove: (QueueItem) -> Bool
+    ) -> (queue: [QueueItem], currentQueueIndex: Int) {
+        let retained = queue.filter { !shouldRemove($0) }
+        guard !retained.isEmpty, currentQueueIndex >= 0 else {
+            return (retained, retained.isEmpty ? -1 : currentQueueIndex)
+        }
+        let retainedBeforeCurrent = queue.prefix(currentQueueIndex).filter { !shouldRemove($0) }.count
+        return (retained, min(retainedBeforeCurrent, retained.count - 1))
     }
 
     static func pruneFutureAutoplayItems(
@@ -557,10 +577,8 @@ final class PlaybackQueueController {
             let currentPath = await localFilePathForTrack(track)
             guard track.localFilePath != currentPath else { continue }
 
-            queue[i] = QueueItem(
-                id: queue[i].id,
-                track: track.withLocalFilePath(currentPath),
-                source: queue[i].source,
+            queue[i] = queue[i].withTrack(
+                track.withLocalFilePath(currentPath),
                 streamingQuality: currentPath == nil ? fallbackStreamingQuality : nil
             )
             changedTrackIds.insert(track.playbackIdentity)

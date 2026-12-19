@@ -1,5 +1,6 @@
 import Combine
 import EnsemblePersistence
+import EnsembleSupport
 import Foundation
 
 // MARK: - Domain Models
@@ -361,11 +362,51 @@ enum LRCParser {
 /// Uses a two-tier cache: in-memory (session) + persistent file cache (survives restarts
 /// and PMS LyricFind cache expiration).
 @MainActor
-public final class LyricsService: ObservableObject {
-    @Published public private(set) var currentLyrics: LyricsState = .notAvailable
-    @Published public private(set) var currentLyricsSource: LyricsSource = .none
-    @Published public private(set) var hasChordLyricsForCurrentTrack = false
-    @Published public private(set) var isDisplayingChordLyrics = false
+@Observable
+public final class LyricsService {
+    public private(set) var currentLyrics: LyricsState = .notAvailable {
+        didSet { publishSnapshot() }
+    }
+    public private(set) var currentLyricsSource: LyricsSource = .none {
+        didSet { publishSnapshot() }
+    }
+    public private(set) var hasChordLyricsForCurrentTrack = false {
+        didSet { publishSnapshot() }
+    }
+    public private(set) var isDisplayingChordLyrics = false {
+        didSet { publishSnapshot() }
+    }
+
+    /// The current track's lyrics and how they are shown.
+    public struct Snapshot: Equatable, Sendable {
+        public var currentLyrics: LyricsState
+        public var currentLyricsSource: LyricsSource
+        public var hasChordLyricsForCurrentTrack: Bool
+        public var isDisplayingChordLyrics: Bool
+    }
+
+    public var snapshot: Snapshot {
+        Snapshot(
+            currentLyrics: currentLyrics,
+            currentLyricsSource: currentLyricsSource,
+            hasChordLyricsForCurrentTrack: hasChordLyricsForCurrentTrack,
+            isDisplayingChordLyrics: isDisplayingChordLyrics
+        )
+    }
+    @ObservationIgnored private let broadcast = Broadcast<Snapshot>()
+    @ObservationIgnored private var publishedSnapshot: Snapshot?
+
+    /// The current snapshot, then each change.
+    public func snapshots() -> AsyncStream<Snapshot> {
+        broadcast.stream(startingWith: snapshot)
+    }
+
+    private func publishSnapshot() {
+        let current = snapshot
+        guard current != publishedSnapshot else { return }
+        publishedSnapshot = current
+        broadcast.send(current)
+    }
 
     // In-memory cache keyed by source, track, mode, and stream signature (max ~20 entries).
     private var cache: [String: LyricsState] = [:]
@@ -458,10 +499,24 @@ public final class LyricsService: ObservableObject {
         }
     }
 
+    struct ArtifactPrefetchMetrics: Sendable {
+        var stateChecks = 0
+        var stateHits = 0
+        var metadataCalls = 0
+        var contentCalls = 0
+        var stateCheckDuration: TimeInterval = 0
+        var resolutionDuration: TimeInterval = 0
+    }
+
+    @MainActor
+    private final class ProviderCallCounts {
+        var metadata = 0
+        var content = 0
+    }
+
     // Persistent lyrics cache directory
     private nonisolated static let lyricsCacheDir: URL = {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        return appSupport.appendingPathComponent("Ensemble/LyricsCache", isDirectory: true)
+        return EnsembleDirectories.applicationSupport.appendingPathComponent("Ensemble/LyricsCache", isDirectory: true)
     }()
 
     public init(syncCoordinator: SyncCoordinator) {
@@ -628,13 +683,15 @@ public final class LyricsService: ObservableObject {
 
     private func resolveLyrics(
         track: Track,
-        provider: MusicSourceLyricsProviding
+        provider: MusicSourceLyricsProviding,
+        providerCalls: ProviderCallCounts? = nil
     ) async throws -> LyricsBundle {
         if await hasDurableNoAssetsOutcome(for: track) {
             await saveResolvedArtifactState(for: track)
             return Self.noLyricsBundle
         }
 
+        providerCalls?.metadata += 1
         guard let metadata = try await provider.getLyricsMetadata(trackID: track.id) else {
             EnsembleLogger.debug("Lyrics: metadata fetch returned nil for \(track.id)")
             return LyricsBundle(
@@ -675,12 +732,14 @@ public final class LyricsService: ObservableObject {
         let normal = await fetchNormalLyrics(
             track: signatureTrack,
             assets: metadata.normalAssets,
-            provider: provider
+            provider: provider,
+            providerCalls: providerCalls
         )
         let chords = await fetchChordLyrics(
             track: signatureTrack,
             assets: metadata.chordCandidateAssets,
-            provider: provider
+            provider: provider,
+            providerCalls: providerCalls
         )
         if normal.isDurable, chords.isDurable {
             await saveResolvedArtifactState(for: track)
@@ -734,7 +793,8 @@ public final class LyricsService: ObservableObject {
     private func fetchNormalLyrics(
         track: Track,
         assets: [MusicSourceLyricsAsset],
-        provider: MusicSourceLyricsProviding
+        provider: MusicSourceLyricsProviding,
+        providerCalls: ProviderCallCounts? = nil
     ) async -> LyricsModeResolution {
         guard !assets.isEmpty else {
             return LyricsModeResolution(state: .notAvailable, source: .noLyricsStream, isDurable: true)
@@ -775,6 +835,7 @@ public final class LyricsService: ObservableObject {
             }
 
             do {
+                providerCalls?.content += 1
                 let content = try await provider.getLyricsContent(asset: asset, raw: asset.isLocalMedia)
                 guard let content else {
                     await savePersistentOutcome(.unavailable, key: key, signature: signature)
@@ -820,7 +881,8 @@ public final class LyricsService: ObservableObject {
     private func fetchChordLyrics(
         track: Track,
         assets: [MusicSourceLyricsAsset],
-        provider: MusicSourceLyricsProviding
+        provider: MusicSourceLyricsProviding,
+        providerCalls: ProviderCallCounts? = nil
     ) async -> LyricsModeResolution {
         guard !assets.isEmpty else {
             return LyricsModeResolution(state: .notAvailable, source: .noLyricsStream, isDurable: true)
@@ -841,6 +903,7 @@ public final class LyricsService: ObservableObject {
             }
 
             do {
+                providerCalls?.content += 1
                 guard let content = try await provider.getLyricsContent(asset: asset, raw: true) else {
                     if let cached = await cachedChordState(
                         forKey: key,
@@ -918,27 +981,35 @@ public final class LyricsService: ObservableObject {
         return parsed.lines.isEmpty ? nil : parsed
     }
 
-    // MARK: - Pre-Cache for Downloads
+    func fetchAndCacheLyricsWithMetrics(for track: Track) async -> ArtifactPrefetchMetrics {
+        var metrics = ArtifactPrefetchMetrics()
+        let stateCheckStartedAt = ProcessInfo.processInfo.systemUptime
+        let hasResolvedState = await hasResolvedArtifactState(for: track)
+        metrics.stateChecks = 1
+        metrics.stateHits = hasResolvedState ? 1 : 0
+        metrics.stateCheckDuration = ProcessInfo.processInfo.systemUptime - stateCheckStartedAt
+        guard !hasResolvedState else { return metrics }
 
-    /// Fetch and cache lyrics for a track that was just downloaded.
-    /// Called fire-and-forget after audio download completion so lyrics
-    /// are available immediately when the user plays the track offline.
-    public func fetchAndCacheLyrics(for track: Track) async {
-        guard await hasResolvedArtifactState(for: track) == false else { return }
         guard let sourceCompositeKey = track.sourceCompositeKey,
               let persistenceWork = syncCoordinator.beginCurrentSourcePersistenceWork(sourceKey: sourceCompositeKey) else {
-            return
+            return metrics
         }
         defer { syncCoordinator.finishSourcePersistenceWork(persistenceWork) }
-        guard let provider = syncCoordinator.lyricsProvider(for: sourceCompositeKey) else { return }
+        guard let provider = syncCoordinator.lyricsProvider(for: sourceCompositeKey) else { return metrics }
 
+        let providerCalls = ProviderCallCounts()
+        let resolutionStartedAt = ProcessInfo.processInfo.systemUptime
         do {
-            _ = try await resolveLyrics(track: track, provider: provider)
+            _ = try await resolveLyrics(track: track, provider: provider, providerCalls: providerCalls)
         } catch {
             EnsembleLogger.debug(
                 "Lyrics: download pre-cache deferred after transient failure for \(track.id): \(error.localizedDescription)"
             )
         }
+        metrics.metadataCalls = providerCalls.metadata
+        metrics.contentCalls = providerCalls.content
+        metrics.resolutionDuration = ProcessInfo.processInfo.systemUptime - resolutionStartedAt
+        return metrics
     }
 
     private func hasResolvedArtifactState(for track: Track) async -> Bool {
@@ -989,6 +1060,23 @@ public final class LyricsService: ObservableObject {
             return count
         }.value
         return removedInMemoryCount + removedFileCount
+    }
+
+    /// Whether `clearCache(forSourceCompositeKey:)` would remove an in-memory entry or a cache file.
+    public func hasCache(forSourceCompositeKey sourceKey: String) async -> Bool {
+        if cache.keys.contains(where: { $0.contains(":\(sourceKey):") }) { return true }
+        let safeSourceKey = sourceKey.replacingOccurrences(of: "[^a-zA-Z0-9_-]", with: "_", options: .regularExpression)
+        return await Task.detached(priority: .utility) {
+            do {
+                return try FileManager.default.contentsOfDirectory(atPath: Self.lyricsCacheDir.path)
+                    .contains { $0.contains(safeSourceKey) }
+            } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+                return false
+            } catch {
+                // Anything but a missing directory cannot rule out stored files.
+                return true
+            }
+        }.value
     }
 
     /// Clear persistent lyrics cache files for a specific source.

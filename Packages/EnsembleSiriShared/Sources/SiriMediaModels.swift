@@ -127,20 +127,26 @@ public struct SiriMediaIndexItem: Codable, Sendable, Equatable, Hashable, Identi
     public let id: String
     public let displayName: String
     public let sourceCompositeKey: String?
-    public let secondaryText: String?
+    /// A picker may replace this with a server name to tell same-named items apart.
+    public var secondaryText: String?
     public let lastPlayed: Date?
     public let playCount: Int?
     public let trackCount: Int?
     public let albumTitle: String?
     public let artistName: String?
     public let genre: String?
-    public let duration: TimeInterval?
+    public var duration: TimeInterval?
     public let trackNumber: Int?
     public let discNumber: Int?
     public let isSmartPlaylist: Bool?
     public let artworkPath: String?
     public let artworkCacheKey: String?
     public let artworkCacheType: SiriMediaArtworkCacheType?
+    /// The friendly name of the item's server, for telling same-named playlists on several servers apart.
+    public let sourceName: String?
+    /// An album's release year and album artist: with `displayName` they are the identity the library merges albums by.
+    public let year: Int?
+    public let albumArtist: String?
 
     public var reference: SystemMediaReference {
         SystemMediaReference(
@@ -182,7 +188,10 @@ public struct SiriMediaIndexItem: Codable, Sendable, Equatable, Hashable, Identi
         isSmartPlaylist: Bool? = nil,
         artworkPath: String? = nil,
         artworkCacheKey: String? = nil,
-        artworkCacheType: SiriMediaArtworkCacheType? = nil
+        artworkCacheType: SiriMediaArtworkCacheType? = nil,
+        sourceName: String? = nil,
+        year: Int? = nil,
+        albumArtist: String? = nil
     ) {
         self.kind = kind
         self.id = id
@@ -202,6 +211,9 @@ public struct SiriMediaIndexItem: Codable, Sendable, Equatable, Hashable, Identi
         self.artworkPath = artworkPath
         self.artworkCacheKey = artworkCacheKey
         self.artworkCacheType = artworkCacheType
+        self.sourceName = sourceName
+        self.year = year
+        self.albumArtist = albumArtist
     }
 }
 
@@ -221,6 +233,20 @@ public enum SystemMediaSpotlightIdentity {
 
 // MARK: - Playback Intent Payload
 
+/// Where Siri asked for the requested media to go: `now` replaces the queue, `next` and `later` add to it.
+public enum SiriPlaybackQueueLocation: String, Codable, Sendable, CaseIterable {
+    case now
+    case next
+    case later
+}
+
+/// The repeat mode Siri asked for alongside a play request.
+public enum SiriPlaybackRepeat: String, Codable, Sendable, CaseIterable {
+    case off
+    case all
+    case one
+}
+
 /// Versioned payload passed from Siri intent handling into the main app process.
 public struct SiriPlaybackRequestPayload: Codable, Sendable, Equatable {
     public static let currentSchemaVersion = 1
@@ -232,6 +258,13 @@ public struct SiriPlaybackRequestPayload: Codable, Sendable, Equatable {
     public let displayName: String?
     public let artistHint: String?
     public let shuffle: Bool?
+    /// True when Siri named no kind and the name implies none: `kind` is then `.track` (what an earlier build
+    /// reads) and the app resolves the name across all kinds. Absent in payloads from earlier builds.
+    public let kindIsUnspecified: Bool?
+    /// Absent (earlier builds, or Siri named none) means `now`.
+    public let queueLocation: SiriPlaybackQueueLocation?
+    /// Absent means Siri asked for no repeat change.
+    public let repeatMode: SiriPlaybackRepeat?
 
     public init(
         schemaVersion: Int = SiriPlaybackRequestPayload.currentSchemaVersion,
@@ -240,18 +273,47 @@ public struct SiriPlaybackRequestPayload: Codable, Sendable, Equatable {
         sourceCompositeKey: String? = nil,
         displayName: String? = nil,
         artistHint: String? = nil,
-        shuffle: Bool? = nil
+        shuffle: Bool? = nil,
+        kindIsUnspecified: Bool? = nil,
+        queueLocation: SiriPlaybackQueueLocation? = nil,
+        repeatMode: SiriPlaybackRepeat? = nil
     ) {
         self.schemaVersion = schemaVersion
+        self.kindIsUnspecified = kindIsUnspecified
         self.kind = kind
         self.entityID = entityID
         self.sourceCompositeKey = sourceCompositeKey
         self.displayName = displayName
         self.artistHint = artistHint
         self.shuffle = shuffle
+        self.queueLocation = queueLocation
+        self.repeatMode = repeatMode
     }
 
     public func updatingShuffle(_ shuffle: Bool?) -> SiriPlaybackRequestPayload {
+        updating(shuffle: shuffle, queueLocation: queueLocation, repeatMode: repeatMode)
+    }
+
+    /// Takes the queue location and repeat mode from the live intent where it names them, keeping the payload's
+    /// own values otherwise (a preselected item's identifier was encoded before Siri filled these in).
+    public func updatingPlaybackOptions(from fields: SiriPlaybackIntentFields) -> SiriPlaybackRequestPayload {
+        updating(
+            shuffle: shuffle,
+            queueLocation: fields.queueLocation ?? queueLocation,
+            repeatMode: fields.repeatMode ?? repeatMode
+        )
+    }
+
+    /// Public, identifier-free description of the playback options for logs.
+    public var playbackOptionsLogDescription: String {
+        "location=\((queueLocation ?? .now).rawValue) shuffle=\(shuffle ?? false) repeat=\(repeatMode?.rawValue ?? "unchanged")"
+    }
+
+    private func updating(
+        shuffle: Bool?,
+        queueLocation: SiriPlaybackQueueLocation?,
+        repeatMode: SiriPlaybackRepeat?
+    ) -> SiriPlaybackRequestPayload {
         SiriPlaybackRequestPayload(
             schemaVersion: schemaVersion,
             kind: kind,
@@ -259,7 +321,10 @@ public struct SiriPlaybackRequestPayload: Codable, Sendable, Equatable {
             sourceCompositeKey: sourceCompositeKey,
             displayName: displayName,
             artistHint: artistHint,
-            shuffle: shuffle
+            shuffle: shuffle,
+            kindIsUnspecified: kindIsUnspecified,
+            queueLocation: queueLocation,
+            repeatMode: repeatMode
         )
     }
 }
@@ -308,6 +373,8 @@ public struct SiriPlaybackIntentFields: Sendable, Equatable {
     public let searchMediaIdentifier: String?
     public let searchKind: SiriPlaybackIntentKindHint
     public let playShuffled: Bool?
+    public let queueLocation: SiriPlaybackQueueLocation?
+    public let repeatMode: SiriPlaybackRepeat?
 
     public init(
         mediaItemTitle: String? = nil,
@@ -323,7 +390,9 @@ public struct SiriPlaybackIntentFields: Sendable, Equatable {
         searchMoodName: String? = nil,
         searchMediaIdentifier: String? = nil,
         searchKind: SiriPlaybackIntentKindHint = .unknown,
-        playShuffled: Bool? = nil
+        playShuffled: Bool? = nil,
+        queueLocation: SiriPlaybackQueueLocation? = nil,
+        repeatMode: SiriPlaybackRepeat? = nil
     ) {
         self.mediaItemTitle = mediaItemTitle
         self.mediaItemIdentifier = mediaItemIdentifier
@@ -339,6 +408,8 @@ public struct SiriPlaybackIntentFields: Sendable, Equatable {
         self.searchMediaIdentifier = searchMediaIdentifier
         self.searchKind = searchKind
         self.playShuffled = playShuffled
+        self.queueLocation = queueLocation
+        self.repeatMode = repeatMode
     }
 
     public var normalizedIdentifier: String? {

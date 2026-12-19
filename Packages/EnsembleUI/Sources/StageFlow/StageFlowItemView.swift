@@ -5,10 +5,6 @@ import SwiftUI
 private enum StageFlowItemChromeMetrics {
     static let artworkBorderOpacity = 0.08
     static let artworkBorderWidth: CGFloat = 1
-    static let artworkShadowOpacity = 0.42
-    static let artworkShadowRadius: CGFloat = 18
-    static let artworkShadowX = EnsembleDesign.Spacing.none
-    static let artworkShadowY = EnsembleDesign.Spacing.md
 }
 
 /// Artwork card used by StageFlow surfaces.
@@ -51,12 +47,7 @@ struct StageFlowItemView: View {
                         lineWidth: StageFlowItemChromeMetrics.artworkBorderWidth
                     )
             )
-            .shadow(
-                color: .black.opacity(StageFlowItemChromeMetrics.artworkShadowOpacity),
-                radius: StageFlowItemChromeMetrics.artworkShadowRadius,
-                x: StageFlowItemChromeMetrics.artworkShadowX,
-                y: StageFlowItemChromeMetrics.artworkShadowY
-            )
+        .elevation(.raised)
     }
 }
 
@@ -71,11 +62,12 @@ extension StageFlowItemView {
     }
 
     init(displayPlaylist dp: DisplayPlaylist) {
+        let artworkPlaylist = dp.artworkPlaylist
         self.init(
-            ratingKey: dp.primaryPlaylist.id,
-            artworkPath: dp.compositePath,
-            sourceCompositeKey: dp.sourceCompositeKey,
-            identity: ArtworkRequest.Identity(playlist: dp.primaryPlaylist)
+            ratingKey: artworkPlaylist.id,
+            artworkPath: artworkPlaylist.compositePath,
+            sourceCompositeKey: artworkPlaylist.sourceCompositeKey,
+            identity: ArtworkRequest.Identity(playlist: artworkPlaylist)
         )
     }
 

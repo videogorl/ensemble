@@ -1,0 +1,36 @@
+// Semantic colors from Packages/EnsembleUI/DesignTokens/EnsembleDesign.swift (EnsembleDesign.Color).
+// These are the light values; colors-dark.elyx holds the dark ones. System colors follow the
+// iOS system palette, and the accent follows the AccentColor asset.
+export colors = tokens {
+  system-red: rgb(100%, 23.1373%, 18.8235%),
+  system-orange: rgb(100%, 58.4314%, 0%),
+  system-yellow: rgb(100%, 80%, 0%),
+  system-green: rgb(20.3922%, 78.0392%, 34.902%),
+  system-pink: rgb(100%, 17.6471%, 33.3333%),
+  system-purple: rgb(68.6275%, 32.1569%, 87.0588%),
+  system-gray: rgb(55.6863%, 55.6863%, 57.6471%),
+  accent: rgb(0%, 47.8431%, 85.098%),
+  primary-text: .black,
+  secondary-text: rgb(23.5294%, 23.5294%, 26.2745%, 60%),
+  muted-primary-text: opacity(primary-text, 70%),
+  placeholder-text: secondary-text,
+  accent-selection: opacity(accent, 12%),
+  accent-badge: opacity(accent, 15%),
+  neutral-badge: rgb(23.5294%, 23.5294%, 26.2745%, 9%),
+  secondary-control-fill: opacity(system-gray, 20%),
+  subtle-fill: rgb(23.5294%, 23.5294%, 26.2745%, 10.8%),
+  destructive: system-red,
+  warning: system-orange,
+  pending: system-yellow,
+  success: system-green,
+  neutral-status: system-gray,
+  favorite: system-pink,
+  generated: system-purple,
+  add-to-playlist: system-orange,
+  on-accent: .white,
+  on-artwork: rgb(100%, 100%, 100%, 90%),
+  divider: subtle-fill,
+  placeholder-artwork: opacity(primary-text, 10%),
+  placeholder-artwork-icon: opacity(system-gray, 50%),
+  modal-progress-scrim: rgb(0%, 0%, 0%, 12%)
+}

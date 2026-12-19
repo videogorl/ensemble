@@ -11,37 +11,29 @@ import SwiftUI
 /// View showing favorited/loved tracks (rated 4+ stars)
 /// Offline-first hub that displays tracks from CoreData across all servers and libraries
 public struct FavoritesView: View {
-    @StateObject private var viewModel: FavoritesViewModel
+    @State private var viewModel: FavoritesViewModel
     let nowPlayingVM: NowPlayingViewModel
-    // Targeted singleton observation for empty state only
-    @State private var hasAnySources = DependencyContainer.shared.accountManager.hasAnySources
-    @State private var isSyncing = DependencyContainer.shared.syncCoordinator.isSyncing
-    @State private var hasEnabledLibrariesState = !DependencyContainer.shared.accountManager.enabledSources().isEmpty
-    @State private var isRestoringCloudSources = DependencyContainer.shared.accountManager.isAwaitingCloudSources
+    private var hasAnySources: Bool { deps.accountManager.hasAnySources }
+    private var isSyncing: Bool { deps.syncCoordinator.isSyncing }
+    private var hasEnabledLibrariesState: Bool { !deps.accountManager.enabledSources().isEmpty }
+    private var isRestoringCloudSources: Bool { deps.accountManager.isAwaitingCloudSources }
     @State private var showFilterSheet = false
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
     // Targeted NVM observation: only re-evaluate when track/playlist target changes
     @State private var currentTrackId: String?
     @State private var nvmRecentPlaylistTitle: String?
     // Targeted observation: only re-evaluate when these specific values change
-    @State private var activeDownloadTrackIdentities: Set<String> = DependencyContainer.shared.offlineDownloadService.activeDownloadTrackIdentities
-    @State private var availabilityGeneration: UInt64 = DependencyContainer.shared.trackAvailabilityResolver.availabilityGeneration
+    private var activeDownloadTrackIdentities: Set<String> { deps.offlineDownloadService.activeDownloadTrackIdentities }
+    private var availabilityGeneration: UInt64 { deps.trackAvailabilityResolver.availabilityGeneration }
     @State private var trackListSupplementalMetadataWidth: CGFloat = 0
     @State private var hasCompletedInitialLoad = false
     @State private var libraryItemInfoRequest: LibraryItemInfoRequest?
-    @Environment(\.dependencies) private var deps
-    @EnvironmentObject private var navigationCoordinator: NavigationCoordinator
-    @EnvironmentObject private var sourceActionPresenter: MediaSourceActionPresenter
-
-    public init(nowPlayingVM: NowPlayingViewModel) {
-        self.init(
-            nowPlayingVM: nowPlayingVM,
-            viewModel: DependencyContainer.shared.makeFavoritesViewModel()
-        )
-    }
+    @Environment(DependencyContainer.self) private var deps
+    @Environment(NavigationCoordinator.self) private var navigationCoordinator
+    @Environment(MediaSourceActionPresenter.self) private var sourceActionPresenter
 
     init(nowPlayingVM: NowPlayingViewModel, viewModel: FavoritesViewModel) {
-        _viewModel = StateObject(wrappedValue: viewModel)
+        _viewModel = State(initialValue: viewModel)
         self.nowPlayingVM = nowPlayingVM
     }
 
@@ -49,44 +41,31 @@ public struct FavoritesView: View {
         Group {
             if shouldShowTrackList {
                 trackListView
+                    .collapsingTrackListTitle("Favorites")
             } else {
                 emptyView
+                    .navigationTitle("Favorites")
             }
         }
-        .navigationTitle("Favorites")
         .searchable(text: $viewModel.filterOptions.searchText, prompt: "Filter favorites")
         .toolbar {
             EnsembleBrowseToolbar(isVisible: !viewModel.tracks.isEmpty) {
                 sortMenu
                 favoritesFilterButton
+                #if !os(tvOS) // The only action is download, which the TV app does not have.
                 moreMenu
+                #endif
             }
         }
         .ensembleBrowseToolbarMinimization()
-        .onReceive(nowPlayingVM.$currentTrack) { track in
-            let id = track?.playbackIdentity
+        .task { viewModel.start() }
+        .onChange(of: nowPlayingVM.currentTrack?.playbackIdentity, initial: true) { _, id in
             if id != currentTrackId { currentTrackId = id }
         }
-        .onReceive(nowPlayingVM.$lastPlaylistTarget) { target in
-            let title = target?.title
+        .onChange(of: nowPlayingVM.lastPlaylistTarget?.title, initial: true) { _, title in
             if title != nvmRecentPlaylistTitle { nvmRecentPlaylistTitle = title }
         }
-        .onReceive(DependencyContainer.shared.accountManager.sourceConfigurationPublisher) { snapshot in
-            if snapshot.hasAnySources != hasAnySources { hasAnySources = snapshot.hasAnySources }
-            let enabledLibs = !snapshot.enabledSources.isEmpty
-            if enabledLibs != hasEnabledLibrariesState { hasEnabledLibrariesState = enabledLibs }
-        }
-        .onReceive(DependencyContainer.shared.syncCoordinator.$isSyncing) { syncing in
-            if syncing != isSyncing { isSyncing = syncing }
-        }
-        .onReceive(DependencyContainer.shared.accountManager.$isAwaitingCloudSources) { awaiting in
-            if awaiting != isRestoringCloudSources { isRestoringCloudSources = awaiting }
-        }
-        .trackListRuntimeObservation(
-            activeDownloadTrackIdentities: $activeDownloadTrackIdentities,
-            availabilityGeneration: $availabilityGeneration
-        )
-        .onReceive(viewModel.$isLoading) { isLoading in
+        .onChange(of: viewModel.isLoading, initial: true) { _, isLoading in
             if !isLoading && !hasCompletedInitialLoad {
                 hasCompletedInitialLoad = true
             }
@@ -105,14 +84,14 @@ public struct FavoritesView: View {
     }
 
     private var moreMenu: some View {
-        Menu {
+        let isDownloaded = deps.offlineDownloadService.isFavoritesDownloadEnabled()
+        return KeyedMenu(rebuildsOn: [isDownloaded]) {
             Button {
                 Task {
-                    let isEnabled = deps.offlineDownloadService.isFavoritesDownloadEnabled()
-                    await deps.downloadMutationWorkflow.setFavoritesDownloadEnabled(isEnabled: !isEnabled)
+                    await deps.offlineDownloadService.setFavoritesDownloadEnabled(isEnabled: !isDownloaded)
                 }
             } label: {
-                MediaActionLabel(kind: .download(isDownloaded: deps.offlineDownloadService.isFavoritesDownloadEnabled()))
+                MediaActionLabel(kind: .download(isDownloaded: isDownloaded))
             }
         } label: {
             Label("More", systemImage: EnsembleDesign.Icon.moreCircle)
@@ -129,31 +108,12 @@ public struct FavoritesView: View {
     }
 
     private var sortMenu: some View {
-        Menu {
-            ForEach(FavoritesSortOption.allCases, id: \.self) { option in
-                Button {
-                    if viewModel.favoritesSortOption == option {
-                        // Toggle direction when tapping the active option
-                        viewModel.filterOptions.sortDirection =
-                            viewModel.filterOptions.sortDirection == .ascending ? .descending : .ascending
-                    } else {
-                        // Switch to new option with its default direction
-                        viewModel.favoritesSortOption = option
-                        viewModel.filterOptions.sortDirection = option.defaultDirection
-                    }
-                } label: {
-                    HStack {
-                        Text(option.rawValue)
-                        if viewModel.favoritesSortOption == option {
-                            Image(systemName: viewModel.filterOptions.sortDirection == .ascending
-                                ? EnsembleDesign.Icon.chevronUp : EnsembleDesign.Icon.chevronDown)
-                        }
-                    }
-                }
-            }
-        } label: {
-            Label("Sort By", systemImage: EnsembleDesign.Icon.sort)
-        }
+        EnsembleBrowseSortMenu(
+            model: viewModel,
+            options: FavoritesSortOption.allCases,
+            option: \.favoritesSortOption,
+            filterOptions: \.filterOptions
+        )
     }
 
     @ViewBuilder
@@ -207,14 +167,14 @@ public struct FavoritesView: View {
             libraryItemInfoRequest = .track(track)
         }
 
-        SongsTrackListHost(
+        TrackListHost(
             tracks: viewModel.filteredTracks,
-            configuration: .songs(
+            configuration: NativeTrackListConfiguration(
+                usesDynamicTableHeaderHeight: true,
+                supplementalMetadataWidth: trackListSupplementalMetadataWidth,
                 currentTrackId: currentTrackId,
                 availabilityGeneration: availabilityGeneration,
                 activeDownloadTrackIdentities: activeDownloadTrackIdentities,
-                bottomContentInset: TrackListLayoutMetrics.miniPlayerBottomSpacing,
-                supplementalMetadataWidth: trackListSupplementalMetadataWidth,
                 interactionModel: interactionModel
             ),
             tableHeaderContent: AnyView(favoritesHeaderSurface),
@@ -250,17 +210,15 @@ public struct FavoritesView: View {
 
     /// Adaptive Favorites header with shared detail artwork and action layout.
     private var favoritesHeaderSurface: some View {
-        MediaDetailSurface<EmptyView>.VirtualCollectionHeader(
+        MediaDetailSurface<EmptyView>.PlaybackHeader(
             title: "Favorites",
             subtitle: "\(viewModel.filteredTracks.count) tracks \u{2022} \(viewModel.totalDuration)",
             tertiary: "All libraries",
-            bottomPadding: EnsembleScaffold.Favorites.headerBottomPadding,
             isDisabled: viewModel.filteredTracks.isEmpty,
             artwork: {
                 MediaDetailSurface<EmptyView>.SymbolArtwork(
                     systemImage: EnsembleDesign.Icon.favoriteFilled,
-                    foregroundColor: EnsembleDesign.Color.favorite,
-                    backgroundColor: EnsembleDesign.Color.favorite.opacity(0.16)
+                    foregroundColor: EnsembleDesign.Color.favorite
                 )
             },
             play: {

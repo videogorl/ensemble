@@ -1,5 +1,6 @@
+import EnsembleCloud
 import XCTest
-import Combine
+import Observation
 @testable import EnsembleCore
 
 final class NavigationCoordinatorTests: XCTestCase {
@@ -27,6 +28,18 @@ final class NavigationCoordinatorTests: XCTestCase {
         )
         XCTAssertEqual(NavigationCoordinator.targetTab(for: .searchResults(section: .songs)), .search)
         XCTAssertEqual(NavigationCoordinator.targetTab(for: .view(.favorites)), .favorites)
+    }
+
+    @MainActor
+    func testSharedPlaylistRoutesOpenOnPlaylistsAndCloseWhenTheirPlaylistIsGone() {
+        let kept = CloudPlaylistID(uuid: UUID()), gone = CloudPlaylistID(uuid: UUID())
+        XCTAssertEqual(NavigationCoordinator.targetTab(for: .cloudPlaylist(id: kept)), .playlists)
+        let shared = Playlist(id: kept.uuid.uuidString, key: Playlist.cloudPlaylistKey, title: "Mix")
+        XCTAssertEqual(NavigationCoordinator.Destination.playlist(for: .single(shared)), .cloudPlaylist(id: kept))
+        let coordinator = NavigationCoordinator()
+        coordinator.setPath([.cloudPlaylist(id: gone), .album(id: "album"), .cloudPlaylist(id: kept)], for: .playlists)
+        coordinator.removeCloudPlaylistRoutes(except: [kept])
+        XCTAssertEqual(coordinator.pathSnapshot(for: .playlists), [.album(id: "album"), .cloudPlaylist(id: kept)])
     }
 
     func testJourneyLogDescriptionsStayRedacted() {
@@ -112,18 +125,24 @@ final class NavigationCoordinatorTests: XCTestCase {
             .album(id: "album", sourceKey: nil)
         ]
         var publishCount = 0
-        let cancellable = coordinator.objectWillChange.sink {
-            publishCount += 1
+        func track() {
+            withObservationTracking {
+                _ = coordinator.albumsPath
+                _ = coordinator.songsPath
+            } onChange: {
+                publishCount += 1
+            }
         }
 
+        track()
         coordinator.setPath(path, for: .albums)
+        track()
         coordinator.setPath(path, for: .albums)
         coordinator.popToRoot(tab: .songs)
 
         XCTAssertEqual(publishCount, 1)
         XCTAssertEqual(coordinator.pathSnapshot(for: .albums), path)
 
-        cancellable.cancel()
     }
 
     @MainActor
@@ -204,36 +223,48 @@ final class NavigationCoordinatorTests: XCTestCase {
     }
 
     @MainActor
-    func testAutomationDeepLinkRoutesKnownSurface() throws {
+    func testAutomationDeepLinkQueuesSurfaceForRoot() throws {
+        let cases: [(query: String, expected: AutomationSurface?)] = [
+            ("surface=songs", .songs),
+            ("surface=settings", .settings),
+            ("surface=profile-storage", .profileStorage),
+            ("surface=nowhere", nil)
+        ]
+
+        for (query, expected) in cases {
+            let coordinator = NavigationCoordinator()
+            coordinator.selectedTab = .albums
+            let url = try XCTUnwrap(URL(string: "ensemble://debug/open?\(query)"))
+
+            XCTAssertTrue(
+                coordinator.handleDeepLink(url, automationOptions: AutomationLaunchOptions(isEnabled: true)),
+                query
+            )
+            // The root view applies the surface, so the link itself routes nothing.
+            XCTAssertEqual(coordinator.pendingAutomationSurface, expected, query)
+            XCTAssertEqual(coordinator.selectedTab, .albums, query)
+        }
+    }
+
+    @MainActor
+    func testAutomationRouteOpensKnownSurfaceAtRoot() {
         let coordinator = NavigationCoordinator()
         coordinator.selectedTab = .albums
         coordinator.songsPath = [.album(id: "stale", sourceKey: nil)]
-        let url = try XCTUnwrap(URL(string: "ensemble://debug/open?surface=songs"))
 
-        XCTAssertTrue(
-            coordinator.handleDeepLink(
-                url,
-                automationOptions: AutomationLaunchOptions(isEnabled: true)
-            )
-        )
+        XCTAssertTrue(coordinator.routeAutomationSurface(.songs, source: "test"))
 
         XCTAssertEqual(coordinator.selectedTab, .songs)
         XCTAssertTrue(coordinator.pathSnapshot(for: .songs).isEmpty)
     }
 
     @MainActor
-    func testAutomationDeepLinkRoutesHiddenSurfaceThroughMore() throws {
+    func testAutomationRouteOpensHiddenSurfaceThroughMore() {
         let coordinator = NavigationCoordinator()
         coordinator.visibleTabs = [.home, .artists, .playlists, .search]
         coordinator.routesHiddenTabsThroughMore = true
-        let url = try XCTUnwrap(URL(string: "ensemble://debug/open?surface=songs"))
 
-        XCTAssertTrue(
-            coordinator.handleDeepLink(
-                url,
-                automationOptions: AutomationLaunchOptions(isEnabled: true)
-            )
-        )
+        XCTAssertTrue(coordinator.routeAutomationSurface(.songs, source: "test"))
 
         XCTAssertEqual(coordinator.selectedTab, .settings)
         XCTAssertEqual(coordinator.pathSnapshot(for: .settings), [.view(.songs)])
@@ -241,18 +272,61 @@ final class NavigationCoordinatorTests: XCTestCase {
     }
 
     @MainActor
-    func testAutomationDeepLinkOpensProfilePresentation() throws {
+    func testAutomationRouteOpensProfilePresentation() {
         let coordinator = NavigationCoordinator()
-        let url = try XCTUnwrap(URL(string: "ensemble://debug/open?surface=profile-storage"))
 
-        XCTAssertTrue(
-            coordinator.handleDeepLink(
-                url,
-                automationOptions: AutomationLaunchOptions(isEnabled: true)
-            )
-        )
+        XCTAssertTrue(coordinator.routeAutomationSurface(.profileStorage, source: "test"))
 
         XCTAssertEqual(coordinator.activeAuxiliaryPresentation, .profile)
+    }
+
+    @MainActor
+    func testNowPlayingAutomationDeepLinkParsesRequest() throws {
+        let cases: [(query: String, expected: NowPlayingAutomationRequest?)] = [
+            ("page=queue&shuffle=on&repeat=one&autoplay=off",
+             NowPlayingAutomationRequest(page: .queue, shuffle: true, repeatMode: .one, autoplay: false)),
+            ("repeat=all", NowPlayingAutomationRequest(repeatMode: .all)),
+            ("", NowPlayingAutomationRequest()),
+            ("page=queue&repeat=sometimes", nil),
+            ("shuffle=yes", nil),
+            ("volume=11", nil)
+        ]
+
+        for (query, expected) in cases {
+            let coordinator = NavigationCoordinator()
+            let url = try XCTUnwrap(URL(string: "ensemble://debug/now-playing?\(query)"))
+
+            XCTAssertTrue(
+                coordinator.handleDeepLink(url, automationOptions: AutomationLaunchOptions(isEnabled: true)),
+                query
+            )
+            XCTAssertEqual(coordinator.pendingNowPlayingRequest, expected, query)
+        }
+    }
+
+    @MainActor
+    func testBackgroundRefreshAutomationDeepLinkParsesRequest() throws {
+        let cases: [(query: String, expected: BackgroundRefreshAutomationRequest?)] = [
+            ("", BackgroundRefreshAutomationRequest()),
+            ("budget=3&delay=1.5", BackgroundRefreshAutomationRequest(budget: 3, delay: 1.5)),
+            ("budget=0", nil),
+            ("budget=soon", nil),
+            ("delay=-1", nil),
+            ("budget=3&speed=2", nil)
+        ]
+
+        for (query, expected) in cases {
+            let coordinator = NavigationCoordinator()
+            NavigationCoordinator.pendingBackgroundRefreshRequest = nil
+            let url = try XCTUnwrap(URL(string: "ensemble://debug/background-refresh?\(query)"))
+
+            XCTAssertTrue(
+                coordinator.handleDeepLink(url, automationOptions: AutomationLaunchOptions(isEnabled: true)),
+                query
+            )
+            XCTAssertEqual(NavigationCoordinator.pendingBackgroundRefreshRequest, expected, query)
+        }
+        NavigationCoordinator.pendingBackgroundRefreshRequest = nil
     }
 
     @MainActor

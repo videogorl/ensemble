@@ -1,69 +1,128 @@
 import Combine
 import EnsemblePersistence
+import EnsembleSupport
 import Foundation
+import Observation
+
+private struct MergedPlaylistTrackSnapshot {
+    let uneditablePlaylistIDs: Set<String>
+    let loadedTrackCountsByPlaylistID: [String: Int]
+    let loadedItemsByPlaylistID: [String: [PlaylistItem]]
+    let hasUnavailableTracks: Bool
+}
 
 /// ViewModel for displaying a merged playlist — multiple same-named playlists from
 /// different sources shown as a single unified view with round-robin interleaved tracks.
 @MainActor
-public final class MergedPlaylistDetailViewModel: ObservableObject, MediaDetailViewModelProtocol {
-    @Published public private(set) var displayPlaylist: DisplayPlaylist
-    @Published public private(set) var tracks: [Track] = [] {
-        didSet { updateDerivedTrackState() }
-    }
-    @Published public private(set) var availableGenres: [String] = []
-    @Published public private(set) var filteredTracks: [Track] = []
-    @Published public private(set) var totalDuration: String = "0 min"
-    @Published public private(set) var isLoading = false
-    @Published public private(set) var hasLoadedTracks = false
-    @Published public private(set) var hasUnavailableTracks = false
-    @Published public private(set) var error: String?
-    @Published public var filterOptions: FilterOptions {
-        didSet { updateDerivedTrackState() }
+@Observable
+public final class MergedPlaylistDetailViewModel: MediaDetailViewModelProtocol {
+    public private(set) var displayPlaylist: DisplayPlaylist
+    public private(set) var tracks: [Track] = []
+    public private(set) var filteredRowIDs: [String]?
+    private var mergedItems: [PlaylistItem] = []
+    public private(set) var availableGenres: [String] = []
+    public private(set) var filteredTracks: [Track] = []
+    public private(set) var totalDuration: String = "0 min"
+    public private(set) var isLoading = false
+    public private(set) var hasLoadedTracks = false
+    public private(set) var hasUnavailableTracks = false
+    public private(set) var error: String?
+    public var filterOptions: FilterOptions {
+        didSet {
+            updateDerivedTrackState()
+            FilterPersistence.save(filterOptions, for: "MergedPlaylistDetail-\(displayPlaylist.title)")
+        }
     }
 
     private let playlistRepository: PlaylistRepositoryProtocol
     private let syncCoordinator: SyncCoordinator
     private let mutationCoordinator: MutationCoordinator
+    private let accountManager: AccountManager?
+    private let visibilityStore: LibraryVisibilityStore?
+    private let hiddenMediaStore: HiddenMediaStore
+    private let includesHidden: Bool
     private var cancellables = Set<AnyCancellable>()
+    @ObservationIgnored private var subscriptions: [StreamSubscription] = []
+    @ObservationIgnored private var isStarted = false
     private var shouldSkipNextLoadAfterLocalEdit = false
+    private var hasPendingTrackLoad = false
+    private var trackLoadTask: Task<Void, Never>?
+    private var trackSnapshotRevision: UInt64 = 0
     private var uneditablePlaylistIDs = Set<String>()
     private var loadedTrackCountsByPlaylistID: [String: Int] = [:]
     private var loadedItemsByPlaylistID: [String: [PlaylistItem]] = [:]
+
+    @ObservationIgnored private let libraryChanges: LibraryChanges?
 
     public init(
         displayPlaylist: DisplayPlaylist,
         playlistRepository: PlaylistRepositoryProtocol,
         syncCoordinator: SyncCoordinator,
-        mutationCoordinator: MutationCoordinator
+        mutationCoordinator: MutationCoordinator,
+        accountManager: AccountManager? = nil,
+        visibilityStore: LibraryVisibilityStore? = nil,
+        hiddenMediaStore: HiddenMediaStore? = nil,
+        includesHidden: Bool = false,
+        libraryChanges: LibraryChanges? = nil
     ) {
+        self.libraryChanges = libraryChanges
         self.displayPlaylist = displayPlaylist
         self.playlistRepository = playlistRepository
         self.syncCoordinator = syncCoordinator
         self.mutationCoordinator = mutationCoordinator
+        self.accountManager = accountManager
+        self.visibilityStore = visibilityStore
+        self.hiddenMediaStore = hiddenMediaStore ?? .shared
+        self.includesHidden = includesHidden
         self.filterOptions = FilterPersistence.load(for: "MergedPlaylistDetail-\(displayPlaylist.title)")
-        updateDerivedTrackState()
+        updateDerivedTrackState(refreshGenres: true)
+    }
 
-        setupFilterPersistence()
+    /// Starts reloading on playlist, download, and metadata changes. Safe to
+    /// call on every appearance.
+    public func start() {
+        guard !isStarted else { return }
+        isStarted = true
+        subscriptions.append(
+            hiddenMediaStore.snapshots().dropFirst().observe(self) { model, _ in
+                guard !model.includesHidden else { return }
+                model.updateDerivedTrackState(refreshGenres: true)
+            })
+        if let visibilityStore {
+            subscriptions.append(
+                visibilityStore.snapshots().dropFirst().observe(self) { model, _ in
+                    model.updateDerivedTrackState(refreshGenres: true)
+                })
+        }
+        if let accountManager {
+            subscriptions.append(
+                accountManager.sourceConfigurations().dropFirst().observe(self) { model, _ in
+                    model.updateDerivedTrackState(refreshGenres: true)
+                })
+        }
         observeReloadTriggers()
         observePlaylistRefresh()
     }
 
     // MARK: - Setup
 
-    private func setupFilterPersistence() {
-        let title = displayPlaylist.title
-        FilterPersistence.observe($filterOptions, key: "MergedPlaylistDetail-\(title)", storingIn: &cancellables)
-    }
-
     private func observePlaylistRefresh() {
-        ViewModelNotificationObserver.observePlaylistRefresh(storingIn: &cancellables) { [weak self] in
-            await self?.loadTracks()
-        }
+        subscriptions.append(ViewModelChangeObserver.observePlaylistRefresh(
+            from: syncCoordinator,
+            for: self,
+            matchingSourceKeys: { model in
+                Set(model.displayPlaylist.playlists.compactMap {
+                    MediaSourceIdentity.serverSourceKey(from: $0.sourceCompositeKey)
+                })
+            }
+        ) { model, _ in
+            await model.loadTracks()
+        })
     }
 
     private func observeReloadTriggers() {
-        ViewModelNotificationObserver.observeDownloadAndMetadataChanges(storingIn: &cancellables) { [weak self] in
-            await self?.loadTracks()
+        subscriptions += ViewModelChangeObserver.observeDownloadAndMetadataChanges(from: libraryChanges, for: self) { model in
+            await model.loadTracks()
         }
     }
 
@@ -76,33 +135,74 @@ public final class MergedPlaylistDetailViewModel: ObservableObject, MediaDetailV
             return
         }
 
-        let playlists = displayPlaylist.playlists
-        isLoading = true
-        error = nil
-
-        do {
-            let loadedTracks = DisplayPlaylist.interleave(try await loadConstituentTrackSets())
-            if tracks != loadedTracks {
-                tracks = loadedTracks
-            }
-        } catch {
-            guard playlists == displayPlaylist.playlists else { return }
-            self.error = error.localizedDescription
+        if let trackLoadTask {
+            hasPendingTrackLoad = true
+            await trackLoadTask.value
+            return
         }
 
-        hasLoadedTracks = true
-        isLoading = false
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let isFirstLoad = !self.hasLoadedTracks
+            if isFirstLoad { self.isLoading = true }
+            if self.error != nil { self.error = nil }
+            repeat {
+                self.hasPendingTrackLoad = false
+                await self.performTrackLoad()
+            } while self.hasPendingTrackLoad
+            if isFirstLoad {
+                self.hasLoadedTracks = true
+                self.isLoading = false
+            }
+            self.trackLoadTask = nil
+        }
+        trackLoadTask = task
+        await task.value
     }
 
-    private func loadConstituentTrackSets() async throws -> [[Track]] {
+    private func performTrackLoad() async {
+        if shouldSkipNextLoadAfterLocalEdit {
+            shouldSkipNextLoadAfterLocalEdit = false
+            return
+        }
         let playlists = displayPlaylist.playlists
+        let revision = trackSnapshotRevision
+        do {
+            let snapshot = try await loadConstituentItems(for: playlists)
+            guard revision == trackSnapshotRevision,
+                  playlists == displayPlaylist.playlists else { return }
+            if uneditablePlaylistIDs != snapshot.uneditablePlaylistIDs {
+                uneditablePlaylistIDs = snapshot.uneditablePlaylistIDs
+            }
+            if loadedTrackCountsByPlaylistID != snapshot.loadedTrackCountsByPlaylistID {
+                loadedTrackCountsByPlaylistID = snapshot.loadedTrackCountsByPlaylistID
+            }
+            if loadedItemsByPlaylistID != snapshot.loadedItemsByPlaylistID {
+                loadedItemsByPlaylistID = snapshot.loadedItemsByPlaylistID
+            }
+            if hasUnavailableTracks != snapshot.hasUnavailableTracks {
+                hasUnavailableTracks = snapshot.hasUnavailableTracks
+            }
+            applyMergedItems(PlexPlaylistMergeRules.interleaved(
+                playlists.map { loadedItemsByPlaylistID[$0.sourceScopedID] ?? [] }
+            ))
+        } catch is CancellationError {
+            // A changed constituent list is handled by the coalesced trailing load.
+        } catch {
+            guard revision == trackSnapshotRevision,
+                  playlists == displayPlaylist.playlists else { return }
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func loadConstituentItems(for playlists: [Playlist]) async throws -> MergedPlaylistTrackSnapshot {
         let references = playlists.compactMap { playlist -> SourceScopedArtworkReference? in
             guard let sourceCompositeKey = playlist.sourceCompositeKey else { return nil }
             return SourceScopedArtworkReference(ratingKey: playlist.id, sourceCompositeKey: sourceCompositeKey)
         }
 
-        guard references.count == displayPlaylist.playlists.count else {
-            return try await loadConstituentTrackSetsOneByOne(playlists)
+        guard references.count == playlists.count else {
+            return try await loadConstituentItemsOneByOne(playlists)
         }
 
         let playlistsByKey = try await playlistRepository.fetchPlaylistBodies(forReferences: references)
@@ -111,8 +211,8 @@ public final class MergedPlaylistDetailViewModel: ObservableObject, MediaDetailV
         var loadedTrackCountsByPlaylistID: [String: Int] = [:]
         var loadedItemsByPlaylistID: [String: [PlaylistItem]] = [:]
         var hasUnavailableTracks = false
-        let trackSets: [[Track]] = playlists.map { playlist -> [Track] in
-            guard let sourceCompositeKey = playlist.sourceCompositeKey else { return [] }
+        for playlist in playlists {
+            guard let sourceCompositeKey = playlist.sourceCompositeKey else { continue }
             let key = SourceScopedArtworkReference(
                 ratingKey: playlist.id,
                 sourceCompositeKey: sourceCompositeKey
@@ -122,7 +222,7 @@ public final class MergedPlaylistDetailViewModel: ObservableObject, MediaDetailV
                     uneditablePlaylistIDs.insert(playlist.sourceScopedID)
                     hasUnavailableTracks = true
                 }
-                return []
+                continue
             }
 
             let items = cachedPlaylist.playlistItemsArray.map(PlaylistItem.init(from:))
@@ -133,22 +233,20 @@ public final class MergedPlaylistDetailViewModel: ObservableObject, MediaDetailV
                items.contains(where: { $0.playlistItemID == nil }) {
                 uneditablePlaylistIDs.insert(playlist.sourceScopedID)
             }
-            return items.map(\.track)
         }
-        self.uneditablePlaylistIDs = uneditablePlaylistIDs
-        self.loadedTrackCountsByPlaylistID = loadedTrackCountsByPlaylistID
-        self.loadedItemsByPlaylistID = loadedItemsByPlaylistID
-        self.hasUnavailableTracks = hasUnavailableTracks
-        return trackSets
+        return MergedPlaylistTrackSnapshot(
+            uneditablePlaylistIDs: uneditablePlaylistIDs,
+            loadedTrackCountsByPlaylistID: loadedTrackCountsByPlaylistID,
+            loadedItemsByPlaylistID: loadedItemsByPlaylistID,
+            hasUnavailableTracks: hasUnavailableTracks
+        )
     }
 
-    private func loadConstituentTrackSetsOneByOne(_ playlists: [Playlist]) async throws -> [[Track]] {
-        var trackSets: [[Track]] = []
+    private func loadConstituentItemsOneByOne(_ playlists: [Playlist]) async throws -> MergedPlaylistTrackSnapshot {
         var uneditablePlaylistIDs = Set<String>()
         var loadedTrackCountsByPlaylistID: [String: Int] = [:]
         var loadedItemsByPlaylistID: [String: [PlaylistItem]] = [:]
         var hasUnavailableTracks = false
-        trackSets.reserveCapacity(displayPlaylist.playlists.count)
         for playlist in playlists {
             if let cached = try await playlistRepository.fetchPlaylist(
                 ratingKey: playlist.id,
@@ -162,21 +260,20 @@ public final class MergedPlaylistDetailViewModel: ObservableObject, MediaDetailV
                    items.contains(where: { $0.playlistItemID == nil }) {
                     uneditablePlaylistIDs.insert(playlist.sourceScopedID)
                 }
-                trackSets.append(items.map(\.track))
             } else {
                 if playlist.trackCount > 0 {
                     uneditablePlaylistIDs.insert(playlist.sourceScopedID)
                     hasUnavailableTracks = true
                 }
-                trackSets.append([])
             }
         }
         guard playlists == displayPlaylist.playlists else { throw CancellationError() }
-        self.uneditablePlaylistIDs = uneditablePlaylistIDs
-        self.loadedTrackCountsByPlaylistID = loadedTrackCountsByPlaylistID
-        self.loadedItemsByPlaylistID = loadedItemsByPlaylistID
-        self.hasUnavailableTracks = hasUnavailableTracks
-        return trackSets
+        return MergedPlaylistTrackSnapshot(
+            uneditablePlaylistIDs: uneditablePlaylistIDs,
+            loadedTrackCountsByPlaylistID: loadedTrackCountsByPlaylistID,
+            loadedItemsByPlaylistID: loadedItemsByPlaylistID,
+            hasUnavailableTracks: hasUnavailableTracks
+        )
     }
 
     public func editAvailability(for playlist: Playlist) -> MusicItemActionAvailability {
@@ -189,6 +286,13 @@ public final class MergedPlaylistDetailViewModel: ObservableObject, MediaDetailV
             return .unavailable(reason: "Playlist has no songs to edit.")
         }
         return .available
+    }
+
+    public var playlistOrigins: PlaylistQueueOrigins {
+        PlaylistQueueOrigins(
+            title: displayPlaylist.title,
+            playlists: displayPlaylist.playlists.map { ($0, loadedItemsByPlaylistID[$0.sourceScopedID] ?? []) }
+        )
     }
 
     public func canRemoveTrackFromPlaylist(_ track: Track) -> Bool {
@@ -204,26 +308,22 @@ public final class MergedPlaylistDetailViewModel: ObservableObject, MediaDetailV
         }
 
         error = nil
-        await withCheckedContinuation { continuation in
-            Task.detached { [syncCoordinator] in
-                await syncCoordinator.syncPlaylistsOnly()
-                continuation.resume()
-            }
-        }
+        await Task.detached { [syncCoordinator] in
+            await syncCoordinator.syncPlaylistsOnly()
+        }.value
         await loadTracks()
     }
 
     // MARK: - Filtered Collections
 
     @discardableResult
-    public func removeTrackFromPlaylist(_ track: Track, displayIndex: Int? = nil) async -> Bool {
+    public func removeTrackFromPlaylist(_ track: Track, displayIndex _: Int? = nil, rowID: String? = nil) async -> Bool {
         guard !displayPlaylist.editablePlaylists.isEmpty else {
             error = PlaylistMutationError.smartPlaylistReadOnly.localizedDescription
             return false
         }
 
-        let selectedTrack = selectedTrack(for: track, displayIndex: displayIndex)
-        guard let targetPlaylist = playlistOwningTrack(selectedTrack) else {
+        guard let targetPlaylist = playlistOwningTrack(track) else {
             error = "Could not determine which server playlist owns this track."
             return false
         }
@@ -240,20 +340,22 @@ public final class MergedPlaylistDetailViewModel: ObservableObject, MediaDetailV
             error = PlaylistMutationError.incompletePlaylistContents.localizedDescription
             return false
         }
-        let targetTracks = originalItems.map(\.track)
-        guard let removalIndex = playlistTrackIndex(for: selectedTrack, displayIndex: displayIndex, in: targetTracks),
-              let mergedIndex = mergedTrackIndex(for: selectedTrack, displayIndex: displayIndex) else {
+        guard let removalIndex = PlaylistDetailTrackDerivation.removalIndex(for: track, rowID: rowID, in: originalItems),
+              let mergedIndex = PlaylistDetailTrackDerivation.removalIndex(for: track, rowID: rowID, in: mergedItems) else {
             error = "Track is no longer in this playlist."
             return false
         }
 
-        let previousTracks = tracks
+        let previousMergedItems = mergedItems
         var editedItems = originalItems
         editedItems.remove(at: removalIndex)
 
+        trackSnapshotRevision &+= 1
         shouldSkipNextLoadAfterLocalEdit = true
         loadedItemsByPlaylistID[targetPlaylist.sourceScopedID] = editedItems
-        tracks.remove(at: mergedIndex)
+        var updatedMergedItems = mergedItems
+        updatedMergedItems.remove(at: mergedIndex)
+        applyMergedItems(updatedMergedItems)
 
         do {
             try await mutationCoordinator.editPlaylistItems(
@@ -269,7 +371,8 @@ public final class MergedPlaylistDetailViewModel: ObservableObject, MediaDetailV
             }
             return true
         } catch {
-            tracks = previousTracks
+            trackSnapshotRevision &+= 1
+            applyMergedItems(previousMergedItems)
             loadedItemsByPlaylistID[targetPlaylist.sourceScopedID] = originalItems
             shouldSkipNextLoadAfterLocalEdit = false
             self.error = error.localizedDescription
@@ -277,20 +380,37 @@ public final class MergedPlaylistDetailViewModel: ObservableObject, MediaDetailV
         }
     }
 
-    private func updateDerivedTrackState() {
-        PlaylistDetailTrackDerivation.make(tracks: tracks, filterOptions: filterOptions)
-            .publishChanges(
-                filteredTracks: &filteredTracks,
-                availableGenres: &availableGenres,
-                totalDuration: &totalDuration
-            )
+    private func applyMergedItems(_ items: [PlaylistItem]) {
+        guard mergedItems != items else { return }
+        mergedItems = items
+        let mergedTracks = items.map(\.track)
+        if tracks != mergedTracks { tracks = mergedTracks }
+        updateDerivedTrackState(refreshGenres: true)
     }
 
-    private func selectedTrack(for track: Track, displayIndex: Int?) -> Track {
-        guard let displayIndex, filteredTracks.indices.contains(displayIndex) else {
-            return track
+    private func updateDerivedTrackState(refreshGenres: Bool = false) {
+        let snapshot = LibraryVisibilitySnapshot.capture(
+            accountManager: accountManager,
+            visibilityStore: visibilityStore,
+            hiddenMediaStore: hiddenMediaStore,
+            includesHidden: includesHidden
+        )
+        let visibleTracks = LibraryVisibilityFiltering.visiblePlaylistTracks(
+            tracks,
+            snapshot: snapshot,
+            includesHidden: includesHidden
+        )
+        if refreshGenres {
+            let genres = PlaylistDetailTrackDerivation.genres(in: visibleTracks)
+            if availableGenres != genres { availableGenres = genres }
         }
-        return filteredTracks[displayIndex]
+        PlaylistDetailTrackDerivation.make(tracks: visibleTracks, filterOptions: filterOptions)
+            .publishChanges(
+                filteredTracks: &filteredTracks,
+                totalDuration: &totalDuration
+            )
+        let ids = PlaylistDetailTrackDerivation.rowIDs(for: filteredTracks, in: mergedItems)
+        if filteredRowIDs != ids { filteredRowIDs = ids }
     }
 
     private func playlistOwningTrack(_ track: Track) -> Playlist? {
@@ -304,59 +424,14 @@ public final class MergedPlaylistDetailViewModel: ObservableObject, MediaDetailV
         return matches.count == 1 ? matches[0] : nil
     }
 
-    private func playlistTrackIndex(for track: Track, displayIndex: Int?, in targetTracks: [Track]) -> Int? {
-        if let displayIndex, filteredTracks.indices.contains(displayIndex) {
-            let selected = filteredTracks[displayIndex]
-            let precedingVisibleMatches = filteredTracks[..<displayIndex]
-                .filter { sameTrackIdentity($0, selected) }
-                .count
-            var seenMatches = 0
-            for (index, candidate) in targetTracks.enumerated() where sameTrackIdentity(candidate, selected) {
-                if seenMatches == precedingVisibleMatches {
-                    return index
-                }
-                seenMatches += 1
-            }
-        }
-
-        return targetTracks.firstIndex { sameTrackIdentity($0, track) }
-    }
-
-    private func mergedTrackIndex(for track: Track, displayIndex: Int?) -> Int? {
-        if let displayIndex, filteredTracks.indices.contains(displayIndex) {
-            let selected = filteredTracks[displayIndex]
-            let precedingVisibleMatches = filteredTracks[..<displayIndex]
-                .filter { sameTrackIdentity($0, selected) }
-                .count
-            var seenMatches = 0
-            for (index, candidate) in tracks.enumerated()
-                where sameTrackIdentity(candidate, selected) && trackPassesCurrentFilters(candidate) {
-                if seenMatches == precedingVisibleMatches {
-                    return index
-                }
-                seenMatches += 1
-            }
-        }
-
-        return tracks.firstIndex { sameTrackIdentity($0, track) }
-    }
-
-    private func sameTrackIdentity(_ lhs: Track, _ rhs: Track) -> Bool {
-        lhs.id == rhs.id &&
-            mutationSourceKey(lhs.sourceCompositeKey) == mutationSourceKey(rhs.sourceCompositeKey)
-    }
-
     private func mutationSourceKey(_ sourceKey: String?) -> String? {
         MediaSourceIdentity.playlistScopeKey(from: sourceKey)
-    }
-
-    private func trackPassesCurrentFilters(_ track: Track) -> Bool {
-        !PlaylistDetailTrackDerivation.filter([track], with: filterOptions).isEmpty
     }
 
     /// Updates the display playlist (e.g., when merge state changes and constituents are refreshed)
     public func updateDisplayPlaylist(_ dp: DisplayPlaylist) async {
         guard displayPlaylist != dp else { return }
+        trackSnapshotRevision &+= 1
         displayPlaylist = dp
         shouldSkipNextLoadAfterLocalEdit = false
         await loadTracks()

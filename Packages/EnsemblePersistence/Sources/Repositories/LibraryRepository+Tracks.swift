@@ -1,13 +1,6 @@
 import CoreData
 import Foundation
 
-public struct TrackArtworkMetadata: Sendable, Equatable {
-    public let albumRatingKey: String?
-    public let thumbPath: String?
-    public let fallbackThumbPath: String?
-    public let fallbackRatingKey: String?
-}
-
 extension LibraryRepository {
     // MARK: - Tracks
 
@@ -46,6 +39,110 @@ extension LibraryRepository {
             ]
             request.fetchBatchSize = 50
             request.relationshipKeyPathsForPrefetching = ["album", "album.artist"]
+        }
+    }
+
+    /// Reads the track identities once, then hydrates them in batches by identity. A sync that writes between
+    /// batches cannot make a row repeat or be skipped; rows deleted in the meantime are dropped, and rows
+    /// inserted in the meantime wait for the next read.
+    public func mapTracks<Value: Sendable>(
+        forSources sourceCompositeKeys: Set<String>,
+        batchSize: Int,
+        _ transform: @escaping @Sendable (CDTrack) -> Value?
+    ) async throws -> [Value] {
+        let context = coreDataStack.newBackgroundContext()
+        let ids = try await trackIDs(in: context) {
+            NSPredicate(format: "sourceCompositeKey IN %@", Array(sourceCompositeKeys))
+        }
+        return try await mapTracks(ids, in: context, batchSize: batchSize, transform)
+    }
+
+    public func mapTrackCandidates<Value: Sendable>(
+        for requests: [TrackCandidateRequest],
+        inSources sourceCompositeKeys: Set<String>,
+        batchSize: Int,
+        _ transform: @escaping @Sendable (CDTrack, Range<Int>) -> Value?
+    ) async throws -> [Value] {
+        guard !requests.isEmpty, !sourceCompositeKeys.isEmpty else { return [] }
+        let idContext = coreDataStack.newBackgroundContext()
+        let hydrationContext = coreDataStack.newBackgroundContext()
+        // Page over a stable set of IDs while still dropping rows deleted before hydration.
+        try await idContext.perform { try idContext.setQueryGenerationFrom(.current) }
+        let pageSize = max(batchSize, 1)
+        var values: [Value] = []
+        for chunk in TrackCandidateRequest.chunks(of: requests) {
+            let candidates = Array(requests[chunk])
+            var offset = 0
+            while true {
+                try Task.checkCancellation()
+                let ids = try await trackIDs(in: idContext, limit: pageSize, offset: offset) {
+                    TrackCandidateRequest.predicate(for: candidates, inSources: sourceCompositeKeys)
+                }
+                if ids.isEmpty { break }
+                values += try await mapTrackBatch(ids, in: hydrationContext) { transform($0, chunk) }
+                if ids.count < pageSize { break }
+                offset += ids.count
+            }
+        }
+        return values
+    }
+
+    /// The IDs of the rows `predicate` matches, or none when it returns nil.
+    private func trackIDs(
+        in context: NSManagedObjectContext,
+        limit: Int = 0,
+        offset: Int = 0,
+        matching predicate: @escaping @Sendable () -> NSPredicate?
+    ) async throws -> [NSManagedObjectID] {
+        try await context.perform {
+            guard let predicate = predicate() else { return [] }
+            let request = CDTrack.fetchRequest() as! NSFetchRequest<NSFetchRequestResult>
+            request.resultType = .managedObjectIDResultType
+            request.includesPropertyValues = false
+            request.predicate = predicate
+            request.fetchLimit = limit
+            request.fetchOffset = offset
+            request.sortDescriptors = [
+                NSSortDescriptor(key: "sourceCompositeKey", ascending: true),
+                NSSortDescriptor(key: "ratingKey", ascending: true)
+            ]
+            return try context.fetch(request) as? [NSManagedObjectID] ?? []
+        }
+    }
+
+    private func mapTracks<Value: Sendable>(
+        _ ids: [NSManagedObjectID],
+        in context: NSManagedObjectContext,
+        batchSize: Int,
+        _ transform: @escaping @Sendable (CDTrack) -> Value?
+    ) async throws -> [Value] {
+        var values: [Value] = []
+        values.reserveCapacity(ids.count)
+        let batchSize = max(batchSize, 1)
+        for start in stride(from: 0, to: ids.count, by: batchSize) {
+            let batch = Array(ids[start..<min(start + batchSize, ids.count)])
+            values += try await mapTrackBatch(batch, in: context, transform)
+        }
+        return values
+    }
+
+    /// Release the hydrated rows after mapping so only the returned values accumulate.
+    private func mapTrackBatch<Value: Sendable>(
+        _ ids: [NSManagedObjectID],
+        in context: NSManagedObjectContext,
+        _ transform: @escaping @Sendable (CDTrack) -> Value?
+    ) async throws -> [Value] {
+        try Task.checkCancellation()
+        return try await context.perform {
+            defer { context.reset() }
+            let request = CDTrack.fetchRequest()
+            request.predicate = NSPredicate(format: "SELF IN %@", ids)
+            request.relationshipKeyPathsForPrefetching = ["album", "album.artist"]
+            let rowsByID = Dictionary(
+                try context.fetch(request).map { ($0.objectID, $0) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            return ids.compactMap { rowsByID[$0].flatMap(transform) }
         }
     }
 
@@ -151,17 +248,6 @@ extension LibraryRepository {
         }
     }
 
-    public func fetchTracks(forAlbum albumRatingKey: String) async throws -> [CDTrack] {
-        try await fetchTracks { request in
-            request.predicate = NSPredicate(format: "album.ratingKey == %@", albumRatingKey)
-            request.sortDescriptors = [
-                NSSortDescriptor(key: "discNumber", ascending: true),
-                NSSortDescriptor(key: "trackNumber", ascending: true)
-            ]
-            request.relationshipKeyPathsForPrefetching = ["album", "album.artist"]
-        }
-    }
-
     public func fetchTracks(forAlbum albumRatingKey: String, sourceCompositeKey: String) async throws -> [CDTrack] {
         try await fetchTracks { request in
             request.predicate = NSPredicate(
@@ -173,20 +259,6 @@ extension LibraryRepository {
                 NSSortDescriptor(key: "discNumber", ascending: true),
                 NSSortDescriptor(key: "trackNumber", ascending: true)
             ]
-            request.relationshipKeyPathsForPrefetching = ["album", "album.artist"]
-        }
-    }
-
-    public func fetchTracks(forArtist artistRatingKey: String) async throws -> [CDTrack] {
-        try await fetchTracks { request in
-            request.predicate = NSPredicate(format: "album.artist.ratingKey == %@", artistRatingKey)
-            request.sortDescriptors = [
-                NSSortDescriptor(key: "album.year", ascending: false),
-                NSSortDescriptor(key: "album.title", ascending: true, selector: #selector(NSString.localizedCaseInsensitiveCompare(_:))),
-                NSSortDescriptor(key: "discNumber", ascending: true),
-                NSSortDescriptor(key: "trackNumber", ascending: true)
-            ]
-            request.fetchBatchSize = 50
             request.relationshipKeyPathsForPrefetching = ["album", "album.artist"]
         }
     }
@@ -206,6 +278,22 @@ extension LibraryRepository {
             ]
             request.fetchBatchSize = 50
             request.relationshipKeyPathsForPrefetching = ["album", "album.artist"]
+        }
+    }
+
+    public func mapFavoriteTracks<Value: Sendable>(
+        _ transform: @escaping @Sendable ([CDTrack]) -> [Value]
+    ) async throws -> [Value] {
+        try await coreDataStack.performBackgroundContext { context in
+            let request = CDTrack.fetchRequest()
+            request.predicate = Self.favoriteTrackPredicate
+            request.sortDescriptors = [
+                NSSortDescriptor(
+                    key: "title", ascending: true, selector: #selector(NSString.localizedCaseInsensitiveCompare(_:)))
+            ]
+            request.fetchBatchSize = 512
+            request.relationshipKeyPathsForPrefetching = ["album", "album.artist", "download"]
+            return try transform(context.fetch(request))
         }
     }
 
@@ -236,12 +324,9 @@ extension LibraryRepository {
         return try result.get()
     }
 
+    // Matches `MediaRating`, which this package can't import.
     private static var favoriteTrackPredicate: NSPredicate {
         NSPredicate(format: "isFavorite == YES OR (isFavorite == nil AND rating >= 8)")
-    }
-
-    public func fetchTrack(ratingKey: String) async throws -> CDTrack? {
-        try await fetchTrack(ratingKey: ratingKey, sourceCompositeKey: nil)
     }
 
     public func fetchTrack(ratingKey: String, sourceCompositeKey: String?) async throws -> CDTrack? {
@@ -254,54 +339,6 @@ extension LibraryRepository {
             )
             request.fetchLimit = 1
             return try context.fetch(request).first
-        }
-    }
-
-    public func fetchTrackArtworkFallback(
-        title: String,
-        albumName: String?,
-        artistName: String?,
-        excludingRatingKey: String,
-        excludingSourceCompositeKey: String?
-    ) async throws -> TrackArtworkMetadata? {
-        try await coreDataStack.performBackgroundContext { context in
-            let request = CDTrack.fetchRequest()
-            var predicates: [NSPredicate] = [
-                NSPredicate(format: "title ==[c] %@", title),
-                NSPredicate(format: "thumbPath != nil OR album.thumbPath != nil")
-            ]
-
-            if let albumName, !albumName.isEmpty {
-                predicates.append(NSPredicate(format: "albumName ==[c] %@", albumName))
-            }
-
-            if let artistName, !artistName.isEmpty {
-                predicates.append(NSPredicate(format: "artistName ==[c] %@", artistName))
-            }
-
-            if let excludingSourceCompositeKey {
-                predicates.append(NSPredicate(
-                    format: "NOT (ratingKey == %@ AND sourceCompositeKey == %@)",
-                    excludingRatingKey,
-                    excludingSourceCompositeKey
-                ))
-            } else {
-                predicates.append(NSPredicate(format: "ratingKey != %@", excludingRatingKey))
-            }
-
-            request.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: predicates)
-            request.sortDescriptors = [
-                NSSortDescriptor(key: "updatedAt", ascending: false)
-            ]
-            request.fetchLimit = 20
-            request.relationshipKeyPathsForPrefetching = ["album", "album.artist"]
-            guard let track = try context.fetch(request).first else { return nil }
-            return TrackArtworkMetadata(
-                albumRatingKey: track.album?.ratingKey,
-                thumbPath: track.thumbPath,
-                fallbackThumbPath: track.album?.thumbPath,
-                fallbackRatingKey: track.album?.ratingKey
-            )
         }
     }
 
@@ -334,6 +371,7 @@ extension LibraryRepository {
     }
 
     public func deleteTrack(ratingKey: String, sourceCompositeKey: String?) async throws {
+        guard coreDataStack.finishMembershipBackfill() else { return }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             coreDataStack.performBackgroundTask { context in
                 do {

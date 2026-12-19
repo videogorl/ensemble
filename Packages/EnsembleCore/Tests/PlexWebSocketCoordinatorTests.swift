@@ -5,13 +5,12 @@ import EnsembleAPI
 @MainActor
 final class PlexWebSocketCoordinatorTests: XCTestCase {
 
-    private func makeCoordinator() -> (PlexWebSocketCoordinator, NetworkMonitor) {
-        let accountManager = AccountManager(keychain: TestKeychain())
-        let registry = ServerConnectionRegistry()
-        let monitor = NetworkMonitor()
+    private func makeCoordinator(
+        accountManager: AccountManager? = nil
+    ) -> (PlexWebSocketCoordinator, NetworkMonitor) {
+        let monitor = NetworkMonitor(defaults: .isolated())
         let coordinator = PlexWebSocketCoordinator(
-            accountManager: accountManager,
-            connectionRegistry: registry,
+            accountManager: accountManager ?? AccountManager(keychain: TestKeychain()),
             networkMonitor: monitor,
             clientIdentifier: "test-client"
         )
@@ -58,49 +57,31 @@ final class PlexWebSocketCoordinatorTests: XCTestCase {
         XCTAssertEqual(values, [true, false])
     }
 
-    func testDownloadCompletionEventsAreDebounced() async throws {
-        let (coordinator, _) = makeCoordinator()
-        var callbackCount = 0
-        coordinator.onDownloadQueueCompleted = {
-            callbackCount += 1
+    func testStopBeforeAsyncSetupFinishesDoesNotRestoreConnectionAvailability() async {
+        let accountManager = AccountManager(keychain: TestKeychain())
+        accountManager.addPlexAccount(PlexAccountConfig(
+            id: "account",
+            displayTitle: "Account",
+            authToken: "token",
+            servers: [PlexServerConfig(
+                id: "server",
+                name: "Server",
+                url: "https://127.0.0.1:9",
+                token: "server-token",
+                libraries: [PlexLibraryConfig(id: "library", key: "1", title: "Music", isEnabled: true)]
+            )]
+        ))
+        let (coordinator, monitor) = makeCoordinator(accountManager: accountManager)
+        monitor.injectNetworkStateForTesting(.online(.wifi), debounced: false)
+        let reconnected = expectation(description: "Stopped setup must not reconnect")
+        reconnected.isInverted = true
+        coordinator.onConnectionAvailabilityChanged = { connected in
+            if connected { reconnected.fulfill() }
         }
 
-        for progress in [98, 99, 100] {
-            await coordinator.handleEventForTesting(
-                .activityUpdate(event: "ended", type: "media.download", progress: progress),
-                from: "account:server"
-            )
-        }
-
-        try await Task.sleep(nanoseconds: 3_100_000_000)
-        XCTAssertEqual(callbackCount, 1)
-    }
-
-    func testLibraryUpdateCarriesLatestExactItemChanges() async throws {
-        let (coordinator, _) = makeCoordinator()
-        var receivedChanges: Set<PlexLibraryChange> = []
-        coordinator.onLibraryUpdate = { _, _, changes in
-            receivedChanges = changes
-        }
-
-        await coordinator.handleEventForTesting(
-            .libraryUpdate(sectionID: 3, itemID: 10, type: 10, state: 5),
-            from: "account:server"
-        )
-        await coordinator.handleEventForTesting(
-            .libraryUpdate(sectionID: 3, itemID: 10, type: 10, state: 9),
-            from: "account:server"
-        )
-        await coordinator.handleEventForTesting(
-            .libraryUpdate(sectionID: 3, itemID: 20, type: 9, state: 5),
-            from: "account:server"
-        )
-
-        try await Task.sleep(nanoseconds: 3_100_000_000)
-
-        XCTAssertEqual(receivedChanges, [
-            PlexLibraryChange(ratingKey: "10", kind: .track, state: 9),
-            PlexLibraryChange(ratingKey: "20", kind: .album, state: 5)
-        ])
+        coordinator.start()
+        coordinator.stop()
+        await fulfillment(of: [reconnected], timeout: 0.2)
+        XCTAssertTrue(coordinator.connectedServerKeys.isEmpty)
     }
 }

@@ -1,4 +1,5 @@
 import CryptoKit
+import EnsembleSupport
 import Foundation
 import ImageIO
 
@@ -93,7 +94,7 @@ public struct ArtworkIdentity: Sendable, Codable, Equatable {
     }
 
     public func matches(sourcePath expectedSourcePath: String?, dateModifiedSeconds expectedDateModifiedSeconds: Int?) -> Bool {
-        if let expectedSourcePath, sourcePath != expectedSourcePath {
+        if let expectedSourcePath, ArtworkPathIdentity.of(sourcePath) != ArtworkPathIdentity.of(expectedSourcePath) {
             return false
         }
         if let expectedDateModifiedSeconds, dateModifiedSeconds != expectedDateModifiedSeconds {
@@ -119,21 +120,22 @@ public struct ArtworkIdentity: Sendable, Codable, Equatable {
     }
 }
 
+public struct LocalArtworkMatch: Sendable {
+    public let url: URL
+    public let satisfiesRequest: Bool
+    public let minimumPixelDimension: Int?
+
+    public init(url: URL, satisfiesRequest: Bool, minimumPixelDimension: Int? = nil) {
+        self.url = url
+        self.satisfiesRequest = satisfiesRequest
+        self.minimumPixelDimension = minimumPixelDimension
+    }
+}
+
 public protocol ArtworkDownloadManagerProtocol: Sendable {
-    func getLocalArtworkPath(for album: CDAlbum) async throws -> String?
-    func getLocalArtworkPath(for artist: CDArtist) async throws -> String?
-    func getLocalArtworkPath(for playlist: CDPlaylist) async throws -> String?
-    func getLocalArtworkPath(ratingKey: String, type: ArtworkType, sourcePath: String?, dateModifiedSeconds: Int?) async throws -> String?
+    func localArtwork(for identity: ArtworkIdentity, allowStale: Bool) async -> LocalArtworkMatch?
     func getLocalArtworkPath(ratingKey: String, type: ArtworkType, sourceCompositeKey: String?, sourcePath: String?, dateModifiedSeconds: Int?) async throws -> String?
-    func getStaleLocalArtworkPath(ratingKey: String, type: ArtworkType) async throws -> String?
     func getStaleLocalArtworkPath(ratingKey: String, type: ArtworkType, sourceCompositeKey: String?) async throws -> String?
-    func localArtworkExists(
-        ratingKey: String,
-        type: ArtworkType,
-        sourcePath: String?,
-        dateModifiedSeconds: Int?,
-        minimumPixelDimension: Int?
-    ) async -> Bool
     func localArtworkExists(
         ratingKey: String,
         type: ArtworkType,
@@ -142,19 +144,46 @@ public protocol ArtworkDownloadManagerProtocol: Sendable {
         dateModifiedSeconds: Int?,
         minimumPixelDimension: Int?
     ) async -> Bool
-    func downloadAndCacheArtwork(from url: URL, ratingKey: String, type: ArtworkType) async throws
     func downloadAndCacheArtwork(from url: URL, identity: ArtworkIdentity) async throws
     func remoteArtworkRequestDecision(for identity: ArtworkIdentity) async -> ArtworkRemoteRequestDecision
-    func deleteArtwork(ratingKey: String, type: ArtworkType)
     func deleteArtwork(ratingKey: String, type: ArtworkType, sourceCompositeKey: String?)
-    func deleteArtwork(forRatingKeys ratingKeys: Set<String>)
     func deleteArtwork(forRatingKeys ratingKeys: Set<String>, sourceCompositeKey: String)
     func deleteArtwork(forSourceCompositeKey sourceCompositeKey: String) throws
+    /// Whether `deleteArtwork(forSourceCompositeKey:)` would remove any file. Conformers that cannot
+    /// tell answer `true`, which keeps cleanup from being skipped.
+    func hasArtwork(forSourceCompositeKey sourceCompositeKey: String) throws -> Bool
     func clearArtworkCache() async throws
     func getArtworkCacheSize() async throws -> Int64
 }
 
 public extension ArtworkDownloadManagerProtocol {
+    func localArtwork(for identity: ArtworkIdentity, allowStale: Bool) async -> LocalArtworkMatch? {
+        let current = try? await getLocalArtworkPath(
+            ratingKey: identity.ratingKey, type: identity.type, sourceCompositeKey: identity.sourceCompositeKey,
+            sourcePath: identity.sourcePath, dateModifiedSeconds: identity.dateModifiedSeconds
+        )
+        let path: String
+        if let current {
+            path = current
+        } else if allowStale,
+            let stale = try? await getStaleLocalArtworkPath(
+                ratingKey: identity.ratingKey, type: identity.type, sourceCompositeKey: identity.sourceCompositeKey
+            )
+        {
+            path = stale
+        } else {
+            return nil
+        }
+        let url = URL(fileURLWithPath: path, isDirectory: false)
+        guard let dimension = ArtworkFileInspector.minimumDimension(at: url) else { return nil }
+        return LocalArtworkMatch(
+            url: url, satisfiesRequest: current != nil && dimension >= (identity.requestedPixelDimension ?? 0),
+            minimumPixelDimension: dimension
+        )
+    }
+
+    func hasArtwork(forSourceCompositeKey sourceCompositeKey: String) throws -> Bool { true }
+
     func localArtworkExists(for album: CDAlbum, minimumPixelDimension: Int? = nil) async -> Bool {
         await localArtworkExists(
             ratingKey: album.ratingKey,
@@ -188,18 +217,6 @@ public extension ArtworkDownloadManagerProtocol {
         )
     }
 
-    func getLocalArtworkPath(
-        ratingKey: String,
-        type: ArtworkType,
-        sourcePath: String?,
-        dateModifiedSeconds: Int?
-    ) async throws -> String? {
-        let localPath = ArtworkDownloadManager.artworkDirectory
-            .appendingPathComponent("\(ratingKey)_\(type.rawValue).jpg")
-            .path
-        return FileManager.default.fileExists(atPath: localPath) ? localPath : nil
-    }
-
     func downloadAndCacheArtwork(from url: URL, identity: ArtworkIdentity) async throws {
         throw ArtworkDownloadError.noArtworkPath
     }
@@ -218,40 +235,12 @@ public extension ArtworkDownloadManagerProtocol {
         nil
     }
 
-    func getStaleLocalArtworkPath(ratingKey: String, type: ArtworkType) async throws -> String? {
-        let localPath = ArtworkDownloadManager.artworkDirectory
-            .appendingPathComponent("\(ratingKey)_\(type.rawValue).jpg")
-            .path
-        return FileManager.default.fileExists(atPath: localPath) ? localPath : nil
-    }
-
     func getStaleLocalArtworkPath(
         ratingKey: String,
         type: ArtworkType,
         sourceCompositeKey: String?
     ) async throws -> String? {
         nil
-    }
-
-    func localArtworkExists(
-        ratingKey: String,
-        type: ArtworkType,
-        sourcePath: String?,
-        dateModifiedSeconds: Int?,
-        minimumPixelDimension: Int?
-    ) async -> Bool {
-        guard let localPath = try? await getLocalArtworkPath(
-            ratingKey: ratingKey,
-            type: type,
-            sourcePath: sourcePath,
-            dateModifiedSeconds: dateModifiedSeconds
-        ) else {
-            return false
-        }
-        return ArtworkFileInspector.fileExists(
-            atPath: localPath,
-            minimumPixelDimension: minimumPixelDimension
-        )
     }
 
     func localArtworkExists(
@@ -285,17 +274,18 @@ public enum ArtworkFileInspector {
 
     /// Returns true when the file exists and, when requested, meets a minimum width or height.
     public static func fileExists(at url: URL, minimumPixelDimension: Int? = nil) -> Bool {
-        guard FileManager.default.fileExists(atPath: url.path) else { return false }
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else {
-            return false
-        }
+        guard let dimension = minimumDimension(at: url) else { return false }
+        return dimension >= (minimumPixelDimension ?? 0)
+    }
 
-        let width = properties[kCGImagePropertyPixelWidth] as? Int ?? 0
-        let height = properties[kCGImagePropertyPixelHeight] as? Int ?? 0
-        guard width > 0, height > 0 else { return false }
-        guard let minimumPixelDimension, minimumPixelDimension > 0 else { return true }
-        return min(width, height) >= minimumPixelDimension
+    fileprivate static func minimumDimension(at url: URL) -> Int? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+            let width = properties[kCGImagePropertyPixelWidth] as? Int,
+            let height = properties[kCGImagePropertyPixelHeight] as? Int,
+            width > 0, height > 0
+        else { return nil }
+        return min(width, height)
     }
 }
 
@@ -364,7 +354,7 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
     
     /// Directory for storing cached artwork
     public static var artworkDirectory: URL {
-        let documentsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let documentsURL = EnsembleDirectories.documents
         let artworkURL = documentsURL.appendingPathComponent("ArtworkCache", isDirectory: true)
         
         if !FileManager.default.fileExists(atPath: artworkURL.path) {
@@ -382,49 +372,9 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
     
     // MARK: - Album Artwork
     
-    public func getLocalArtworkPath(for album: CDAlbum) async throws -> String? {
-        try await getLocalArtworkPath(
-            ratingKey: album.ratingKey,
-            type: .album,
-            sourceCompositeKey: album.sourceCompositeKey,
-            sourcePath: album.thumbPath,
-            dateModifiedSeconds: Self.dateModifiedSeconds(album.dateModified)
-        )
-    }
-    
     // MARK: - Artist Artwork
     
-    public func getLocalArtworkPath(for artist: CDArtist) async throws -> String? {
-        try await getLocalArtworkPath(
-            ratingKey: artist.ratingKey,
-            type: .artist,
-            sourceCompositeKey: artist.sourceCompositeKey,
-            sourcePath: artist.thumbPath,
-            dateModifiedSeconds: Self.dateModifiedSeconds(artist.dateModified)
-        )
-    }
-
     // MARK: - Playlist Artwork
-
-    public func getLocalArtworkPath(for playlist: CDPlaylist) async throws -> String? {
-        try await getLocalArtworkPath(
-            ratingKey: playlist.ratingKey,
-            type: .playlist,
-            sourceCompositeKey: playlist.sourceCompositeKey,
-            sourcePath: playlist.compositePath,
-            dateModifiedSeconds: Self.dateModifiedSeconds(playlist.dateModified)
-        )
-    }
-
-    /// Unscoped durable artwork is unsupported by the source-isolated cache.
-    public func getLocalArtworkPath(
-        ratingKey: String,
-        type: ArtworkType,
-        sourcePath: String?,
-        dateModifiedSeconds: Int?
-    ) async throws -> String? {
-        nil
-    }
 
     public func getLocalArtworkPath(
         ratingKey: String,
@@ -453,10 +403,6 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
         }
     }
 
-    public func getStaleLocalArtworkPath(ratingKey: String, type: ArtworkType) async throws -> String? {
-        nil
-    }
-
     /// Returns source-owned artwork without enforcing mutable path or date metadata.
     public func getStaleLocalArtworkPath(
         ratingKey: String,
@@ -483,17 +429,6 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
         }
     }
 
-    /// Returns whether source-owned artwork satisfies the requested source metadata and size.
-    public func localArtworkExists(
-        ratingKey: String,
-        type: ArtworkType,
-        sourcePath: String?,
-        dateModifiedSeconds: Int?,
-        minimumPixelDimension: Int?
-    ) async -> Bool {
-        false
-    }
-
     public func localArtworkExists(
         ratingKey: String,
         type: ArtworkType,
@@ -502,46 +437,43 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
         dateModifiedSeconds: Int?,
         minimumPixelDimension: Int?
     ) async -> Bool {
-        guard let localPath = try? await getLocalArtworkPath(
-            ratingKey: ratingKey,
-            type: type,
-            sourceCompositeKey: sourceCompositeKey,
-            sourcePath: sourcePath,
-            dateModifiedSeconds: dateModifiedSeconds
-        ) else {
-            return false
-        }
+        let identity = ArtworkIdentity(
+            ratingKey: ratingKey, type: type, sourcePath: sourcePath, dateModifiedSeconds: dateModifiedSeconds,
+            requestedPixelDimension: minimumPixelDimension, sourceCompositeKey: sourceCompositeKey
+        )
+        return await localArtwork(for: identity, allowStale: false)?.satisfiesRequest == true
+    }
 
-        if ArtworkFileInspector.fileExists(
-            atPath: localPath,
-            minimumPixelDimension: minimumPixelDimension
-        ) {
-            return true
+    public func localArtwork(for identity: ArtworkIdentity, allowStale: Bool) async -> LocalArtworkMatch? {
+        guard let sourceKey = identity.sourceCompositeKey else { return nil }
+        let url = Self.artworkFileURL(
+            ratingKey: identity.ratingKey, type: identity.type,
+            sourceCompositeKey: sourceKey, in: storageDirectory
+        )
+        return Self.withFileLock {
+            guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+            guard let dimension = ArtworkFileInspector.minimumDimension(at: url) else {
+                Self.deleteArtworkAndIdentity(at: url)
+                return nil
+            }
+            let stored = Self.readIdentity(for: url)
+            if let stored {
+                guard stored.ratingKey == identity.ratingKey, stored.type == identity.type,
+                    stored.matches(sourceCompositeKey: sourceKey)
+                else { return nil }
+            }
+            let current = stored?.matchesAsset(identity) ?? true
+            guard current || allowStale else { return nil }
+            let sufficient =
+                dimension >= (identity.requestedPixelDimension ?? 0)
+                || stored?.satisfiesAttemptedPixelDimension(identity.requestedPixelDimension) == true
+            return LocalArtworkMatch(
+                url: url, satisfiesRequest: current && sufficient, minimumPixelDimension: dimension)
         }
-
-        let localURL = URL(fileURLWithPath: localPath)
-        guard let storedIdentity = Self.readIdentity(for: localURL),
-              storedIdentity.matches(
-                sourcePath: sourcePath,
-                dateModifiedSeconds: dateModifiedSeconds
-              ) else {
-            return false
-        }
-        return storedIdentity.satisfiesAttemptedPixelDimension(minimumPixelDimension)
     }
 
     // MARK: - Private Download Methods
     
-    /// Download artwork from URL and cache it locally
-    /// Note: The URL must be provided by the caller (typically through ArtworkLoader/SyncCoordinator)
-    public func downloadAndCacheArtwork(
-        from url: URL,
-        ratingKey: String,
-        type: ArtworkType
-    ) async throws {
-        throw ArtworkDownloadError.noArtworkPath
-    }
-
     public func downloadAndCacheArtwork(from url: URL, identity: ArtworkIdentity) async throws {
         guard identity.sourceCompositeKey != nil else {
             throw ArtworkDownloadError.noArtworkPath
@@ -665,11 +597,6 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
     
     // MARK: - Single Artwork Deletion
 
-    /// Delete a specific cached artwork file by ratingKey and type.
-    public func deleteArtwork(ratingKey: String, type: ArtworkType) {
-        deleteArtwork(ratingKey: ratingKey, type: type, sourceCompositeKey: nil)
-    }
-
     /// Deletes one source-owned artwork entry without touching equal IDs from other sources.
     public func deleteArtwork(
         ratingKey: String,
@@ -688,18 +615,24 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
         }
     }
 
-    /// Delete all cached artwork files whose ratingKey is in the given set.
-    /// Checks all type suffixes (album, artist, track, playlist) for each key.
-    public func deleteArtwork(forRatingKeys ratingKeys: Set<String>) {
-        deleteArtwork(forRatingKeys: ratingKeys, sourceCompositeKey: nil)
-    }
-
     /// Deletes the supplied source-owned artwork IDs across all artwork types.
     public func deleteArtwork(
         forRatingKeys ratingKeys: Set<String>,
         sourceCompositeKey: String
     ) {
         deleteArtwork(forRatingKeys: ratingKeys, sourceCompositeKey: Optional(sourceCompositeKey))
+    }
+
+    /// Whether any durable artwork entry is owned by one source.
+    public func hasArtwork(forSourceCompositeKey sourceCompositeKey: String) throws -> Bool {
+        let prefix = Self.scopedFilenamePrefix(sourceCompositeKey: sourceCompositeKey)
+        return try Self.withFileLock {
+            try FileManager.default.contentsOfDirectory(
+                at: storageDirectory,
+                includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles]
+            ).contains { $0.lastPathComponent.hasPrefix(prefix) }
+        }
     }
 
     /// Deletes every durable artwork entry owned by one source.
@@ -788,10 +721,6 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
 
     private static func digest(_ value: String) -> String {
         SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
-    }
-
-    private static func dateModifiedSeconds(_ date: Date?) -> Int? {
-        date.map { Int($0.timeIntervalSince1970) }
     }
 
     private static func readIdentity(for artworkURL: URL) -> ArtworkIdentity? {

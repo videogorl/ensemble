@@ -2,15 +2,11 @@ import EnsembleDesignTokens
 import EnsembleCore
 import SwiftUI
 
-/// Left card displaying lyrics with time-synced highlighting (karaoke style)
-/// Supports timed LRC lyrics with auto-scroll, plain text lyrics, and empty/loading states
-public struct LyricsCard: View {
-    @ObservedObject var viewModel: NowPlayingViewModel
-    @Binding var currentPage: Int
+struct LyricsCard: View {
+    let viewModel: NowPlayingViewModel
 
     /// When true, disables progressive blur on lyrics lines to reduce GPU work
     let isLowPowerMode: Bool
-    private let showsTransportControls: Bool
 
     // Track last scroll target to detect large jumps (seeks) vs natural progression
     @State private var lastScrollIndex: Int?
@@ -21,183 +17,89 @@ public struct LyricsCard: View {
     @State private var lyricsScrollTargetIndex: Int?
     @State private var instrumentalProgress: Double?
     @State private var isUserDrivenLyricsScrollActive = false
-    @State private var lyricsScrollPhaseResetToken = 0
+    @State private var isLyricsScrollInProgress = false
     @State private var lyricsRecenterRequestToken = 0
-    @State private var showLoadingIndicator = false
 
-    public init(
-        viewModel: NowPlayingViewModel,
-        currentPage: Binding<Int>,
-        isLowPowerMode: Bool = false,
-        showsTransportControls: Bool = true
-    ) {
+    init(viewModel: NowPlayingViewModel, isLowPowerMode: Bool = false) {
         self.viewModel = viewModel
-        self._currentPage = currentPage
         self.isLowPowerMode = isLowPowerMode
-        self.showsTransportControls = showsTransportControls
     }
 
-    public var body: some View {
-        VStack(spacing: EnsembleDesign.Spacing.none) {
-            // Pinned header
-            headerView
-                .padding(.top, EnsembleScaffold.NowPlaying.headerTopPadding)
-                .padding(.bottom, EnsembleScaffold.NowPlaying.headerBottomPadding)
-
-            // Scrollable content area with fade masks
-            contentView
-
-            Spacer(minLength: 0) // Push transport controls to bottom
-
-            if showsTransportControls {
-                // Secondary transport controls + page indicator spacing
-                VStack(spacing: EnsembleScaffold.NowPlaying.secondaryControlsStackSpacing) {
-                    transportControlsView
-                        .frame(
-                            minHeight: EnsembleScaffold.NowPlaying.controlsSecondaryRowMinHeight,
-                            alignment: .bottom
-                        )
-                        .padding(.top, EnsembleScaffold.NowPlaying.secondaryControlsTopPadding)
-                    Spacer().frame(height: EnsembleScaffold.NowPlaying.pageIndicatorReservedHeight)
+    var body: some View {
+        contentView
+            .nowPlayingDrawerChips {
+                if viewModel.hasChordLyrics || viewModel.isInstrumentalModeSupported {
+                    chips
                 }
-                .padding(.bottom, EnsembleScaffold.NowPlaying.secondaryControlsBottomPadding)
             }
-        }
         .onAppear {
             syncLyricsSnapshot()
         }
-        .onChange(of: currentPage) { newPage in
-            guard NowPlayingPanelPage.lyrics.shouldRenderContent(currentPage: newPage) else {
-                isUserDrivenLyricsScrollActive = false
-                return
-            }
-            syncLyricsSnapshot()
-        }
-        .task(id: lyricsScrollPhaseResetToken) {
-            guard isUserDrivenLyricsScrollActive else { return }
+            .task(id: isUserDrivenLyricsScrollActive && !isLyricsScrollInProgress) {
+                guard !isLyricsScrollInProgress, isUserDrivenLyricsScrollActive else { return }
             try? await Task.sleep(nanoseconds: 5_000_000_000)
             guard !Task.isCancelled else { return }
             isUserDrivenLyricsScrollActive = false
             lyricsRecenterRequestToken &+= 1
         }
         .onReceive(viewModel.currentLyricsLineIndexPublisher) { index in
-            guard NowPlayingPanelPage.lyrics.isActive(currentPage: currentPage) else { return }
             if index != currentLyricsLineIndex { currentLyricsLineIndex = index }
         }
         .onReceive(viewModel.lyricsScrollTargetIndexPublisher) { index in
-            guard NowPlayingPanelPage.lyrics.isActive(currentPage: currentPage) else { return }
             if index != lyricsScrollTargetIndex { lyricsScrollTargetIndex = index }
         }
         .onReceive(viewModel.instrumentalProgressPublisher) { progress in
-            guard NowPlayingPanelPage.lyrics.isActive(currentPage: currentPage) else { return }
             if progress != instrumentalProgress { instrumentalProgress = progress }
-        }
-        .task(id: viewModel.playbackState) {
-            await updateLoadingIndicator(for: viewModel.playbackState)
         }
     }
 
-    // MARK: - Header
-
-    private var headerView: some View {
-        HStack {
-            Text("Lyrics")
-                .font(EnsembleDesign.Typography.sectionTitle)
-                .foregroundColor(EnsembleDesign.Color.primaryText)
-
-            Spacer()
-
+    private var chips: some View {
+        NowPlayingChipRow {
             if viewModel.hasChordLyrics {
-                Button {
-                    viewModel.toggleChordMode()
-                } label: {
-                    Image(systemName: EnsembleDesign.Icon.chords)
-                        .font(EnsembleDesign.Typography.detailSubtitle)
-                        .foregroundColor(viewModel.isChordModeEnabled
-                            ? EnsembleDesign.Color.accent
-                            : EnsembleDesign.Color.primaryText.opacity(EnsembleScaffold.NowPlaying.inactiveControlOpacity))
-                }
-                .accessibilityLabel(viewModel.isChordModeEnabled
-                    ? "Disable chord mode"
-                    : "Enable chord mode")
+                NowPlayingChip(
+                    title: "Chords",
+                    symbol: EnsembleDesign.Icon.chords,
+                    isOn: viewModel.isChordModeEnabled,
+                    action: viewModel.toggleChordMode
+                )
             }
-
-            // Instrumental mode toggle (A13+ / iOS 16+ only)
             if viewModel.isInstrumentalModeSupported {
-                Button {
-                    viewModel.toggleInstrumentalMode()
-                } label: {
-                    Image(systemName: viewModel.isInstrumentalModeActive
+                NowPlayingChip(
+                    title: "Instrumental",
+                    symbol: viewModel.isInstrumentalModeActive
                         ? EnsembleDesign.Icon.instrumentalOn
-                        : EnsembleDesign.Icon.instrumentalOff)
-                        .font(EnsembleDesign.Typography.detailSubtitle)
-                        .foregroundColor(viewModel.isInstrumentalModeActive
-                            ? EnsembleDesign.Color.accent
-                            : EnsembleDesign.Color.primaryText.opacity(EnsembleScaffold.NowPlaying.inactiveControlOpacity))
-                }
-                .accessibilityLabel(viewModel.isInstrumentalModeActive
-                    ? "Disable instrumental mode"
-                    : "Enable instrumental mode")
-                .disabled(viewModel.currentTrack?.sourceCapabilities.supportsInstrumentalMode == false)
-                .opacity(viewModel.currentTrack?.sourceCapabilities.supportsInstrumentalMode == false
-                    ? EnsembleScaffold.NowPlaying.unavailableControlOpacity
-                    : 1)
+                        : EnsembleDesign.Icon.instrumentalOff,
+                    isOn: viewModel.isInstrumentalModeActive,
+                    isEnabled: viewModel.currentTrack?.sourceCapabilities.supportsInstrumentalMode != false,
+                    action: viewModel.toggleInstrumentalMode
+                )
             }
         }
-        .padding(.horizontal, TrackListLayoutMetrics.detailHorizontalPadding)
-        .frame(minHeight: EnsembleScaffold.NowPlaying.headerMinHeight)
     }
 
     // MARK: - Content
 
-    private var shouldRenderContent: Bool {
-        NowPlayingPanelPage.lyrics.shouldRenderContent(currentPage: currentPage)
-    }
-
-    private var usesReducedVisualEffects: Bool {
-        EnsembleDesign.Performance.prefersReducedVisualEffects
-    }
-
     @ViewBuilder
     private var contentView: some View {
-        if shouldRenderContent {
-            if let message = viewModel.currentTrack?.sourceCapabilities.lyricsUnavailableMessage {
-                VStack(spacing: EnsembleDesign.Spacing.md) {
-                    Image(systemName: EnsembleDesign.Icon.lyricsUnavailable)
-                        .font(.largeTitle)
-                    Text(message)
-                        .multilineTextAlignment(.center)
-                        .foregroundColor(EnsembleDesign.Color.secondaryText)
-                }
-                .padding()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                switch viewModel.lyricsState {
+        if let message = viewModel.currentTrack?.sourceCapabilities.lyricsUnavailableMessage {
+            VStack(spacing: EnsembleDesign.Spacing.md) {
+                Image(systemName: EnsembleDesign.Icon.lyricsUnavailable)
+                    .font(.largeTitle)
+                Text(message)
+                    .multilineTextAlignment(.center)
+                    .foregroundColor(EnsembleDesign.Color.secondaryText)
+            }
+            .padding()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            switch viewModel.lyricsState {
             case .loading:
-                loadingView
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .if(!usesReducedVisualEffects) { view in
-                        view.mask(fadeMask)
-                    }
-
+                loadingView.frame(maxWidth: .infinity, maxHeight: .infinity)
             case .notAvailable:
-                notAvailableView
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .if(!usesReducedVisualEffects) { view in
-                        view.mask(fadeMask)
-                    }
-
+                notAvailableView.frame(maxWidth: .infinity, maxHeight: .infinity)
             case .available(let lyrics):
                 lyricsScrollView(lyrics: lyrics)
-                    .if(!usesReducedVisualEffects) { view in
-                        view.mask(fadeMask)
-                    }
-                }
             }
-        } else {
-            // Lightweight placeholder for pages more than one swipe away.
-            Color.clear
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -222,12 +124,7 @@ public struct LyricsCard: View {
                 .font(EnsembleDesign.Typography.actionLabel)
                 .foregroundColor(EnsembleDesign.Color.primaryText.opacity(EnsembleScaffold.NowPlaying.lyricIndicatorFilledOpacity))
 
-            Button {
-                viewModel.retryLyrics()
-            } label: {
-                Label("Retry", systemImage: EnsembleDesign.Icon.retry)
-            }
-            .buttonStyle(.bordered)
+            LyricsRetryButton { viewModel.retryLyrics() }
         }
     }
 
@@ -327,7 +224,6 @@ public struct LyricsCard: View {
                     Spacer()
                         .frame(height: EnsembleScaffold.NowPlaying.lyricBottomSpacerHeight)
                 }
-                .padding(.horizontal, TrackListLayoutMetrics.detailHorizontalPadding)
             }
             // Restore scroll position when the scroll view is recreated after
             // moving more than one page away from Lyrics.
@@ -345,7 +241,7 @@ public struct LyricsCard: View {
             // Scroll to active lyric — animate for natural progression, snap for seeks.
             // nil target means "before first lyric" — scroll to top (index 0 or intro).
             .onChange(of: lyricsScrollTargetIndex) { newIndex in
-                guard lyrics.isTimed else { return }
+                guard lyrics.isTimed, !isUserDrivenLyricsScrollActive else { return }
 
                 // Determine scroll destination: active line, or intro dot if before lyrics
                 let scrollTarget: AnyHashable
@@ -399,38 +295,16 @@ public struct LyricsCard: View {
         }
     }
 
-    @ViewBuilder
     private func observedLyricsScrollView<Content: View>(
         @ViewBuilder content: () -> Content
     ) -> some View {
-        let scrollView = ScrollView(showsIndicators: false) {
+        ScrollView(showsIndicators: false) {
             content()
         }
-
-        if #available(iOS 18.0, macOS 15.0, *) {
-            scrollView
-                .onScrollPhaseChange { _, newPhase in
-                    handleLyricsScrollPhaseChange(newPhase)
-                }
-        } else {
-            scrollView
-        }
-    }
-
-    @available(iOS 18.0, macOS 15.0, *)
-    private func handleLyricsScrollPhaseChange(_ phase: ScrollPhase) {
-        let isUserDrivenScroll = phase == .tracking
-            || phase == .interacting
-            || phase == .decelerating
-        handleLyricsScrollPhaseChange(isUserDrivenScroll: isUserDrivenScroll)
-    }
-
-    private func handleLyricsScrollPhaseChange(isUserDrivenScroll: Bool) {
-        guard NowPlayingPanelPage.lyrics.isActive(currentPage: currentPage) else { return }
-
-        if isUserDrivenScroll {
-            isUserDrivenLyricsScrollActive = true
-            lyricsScrollPhaseResetToken &+= 1
+        .nowPlayingSoftScrollEdges()
+        .nowPlayingDrawerScrollDismiss { scrolling in
+            isLyricsScrollInProgress = scrolling
+            if scrolling { isUserDrivenLyricsScrollActive = true }
         }
     }
 
@@ -454,13 +328,14 @@ public struct LyricsCard: View {
                 isNextActive: isNextActive,
                 opacity: opacity
             )
+            .blur(radius: blur)
+            .animation(.easeInOut(duration: EnsembleDesign.Animation.standardDuration), value: blur)
         } else {
             // Use Equatable wrapper so SwiftUI skips re-rendering lines whose params
             // haven't changed — reduces N re-renders per tick to ~2 (old + new active line)
             EquatableView(content: LyricsLineView(
                 text: line.text,
                 isActive: isActive,
-                isTimed: isTimed,
                 opacity: opacity,
                 blur: blur
             ))
@@ -491,54 +366,7 @@ public struct LyricsCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    // MARK: - Transport Controls
-
-    /// Secondary transport controls: previous, play/pause, next
-    private var transportControlsView: some View {
-        HStack(spacing: EnsembleScaffold.NowPlaying.transportControlsSpacing) {
-            Button(action: viewModel.previous) {
-                Image(systemName: EnsembleDesign.Icon.previous)
-                    .font(EnsembleDesign.Typography.detailSubtitle)
-                    .foregroundColor(EnsembleDesign.Color.primaryText.opacity(EnsembleScaffold.NowPlaying.inactiveControlOpacity))
-            }
-
-            Button(action: viewModel.togglePlayPause) {
-                ZStack {
-                    if showLoadingIndicator {
-                        ProgressView()
-                            .progressViewStyle(CircularProgressViewStyle(tint: EnsembleDesign.Color.primaryText))
-                            .scaleEffect(EnsembleScaffold.NowPlaying.loadingIndicatorScale)
-                    } else {
-                        Image(systemName: viewModel.playbackState == .playing ? EnsembleDesign.Icon.pause : EnsembleDesign.Icon.play)
-                            .font(EnsembleDesign.Typography.utilityIcon)
-                    }
-                }
-                .foregroundColor(EnsembleDesign.Color.primaryText.opacity(EnsembleScaffold.NowPlaying.activeControlOpacity))
-            }
-
-            Button(action: viewModel.next) {
-                Image(systemName: EnsembleDesign.Icon.forward)
-                    .font(EnsembleDesign.Typography.detailSubtitle)
-                    .foregroundColor(EnsembleDesign.Color.primaryText.opacity(EnsembleScaffold.NowPlaying.inactiveControlOpacity))
-            }
-        }
-        .chromelessMediaControlButton()
-        .if(!EnsembleDesign.Performance.prefersReducedVisualEffects) { view in
-            view.ensembleStandardShadow()
-        }
-    }
-
     // MARK: - Helpers
-
-    @MainActor
-    private func updateLoadingIndicator(for state: PlaybackState) async {
-        let isLoading = state == .loading || state == .buffering
-        if isLoading {
-            try? await Task.sleep(nanoseconds: EnsembleScaffold.NowPlaying.loadingIndicatorDelayNanoseconds)
-            guard !Task.isCancelled else { return }
-        }
-        showLoadingIndicator = isLoading
-    }
 
     /// Intro dot progress: time-synced if there's a real intro gap, otherwise just past/future
     private var introProgress: Double {
@@ -598,15 +426,13 @@ public struct LyricsCard: View {
     /// Disabled when native scroll-phase observation is unavailable so user scrolling stays readable.
     private func lineBlurRadius(index: Int, isTimed: Bool) -> CGFloat {
         guard isTimed,
-              supportsProgressiveLyricsBlur,
-              !isLowPowerMode,
-              !usesReducedVisualEffects,
-              !isUserDrivenLyricsScrollActive else { return 0 }
+            supportsProgressiveLyricsBlur,
+            !isLowPowerMode,
+            !EnsembleDesign.Performance.prefersReducedVisualEffects,
+            !isUserDrivenLyricsScrollActive
+        else { return 0 }
 
-        // Use active line index, fall back to scroll target during instrumental gaps
-        let center = currentLyricsLineIndex
-            ?? lyricsScrollTargetIndex
-        guard let center else { return 0 }
+        let center = currentLyricsLineIndex ?? lyricsScrollTargetIndex ?? 0
 
         let distance = abs(index - center)
         guard distance > EnsembleScaffold.NowPlaying.lyricBlurStartDistance else { return 0 }
@@ -641,45 +467,30 @@ public struct LyricsCard: View {
         guard let scrollTarget = lyricsScrollTargetIndex else { return false }
         return scrollTarget == index
     }
-
-    /// Fade mask matching QueueCard style — gradual top and bottom fades
-    private var fadeMask: some View {
-        VStack(spacing: EnsembleDesign.Spacing.none) {
-            // Top fade (gradual)
-            LinearGradient(
-                gradient: Gradient(stops: [
-                    .init(color: .clear, location: 0),
-                    .init(color: .black, location: EnsembleScaffold.NowPlaying.FadeMask.topOpaqueLocation)
-                ]),
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: EnsembleScaffold.NowPlaying.FadeMask.topHeight)
-
-            // Middle: full opacity
-            Rectangle().fill(Color.black)
-
-            // Bottom fade (gradual)
-            LinearGradient(
-                gradient: Gradient(stops: [
-                    .init(color: .black, location: EnsembleScaffold.NowPlaying.FadeMask.bottomOpaqueLocation),
-                    .init(color: .clear, location: 1)
-                ]),
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: EnsembleScaffold.NowPlaying.FadeMask.bottomHeight)
-        }
-    }
 }
 
 // MARK: - Equatable Lyrics Line
+
+private struct LyricsRetryButton: View {
+    let action: () -> Void
+    @Environment(\.nowPlayingAccentColor) private var accent
+
+    var body: some View {
+        Button(action: action) {
+            Label("Retry", systemImage: EnsembleDesign.Icon.retry)
+        }
+        .buttonStyle(.bordered)
+        .tint(accent)
+    }
+}
 
 private struct ChordLyricsLineView: View {
     let line: LyricsLine
     let isActive: Bool
     let isNextActive: Bool
     let opacity: Double
+
+    @Environment(\.nowPlayingAccentColor) private var accent
 
     private let characterWidth: CGFloat = 8.3
     private let chordFontSize: CGFloat = 13
@@ -695,7 +506,7 @@ private struct ChordLyricsLineView: View {
                     if row.hasVisibleChords {
                         Text(row.chords)
                             .font(.system(size: chordFontSize, weight: .semibold, design: .monospaced))
-                            .foregroundColor(EnsembleDesign.Color.accent)
+                            .foregroundStyle(accent)
                             .lineLimit(1)
                     }
                     if row.hasVisibleLyric {
@@ -907,7 +718,6 @@ private extension String {
 private struct LyricsLineView: View, Equatable {
     let text: String
     let isActive: Bool
-    let isTimed: Bool
     let opacity: Double
     let blur: CGFloat
 
@@ -917,7 +727,6 @@ private struct LyricsLineView: View, Equatable {
             .fontWeight(.medium)
             .foregroundColor(EnsembleDesign.Color.primaryText)
             .opacity(opacity)
-            .scaleEffect(isActive && isTimed ? EnsembleScaffold.NowPlaying.lyricActiveScale : 1.0, anchor: .leading)
             .blur(radius: blur)
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)

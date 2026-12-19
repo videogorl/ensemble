@@ -14,6 +14,20 @@ public struct DisplayArtist: Identifiable, Equatable, Sendable {
             ?? artists.first { $0.fallbackThumbPath?.isEmpty == false }
             ?? primaryArtist
     }
+    public var artworkCandidates: [Artist] {
+        var seen = Set<String>()
+        let direct = artists.filter { $0.thumbPath?.isEmpty == false }
+        let fallback = artists.filter { $0.fallbackThumbPath?.isEmpty == false }
+        let ordered = (direct + fallback + [primaryArtist]).filter {
+            seen.insert($0.sourceScopedID).inserted
+        }
+        return ordered
+    }
+    public var summary: String? {
+        artists.lazy
+            .compactMap { $0.summary?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty }
+    }
     public var sourceKeys: [String] { artists.compactMap(\.sourceCompositeKey) }
     public var dateAdded: Date? { artists.compactMap(\.dateAdded).max() }
     public var dateModified: Date? { artists.compactMap(\.dateModified).max() }
@@ -45,14 +59,10 @@ public struct DisplayArtist: Identifiable, Equatable, Sendable {
         )
     }
 
-    /// Groups visible artists by normalized display name while preserving each backing source item.
     public static func group(
         _ artists: [Artist],
         preferences: EnsembleMergingPreferences = .default
     ) -> [DisplayArtist] {
-        guard preferences.isEnabled, preferences.mergeArtists else {
-            return artists.map(single)
-        }
         var groups: [(normalizedName: String, name: String, artists: [Artist])] = []
         var indexByName: [String: Int] = [:]
 
@@ -72,7 +82,7 @@ public struct DisplayArtist: Identifiable, Equatable, Sendable {
                 return .single(artists[0])
             }
             return .merged(
-                name: group.name,
+                name: artists[0].name,
                 normalizedName: group.normalizedName,
                 artists: artists
             )
@@ -80,6 +90,6 @@ public struct DisplayArtist: Identifiable, Equatable, Sendable {
     }
 
     public static func normalizedName(_ name: String) -> String {
-        EnsembleMergeIdentity.normalized(name) ?? ""
+        EnsembleMergeIdentity.normalizedArtist(name) ?? ""
     }
 }

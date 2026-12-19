@@ -1,4 +1,5 @@
 import Combine
+import EnsembleSupport
 import Foundation
 
 public struct AppReadinessSnapshot: Equatable, Sendable {
@@ -51,17 +52,24 @@ public struct AppReadinessSnapshot: Equatable, Sendable {
     public var canShowCachedLibrary: Bool {
         hasCachedLibrary || hasCachedFeed
     }
-
-    public var canShowRefreshingOverlay: Bool {
-        canShowCachedLibrary && !isBootstrapSettled
-    }
 }
 
 /// Owns UI-safe launch/source readiness so browse views do not infer empty states
 /// from transient account, sync, or cache restoration churn.
 @MainActor
-public final class AppReadinessCoordinator: ObservableObject {
-    @Published public private(set) var snapshot: AppReadinessSnapshot
+@Observable
+public final class AppReadinessCoordinator {
+    public private(set) var snapshot: AppReadinessSnapshot {
+        didSet {
+            if snapshot != oldValue { broadcast.send(snapshot) }
+        }
+    }
+    @ObservationIgnored private let broadcast = Broadcast<AppReadinessSnapshot>()
+
+    /// The current snapshot, then each change.
+    public func snapshots() -> AsyncStream<AppReadinessSnapshot> {
+        broadcast.stream(startingWith: snapshot)
+    }
 
     private var hasConfiguredAccounts = false
     private var hasEnabledLibraries = false
@@ -74,6 +82,7 @@ public final class AppReadinessCoordinator: ObservableObject {
     private var isStartupSyncComplete = false
     private var forcedBootstrapSettled = false
     private var cancellables = Set<AnyCancellable>()
+    private var subscriptions: [StreamSubscription] = []
 
     public init(
         accountManager: AccountManager? = nil,
@@ -87,31 +96,14 @@ public final class AppReadinessCoordinator: ObservableObject {
             credentialLoadState = accountManager.credentialLoadState
             isRestoringCloudSources = accountManager.isAwaitingCloudSources
 
-            accountManager.sourceConfigurationPublisher
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] configuration in
-                    guard let self else { return }
-                    self.hasConfiguredAccounts = configuration.hasAnySources
-                    self.hasEnabledLibraries = !configuration.enabledSources.isEmpty
-                    self.recomputeSnapshot()
-                }
-                .store(in: &cancellables)
-
-            accountManager.$credentialLoadState
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] state in
-                    self?.credentialLoadState = state
-                    self?.recomputeSnapshot()
-                }
-                .store(in: &cancellables)
-
-            accountManager.$isAwaitingCloudSources
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] awaiting in
-                    self?.isRestoringCloudSources = awaiting
-                    self?.recomputeSnapshot()
-                }
-                .store(in: &cancellables)
+            subscriptions.append(accountManager.snapshots().observe(self) { coordinator, accounts in
+                let configuration = accounts.sourceConfiguration
+                coordinator.hasConfiguredAccounts = configuration.hasAnySources
+                coordinator.hasEnabledLibraries = !configuration.enabledSources.isEmpty
+                coordinator.credentialLoadState = accounts.credentialLoadState
+                coordinator.isRestoringCloudSources = accounts.isAwaitingCloudSources
+                coordinator.recomputeSnapshot()
+            })
         }
 
         if let syncCoordinator {
@@ -119,29 +111,12 @@ public final class AppReadinessCoordinator: ObservableObject {
             isHealthCheckComplete = syncCoordinator.lastHealthCheckCompletion != nil
             isStartupSyncComplete = syncCoordinator.lastStartupSyncCompletion != nil
 
-            syncCoordinator.$isOffline
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] offline in
-                    self?.isOfflineMode = offline
-                    self?.recomputeSnapshot()
-                }
-                .store(in: &cancellables)
-
-            syncCoordinator.$lastHealthCheckCompletion
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] completion in
-                    self?.isHealthCheckComplete = completion != nil
-                    self?.recomputeSnapshot()
-                }
-                .store(in: &cancellables)
-
-            syncCoordinator.$lastStartupSyncCompletion
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] completion in
-                    self?.isStartupSyncComplete = completion != nil
-                    self?.recomputeSnapshot()
-                }
-                .store(in: &cancellables)
+            subscriptions.append(syncCoordinator.snapshots().observe(self) { coordinator, sync in
+                coordinator.isOfflineMode = sync.isOffline
+                coordinator.isHealthCheckComplete = sync.lastHealthCheckCompletion != nil
+                coordinator.isStartupSyncComplete = sync.lastStartupSyncCompletion != nil
+                coordinator.recomputeSnapshot()
+            })
         }
 
         recomputeSnapshot()

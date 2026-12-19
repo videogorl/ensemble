@@ -40,10 +40,7 @@ final class EmptyLibraryRepository: LibraryRepositoryProtocol, @unchecked Sendab
     func removeOrphanedAlbums(notIn validRatingKeys: Set<String>, forSource sourceKey: String) async throws -> Int { 0 }
     func removeOrphanedTracks(notIn validRatingKeys: Set<String>, forSource sourceKey: String) async throws -> Int { 0 }
     func removeOrphanedGenres(notIn validRatingKeys: Set<String>, forSource sourceKey: String) async throws -> Int { 0 }
-    func fetchTrackRatings(forSource sourceKey: String) async throws -> [String: Int16] { [:] }
     func fetchArtistTimestamps(forSource sourceKey: String) async throws -> [String: Date] { [:] }
-    func fetchAlbumTimestamps(forSource sourceKey: String) async throws -> [String: Date] { [:] }
-    func fetchTrackTimestamps(forSource sourceKey: String) async throws -> [String: Date] { [:] }
     func batchUpsertArtists(_ inputs: [ArtistUpsertInput], sourceCompositeKey: String) async throws {}
     func batchUpsertAlbums(_ inputs: [AlbumUpsertInput], sourceCompositeKey: String) async throws {}
     func batchUpsertTracks(_ inputs: [TrackUpsertInput], sourceCompositeKey: String) async throws {}
@@ -59,11 +56,9 @@ final class EmptyPlaylistRepository: PlaylistRepositoryProtocol, @unchecked Send
     func findPlaylistsByTitle(_ title: String, sourceCompositeKeys: Set<String>?) async throws -> [CDPlaylist] { [] }
     func upsertPlaylist(ratingKey: String, key: String, title: String, summary: String?, compositePath: String?, isSmart: Bool, duration: Int?, trackCount: Int?, dateAdded: Date?, dateModified: Date?, lastPlayed: Date?, sourceCompositeKey: String?) async throws -> CDPlaylist { throw EmptyRepositoryError.unimplemented }
     func setPlaylistTracks(_ trackRatingKeys: [String], forPlaylist playlistRatingKey: String, sourceCompositeKey: String?) async throws {}
-    func deletePlaylist(ratingKey: String) async throws {}
     func deletePlaylists(sourceCompositeKey: String) async throws {}
-    func removeDuplicatePlaylists() async throws {}
+    func deletePlaylist(ratingKey: String, sourceCompositeKey: String) async throws -> Bool { false }
     func removeOrphanedPlaylists(notIn validRatingKeys: Set<String>, forSource sourceKey: String) async throws -> Int { 0 }
-    func fetchPlaylistTimestamps(forSource sourceKey: String) async throws -> [String: Date] { [:] }
 }
 
 final class EmptyArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unchecked Sendable {

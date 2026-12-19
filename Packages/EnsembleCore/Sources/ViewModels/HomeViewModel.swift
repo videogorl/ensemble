@@ -1,31 +1,34 @@
+import AsyncAlgorithms
 import Combine
 import EnsembleAPI
 import EnsemblePersistence
+import EnsembleSupport
 import Foundation
+import Observation
 
 /// ViewModel for the Home screen that displays dynamic content hubs from Plex servers
 @MainActor
-public final class HomeViewModel: ObservableObject {
+@Observable
+public final class HomeViewModel {
     enum AutoRefreshReason: String, Hashable {
         case accountChange
         case contentChange
         case periodicTimer
     }
 
-    @Published public private(set) var hubs: [Hub] = []
-    @Published public private(set) var isLoading = true
-    @Published public private(set) var error: String?
-    @Published public private(set) var hasConfiguredAccounts = false
-    @Published public private(set) var hasEnabledLibraries = false
-    @Published public private(set) var isRestoringCloudSources = false
-    @Published public private(set) var readinessSnapshot = AppReadinessSnapshot()
-    @Published public private(set) var isFeedCacheStale = false
-    @Published public private(set) var lastFeedCacheRefreshDate: Date?
+    public private(set) var hubs: [Hub] = []
+    /// Shared with You links whose items pass the same visibility rules as the rest of the Feed.
+    public private(set) var sharedWithYouEntries: [SharedWithYouStore.Entry] = []
+    public private(set) var isLoading = true
+    public private(set) var error: String?
+    public private(set) var hasConfiguredAccounts = false
+    public private(set) var hasEnabledLibraries = false
+    public private(set) var isRestoringCloudSources = false
+    public private(set) var readinessSnapshot = AppReadinessSnapshot()
+    public private(set) var isFeedCacheStale = false
+    public private(set) var lastFeedCacheRefreshDate: Date?
     
-    // Edit mode state
-    @Published public var isEditingOrder = false
-    @Published public var editableHubs: [Hub] = []
-    @Published public private(set) var currentSourceName: String = ""
+    public private(set) var currentSourceName: String = ""
     
     private let accountManager: AccountManager
     private let syncCoordinator: SyncCoordinator
@@ -36,8 +39,11 @@ public final class HomeViewModel: ObservableObject {
     private let libraryRepository: LibraryRepositoryProtocol
     private let playlistRepository: PlaylistRepositoryProtocol
     private let appReadinessCoordinator: AppReadinessCoordinator?
+    @ObservationIgnored private let sharedWithYou: SharedWithYouStore?
     private var cancellables = Set<AnyCancellable>()
-    private var refreshTriggerCancellables = Set<AnyCancellable>()
+    @ObservationIgnored private var isStarted = false
+    @ObservationIgnored private var subscriptions: [StreamSubscription] = []
+    @ObservationIgnored private var refreshTriggerSubscription: StreamSubscription?
     private var cachedSnapshotRestoreTask: Task<Void, Never>?
     private var loadTask: Task<Void, Never>?
     private var contentGeneration: UInt64 = 0
@@ -60,13 +66,11 @@ public final class HomeViewModel: ObservableObject {
     private var lastAutomaticHubRefreshAttemptTime: Date?
 
     // Automatic Feed refresh cadence. Manual pull-to-refresh bypasses this.
-    private var hubRefreshTimer: Timer?
+    @ObservationIgnored private var hubRefreshTimer: Timer?
     private let hubRefreshInterval: TimeInterval = 10 * 60  // 10 minutes
     
     // Debounce interval to prevent rapid successive loads
     private let debounceInterval: TimeInterval = 2.0
-    private let startupHealthCheckPollNanoseconds: UInt64 = 100_000_000
-    private let startupHealthCheckWaitTimeout: TimeInterval = 12.0
     private let feedCacheStaleInterval: TimeInterval = 6 * 60 * 60
 
     // Rotating count for hub requests — different counts cause PMS to select
@@ -84,6 +88,8 @@ public final class HomeViewModel: ObservableObject {
     internal var loadHubsRunnerForTesting: ((Bool) async -> Void)?
     internal var waitForStartupHealthChecksRunnerForTesting: (() async -> Void)?
     
+    @ObservationIgnored private let libraryChanges: LibraryChanges?
+
     public init(
         accountManager: AccountManager,
         syncCoordinator: SyncCoordinator,
@@ -93,8 +99,12 @@ public final class HomeViewModel: ObservableObject {
         hubOrderManager: HubOrderManager = HubOrderManager(),
         visibilityStore: LibraryVisibilityStore? = nil,
         hiddenMediaStore: HiddenMediaStore? = nil,
-        appReadinessCoordinator: AppReadinessCoordinator? = nil
+        appReadinessCoordinator: AppReadinessCoordinator? = nil,
+        libraryChanges: LibraryChanges? = nil,
+        sharedWithYou: SharedWithYouStore? = nil
     ) {
+        self.libraryChanges = libraryChanges
+        self.sharedWithYou = sharedWithYou
         self.accountManager = accountManager
         self.syncCoordinator = syncCoordinator
         self.hubLoader = hubLoader
@@ -110,43 +120,42 @@ public final class HomeViewModel: ObservableObject {
         self.lastEnabledSourceKeys = initialSourceConfiguration.enabledSourceKeys
         self.lastSourceConfigurationHadSources = initialSourceConfiguration.hasAnySources
         updateSourceAvailability(initialSourceConfiguration)
+        if let snapshot = appReadinessCoordinator?.snapshot {
+            self.hasConfiguredAccounts = snapshot.hasConfiguredAccounts
+            self.hasEnabledLibraries = snapshot.hasEnabledLibraries
+        }
+        self.isRestoringCloudSources = accountManager.isAwaitingCloudSources
+    }
 
-        self.hiddenMediaStore.$snapshot.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
-            self?.applyVisibilityToPublishedHubs()
-        }.store(in: &cancellables)
+    /// Starts readiness, source, offline, and visibility observation, restores
+    /// cached hubs, and arms the initial-load safety timeout. Safe to call on
+    /// every appearance.
+    public func start() {
+        guard !isStarted else { return }
+        isStarted = true
+        subscriptions.append(hiddenMediaStore.snapshots().dropFirst().observe(self) { model, _ in
+            model.applyVisibilityToPublishedHubs()
+        })
 
-        appReadinessCoordinator?.$snapshot
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] snapshot in
-                guard let self else { return }
-                self.readinessSnapshot = snapshot
-                self.hasConfiguredAccounts = snapshot.hasConfiguredAccounts
-                self.hasEnabledLibraries = snapshot.hasEnabledLibraries
-                self.isRestoringCloudSources = snapshot.isRestoringCloudSources
-            }
-            .store(in: &cancellables)
+        if let appReadinessCoordinator {
+            subscriptions.append(appReadinessCoordinator.snapshots().dropFirst().observe(self) { model, snapshot in
+                model.readinessSnapshot = snapshot
+                model.hasConfiguredAccounts = snapshot.hasConfiguredAccounts
+                model.hasEnabledLibraries = snapshot.hasEnabledLibraries
+                model.isRestoringCloudSources = snapshot.isRestoringCloudSources
+            })
+        }
 
-        accountManager.$isAwaitingCloudSources
-            .receive(on: DispatchQueue.main)
-            .assign(to: &$isRestoringCloudSources)
+        subscriptions.append(accountManager.snapshots().map(\.isAwaitingCloudSources).removeDuplicates().dropFirst().observe(self) { model, awaiting in
+            model.isRestoringCloudSources = awaiting
+        })
+        subscriptions.append(accountManager.sourceConfigurations().dropFirst().observe(self) { model, configuration in
+            model.handleSourceConfigurationChange(configuration)
+        })
 
-        accountManager.sourceConfigurationPublisher
-            .dropFirst()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] configuration in
-                self?.handleSourceConfigurationChange(configuration)
-            }
-            .store(in: &cancellables)
-
-        syncCoordinator.$isOffline
-            .removeDuplicates()
-            .dropFirst()
-            .filter { !$0 }
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                self?.flushDeferredAutoRefreshIfVisible()
-            }
-            .store(in: &cancellables)
+        subscriptions.append(syncCoordinator.snapshots().map(\.isOffline).removeDuplicates().dropFirst().filter { !$0 }.observe(self) { model, _ in
+            model.flushDeferredAutoRefreshIfVisible()
+        })
         
         // Load cached hubs immediately for offline-first experience.
         let cacheRestoreGeneration = contentGeneration
@@ -154,17 +163,9 @@ public final class HomeViewModel: ObservableObject {
             await self?.restoreCachedHubs(generation: cacheRestoreGeneration)
         }
         
-        Publishers.CombineLatest3(
-            self.visibilityStore.$profiles,
-            self.visibilityStore.$activeProfileID,
-            self.visibilityStore.$focusFilter
-        )
-            .dropFirst()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                self?.applyVisibilityToPublishedHubs()
-            }
-            .store(in: &cancellables)
+        subscriptions.append(visibilityStore.snapshots().dropFirst().observe(self) { model, _ in
+            model.applyVisibilityToPublishedHubs()
+        })
 
         // Safety timeout: if the initial .task load never completes (e.g. no
         // configured accounts), unblock auto-refresh after 15 seconds.
@@ -176,18 +177,70 @@ public final class HomeViewModel: ObservableObject {
             EnsembleLogger.debug("🏠 Home initial load safety timeout — unblocking auto-refresh")
         }
 
-        ViewModelNotificationObserver.observeLibraryDataCleared(storingIn: &cancellables) { [weak self] in
-            self?.handleLibraryDataCleared()
+        subscriptions += ViewModelChangeObserver.observeLibraryDataCleared(from: libraryChanges, for: self) { model in
+            model.handleLibraryDataCleared()
         }
-        ViewModelNotificationObserver.observeSourceCleanupCompleted(storingIn: &cancellables) { [weak self] in
-            self?.handleSourceCleanupCompleted()
+        subscriptions.append(ViewModelChangeObserver.observeSourceCleanupCompleted(from: syncCoordinator, for: self) { model in
+            model.handleSourceCleanupCompleted()
+        })
+
+        sharedWithYou?.refresh()
+        observeSharedWithYou()
+    }
+
+    private func observeSharedWithYou() {
+        guard let sharedWithYou else { return }
+        withObservationTracking {
+            _ = sharedWithYou.entries
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.hubs = self.withSharedWithYou(self.hubs)
+                self.observeSharedWithYou()
+            }
         }
+    }
+
+    /// Places Shared with You third unless a saved Feed order already positions it.
+    private func withSharedWithYou(_ hubs: [Hub]) -> [Hub] {
+        let isVisible = visibleItemFilter()
+        sharedWithYouEntries = (sharedWithYou?.entries ?? []).compactMap { $0.keeping(isVisible) }
+        return Self.inserting(
+            SharedWithYouStore.hub(for: sharedWithYouEntries),
+            into: hubs,
+            savedOrder: hubOrderManager.loadOrder(for: HomeHubLoader.feedOrderKey)
+        )
+    }
+
+    private func visibleItemFilter() -> (HubItem) -> Bool {
+        let sourceConfiguration = accountManager.sourceConfigurationSnapshot
+        return Self.visibleItemFilter(
+            hiddenSourceCompositeKeys: visibilityStore.effectiveHiddenSourceCompositeKeys(
+                enabledSourceCompositeKeys: sourceConfiguration.enabledSourceKeys
+            ),
+            sourceConfiguration: sourceConfiguration,
+            preservesAuthoritativeEmptySourceSnapshot: preservesAuthoritativeEmptySourceSnapshot,
+            hiddenMedia: hiddenMediaStore.snapshot
+        )
+    }
+
+    static func inserting(_ sharedHub: Hub?, into hubs: [Hub], savedOrder: [String]?) -> [Hub] {
+        var result = hubs.filter { $0.id != SharedWithYouStore.hubID }
+        guard let sharedHub, !result.isEmpty else { return result }
+        let index: Int
+        if let savedOrder, let position = savedOrder.firstIndex(of: sharedHub.id) {
+            let preceding = Set(savedOrder[..<position])
+            index = result.firstIndex { !preceding.contains($0.id) } ?? result.count
+        } else {
+            index = min(2, result.count)
+        }
+        result.insert(sharedHub, at: index)
+        return result
     }
     
     deinit {
         // Invalidate timer directly without calling @MainActor method from nonisolated deinit
         hubRefreshTimer?.invalidate()
-        refreshTriggerCancellables.removeAll()
     }
     
     /// Load the Feed when the current app session has no fresh network snapshot.
@@ -253,10 +306,18 @@ public final class HomeViewModel: ObservableObject {
             isLoading = true
             error = nil
 
+            let startedEmpty = hubs.isEmpty
             let snapshot = await hubLoader.loadSnapshot(
                 applySavedOrder: applySavedOrder,
-                hubCount: self.currentHubCount
-            )
+                hubCount: self.currentHubCount,
+                cachedHubs: unfilteredHubs
+            ) { [self] partial in
+                guard generation == contentGeneration, !Task.isCancelled, isViewVisible || startedEmpty else { return }
+                await applyHubSnapshot(partial, source: "partial-network", generation: generation)
+                guard generation == contentGeneration, !Task.isCancelled, !hubs.isEmpty else { return }
+                isLoading = false
+                appReadinessCoordinator?.updateCachedFeedReadiness(hasContent: true)
+            }
             guard generation == contentGeneration, !Task.isCancelled else { return }
 
             guard let snapshot else {
@@ -293,7 +354,7 @@ public final class HomeViewModel: ObservableObject {
 
             currentSourceName = snapshot.metadata.currentSourceName
             appReadinessCoordinator?.updateCachedFeedReadiness(hasContent: true)
-            if isViewVisible || hubs.isEmpty {
+            if isViewVisible || startedEmpty {
                 await applyHubSnapshot(
                     snapshot.orderedHubs,
                     source: "network",
@@ -305,9 +366,13 @@ public final class HomeViewModel: ObservableObject {
             guard generation == contentGeneration, !Task.isCancelled else { return }
 
             isLoading = false
-            lastNetworkHubFetchTime = snapshot.metadata.networkFetchCompletedAt
+            sharedWithYou?.refresh()
+            if let fetchedAt = snapshot.metadata.networkFetchCompletedAt {
+                lastNetworkHubFetchTime = fetchedAt
+            }
             lastFeedCacheRefreshDate = snapshot.metadata.networkFetchCompletedAt
-            isFeedCacheStale = false
+                ?? snapshot.metadata.cacheFetchedAt ?? lastFeedCacheRefreshDate
+            isFeedCacheStale = snapshot.metadata.freshnessState == .stale
             loadTask = nil
             markInitialLoadCompleted()
         }
@@ -320,38 +385,15 @@ public final class HomeViewModel: ObservableObject {
     /// health checks, which can force a stale server URL to burn a full
     /// request timeout before connection failover has a working endpoint.
     private func waitForStartupHealthChecksIfNeeded() async {
-        guard !initialLoadCompleted else { return }
-
+        guard !initialLoadCompleted, !accountManager.isAppleMusicEnabled,
+            !syncCoordinator.enabledServerKeysForHealthChecks().isEmpty
+        else { return }
         if let waitForStartupHealthChecksRunnerForTesting {
             await waitForStartupHealthChecksRunnerForTesting()
             return
         }
-
-        guard syncCoordinator.lastHealthCheckCompletion == nil else { return }
-        guard !syncCoordinator.isOffline else { return }
-
-        EnsembleLogger.debug("🏠 Waiting for startup health checks before initial Feed network fetch")
-
-        let waitStart = Date()
-        while syncCoordinator.lastHealthCheckCompletion == nil && !syncCoordinator.isOffline {
-            guard !Task.isCancelled else { return }
-
-            let elapsed = Date().timeIntervalSince(waitStart)
-            if elapsed >= startupHealthCheckWaitTimeout {
-                EnsembleLogger.debug(
-                    "🏠 Startup health check wait timed out after \(String(format: "%.1f", elapsed))s; proceeding with Feed fetch"
-                )
-                return
-            }
-
-            try? await Task.sleep(nanoseconds: startupHealthCheckPollNanoseconds)
-        }
-
-        let elapsed = Date().timeIntervalSince(waitStart)
-        let reason = syncCoordinator.lastHealthCheckCompletion != nil ? "healthChecksCompleted" : "offline"
-        EnsembleLogger.debug(
-            "🏠 Initial Feed network fetch unblocked reason=\(reason) elapsed=\(String(format: "%.1f", elapsed))s"
-        )
+        guard syncCoordinator.lastHealthCheckCompletion == nil, !syncCoordinator.isOffline else { return }
+        await syncCoordinator.performStartupHealthChecks()
     }
 
     private func restoreCachedHubs(generation: UInt64) async {
@@ -370,7 +412,7 @@ public final class HomeViewModel: ObservableObject {
                 guard generation == contentGeneration, !Task.isCancelled else { return }
                 unfilteredHubs = availableHubs
                 let sourceConfiguration = accountManager.sourceConfigurationSnapshot
-                hubs = Self.filterHubsForVisibility(
+                hubs = withSharedWithYou(withLocalSections(Self.filterHubsForVisibility(
                     availableHubs,
                     hiddenSourceCompositeKeys: visibilityStore.effectiveHiddenSourceCompositeKeys(
                         enabledSourceCompositeKeys: sourceConfiguration.enabledSourceKeys
@@ -378,7 +420,7 @@ public final class HomeViewModel: ObservableObject {
                     sourceConfiguration: sourceConfiguration,
                     preservesAuthoritativeEmptySourceSnapshot: preservesAuthoritativeEmptySourceSnapshot,
                     hiddenMedia: hiddenMediaStore.snapshot
-                )
+                )))
                 EnsembleStartupTiming.logTTFMP(milestone: "Cached hubs visible (\(hubs.count) hubs)")
             } else {
                 appReadinessCoordinator?.updateCachedFeedReadiness(hasContent: false)
@@ -522,8 +564,7 @@ public final class HomeViewModel: ObservableObject {
         )
 
         EnsembleLogger.debug("🏠 Applying hub snapshot source=\(source) count=\(visibleSnapshot.count)")
-        hubs = visibleSnapshot
-        // Don't overwrite editableHubs — user may be actively reordering
+        hubs = withSharedWithYou(withLocalSections(visibleSnapshot))
     }
 
     private func applyVisibilityToPublishedHubs() {
@@ -538,8 +579,12 @@ public final class HomeViewModel: ObservableObject {
             hiddenMedia: hiddenMediaStore.snapshot
         )
 
-        hubs = visibleHubs
-        // Don't overwrite editableHubs — user may be actively reordering
+        hubs = withSharedWithYou(withLocalSections(visibleHubs))
+    }
+
+    /// Adds Home's local sections (Your Stats) to the visible server hubs, ordered with them.
+    private func withLocalSections(_ visibleHubs: [Hub]) -> [Hub] {
+        hubOrderManager.insertingYourStats(into: visibleHubs, for: HomeHubLoader.feedOrderKey)
     }
 
     internal var hasPendingAutoRefreshForTesting: Bool {
@@ -578,25 +623,21 @@ public final class HomeViewModel: ObservableObject {
     }
 
     private func startRefreshTriggerObservation() {
-        guard refreshTriggerCancellables.isEmpty else { return }
+        guard refreshTriggerSubscription == nil else { return }
 
         // Feed reloads only follow actual library/playlist mutations.
         // Transport, health, and progress churn stays on sourceStatuses.
-        syncCoordinator.$lastContentChange
-            .receive(on: DispatchQueue.main)
-            .compactMap { $0 }
+        refreshTriggerSubscription = syncCoordinator.contentChanges()
             .filter(\.hasMaterialChanges)
-            .debounce(for: .seconds(1), scheduler: DispatchQueue.main)
-            .sink { [weak self] change in
+            .debounce(for: .seconds(1))
+            .observe(self) { model, change in
                 EnsembleLogger.debug("🏠 Home auto-refresh content change source=\(change.source.compositeKey)")
-                self?.requestAutoRefresh(reason: .contentChange)
+                model.requestAutoRefresh(reason: .contentChange)
             }
-            .store(in: &refreshTriggerCancellables)
     }
 
     private func stopRefreshTriggerObservation() {
-        guard !refreshTriggerCancellables.isEmpty else { return }
-        refreshTriggerCancellables.removeAll()
+        refreshTriggerSubscription = nil
     }
 
     internal static func filterHubsForVisibility(
@@ -606,24 +647,14 @@ public final class HomeViewModel: ObservableObject {
         preservesAuthoritativeEmptySourceSnapshot: Bool = true,
         hiddenMedia: HiddenMediaSnapshot = .empty
     ) -> [Hub] {
-        // A fully authoritative empty credential snapshot does not prove that
-        // last-good browse data was deleted. Explicit source cleanup owns that.
-        let sourceConfiguration = sourceConfiguration.flatMap { configuration in
-            configuration.hasAnySources ||
-                !configuration.isAuthoritative ||
-                !preservesAuthoritativeEmptySourceSnapshot ? configuration : nil
-        }
+        let isVisible = visibleItemFilter(
+            hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
+            sourceConfiguration: sourceConfiguration,
+            preservesAuthoritativeEmptySourceSnapshot: preservesAuthoritativeEmptySourceSnapshot,
+            hiddenMedia: hiddenMedia
+        )
         return hubs.compactMap { hub in
-            let visibleItems = hub.items.filter { item in
-                MediaSourceIdentity.parse(item.sourceCompositeKey) != nil &&
-                    (sourceConfiguration?.shouldPreserveSourceKey(item.sourceCompositeKey) ?? true) &&
-                    !hiddenSourceCompositeKeys.contains(item.sourceCompositeKey) &&
-                    item.album.map { !hiddenMedia.isHidden($0) } ?? true &&
-                    item.track.map { !hiddenMedia.isHidden($0) } ?? true &&
-                    item.artist.map { !hiddenMedia.isHidden($0) } ?? true &&
-                    item.playlist.map { !hiddenMedia.isHidden($0) } ?? true
-            }
-
+            let visibleItems = hub.items.filter(isVisible)
             guard !visibleItems.isEmpty else { return nil }
             return Hub(
                 id: hub.id,
@@ -634,6 +665,34 @@ public final class HomeViewModel: ObservableObject {
                 semanticKind: hub.semanticKind,
                 sourceScope: hub.sourceScope
             )
+        }
+    }
+
+    private static func visibleItemFilter(
+        hiddenSourceCompositeKeys: Set<String>,
+        sourceConfiguration: SourceConfigurationSnapshot?,
+        preservesAuthoritativeEmptySourceSnapshot: Bool,
+        hiddenMedia: HiddenMediaSnapshot
+    ) -> (HubItem) -> Bool {
+        // A fully authoritative empty credential snapshot does not prove that
+        // last-good browse data was deleted. Explicit source cleanup owns that.
+        let sourceConfiguration = sourceConfiguration.flatMap { configuration in
+            configuration.hasAnySources ||
+                !configuration.isAuthoritative ||
+                !preservesAuthoritativeEmptySourceSnapshot ? configuration : nil
+        }
+        return { item in
+            MediaSourceIdentity.parse(item.sourceCompositeKey) != nil &&
+                (sourceConfiguration?.shouldPreserveSourceKey(item.sourceCompositeKey) ?? true) &&
+                !LibraryVisibilityFiltering.isHiddenSourceKey(
+                    item.sourceCompositeKey,
+                    hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
+                    sourceConfiguration: sourceConfiguration
+                ) &&
+                item.album.map { !hiddenMedia.isHidden($0) } ?? true &&
+                item.track.map { !hiddenMedia.isHidden($0) } ?? true &&
+                item.artist.map { !hiddenMedia.isHidden($0) } ?? true &&
+                item.playlist.map { !hiddenMedia.isHidden($0) } ?? true
         }
     }
 
@@ -845,13 +904,6 @@ public final class HomeViewModel: ObservableObject {
         }
     }
 
-    // MARK: - Edit Mode
-
-    /// Use one ordering scope for the combined Feed shown by the editor.
-    private func updateCurrentSource() {
-        currentSourceName = "Editing Music"
-    }
-
     private func updateSourceAvailability(
         _ configuration: SourceConfigurationSnapshot? = nil
     ) {
@@ -914,8 +966,6 @@ public final class HomeViewModel: ObservableObject {
         lastAutomaticHubRefreshAttemptTime = nil
         unfilteredHubs = []
         hubs = []
-        editableHubs = []
-        isEditingOrder = false
     }
 
     private func handleLibraryDataCleared() {
@@ -981,41 +1031,19 @@ public final class HomeViewModel: ObservableObject {
         return nil
     }
 
-    /// Enter edit mode - prepare the hub list for reordering
-    public func enterEditMode() {
-        updateCurrentSource()
-        editableHubs = hubs
+    public func moveHubs(fromOffsets source: IndexSet, toOffset destination: Int) {
+        guard !hubs.isEmpty else { return }
+        var reordered = hubs
+        reordered.move(fromOffsets: source, toOffset: destination)
+        hubOrderManager.saveOrder(reordered.map(\.id), for: HomeHubLoader.feedOrderKey)
+        unfilteredHubs = hubOrderManager.applyOrder(to: unfilteredHubs, for: HomeHubLoader.feedOrderKey)
+        hubs = reordered
     }
-    
-    /// Exit edit mode - either save the reordered hubs or discard changes
-    public func exitEditMode(save: Bool) {
-        guard save, !editableHubs.isEmpty else {
-            editableHubs = []
-            isEditingOrder = false
-            return
-        }
-        
-        // Save the new order and apply it to the displayed hubs
-        Task {
-            await saveHubOrder(editableHubs)
-            hubs = editableHubs
-            editableHubs = []
-            isEditingOrder = false
-        }
-    }
-    
-    /// Save the order of the combined Feed.
-    private func saveHubOrder(_ orderedHubs: [Hub]) async {
-        hubOrderManager.saveOrder(orderedHubs.map(\.id), for: HomeHubLoader.feedOrderKey)
-    }
-    
-    /// Reset the combined Feed to Plex's default order.
+
     public func resetOrder() {
-        updateCurrentSource()
         EnsembleLogger.debug("[HubOrder] Reset requested for sourceKey=\(HomeHubLoader.feedOrderKey)")
         hubOrderManager.resetOrder(for: HomeHubLoader.feedOrderKey)
 
-        // Apply cached default order immediately
         EnsembleLogger.debug("[HubOrder] Applying default order to \(unfilteredHubs.count) Feed hubs")
         let orderedSnapshot = hubOrderManager.applyDefaultOrder(
             to: unfilteredHubs,
@@ -1030,16 +1058,12 @@ public final class HomeViewModel: ObservableObject {
             )
         }
 
-        // Clear debounce and reload hubs to show the reset order
         lastLoadTime = nil
-        
-        // Reload hubs to get fresh data from server
+
         EnsembleLogger.debug("[HubOrder] Triggering background refresh from server")
         Task {
             await loadHubs(applySavedOrder: false)
-            if isEditingOrder {
-                editableHubs = hubs
-            }
+            hubs = hubOrderManager.applyOrder(to: hubs, for: HomeHubLoader.feedOrderKey)
         }
     }
     

@@ -158,7 +158,12 @@ extension MediaDetailSurface {
             case .primary:
                 return EnsembleDesign.Color.accent
             case .secondary:
+                #if os(macOS)
+                // AppKit hosting roots otherwise inherit the system accent.
+                return .clear
+                #else
                 return nil
+                #endif
             }
         }
     }
@@ -229,23 +234,32 @@ extension MediaDetailSurface {
         let horizontalPadding: CGFloat
         let bottomPadding: CGFloat
         let isDisabled: Bool
+        let stacksVertically: Bool
         @ViewBuilder private let content: () -> RowContent
 
         init(
             horizontalPadding: CGFloat = EnsembleDesign.Spacing.none,
             bottomPadding: CGFloat = EnsembleDesign.Spacing.none,
             isDisabled: Bool = false,
+            stacksVertically: Bool = false,
             @ViewBuilder content: @escaping () -> RowContent
         ) {
             self.horizontalPadding = horizontalPadding
             self.bottomPadding = bottomPadding
             self.isDisabled = isDisabled
+            self.stacksVertically = stacksVertically
             self.content = content
+        }
+
+        private var layout: AnyLayout {
+            let spacing = TrackListLayoutMetrics.rowInterItemSpacing
+            return stacksVertically
+                ? AnyLayout(VStackLayout(spacing: spacing)) : AnyLayout(HStackLayout(spacing: spacing))
         }
 
         var body: some View {
             DetailActionGlassGroup {
-                HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
+                layout {
                     content()
                 }
             }
@@ -313,6 +327,8 @@ extension MediaDetailSurface {
     /// download detail headers. Extra actions allow Artist/Album radio buttons
     /// to keep the same spacing and disabled behavior without forking the row.
     struct PlaybackActionRow<ExtraActions: View>: View {
+        @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
         let horizontalPadding: CGFloat
         let bottomPadding: CGFloat
         let isDisabled: Bool
@@ -340,7 +356,8 @@ extension MediaDetailSurface {
             ActionRow(
                 horizontalPadding: horizontalPadding,
                 bottomPadding: bottomPadding,
-                isDisabled: isDisabled
+                isDisabled: isDisabled,
+                stacksVertically: dynamicTypeSize.isAccessibilitySize
             ) {
                 Button(action: play) {
                     ActionLabel(
@@ -529,99 +546,62 @@ extension MediaDetailSurface {
         }
     }
 
-    struct MetadataBlock: View {
+    struct PlaybackHeader<Artwork: View, ExtraContent: View>: View {
         let title: String
         let subtitle: String?
         let tertiary: String?
-        let alignment: HorizontalAlignment
-        let titleFont: Font
-
-        init(
-            title: String,
-            subtitle: String? = nil,
-            tertiary: String? = nil,
-            alignment: HorizontalAlignment,
-            titleFont: Font = EnsembleDesign.Typography.sectionTitle
-        ) {
-            self.title = title
-            self.subtitle = subtitle
-            self.tertiary = tertiary
-            self.alignment = alignment
-            self.titleFont = titleFont
-        }
-
-        var body: some View {
-            VStack(alignment: alignment, spacing: EnsembleScaffold.Favorites.metadataSpacing) {
-                Text(title)
-                    .font(titleFont)
-                    .multilineTextAlignment(textAlignment)
-
-                if let subtitle, !subtitle.isEmpty {
-                    Text(subtitle)
-                        .font(EnsembleDesign.Typography.stateMessage)
-                        .foregroundColor(EnsembleDesign.Color.secondaryText)
-                        .multilineTextAlignment(textAlignment)
-                }
-
-                if let tertiary, !tertiary.isEmpty {
-                    Text(tertiary)
-                        .font(EnsembleDesign.Typography.rowSecondary)
-                        .foregroundColor(EnsembleDesign.Color.secondaryText)
-                        .multilineTextAlignment(textAlignment)
-                }
-            }
-        }
-
-        private var textAlignment: TextAlignment {
-            alignment == .center ? .center : .leading
-        }
-    }
-
-    struct VirtualCollectionHeader<Artwork: View>: View {
-        let title: String
-        let subtitle: String?
-        let tertiary: String?
-        let bottomPadding: CGFloat
+        let titleDestination: AnyView?
         let artworkWidth: CGFloat
+        let isDisabled: Bool
         @ViewBuilder private let artwork: () -> Artwork
         private let play: () -> Void
         private let shuffle: () -> Void
-        private let isDisabled: Bool
+        private let radio: (() -> Void)?
+        @ViewBuilder private let extraContent: () -> ExtraContent
 
         init(
             title: String,
             subtitle: String? = nil,
             tertiary: String? = nil,
-            bottomPadding: CGFloat = EnsembleDesign.Spacing.none,
-            artworkWidth: CGFloat = EnsembleScaffold.VirtualDetailHeader.heroArtworkDimension,
+            titleDestination: AnyView? = nil,
+            artworkWidth: CGFloat = EnsembleScaffold.DetailSurface.symbolArtworkDimension,
             isDisabled: Bool,
             @ViewBuilder artwork: @escaping () -> Artwork,
             play: @escaping () -> Void,
-            shuffle: @escaping () -> Void
+            shuffle: @escaping () -> Void,
+            radio: (() -> Void)? = nil,
+            @ViewBuilder extraContent: @escaping () -> ExtraContent = { EmptyView() }
         ) {
             self.title = title
             self.subtitle = subtitle
             self.tertiary = tertiary
-            self.bottomPadding = bottomPadding
+            self.titleDestination = titleDestination
             self.artworkWidth = artworkWidth
             self.isDisabled = isDisabled
             self.artwork = artwork
             self.play = play
             self.shuffle = shuffle
+            self.radio = radio
+            self.extraContent = extraContent
         }
 
         var body: some View {
-            Header(artworkWidth: artworkWidth) {
-                EmptyView()
-            } artwork: {
-                artwork()
-            } metadata: { alignment in
-                MetadataBlock(
-                    title: title,
-                    subtitle: subtitle,
-                    tertiary: tertiary,
-                    alignment: alignment
-                )
+            Header(artworkWidth: artworkWidth, artwork: artwork) { alignment in
+                VStack(alignment: alignment, spacing: EnsembleDesign.Spacing.xs) {
+                    titleView
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(EnsembleDesign.Typography.stateMessage)
+                            .foregroundStyle(EnsembleDesign.Color.secondaryText)
+                    }
+                    if let tertiary, !tertiary.isEmpty {
+                        Text(tertiary)
+                            .font(EnsembleDesign.Typography.rowSecondary)
+                            .foregroundStyle(EnsembleDesign.Color.secondaryText)
+                    }
+                    extraContent()
+                }
+                .multilineTextAlignment(alignment == .center ? .center : .leading)
             } compactActions: {
                 PlaybackActionRow(
                     horizontalPadding: TrackListLayoutMetrics.rowHorizontalPadding,
@@ -630,21 +610,54 @@ extension MediaDetailSurface {
                     play: play,
                     shuffle: shuffle
                 ) {
-                    EmptyView()
+                    radioButton
                 }
             } wideActions: { availableWidth in
                 AdaptivePlaybackActionRow(
                     availableWidth: availableWidth,
                     isDisabled: isDisabled,
-                    includesExtraActions: false,
+                    includesExtraActions: radio != nil,
                     play: play,
                     shuffle: shuffle
                 ) {
-                    EmptyView()
+                    radioButton
                 }
                 .padding(.bottom, EnsembleDesign.Spacing.lg)
             }
-            .padding(.bottom, bottomPadding)
+            .background(TitleOffsetTracker(coordinateSpace: DetailScreen<EmptyView, EmptyView>.scrollSpace))
+        }
+
+        @ViewBuilder
+        private var titleView: some View {
+            if let titleDestination {
+                NavigationLink {
+                    titleDestination
+                } label: {
+                    HStack(spacing: EnsembleDesign.Spacing.xs) {
+                        Text(title)
+                            .font(EnsembleDesign.Typography.sectionTitle)
+                        Image(systemName: EnsembleDesign.Icon.externalLink)
+                            .font(EnsembleDesign.Typography.rowSecondary)
+                    }
+                    .foregroundStyle(EnsembleDesign.Color.accent)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(.isHeader)
+            } else {
+                Text(title)
+                    .font(EnsembleDesign.Typography.sectionTitle)
+                    .accessibilityAddTraits(.isHeader)
+            }
+        }
+
+        @ViewBuilder
+        private var radioButton: some View {
+            if let radio {
+                Button(action: radio) {
+                    IconActionLabel(systemImage: EnsembleDesign.Icon.radio)
+                }
+                .mediaDetailActionButtonStyle(role: .secondary)
+            }
         }
     }
 
@@ -652,81 +665,53 @@ extension MediaDetailSurface {
     struct SymbolArtwork: View {
         let systemImage: String
         let foregroundColor: Color
-        let backgroundColor: Color
-        let dimension: CGFloat
-        let iconSize: CGFloat
-
-        init(
-            systemImage: String,
-            foregroundColor: Color,
-            backgroundColor: Color,
-            dimension: CGFloat = EnsembleScaffold.Favorites.heroArtworkDimension,
-            iconSize: CGFloat = EnsembleScaffold.Favorites.heroIconSize
-        ) {
-            self.systemImage = systemImage
-            self.foregroundColor = foregroundColor
-            self.backgroundColor = backgroundColor
-            self.dimension = dimension
-            self.iconSize = iconSize
-        }
+        private let dimension = EnsembleScaffold.DetailSurface.symbolArtworkDimension
 
         var body: some View {
             ZStack {
                 RoundedRectangle(cornerRadius: ArtworkCornerRadius.square(for: dimension), style: .continuous)
-                    .fill(backgroundColor)
+                    .fill(foregroundColor.opacity(EnsembleScaffold.DetailSurface.symbolBackgroundOpacity))
 
                 Image(systemName: systemImage)
-                    .font(.system(size: iconSize))
+                    .font(.system(size: EnsembleScaffold.DetailSurface.symbolIconSize))
                     .foregroundColor(foregroundColor)
             }
             .frame(width: dimension, height: dimension)
-            .mediaDetailArtworkShadow()
+            .elevation(.resting)
         }
     }
 
     struct Header<
-        TopContent: View,
         Artwork: View,
         Metadata: View,
         CompactActions: View,
         WideActions: View
     >: View {
+        @Environment(\.dynamicTypeSize) private var dynamicTypeSize
         @Environment(\.nativeTrackListHeaderWidth) private var nativeTrackListHeaderWidth
         @State private var containerWidth: CGFloat = 0
 
-        private let wideLayoutThreshold: CGFloat
         private let artworkWidth: CGFloat
-        private let horizontalPadding: CGFloat
+        private let horizontalPadding = EnsembleScaffold.DetailSurface.headerPadding
         private let topPadding: CGFloat
         private let bottomPadding: CGFloat
-        private let topContentVerticalPadding: CGFloat
-        @ViewBuilder private let topContent: () -> TopContent
         @ViewBuilder private let artwork: () -> Artwork
         private let metadata: (HorizontalAlignment) -> Metadata
         @ViewBuilder private let compactActions: () -> CompactActions
         private let wideActions: (CGFloat) -> WideActions
 
         init(
-            wideLayoutThreshold: CGFloat = EnsembleScaffold.DetailSurface.wideHeaderThreshold,
             artworkWidth: CGFloat,
-            horizontalPadding: CGFloat = EnsembleScaffold.DetailSurface.headerPadding,
-            verticalPadding: CGFloat = EnsembleScaffold.DetailSurface.headerPadding,
-            topPadding: CGFloat? = nil,
-            bottomPadding: CGFloat? = nil,
-            topContentVerticalPadding: CGFloat = 0,
-            @ViewBuilder topContent: @escaping () -> TopContent,
+            topPadding: CGFloat = EnsembleScaffold.DetailSurface.headerPadding,
+            bottomPadding: CGFloat = EnsembleScaffold.DetailSurface.headerPadding,
             @ViewBuilder artwork: @escaping () -> Artwork,
             metadata: @escaping (HorizontalAlignment) -> Metadata,
             @ViewBuilder compactActions: @escaping () -> CompactActions,
             wideActions: @escaping (CGFloat) -> WideActions
         ) {
-            self.wideLayoutThreshold = wideLayoutThreshold
             self.artworkWidth = artworkWidth
-            self.horizontalPadding = horizontalPadding
-            self.topPadding = topPadding ?? verticalPadding
-            self.bottomPadding = bottomPadding ?? verticalPadding
-            self.topContentVerticalPadding = topContentVerticalPadding
-            self.topContent = topContent
+            self.topPadding = topPadding
+            self.bottomPadding = bottomPadding
             self.artwork = artwork
             self.metadata = metadata
             self.compactActions = compactActions
@@ -734,42 +719,18 @@ extension MediaDetailSurface {
         }
 
         var body: some View {
-            VStack(spacing: EnsembleDesign.Spacing.none) {
-                topSpacer
-                topContent()
-                    .padding(.vertical, topContentVerticalPadding)
-                adaptiveBody
-            }
-            .background {
-                GeometryReader { geometry in
-                    Color.clear
-                        .onAppear {
-                            updateContainerWidth(geometry.size.width)
-                        }
-                        .onChange(of: geometry.size.width) { newWidth in
-                            updateContainerWidth(newWidth)
-                        }
-                }
-            }
-        }
-
-        @ViewBuilder
-        private var topSpacer: some View {
-            if topPadding > 0 {
-                Color.clear
-                    .frame(maxWidth: .infinity)
-                    .frame(height: topPadding)
-            }
-        }
-
-        private var adaptiveBody: some View {
             Group {
-                if effectiveContainerWidth >= wideLayoutThreshold {
+                if effectiveContainerWidth >= EnsembleScaffold.DetailSurface.wideHeaderThreshold,
+                    !dynamicTypeSize.isAccessibilitySize
+                {
                     wideHeader
                 } else {
                     compactHeader
                 }
             }
+            .padding(.top, topPadding)
+            .frame(maxWidth: .infinity)
+            .measuredWidth(onChange: updateContainerWidth)
         }
 
         private var compactHeader: some View {
@@ -842,10 +803,6 @@ extension MediaDetailSurface {
 }
 
 extension View {
-    func mediaDetailArtworkShadow() -> some View {
-        ensembleArtworkShadow()
-    }
-
     @ViewBuilder
     func mediaDetailActionButtonStyle(role: MediaDetailSurface<EmptyView>.ActionRole) -> some View {
         if #available(iOS 26, macOS 26, *) {

@@ -1,31 +1,36 @@
 import EnsembleDesignTokens
 import EnsembleCore
+import EnsembleSupport
 import SwiftUI
 
-#if canImport(UIKit)
+#if canImport(UIKit) && !os(tvOS)
 import UIKit
 
 // MARK: - Queue Item Cell
 
-public class QueueItemCell: UITableViewCell {
+/// The row's actions button: a 20-point glyph with a 44-point-wide, full-row-height touch area, so a
+/// near miss opens the menu rather than selecting (playing) the row.
+private final class QueueRowActionsButton: UIButton {
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        guard let rowHeight = superview?.bounds.height else { return super.point(inside: point, with: event) }
+        let horizontalReach = max(0, (44 - bounds.width) / 2)
+        let verticalReach = max(0, (rowHeight - bounds.height) / 2)
+        return bounds.insetBy(dx: -horizontalReach, dy: -verticalReach).contains(point)
+    }
+}
+
+/// One queue or history row. Its identity is the queue item; its content and
+/// artwork come from the shared track row model.
+final class QueueItemCell: UITableViewCell {
     private let artworkImageView = UIImageView()
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
-    private let durationLabel = UILabel()
-    private let playingIndicator = UIImageView()
     private let autoplayIndicator = UIImageView()
-    private let contextMenuButton = UIButton(type: .system)
-
-    private var titleLeadingConstraint: NSLayoutConstraint?
-    private var subtitleLeadingConstraint: NSLayoutConstraint?
-    private var currentItemID: String?
-    private var artworkLoadTask: Task<Void, Never>?
+    private let contextMenuButton = QueueRowActionsButton(type: .system)
     private var autoplayWidthConstraint: NSLayoutConstraint?
-    /// Monotonically increasing counter to guard against stale artwork loads.
-    /// Each configure() increments this; the async artwork task checks its
-    /// captured generation matches before assigning the image.
-    private var configureGeneration: UInt = 0
-    
+    private let artwork = TrackCellArtwork()
+    private var isAutoplay = false
+
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         setupViews()
@@ -56,19 +61,7 @@ public class QueueItemCell: UITableViewCell {
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(subtitleLabel)
         
-        durationLabel.isHidden = true
-        durationLabel.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(durationLabel)
-        
-        playingIndicator.image = UIImage(systemName: EnsembleDesign.Icon.speakerPlaying)
-        playingIndicator.tintColor = .systemBlue
-        playingIndicator.contentMode = .scaleAspectFit
-        playingIndicator.translatesAutoresizingMaskIntoConstraints = false
-        playingIndicator.isHidden = true
-        contentView.addSubview(playingIndicator)
-        
         autoplayIndicator.image = UIImage(systemName: EnsembleDesign.Icon.generatedBadge)
-        autoplayIndicator.tintColor = .systemPurple
         autoplayIndicator.contentMode = .scaleAspectFit
         autoplayIndicator.translatesAutoresizingMaskIntoConstraints = false
         autoplayIndicator.isHidden = true
@@ -85,118 +78,76 @@ public class QueueItemCell: UITableViewCell {
         self.autoplayWidthConstraint = widthConstraint
         
         NSLayoutConstraint.activate([
-            artworkImageView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: TrackListLayoutMetrics.queueHorizontalGutter),
+            artworkImageView.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
             artworkImageView.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             artworkImageView.widthAnchor.constraint(equalToConstant: TrackListLayoutMetrics.standardArtworkDimension),
             artworkImageView.heightAnchor.constraint(equalToConstant: TrackListLayoutMetrics.standardArtworkDimension),
             
             titleLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: TrackListLayoutMetrics.defaultTitleTopPadding),
-            // Title expands until it hits autoplay indicator (which is pinned right to duration)
+            titleLabel.leadingAnchor.constraint(equalTo: artworkImageView.trailingAnchor, constant: TrackListLayoutMetrics.rowInterItemSpacing),
+            // The title runs up to the autoplay badge, which sits before the actions button.
             titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: autoplayIndicator.leadingAnchor, constant: -TrackListLayoutMetrics.rowTightAccessoryGap),
             
             subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: TrackListLayoutMetrics.primarySecondaryTextSpacing),
+            subtitleLabel.leadingAnchor.constraint(equalTo: artworkImageView.trailingAnchor, constant: TrackListLayoutMetrics.rowInterItemSpacing),
             subtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: contextMenuButton.leadingAnchor, constant: -TrackListLayoutMetrics.rowAccessoryGap),
-            
-            playingIndicator.trailingAnchor.constraint(equalTo: contextMenuButton.leadingAnchor, constant: -TrackListLayoutMetrics.rowInterItemSpacing),
-            playingIndicator.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
-            playingIndicator.widthAnchor.constraint(equalToConstant: TrackListLayoutMetrics.queueDragHandleDimension),
-            playingIndicator.heightAnchor.constraint(equalToConstant: TrackListLayoutMetrics.queueDragHandleDimension),
             
             autoplayIndicator.trailingAnchor.constraint(equalTo: contextMenuButton.leadingAnchor, constant: -TrackListLayoutMetrics.rowAccessoryGap),
             autoplayIndicator.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
             autoplayIndicator.heightAnchor.constraint(equalToConstant: TrackListLayoutMetrics.queueGeneratedBadgeDimension),
             widthConstraint,
             
-            contextMenuButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -TrackListLayoutMetrics.rowTightAccessoryGap),
+            contextMenuButton.trailingAnchor.constraint(
+                equalTo: contentView.layoutMarginsGuide.trailingAnchor,
+                constant: -TrackListLayoutMetrics.rowTightAccessoryGap),
             contextMenuButton.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             contextMenuButton.widthAnchor.constraint(equalToConstant: TrackListLayoutMetrics.queueDragHandleDimension),
             contextMenuButton.heightAnchor.constraint(equalToConstant: TrackListLayoutMetrics.queueDragHandleDimension)
         ])
     }
     
-    public func configure(
+    func configure(
         with item: QueueItem,
-        isPlaying: Bool,
+        content: TrackRowContent,
+        autoplayColor: UIColor,
         artworkLoader: ArtworkLoaderProtocol,
-        contextMenu: UIMenu?
+        contextMenu: @escaping (@escaping () -> UIContextMenuInteraction?) -> UIMenu?
     ) {
-        let track = item.track
-        titleLabel.text = track.title
-        
-        // Autoplay styling
-        let isAutoplay = item.source == .autoplay
-        titleLabel.textColor = isAutoplay ? .systemPurple : .label
+        titleLabel.text = content.title
+        subtitleLabel.text = content.subtitle
+
+        isAutoplay = item.source == .autoplay
+        applyAutoplayColor(autoplayColor)
         autoplayIndicator.isHidden = !isAutoplay
-        autoplayWidthConstraint?.constant = isAutoplay ? 14 : 0
-        
-        // Remove old constraints
-        titleLeadingConstraint?.isActive = false
-        subtitleLeadingConstraint?.isActive = false
-        
-        // Configure leading constraint
-        let leadingAnchor = artworkImageView.trailingAnchor
-        let constant = TrackListLayoutMetrics.rowInterItemSpacing
-        
-        titleLeadingConstraint = titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: constant)
-        subtitleLeadingConstraint = subtitleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: constant)
-        
-        titleLeadingConstraint?.isActive = true
-        subtitleLeadingConstraint?.isActive = true
-        
-        var subtitleParts: [String] = []
-        if let artist = track.artistName {
-            subtitleParts.append(artist)
-        }
-        subtitleLabel.text = subtitleParts.joined(separator: " · ")
-        
-        durationLabel.text = nil
-        durationLabel.isHidden = true
-        playingIndicator.isHidden = !isPlaying
+        autoplayWidthConstraint?.constant = isAutoplay ? TrackListLayoutMetrics.queueGeneratedBadgeDimension : 0
 
-        contextMenuButton.menu = contextMenu
-        contextMenuButton.isHidden = contextMenu == nil
-        
-        // Load artwork — increment generation so stale loads are discarded
-        configureGeneration &+= 1
-        let expectedGeneration = configureGeneration
-
-        if currentItemID != item.id {
-            currentItemID = item.id
-            artworkImageView.image = nil
-            artworkImageView.backgroundColor = UIColor.systemGray5
-
-            // Cancel any previous artwork load task
-            artworkLoadTask?.cancel()
-
-            artworkLoadTask = Task { @MainActor in
-                let image = await TrackArtworkThumbnailLoader.image(
-                    for: track,
-                    artworkLoader: artworkLoader
-                ) {
-                    self.configureGeneration == expectedGeneration
-                }
-
-                if self.configureGeneration == expectedGeneration {
-                    self.artworkImageView.image = image
-                }
+        // Resolved when the menu opens: a drag reorder moves cells without reconfiguring them.
+        contextMenuButton.menu = UIMenu(children: [
+            UIDeferredMenuElement.uncached { [weak contextMenuButton] completion in
+                completion(contextMenu { contextMenuButton?.contextMenuInteraction }?.children ?? [])
             }
+        ])
+        contextMenuButton.isHidden = contextMenu { nil } == nil
+
+        artwork.show(item.track, artworkLoader: artworkLoader) { [weak artworkImageView] image in
+            artworkImageView?.image = image
         }
     }
     
-    public override func prepareForReuse() {
+    func applyAutoplayColor(_ color: UIColor) {
+        autoplayIndicator.tintColor = color
+        titleLabel.textColor = isAutoplay ? color : .label
+    }
+
+    override func prepareForReuse() {
         super.prepareForReuse()
-        artworkLoadTask?.cancel()
-        artworkLoadTask = nil
-        currentItemID = nil
-        titleLeadingConstraint?.isActive = false
-        subtitleLeadingConstraint?.isActive = false
+        // Keep the image: the next configure replaces it.
+        artwork.reset()
         contextMenuButton.menu = nil
     }
 
     func prepareArtworkRetry() -> Bool {
-        guard artworkImageView.image == nil else { return false }
-        currentItemID = nil
-        return true
+        artwork.prepareRetry(hasImage: artworkImageView.image != nil)
     }
 }
 
@@ -214,8 +165,8 @@ private final class QueueMoreItemsCell: UITableViewCell {
         contentView.addSubview(moreLabel)
 
         NSLayoutConstraint.activate([
-            moreLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: TrackListLayoutMetrics.queueHorizontalGutter),
-            moreLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -TrackListLayoutMetrics.queueHorizontalGutter),
+            moreLabel.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
+            moreLabel.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor),
             moreLabel.centerYAnchor.constraint(equalTo: contentView.centerYAnchor)
         ])
     }
@@ -231,43 +182,127 @@ private final class QueueMoreItemsCell: UITableViewCell {
     }
 }
 
+private final class QueueEndOfRecommendationsCell: UITableViewCell {
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+        selectionStyle = .none
+        separatorInset = UIEdgeInsets(top: 0, left: .greatestFiniteMagnitude, bottom: 0, right: 0)
+
+        let icon = UIImageView(image: UIImage(systemName: EnsembleDesign.Icon.playlist))
+        icon.tintColor = .secondaryLabel
+        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(
+            pointSize: EnsembleScaffold.NowPlaying.smallIconSize
+        )
+        icon.contentMode = .scaleAspectFit
+
+        let label = UILabel()
+        label.text = String(localized: "End of recommendations")
+        label.font = .systemFont(ofSize: TrackListLayoutMetrics.nativeSecondaryFontSize, weight: .regular)
+        label.textColor = .secondaryLabel
+
+        let stack = UIStackView(arrangedSubviews: [icon, label])
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.spacing = EnsembleDesign.Spacing.chipVertical
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+        ])
+
+        isAccessibilityElement = true
+        accessibilityLabel = label.text
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+}
+
+private final class QueueSectionHeaderView: UITableViewHeaderFooterView {
+    private let titleLabel = UILabel()
+
+    override init(reuseIdentifier: String?) {
+        super.init(reuseIdentifier: reuseIdentifier)
+        backgroundConfiguration = .clear()
+        contentView.backgroundColor = .clear
+
+        titleLabel.font = .systemFont(ofSize: TrackListLayoutMetrics.nativeSecondaryFontSize, weight: .bold)
+        titleLabel.textColor = .secondaryLabel
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(titleLabel)
+
+        NSLayoutConstraint.activate([
+            titleLabel.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
+            titleLabel.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+            titleLabel.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(title: String) {
+        titleLabel.text = title
+    }
+}
+
 // MARK: - Queue Table View
 
 public struct QueueTableView: UIViewRepresentable {
     let queueItems: [QueueItem]
     let hiddenQueueItemCount: Int
+    let showsEndOfRecommendations: Bool
     let history: [QueueItem]
     let showHistory: Bool
-    let currentQueueIndex: Int
+    let rowContentInset: CGFloat
     let onItemTap: (QueueItem, Int) -> Void
     let onHistoryTap: (QueueItem, Int) -> Void  // Called when tapping a history item (item, historyIndex)
     let interactionModel: TrackRowInteractionModel
-    let onRemoveFromQueue: (Int) -> Void
+    let onRemoveFromQueue: (String) -> Bool
+    let swipeLayout: TrackSwipeLayout
+    let onDrawerDismiss: (() -> Void)?
+    let playlistRemoval: (PlaylistQueueOrigin?, Track) -> NowPlayingViewModel.PlaylistRemoval?
     let onMoveItem: (String, Int, Int, QueueItemSource?) -> Void
 
-    @Environment(\.dependencies) private var dependencies
+    @Environment(DependencyContainer.self) private var dependencies
+    @Environment(\.nowPlayingAccentColor) private var nowPlayingAccentColor
 
     public init(
         queueItems: [QueueItem],
         hiddenQueueItemCount: Int,
+        showsEndOfRecommendations: Bool = false,
         history: [QueueItem],
         showHistory: Bool,
-        currentQueueIndex: Int,
+        rowContentInset: CGFloat,
         onItemTap: @escaping (QueueItem, Int) -> Void,
         onHistoryTap: @escaping (QueueItem, Int) -> Void,
         interactionModel: TrackRowInteractionModel,
-        onRemoveFromQueue: @escaping (Int) -> Void,
+        onRemoveFromQueue: @escaping (String) -> Bool,
+        swipeLayout: TrackSwipeLayout,
+        onDrawerDismiss: (() -> Void)?,
+
+        playlistRemoval: @escaping (PlaylistQueueOrigin?, Track) -> NowPlayingViewModel.PlaylistRemoval?,
         onMoveItem: @escaping (String, Int, Int, QueueItemSource?) -> Void
     ) {
         self.queueItems = queueItems
         self.hiddenQueueItemCount = hiddenQueueItemCount
+        self.showsEndOfRecommendations = showsEndOfRecommendations
         self.history = history
         self.showHistory = showHistory
-        self.currentQueueIndex = currentQueueIndex
+        self.rowContentInset = rowContentInset
         self.onItemTap = onItemTap
         self.onHistoryTap = onHistoryTap
         self.interactionModel = interactionModel
         self.onRemoveFromQueue = onRemoveFromQueue
+        self.swipeLayout = swipeLayout
+        self.onDrawerDismiss = onDrawerDismiss
+        self.playlistRemoval = playlistRemoval
         self.onMoveItem = onMoveItem
     }
     
@@ -280,90 +315,116 @@ public struct QueueTableView: UIViewRepresentable {
         tableView.dropDelegate = context.coordinator
         tableView.register(QueueItemCell.self, forCellReuseIdentifier: "QueueItemCell")
         tableView.register(QueueMoreItemsCell.self, forCellReuseIdentifier: "QueueMoreItemsCell")
-        tableView.separatorStyle = .singleLine
-        tableView.separatorInset = UIEdgeInsets(
-            top: 0,
-            left: TrackListLayoutMetrics.queueHorizontalGutter,
-            bottom: 0,
-            right: TrackListLayoutMetrics.queueHorizontalGutter
+        tableView.register(
+            QueueEndOfRecommendationsCell.self,
+            forCellReuseIdentifier: "QueueEndOfRecommendationsCell"
         )
+        tableView.register(QueueSectionHeaderView.self, forHeaderFooterViewReuseIdentifier: "QueueSectionHeaderView")
+        tableView.separatorStyle = .singleLine
         tableView.separatorColor = TrackListLayoutMetrics.nativeSeparatorColor
         tableView.backgroundColor = .clear
         tableView.isScrollEnabled = true // Table manages its own scrolling
         tableView.dragInteractionEnabled = true
-        tableView.setEditing(true, animated: false)
-        tableView.allowsSelectionDuringEditing = true
+        tableView.panGestureRecognizer.addTarget(
+            context.coordinator, action: #selector(Coordinator.handleDrawerPan(_:))
+        )
         tableView.contentInsetAdjustmentBehavior = .never
+        if #available(iOS 26.0, *) {
+            tableView.topEdgeEffect.style = .soft
+            tableView.bottomEdgeEffect.style = .soft
+        }
+        tableView.accessibilityIdentifier = "nowPlaying.queue.table"
         context.coordinator.tableView = tableView
         return tableView
     }
     
     public func updateUIView(_ tableView: UITableView, context: Context) {
-        // Update coordinator state
-        let dataChanged = context.coordinator.queueItems.count != queueItems.count ||
-            !zip(context.coordinator.queueItems, queueItems).allSatisfy { $0.id == $1.id } ||
-            context.coordinator.hiddenQueueItemCount != hiddenQueueItemCount ||
-            context.coordinator.history.count != history.count ||
-            !zip(context.coordinator.history, history).allSatisfy { $0.id == $1.id } ||
-            context.coordinator.showHistory != showHistory
-        
-        let currentIndexChanged = context.coordinator.currentQueueIndex != currentQueueIndex
-        
+        let margins = NSDirectionalEdgeInsets(top: 0, leading: rowContentInset, bottom: 0, trailing: rowContentInset)
+        if context.coordinator.appliedRowContentInset != rowContentInset
+            || tableView.directionalLayoutMargins != margins
+        {
+            context.coordinator.appliedRowContentInset = rowContentInset
+            tableView.directionalLayoutMargins = margins
+            tableView.separatorInset = UIEdgeInsets(top: 0, left: rowContentInset, bottom: 0, right: rowContentInset)
+            for cell in tableView.visibleCells { cell.contentView.directionalLayoutMargins = margins }
+            for section in 0..<tableView.numberOfSections {
+                tableView.headerView(forSection: section)?.contentView.directionalLayoutMargins = margins
+            }
+        }
+        // Rows are queue items, so duplicates of one track stay distinct. Added,
+        // removed or moved rows reload the table.
+        let dataChanged: Bool
+        if context.coordinator.showHistory != showHistory {
+            dataChanged = true
+        } else if showHistory {
+            dataChanged = !arraysShareStorage(context.coordinator.history, history) &&
+                context.coordinator.history != history
+        } else {
+            dataChanged = (!arraysShareStorage(context.coordinator.queueItems, queueItems) &&
+                context.coordinator.queueItems != queueItems) ||
+                context.coordinator.hiddenQueueItemCount != hiddenQueueItemCount
+                || context.coordinator.showsEndOfRecommendations != showsEndOfRecommendations
+        }
+
         context.coordinator.queueItems = queueItems
         context.coordinator.hiddenQueueItemCount = hiddenQueueItemCount
+        context.coordinator.showsEndOfRecommendations = showsEndOfRecommendations
         context.coordinator.history = history
         context.coordinator.showHistory = showHistory
-        context.coordinator.currentQueueIndex = currentQueueIndex
         context.coordinator.onItemTap = onItemTap
         context.coordinator.onHistoryTap = onHistoryTap
         context.coordinator.interactionModel = interactionModel
         context.coordinator.onRemoveFromQueue = onRemoveFromQueue
+        context.coordinator.swipeLayout = swipeLayout
+        context.coordinator.onDrawerDismiss = onDrawerDismiss
+        context.coordinator.playlistRemoval = playlistRemoval
         context.coordinator.onMoveItem = onMoveItem
         context.coordinator.artworkLoader = dependencies.artworkLoader
-        if tableView.isEditing == showHistory {
-            tableView.setEditing(!showHistory, animated: false)
+        let accentChanged = context.coordinator.autoplayAccentColor != nowPlayingAccentColor
+        if accentChanged {
+            context.coordinator.autoplayAccentColor = nowPlayingAccentColor
+            context.coordinator.autoplayTintColor = UIColor(nowPlayingAccentColor)
         }
-        
-        // Rebuild sections
-        context.coordinator.rebuildSections()
-        
+
         if dataChanged {
-            tableView.reloadData()
-        } else if currentIndexChanged {
-            // Only update visible cells
-            tableView.visibleCells.forEach { cell in
-                if let queueCell = cell as? QueueItemCell,
-                   let indexPath = tableView.indexPath(for: cell),
-                   !context.coordinator.isMoreRow(indexPath),
-                   let item = context.coordinator.item(at: indexPath) {
-                    let absoluteIndex = context.coordinator.absoluteQueueIndex(for: indexPath)
-                    let isPlaying = absoluteIndex == currentQueueIndex
-                    queueCell.configure(
-                        with: item,
-                        isPlaying: isPlaying,
-                        artworkLoader: dependencies.artworkLoader,
-                        contextMenu: context.coordinator.contextMenu(for: item.track, absoluteIndex: absoluteIndex)
-                    )
-                }
+            let shownSections = context.coordinator.sections
+            context.coordinator.rebuildSections()
+            let hasSameRows = shownSections.elementsEqual(context.coordinator.sections) {
+                $0.type == $1.type && $0.items.map(\.id) == $1.items.map(\.id)
             }
+            if hasSameRows {
+                // Only song details changed, such as a rating. A reload would close a row's open menu.
+                context.coordinator.reconfigureVisibleRows(in: tableView)
+            } else {
+                tableView.reloadData()
+            }
+        } else if accentChanged {
+            context.coordinator.updateAutoplayTint(in: tableView)
         }
     }
     
     public func makeCoordinator() -> Coordinator {
-        Coordinator(
+        let coordinator = Coordinator(
             queueItems: queueItems,
             hiddenQueueItemCount: hiddenQueueItemCount,
+            showsEndOfRecommendations: showsEndOfRecommendations,
             history: history,
             showHistory: showHistory,
-            currentQueueIndex: currentQueueIndex,
             onItemTap: onItemTap,
             onHistoryTap: onHistoryTap,
             interactionModel: interactionModel,
             onRemoveFromQueue: onRemoveFromQueue,
+            swipeLayout: swipeLayout,
+            onDrawerDismiss: onDrawerDismiss,
+            toastCenter: dependencies.toastCenter,
+            playlistRemoval: playlistRemoval,
             onMoveItem: onMoveItem,
             artworkLoader: dependencies.artworkLoader,
-            shareService: dependencies.shareService
+            shareService: dependencies.shareService,
+            autoplayAccentColor: nowPlayingAccentColor
         )
+        coordinator.observeArtworkRecovery(dependencies.libraryChanges)
+        return coordinator
     }
 
     // MARK: - Coordinator
@@ -371,41 +432,64 @@ public struct QueueTableView: UIViewRepresentable {
     public class Coordinator: NSObject, UITableViewDelegate, UITableViewDataSource, UITableViewDragDelegate, UITableViewDropDelegate {
         var queueItems: [QueueItem]
         var hiddenQueueItemCount: Int
+        var showsEndOfRecommendations: Bool
         var history: [QueueItem]
         var showHistory: Bool
-        var currentQueueIndex: Int
         var onItemTap: (QueueItem, Int) -> Void
         var onHistoryTap: (QueueItem, Int) -> Void
         var interactionModel: TrackRowInteractionModel
-        var onRemoveFromQueue: (Int) -> Void
+        var onRemoveFromQueue: (String) -> Bool
+        var swipeLayout: TrackSwipeLayout
+        var onDrawerDismiss: (() -> Void)?
+        let toastCenter: ToastCenter
+        private var drawerPanStartedAtTop = false
+        var playlistRemoval: (PlaylistQueueOrigin?, Track) -> NowPlayingViewModel.PlaylistRemoval?
         var onMoveItem: (String, Int, Int, QueueItemSource?) -> Void
         var artworkLoader: ArtworkLoaderProtocol
         var shareService: ShareService
+        var autoplayAccentColor: Color
+        var autoplayTintColor: UIColor
 
         var sections: [QueueSection] = []
         weak var tableView: UITableView?
+        var appliedRowContentInset: CGFloat?
         private let reorderFeedback = UISelectionFeedbackGenerator()
         private var lastReorderFeedbackIndexPath: IndexPath?
-        private var artworkRecoveryObserver: NSObjectProtocol?
+        private var artworkRecoveryObserver: StreamSubscription?
 
         struct QueueSection {
             let type: SectionType
             let items: [QueueItem]
 
-            enum SectionType {
+            enum SectionType: Equatable {
                 case history
                 case upNext
                 case continuePlaying
                 case autoplay
                 case more(Int)
+                case endOfRecommendations
 
-                var title: String {
+                var isNonTrack: Bool {
                     switch self {
-                    case .history: return "History"
+                    case .more, .endOfRecommendations: true
+                    case .history, .upNext, .continuePlaying, .autoplay: false
+                    }
+                }
+
+                var moveSource: QueueItemSource? {
+                    switch self {
+                    case .upNext: .upNext
+                    case .continuePlaying: .continuePlaying
+                    case .history, .autoplay, .more, .endOfRecommendations: nil
+                    }
+                }
+
+                var headerTitle: String? {
+                    switch self {
                     case .upNext: return "Up Next"
                     case .continuePlaying: return "Continue Playing"
                     case .autoplay: return "Autoplay"
-                    case .more: return ""
+                    case .history, .more, .endOfRecommendations: return nil
                     }
                 }
             }
@@ -414,43 +498,47 @@ public struct QueueTableView: UIViewRepresentable {
         init(
             queueItems: [QueueItem],
             hiddenQueueItemCount: Int,
+            showsEndOfRecommendations: Bool,
             history: [QueueItem],
             showHistory: Bool,
-            currentQueueIndex: Int,
             onItemTap: @escaping (QueueItem, Int) -> Void,
             onHistoryTap: @escaping (QueueItem, Int) -> Void,
             interactionModel: TrackRowInteractionModel,
-            onRemoveFromQueue: @escaping (Int) -> Void,
+            onRemoveFromQueue: @escaping (String) -> Bool,
+            swipeLayout: TrackSwipeLayout,
+            onDrawerDismiss: (() -> Void)?,
+            toastCenter: ToastCenter,
+            playlistRemoval: @escaping (PlaylistQueueOrigin?, Track) -> NowPlayingViewModel.PlaylistRemoval?,
             onMoveItem: @escaping (String, Int, Int, QueueItemSource?) -> Void,
             artworkLoader: ArtworkLoaderProtocol,
-            shareService: ShareService
+            shareService: ShareService,
+            autoplayAccentColor: Color
         ) {
             self.queueItems = queueItems
             self.hiddenQueueItemCount = hiddenQueueItemCount
+            self.showsEndOfRecommendations = showsEndOfRecommendations
             self.history = history
             self.showHistory = showHistory
-            self.currentQueueIndex = currentQueueIndex
             self.onItemTap = onItemTap
             self.onHistoryTap = onHistoryTap
             self.interactionModel = interactionModel
             self.onRemoveFromQueue = onRemoveFromQueue
+            self.swipeLayout = swipeLayout
+            self.onDrawerDismiss = onDrawerDismiss
+            self.toastCenter = toastCenter
+            self.playlistRemoval = playlistRemoval
             self.onMoveItem = onMoveItem
             self.artworkLoader = artworkLoader
             self.shareService = shareService
+            self.autoplayAccentColor = autoplayAccentColor
+            self.autoplayTintColor = UIColor(autoplayAccentColor)
             super.init()
             rebuildSections()
-            artworkRecoveryObserver = NotificationCenter.default.addObserver(
-                forName: ArtworkLoader.serversBecameAvailable,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                self?.retryFailedArtwork()
-            }
         }
 
-        deinit {
-            if let artworkRecoveryObserver {
-                NotificationCenter.default.removeObserver(artworkRecoveryObserver)
+        func observeArtworkRecovery(_ libraryChanges: LibraryChanges) {
+            artworkRecoveryObserver = libraryChanges.events([.artworkServersAvailable]).observe(self) { coordinator, _ in
+                coordinator.retryFailedArtwork()
             }
         }
 
@@ -488,6 +576,9 @@ public struct QueueTableView: UIViewRepresentable {
                 if hiddenQueueItemCount > 0 {
                     sections.append(QueueSection(type: .more(hiddenQueueItemCount), items: []))
                 }
+                if showsEndOfRecommendations {
+                    sections.append(QueueSection(type: .endOfRecommendations, items: []))
+                }
             }
         }
         
@@ -517,7 +608,7 @@ public struct QueueTableView: UIViewRepresentable {
         
         public func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
             guard let section = self.section(at: section) else { return 0 }
-            if case .more = section.type {
+            if section.type.isNonTrack {
                 return 1
             }
             return section.items.count
@@ -529,21 +620,44 @@ public struct QueueTableView: UIViewRepresentable {
             }
             if case let .more(hiddenCount) = section.type {
                 let cell = tableView.dequeueReusableCell(withIdentifier: "QueueMoreItemsCell", for: indexPath) as! QueueMoreItemsCell
+                cell.contentView.directionalLayoutMargins = tableView.directionalLayoutMargins
                 cell.configure(hiddenCount: hiddenCount)
                 return cell
             }
+            if case .endOfRecommendations = section.type {
+                return tableView.dequeueReusableCell(
+                    withIdentifier: "QueueEndOfRecommendationsCell", for: indexPath
+                )
+            }
 
             let cell = tableView.dequeueReusableCell(withIdentifier: "QueueItemCell", for: indexPath) as! QueueItemCell
-            guard let item = item(at: indexPath) else { return cell }
-            let absoluteIndex = absoluteQueueIndex(for: indexPath)
-            let isPlaying = absoluteIndex == currentQueueIndex
+            cell.contentView.directionalLayoutMargins = tableView.directionalLayoutMargins
+            configure(cell, at: indexPath)
+            return cell
+        }
+
+        func reconfigureVisibleRows(in tableView: UITableView) {
+            for indexPath in tableView.indexPathsForVisibleRows ?? [] {
+                guard let cell = tableView.cellForRow(at: indexPath) as? QueueItemCell else { continue }
+                configure(cell, at: indexPath)
+            }
+        }
+
+        func updateAutoplayTint(in tableView: UITableView) {
+            for cell in tableView.visibleCells {
+                (cell as? QueueItemCell)?.applyAutoplayColor(autoplayTintColor)
+            }
+        }
+
+        private func configure(_ cell: QueueItemCell, at indexPath: IndexPath) {
+            guard let item = item(at: indexPath) else { return }
             cell.configure(
                 with: item,
-                isPlaying: isPlaying,
+                content: TrackRowContent(queueTrack: item.track),
+                autoplayColor: autoplayTintColor,
                 artworkLoader: artworkLoader,
-                contextMenu: contextMenu(for: item.track, absoluteIndex: absoluteIndex)
+                contextMenu: { [weak self] in self?.contextMenu(forItemId: item.id, interaction: $0) }
             )
-            return cell
         }
         
         public func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
@@ -551,52 +665,21 @@ public struct QueueTableView: UIViewRepresentable {
         }
         
         public func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
-            guard let sectionData = self.section(at: section) else { return nil }
-            if sectionData.items.isEmpty {
-                return nil
-            }
-            
-            let headerView = UIView()
-            headerView.backgroundColor = .clear // Transparent to show blurred background
-            
-            let label = UILabel()
-            label.text = sectionData.type.title
-            label.font = .systemFont(ofSize: TrackListLayoutMetrics.nativeSecondaryFontSize, weight: .bold)
-            label.textColor = .secondaryLabel
-            label.translatesAutoresizingMaskIntoConstraints = false
-            
-            headerView.addSubview(label)
-            
-            if case .history = sectionData.type {
-                let clockIcon = UIImageView(image: UIImage(systemName: EnsembleDesign.Icon.clock))
-                clockIcon.tintColor = .secondaryLabel
-                clockIcon.contentMode = .scaleAspectFit
-                clockIcon.translatesAutoresizingMaskIntoConstraints = false
-                headerView.addSubview(clockIcon)
-                
-                NSLayoutConstraint.activate([
-                    clockIcon.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: TrackListLayoutMetrics.queueHorizontalGutter),
-                    clockIcon.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
-                    clockIcon.widthAnchor.constraint(equalToConstant: TrackListLayoutMetrics.nativeSectionIconDimension),
-                    clockIcon.heightAnchor.constraint(equalToConstant: TrackListLayoutMetrics.nativeSectionIconDimension),
-                    
-                    label.leadingAnchor.constraint(equalTo: clockIcon.trailingAnchor, constant: TrackListLayoutMetrics.rowTightAccessoryGap),
-                    label.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
-                    label.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -TrackListLayoutMetrics.rowHorizontalPadding)
-                ])
-            } else {
-                NSLayoutConstraint.activate([
-                    label.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: TrackListLayoutMetrics.queueHorizontalGutter),
-                    label.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
-                    label.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -TrackListLayoutMetrics.rowHorizontalPadding)
-                ])
-            }
-            
+            guard let sectionData = self.section(at: section), !sectionData.items.isEmpty,
+                let title = sectionData.type.headerTitle
+            else { return nil }
+
+            let headerView =
+                tableView.dequeueReusableHeaderFooterView(withIdentifier: "QueueSectionHeaderView")
+                as! QueueSectionHeaderView
+            headerView.contentView.directionalLayoutMargins = tableView.directionalLayoutMargins
+            headerView.configure(title: title)
             return headerView
         }
         
         public func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
-            guard let section = self.section(at: section), !section.items.isEmpty else {
+            guard let section = self.section(at: section), !section.items.isEmpty, section.type.headerTitle != nil
+            else {
                 return CGFloat.leastNormalMagnitude
             }
             return 40
@@ -610,10 +693,7 @@ public struct QueueTableView: UIViewRepresentable {
         
         public func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
             tableView.deselectRow(at: indexPath, animated: true)
-            guard let section = section(at: indexPath.section) else { return }
-            if case .more = section.type {
-                return
-            }
+            guard let section = section(at: indexPath.section), !section.type.isNonTrack else { return }
             guard let item = item(at: indexPath) else { return }
 
             // Handle history items separately
@@ -627,44 +707,163 @@ public struct QueueTableView: UIViewRepresentable {
             }
         }
         
-        public func tableView(_ tableView: UITableView, editingStyleForRowAt indexPath: IndexPath) -> UITableViewCell.EditingStyle {
-            .none // We use drag handles, not delete buttons
+        @objc func handleDrawerPan(_ pan: UIPanGestureRecognizer) {
+            guard let tableView, let onDrawerDismiss else { return }
+            switch pan.state {
+            case .began:
+                drawerPanStartedAtTop = tableView.contentOffset.y + tableView.adjustedContentInset.top <= 1
+            case .ended:
+                let translation = pan.translation(in: tableView)
+                if drawerPanStartedAtTop, translation.y >= 56, translation.y > abs(translation.x) {
+                    onDrawerDismiss()
+                }
+                drawerPanStartedAtTop = false
+            case .cancelled, .failed:
+                drawerPanStartedAtTop = false
+            default:
+                break
+            }
         }
-        
-        public func tableView(_ tableView: UITableView, shouldIndentWhileEditingRowAt indexPath: IndexPath) -> Bool {
-            false
+
+        public func tableView(
+            _ tableView: UITableView, leadingSwipeActionsConfigurationForRowAt indexPath: IndexPath
+        ) -> UISwipeActionsConfiguration? {
+            guard let track = item(at: indexPath)?.track else { return nil }
+            let actions = configuredSwipeActions(swipeLayout.leading, track: track)
+            if actions.isEmpty { return nil }
+            return UISwipeActionsConfiguration(actions: actions)
         }
-        
+
+        public func tableView(
+            _ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath
+        ) -> UISwipeActionsConfiguration? {
+            guard let item = item(at: indexPath) else { return nil }
+            var actions = configuredSwipeActions(swipeLayout.trailing, track: item.track)
+            if !showHistory {
+                let remove = UIContextualAction(style: .destructive, title: String(localized: "Remove from Queue")) {
+                    [weak self] _, _, completion in
+                    completion(self?.onRemoveFromQueue(item.id) ?? false)
+                }
+                remove.image = UIImage(systemName: "minus.circle")
+                actions.insert(remove, at: 0)
+            }
+            guard !actions.isEmpty else { return nil }
+            let configuration = UISwipeActionsConfiguration(actions: actions)
+            configuration.performsFirstActionWithFullSwipe = true
+            return configuration
+        }
+
+        private func configuredSwipeActions(_ actions: [TrackSwipeAction?], track: Track) -> [UIContextualAction] {
+            NativeTrackSwipeActions.make(
+                from: actions, track: track, model: { [weak self] in self?.interactionModel },
+                toastCenter: toastCenter, dedupeNamespace: "queue-table"
+            )
+        }
+
         // MARK: - Context Menu
         
         public func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {
-            guard let section = section(at: indexPath.section) else { return nil }
-            if case .more = section.type {
-                return nil
-            }
+            guard let section = section(at: indexPath.section), !section.type.isNonTrack else { return nil }
 
             guard let item = item(at: indexPath) else { return nil }
-            let absoluteIndex = absoluteQueueIndex(for: indexPath)
-            if !isHistorySection(section), absoluteIndex == nil {
+            if !isHistorySection(section), absoluteQueueIndex(for: indexPath) == nil {
                 return nil
             }
             
-            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
-                self?.contextMenu(for: item.track, absoluteIndex: absoluteIndex)
+            let preview: UIContextMenuContentPreviewProvider = { [weak self, weak tableView] in
+                guard let tableView, let content = self?.previewContent(for: item.id, in: tableView) else { return nil }
+                return self?.opaquePreview(for: content, title: item.track.title)
+            }
+            return UIContextMenuConfiguration(identifier: item.id as NSString, previewProvider: preview) {
+                [weak self, weak tableView] _ in
+                self?.contextMenu(forItemId: item.id) { tableView?.contextMenuInteraction }
             }
         }
 
-        func contextMenu(for track: Track, absoluteIndex: Int?) -> UIMenu? {
+        public func tableView(
+            _ tableView: UITableView,
+            previewForHighlightingContextMenuWithConfiguration configuration: UIContextMenuConfiguration
+        ) -> UITargetedPreview? {
+            contextMenuPreview(in: tableView, configuration: configuration)
+        }
+
+        public func tableView(
+            _ tableView: UITableView,
+            previewForDismissingContextMenuWithConfiguration configuration: UIContextMenuConfiguration
+        ) -> UITargetedPreview? {
+            contextMenuPreview(in: tableView, configuration: configuration)
+        }
+
+        private func contextMenuPreview(
+            in tableView: UITableView, configuration: UIContextMenuConfiguration
+        ) -> UITargetedPreview? {
+            guard let id = configuration.identifier as? String,
+                let content = previewContent(for: id, in: tableView)
+            else { return nil }
+            let parameters = UIPreviewParameters()
+            let cornerRadius = min(14, max(6, content.directionalLayoutMargins.leading))
+            parameters.visiblePath = UIBezierPath(roundedRect: previewBounds(for: content), cornerRadius: cornerRadius)
+            parameters.backgroundColor = .systemBackground
+            return UITargetedPreview(view: content, parameters: parameters)
+        }
+
+        private func previewContent(for id: String, in tableView: UITableView) -> UIView? {
+            guard let indexPath = tableView.indexPathsForVisibleRows?.first(where: { item(at: $0)?.id == id }) else {
+                return nil
+            }
+            return tableView.cellForRow(at: indexPath)?.contentView
+        }
+
+        private func previewBounds(for content: UIView) -> CGRect {
+            let inset = max(0, content.directionalLayoutMargins.leading - TrackListLayoutMetrics.rowHorizontalPadding)
+            return content.bounds.insetBy(dx: inset, dy: 1)
+        }
+
+        private func opaquePreview(for content: UIView, title: String) -> UIViewController? {
+            let bounds = previewBounds(for: content)
+            guard !bounds.isEmpty else { return nil }
+            let horizontalPadding = max(
+                0, TrackListLayoutMetrics.rowHorizontalPadding - content.directionalLayoutMargins.leading
+            )
+            let size = CGSize(width: bounds.width + horizontalPadding * 2, height: bounds.height)
+            let format = UIGraphicsImageRendererFormat()
+            format.opaque = true
+            let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+                let graphics = context.cgContext
+                graphics.setFillColor(UIColor.systemBackground.resolvedColor(with: content.traitCollection).cgColor)
+                graphics.fill(CGRect(origin: .zero, size: size))
+                graphics.translateBy(x: horizontalPadding - bounds.minX, y: -bounds.minY)
+                content.layer.render(in: graphics)
+            }
+            let imageView = UIImageView(image: image)
+            imageView.isAccessibilityElement = true
+            imageView.accessibilityLabel = title
+            let controller = UIViewController()
+            controller.view = imageView
+            controller.preferredContentSize = size
+            return controller
+        }
+
+        /// Builds the menu for a row from the current queue, so it stays correct after local reorders.
+        func contextMenu(
+            forItemId itemId: String,
+            interaction: @escaping () -> UIContextMenuInteraction?
+        ) -> UIMenu? {
+            let queueIndex = showHistory ? nil : queueItems.firstIndex(where: { $0.id == itemId })
+            guard let queueItem = sections.lazy.flatMap(\.items).first(where: { $0.id == itemId }) else { return nil }
+            let track = queueItem.track
             let resolvedActions = interactionModel.resolve(for: track)
+            let removal = playlistRemoval(queueItem.playlistOrigin, track)
 
             return NativeMediaTableActionBuilder.contextMenu(
                 for: track,
                 resolvedActions: resolvedActions,
-                context: absoluteIndex == nil ? .history : .queue(canRemove: true),
-                onRemoveFromQueue: absoluteIndex.map { index in
-                    { [weak self] in
-                        self?.onRemoveFromQueue(index)
-                    }
+                context: queueIndex == nil ? .history : .queue(canRemove: true),
+                interaction: interaction,
+                onRemoveFromPlaylist: removal?.remove,
+                removeFromPlaylistTitle: removal?.origin.title,
+                onRemoveFromQueue: queueIndex.map { _ in
+                    { [weak self] in _ = self?.onRemoveFromQueue(itemId) }
                 }
             )
         }
@@ -679,15 +878,14 @@ public struct QueueTableView: UIViewRepresentable {
         // MARK: - Drag & Drop
         
         public func tableView(_ tableView: UITableView, canMoveRowAt indexPath: IndexPath) -> Bool {
-            guard !showHistory, let section = section(at: indexPath.section) else { return false }
-            if case .more = section.type {
+            guard !showHistory, let section = section(at: indexPath.section), !section.type.isNonTrack else {
                 return false
             }
             return true
         }
 
         public func tableView(_ tableView: UITableView, moveRowAt sourceIndexPath: IndexPath, to destinationIndexPath: IndexPath) {
-            guard !showHistory, !isMoreRow(sourceIndexPath) else { return }
+            guard !showHistory, !isNonTrackRow(sourceIndexPath) else { return }
             moveQueueRow(from: sourceIndexPath, to: destinationIndexPath)
         }
 
@@ -702,27 +900,22 @@ public struct QueueTableView: UIViewRepresentable {
             }
 
             guard sections.indices.contains(proposedDestinationIndexPath.section),
-                  case .more = sections[proposedDestinationIndexPath.section].type
+                sections[proposedDestinationIndexPath.section].type.isNonTrack
             else {
                 triggerQueueMoveFeedbackIfNeeded(for: proposedDestinationIndexPath)
                 return proposedDestinationIndexPath
             }
 
-            let lastMovableSectionIndex = sections.lastIndex { section in
-                if case .more = section.type { return false }
-                return !section.items.isEmpty
-            }
-            guard let sectionIndex = lastMovableSectionIndex else {
+            guard let targetIndexPath = sections.lastMoveTarget(from: sourceIndexPath) else {
                 return sourceIndexPath
             }
-            let targetIndexPath = IndexPath(row: sections[sectionIndex].items.count - 1, section: sectionIndex)
             triggerQueueMoveFeedbackIfNeeded(for: targetIndexPath)
             return targetIndexPath
         }
         
         public func tableView(_ tableView: UITableView, itemsForBeginning session: UIDragSession, at indexPath: IndexPath) -> [UIDragItem] {
             guard !showHistory,
-                  !isMoreRow(indexPath),
+                !isNonTrackRow(indexPath),
                   let item = item(at: indexPath)
             else { return [] }
             reorderFeedback.prepare()
@@ -814,16 +1007,13 @@ public struct QueueTableView: UIViewRepresentable {
             )
         }
 
-        func isMoreRow(_ indexPath: IndexPath) -> Bool {
+        func isNonTrackRow(_ indexPath: IndexPath) -> Bool {
             guard sections.indices.contains(indexPath.section) else { return false }
-            if case .more = sections[indexPath.section].type {
-                return true
-            }
-            return false
+            return sections[indexPath.section].type.isNonTrack
         }
 
         private func moveQueueRow(from sourceIndexPath: IndexPath, to destinationIndexPath: IndexPath) {
-            guard !isMoreRow(sourceIndexPath),
+            guard !isNonTrackRow(sourceIndexPath),
                   sections.indices.contains(sourceIndexPath.section),
                   sections[sourceIndexPath.section].items.indices.contains(sourceIndexPath.row)
             else { return }
@@ -831,28 +1021,11 @@ public struct QueueTableView: UIViewRepresentable {
             let sourceItem = sections[sourceIndexPath.section].items[sourceIndexPath.row]
             guard let sourceAbsoluteIndex = queueItems.firstIndex(where: { $0.id == sourceItem.id }) else { return }
 
-            let destinationAbsoluteIndex: Int
-            if isMoreRow(destinationIndexPath) {
-                destinationAbsoluteIndex = queueItems.count
-            } else if sections.indices.contains(destinationIndexPath.section) {
-                let destinationItems = sections[destinationIndexPath.section].items
-                if destinationItems.indices.contains(destinationIndexPath.row),
-                   let index = queueItems.firstIndex(where: { $0.id == destinationItems[destinationIndexPath.row].id }) {
-                    destinationAbsoluteIndex = index
-                } else if let lastItem = destinationItems.last,
-                          let lastIndex = queueItems.firstIndex(where: { $0.id == lastItem.id }) {
-                    destinationAbsoluteIndex = lastIndex + 1
-                } else {
-                    destinationAbsoluteIndex = queueItems.count
-                }
-            } else {
-                destinationAbsoluteIndex = queueItems.count
-            }
-
             commitQueueMove(
                 itemId: sourceItem.id,
                 sourceIndex: sourceAbsoluteIndex,
-                destinationIndex: destinationAbsoluteIndex,
+                destinationIndex: sections.queueIndex(
+                    movingFrom: sourceIndexPath, to: destinationIndexPath, in: queueItems),
                 destinationSource: queueSource(for: destinationIndexPath)
             )
         }
@@ -888,22 +1061,38 @@ public struct QueueTableView: UIViewRepresentable {
         }
 
         private func queueSource(for indexPath: IndexPath) -> QueueItemSource? {
-            guard sections.indices.contains(indexPath.section) else { return nil }
-            switch sections[indexPath.section].type {
-            case .upNext: return .upNext
-            case .continuePlaying: return .continuePlaying
-            case .history, .autoplay, .more: return nil
-            }
+            section(at: indexPath.section)?.type.moveSource
         }
 
         private func triggerQueueMoveFeedbackIfNeeded(for indexPath: IndexPath) {
             guard lastReorderFeedbackIndexPath != indexPath,
-                  !isMoreRow(indexPath)
+                !isNonTrackRow(indexPath)
             else { return }
             lastReorderFeedbackIndexPath = indexPath
             reorderFeedback.selectionChanged()
             reorderFeedback.prepare()
         }
+    }
+}
+
+extension Array where Element == QueueTableView.Coordinator.QueueSection {
+    func lastMoveTarget(from source: IndexPath) -> IndexPath? {
+        guard let section = lastIndex(where: { $0.type.moveSource != nil && !$0.items.isEmpty }) else { return nil }
+        let count = self[section].items.count
+        return IndexPath(row: section == source.section ? count - 1 : count, section: section)
+    }
+
+    func queueIndex(movingFrom source: IndexPath, to destination: IndexPath, in queue: [QueueItem]) -> Int {
+        guard indices.contains(destination.section), !self[destination.section].type.isNonTrack else {
+            return queue.count
+        }
+        let items = self[destination.section].items
+        let landsAtRow = items.indices.contains(destination.row)
+        guard let item = landsAtRow ? items[destination.row] : items.last,
+            let index = queue.firstIndex(where: { $0.id == item.id })
+        else { return queue.count }
+        let movesDownInSection = destination.section == source.section && destination.row > source.row
+        return landsAtRow && !movesDownInSection ? index : index + 1
     }
 }
 #endif

@@ -1,6 +1,9 @@
+import AsyncAlgorithms
 import Combine
 import EnsemblePersistence
+import EnsembleSupport
 import Foundation
+import Observation
 
 public struct DownloadManagerItem: Identifiable {
     public let id: String
@@ -36,41 +39,50 @@ public struct QualitySizeEstimates {
 }
 
 @MainActor
-public final class DownloadManagerSettingsViewModel: ObservableObject {
-    @Published public private(set) var items: [DownloadManagerItem] = []
-    @Published public private(set) var replacementCount = 0
-    @Published public private(set) var sizeEstimates: QualitySizeEstimates?
+@Observable
+public final class DownloadManagerSettingsViewModel {
+    public private(set) var items: [DownloadManagerItem] = []
+    public private(set) var replacementCount = 0
+    public private(set) var sizeEstimates: QualitySizeEstimates?
 
     private let offlineDownloadService: OfflineDownloadService
-    private let downloadMutationWorkflow: DownloadMutationWorkflow
     private let targetRepository: OfflineDownloadTargetRepositoryProtocol
     private let downloadManager: DownloadManagerProtocol
     private var cancellables = Set<AnyCancellable>()
+    @ObservationIgnored private var subscriptions: [StreamSubscription] = []
+    @ObservationIgnored private var isStarted = false
 
     public init(
         offlineDownloadService: OfflineDownloadService,
-        downloadMutationWorkflow: DownloadMutationWorkflow? = nil,
         targetRepository: OfflineDownloadTargetRepositoryProtocol,
         downloadManager: DownloadManagerProtocol
     ) {
         self.offlineDownloadService = offlineDownloadService
-        self.downloadMutationWorkflow = downloadMutationWorkflow ?? DownloadMutationWorkflow(mutator: offlineDownloadService)
         self.targetRepository = targetRepository
         self.downloadManager = downloadManager
+        // Read the current targets synchronously so the first frame has them.
+        self.items = Self.items(from: offlineDownloadService.targets)
+    }
 
-        offlineDownloadService.$targets
-            .sink { [weak self] snapshots in
-                self?.items = snapshots
-                    .filter { $0.kind != .library && $0.kind != .favorites }
-                    .map(Self.mapItem(from:))
-                    .sorted { lhs, rhs in
-                        if lhs.progress != rhs.progress {
-                            return lhs.progress < rhs.progress
-                        }
-                        return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
-                    }
+    /// Starts following target changes. Safe to call on every appearance.
+    public func start() {
+        guard !isStarted else { return }
+        isStarted = true
+        subscriptions.append(offlineDownloadService.snapshots().map(\.targets).removeDuplicates().dropFirst().observe(self) { model, targets in
+            model.items = Self.items(from: targets)
+        })
+    }
+
+    private static func items(from snapshots: [OfflineDownloadTargetSnapshot]) -> [DownloadManagerItem] {
+        snapshots
+            .filter { $0.kind != .library && $0.kind != .favorites }
+            .map(mapItem(from:))
+            .sorted { lhs, rhs in
+                if lhs.progress != rhs.progress {
+                    return lhs.progress < rhs.progress
+                }
+                return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
             }
-            .store(in: &cancellables)
     }
 
     public func refresh() async {
@@ -86,13 +98,9 @@ public final class DownloadManagerSettingsViewModel: ObservableObject {
         !items.isEmpty
     }
 
-    public func removeDownload(key: String) async {
-        await downloadMutationWorkflow.removeTarget(key: key)
-    }
-
     /// Remove all download targets, memberships, and files
     public func removeAllDownloads() async {
-        await downloadMutationWorkflow.removeAllDownloads()
+        await offlineDownloadService.removeAllDownloads()
         sizeEstimates = nil
     }
 

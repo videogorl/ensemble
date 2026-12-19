@@ -1,4 +1,54 @@
 import Foundation
+import os
+
+public struct SiriMediaIndexCache: Sendable {
+    public static let catalog = SiriMediaIndexCache()
+
+    private struct FileVersion: Equatable, Sendable {
+        let size: off_t
+        let modified: time_t
+        let nanoseconds: Int
+        let inode: ino_t
+
+        init?(_ url: URL) {
+            var info = stat()
+            guard stat(url.path, &info) == 0 else { return nil }
+            size = info.st_size
+            modified = info.st_mtimespec.tv_sec
+            nanoseconds = info.st_mtimespec.tv_nsec
+            inode = info.st_ino
+        }
+    }
+
+    private typealias Entry = (url: URL, version: FileVersion, index: SiriMediaIndex)
+    private let entry = OSAllocatedUnfairLock<Entry?>(initialState: nil)
+
+    public init() {}
+
+    public func load(from url: URL) -> SiriMediaIndex? {
+        entry.withLock { cached in
+            let version = FileVersion(url)
+            if let cached, cached.url == url, cached.version == version { return cached.index }
+            cached = nil
+            guard let version, let data = try? Data(contentsOf: url),
+                let index = try? JSONDecoder().decode(SiriMediaIndex.self, from: data)
+            else { return nil }
+            cached = (url, version, index)
+            return index
+        }
+    }
+
+    public func save(_ index: SiriMediaIndex, to url: URL) throws {
+        let staging = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: staging) }
+        try JSONEncoder().encode(index).write(to: staging)
+        try entry.withLock { cached in
+            let version = FileVersion(staging)
+            guard rename(staging.path, url.path) == 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+            cached = version.map { (url, $0, index) }
+        }
+    }
+}
 
 /// Shared resolver for SiriKit, App Shortcuts, Spotlight, and system media donations.
 public enum SiriMediaIndexResolver {
@@ -13,6 +63,7 @@ public enum SiriMediaIndexResolver {
     }
 
     public static let defaultMinimumMatchScore = 0.6
+    public static let crossKindMinimumMatchScore = 0.7
 
     public static func loadIndex(
         appGroupIdentifier: String = SiriSharedConstants.appGroupIdentifier,
@@ -29,8 +80,7 @@ public enum SiriMediaIndexResolver {
     }
 
     public static func loadIndex(from url: URL) -> SiriMediaIndex? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(SiriMediaIndex.self, from: data)
+        SiriMediaIndexCache.catalog.load(from: url)
     }
 
     public static func items(
@@ -74,12 +124,16 @@ public enum SiriMediaIndexResolver {
         requestedKinds: Set<SiriMediaKind>?,
         index: SiriMediaIndex?,
         artistHint: String? = nil,
-        minimumScore: Double = 0
+        minimumScore: Double = defaultMinimumMatchScore
     ) -> [RankedItem] {
         let queryVariants = SiriPhraseNormalizer.queryVariants(for: rawQuery)
         guard !queryVariants.isEmpty, let index else { return [] }
 
         let normalizedArtistHint = artistHint.map { SiriPhraseNormalizer.basic($0) }
+        // With no single kind requested, a bare edit-distance resemblance ("firestorm" ~ the album "Forestry")
+        // is not enough to substitute one kind for another.
+        // The artist boost below is counted first, so a fuzzy title by the named artist can still clear it.
+        let acceptanceScore = (requestedKinds?.count ?? 4) > 1 ? max(minimumScore, crossKindMinimumMatchScore) : minimumScore
 
         return index.items
             .compactMap { item -> RankedItem? in
@@ -111,20 +165,10 @@ public enum SiriMediaIndexResolver {
                     }
                 }
 
+                guard score >= acceptanceScore else { return nil }
                 return RankedItem(item: item, score: score)
             }
             .sorted(by: rankSort)
-    }
-
-    public static func matchingItem(
-        for payload: SiriPlaybackRequestPayload,
-        in index: SiriMediaIndex?
-    ) -> SiriMediaIndexItem? {
-        index?.items.first {
-            $0.kind == payload.kind
-                && $0.id == payload.entityID
-                && sourceMatches(requestSource: payload.sourceCompositeKey, candidateSource: $0.sourceCompositeKey)
-        }
     }
 
     public static func sourceMatches(

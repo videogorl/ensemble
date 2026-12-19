@@ -17,24 +17,15 @@ public struct CompactArtistRow: View {
     public var body: some View {
         HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
             ArtworkView(
-                artist: displayArtist.primaryArtist,
+                artist: displayArtist.artworkArtist,
                 size: .tiny,
                 cornerRadius: ArtworkCornerRadius.circle(for: ArtworkSize.tiny.cgSize.width)
             )
 
-            VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.cardTextGap) {
-                Text(displayArtist.name)
-                    .font(EnsembleDesign.Typography.rowPrimary)
-                    .lineLimit(1)
-                    .foregroundColor(EnsembleDesign.Color.primaryText)
-
-                if displayArtist.isMerged {
-                    Text("\(displayArtist.artists.count) sources")
-                        .font(EnsembleDesign.Typography.rowSecondary)
-                        .lineLimit(1)
-                        .foregroundColor(EnsembleDesign.Color.secondaryText)
-                }
-            }
+            Text(displayArtist.name)
+                .font(EnsembleDesign.Typography.rowPrimary)
+                .lineLimit(1)
+                .foregroundColor(EnsembleDesign.Color.primaryText)
 
             Spacer()
 
@@ -51,14 +42,21 @@ public struct CompactArtistRow: View {
 
 public struct CompactAlbumRow: View {
     let album: Album
+    let displayAlbum: DisplayAlbum
 
     public init(album: Album) {
         self.album = album
+        self.displayAlbum = .single(album)
+    }
+
+    public init(displayAlbum: DisplayAlbum) {
+        self.album = displayAlbum.primaryAlbum
+        self.displayAlbum = displayAlbum
     }
 
     public var body: some View {
         HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
-            ArtworkView(album: album, size: .tiny, cornerRadius: ArtworkCornerRadius.square(for: .tiny))
+            ArtworkView(displayAlbum: displayAlbum, size: .tiny, cornerRadius: ArtworkCornerRadius.square(for: .tiny))
                 .mediaNavigationTransitionSource(id: album.sourceScopedID)
 
             VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.cardTextGap) {
@@ -115,7 +113,7 @@ public struct CompactPlaylistRow: View {
                         Image(systemName: EnsembleDesign.Icon.smartPlaylist)
                             .font(EnsembleDesign.Typography.rowSecondary)
                     }
-                    Text("\(displayPlaylist.trackCount) songs")
+                    Text(PlaylistActionService.songCount(displayPlaylist.trackCount))
                         .font(EnsembleDesign.Typography.rowSecondary)
                 }
                 .foregroundColor(EnsembleDesign.Color.secondaryText)

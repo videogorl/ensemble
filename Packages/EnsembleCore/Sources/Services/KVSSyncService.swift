@@ -2,11 +2,11 @@ import Combine
 import EnsembleDomain
 import Foundation
 
-/// Wraps NSUbiquitousKeyValueStore for syncing app data via iCloud KVS.
-/// Handles push (local → iCloud), pull (iCloud → local), and remote change observation.
-/// Used for accent color, track swipe layout, pins, and library enabled flags.
+/// Wraps NSUbiquitousKeyValueStore. Since the `EnsembleSettings` CloudKit zone
+/// took over, it is the seed for records the zone lacks and a fallback copy kept
+/// for one release; it delivers remote changes only when CloudKit is unavailable.
 @MainActor
-public final class KVSSyncService: ObservableObject {
+public final class KVSSyncService {
 
     public enum InitialSyncState: Equatable {
         case pending
@@ -29,11 +29,17 @@ public final class KVSSyncService: ObservableObject {
 
     /// Callbacks for when remote changes arrive for each key
     public var onRemoteAccentColorChanged: ((String) -> Void)?
+    public var onRemoteNowPlayingActionsChanged: ((Data) -> Void)?
+    var onRemoteNowPlayingBackdropChanged: ((String) -> Void)?
     public var onRemoteSwipeLayoutChanged: ((Data) -> Void)?
     public var onRemotePinsChanged: ((Data) -> Void)?
     public var onRemoteLibraryFlagsChanged: ((Data) -> Void)?
     public var onRemoteMergingPreferencesChanged: ((Data) -> Void)?
     public var onInitialSyncCompleted: (() -> Void)?
+
+    /// False while CloudKit is the settings transport: the key-value store is then
+    /// only written as a fallback copy and read to seed missing records.
+    public var deliversRemoteChanges = true
 
     /// Guards against echo loops when pushing a value that just arrived remotely
     private var suppressedKeys = Set<String>()
@@ -48,6 +54,11 @@ public final class KVSSyncService: ObservableObject {
 
     public init(store: NSUbiquitousKeyValueStore = .default) {
         self.store = store
+        guard PlatformCapabilities.syncsViaICloudKeychainAndKVS else {
+            isAvailable = false
+            initialSyncState = .unavailable
+            return
+        }
         observeRemoteChanges()
 
         // Force an initial sync pull from iCloud.
@@ -165,6 +176,7 @@ public final class KVSSyncService: ObservableObject {
         }
 
         markInitialSyncCompleted()
+        guard deliversRemoteChanges else { return }
 
         // Get the changed keys
         guard let changedKeys = userInfo[NSUbiquitousKeyValueStoreChangedKeysKey] as? [String] else {
@@ -184,12 +196,27 @@ public final class KVSSyncService: ObservableObject {
                     onRemoteAccentColorChanged?(value)
                 }
 
+            case KVSKey.nowPlayingBackdrop:
+                if let value = store.string(forKey: key) {
+                    guard lastDeliveredStringValues[key] != value else { continue }
+                    lastDeliveredStringValues[key] = value
+                    onRemoteNowPlayingBackdropChanged?(value)
+                }
+
             case KVSKey.swipeLayout:
                 if let data = store.data(forKey: key) {
                     guard lastDeliveredDataValues[key] != data else { continue }
                     lastDeliveredDataValues[key] = data
                     EnsembleLogger.info("KVS: remote swipe layout change (\(data.count) bytes)")
                     onRemoteSwipeLayoutChanged?(data)
+                }
+
+            case KVSKey.nowPlayingActions:
+                if let data = store.data(forKey: key) {
+                    guard lastDeliveredDataValues[key] != data else { continue }
+                    lastDeliveredDataValues[key] = data
+                    EnsembleLogger.info("KVS: remote Now Playing actions change (\(data.count) bytes)")
+                    onRemoteNowPlayingActionsChanged?(data)
                 }
 
             case KVSKey.pins:
@@ -219,30 +246,6 @@ public final class KVSSyncService: ObservableObject {
             default:
                 break
             }
-        }
-    }
-
-    // MARK: - Bulk Pull (for first-connect and re-enable flows)
-
-    /// Pull all synced values from KVS and invoke their callbacks.
-    /// Used during first iCloud connect or when master sync is re-enabled.
-    public func pullAll() {
-        store.synchronize()
-
-        if let color = store.string(forKey: KVSKey.accentColor) {
-            onRemoteAccentColorChanged?(color)
-        }
-        if let data = store.data(forKey: KVSKey.swipeLayout) {
-            onRemoteSwipeLayoutChanged?(data)
-        }
-        if let data = store.data(forKey: KVSKey.pins) {
-            onRemotePinsChanged?(data)
-        }
-        if let data = store.data(forKey: KVSKey.libraryFlags) {
-            onRemoteLibraryFlagsChanged?(data)
-        }
-        if let data = store.data(forKey: KVSKey.mergingPreferences) {
-            onRemoteMergingPreferencesChanged?(data)
         }
     }
 

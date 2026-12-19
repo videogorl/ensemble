@@ -73,6 +73,7 @@ final class RefreshOrchestrator {
     @discardableResult
     func runStartupHealthChecksIfNeeded(
         now: @escaping () -> Date,
+        onStart: () -> Void = {},
         runRefresh: @escaping @MainActor () async -> Void,
         didComplete: @escaping CompletionHandler
     ) async -> Bool {
@@ -82,6 +83,7 @@ final class RefreshOrchestrator {
             return false
         }
         guard beginStartupHealthChecksIfNeeded() else { return false }
+        onStart()
 
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
