@@ -555,15 +555,6 @@ Evidence: ListeningCloudStore.swift:219-225,401-445 stores an own-day change tag
 - Next step: check what `hasCurrentSearchProjection` gates, then wait for the backoff before starting the task, or
   leave the wait out of `isRefreshing`.
 
-## Suspected: settings sync retries CloudKit with no delay when the daemon is unreachable (2026-12-02)
-
-- Evidence: on a simulator with no iCloud services, the existing settings sync logged `CloudKit fetchChanges error:
-  Error connecting to CloudKit daemon` 16 times within 150 ms at 19:17:23, then about 100 `XPC connection interrupted`
-  lines at 19:17:53. File: `/private/tmp/claude-501/-Users-felicity--t3-worktrees-projects-t3-0bad30e5-f436d566f3ecde68-ensemble/8e027cb8-79f6-4e94-8b66-953f86a6629b/scratchpad/repro1-app.log`
-  (may be cleared by a reboot).
-- Impact: a retry loop with no delay would spin the CPU and the log whenever the daemon is unreachable.
-- Next step: find the caller that logs `fetchChanges error` and check whether it backs off.
-
 ## Suspected: NowPlayingViewModelFavoriteTests fail at random under load (2026-12-02)
 
 - Evidence: the focused Core run (`--filter 'CloudPlaylist|PlaylistDetailViewModelTests|MergedPlaylist|NowPlayingViewModel|Playlist'`)
