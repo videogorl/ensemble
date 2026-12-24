@@ -114,6 +114,24 @@ extension LibraryRepository {
         }
     }
 
+    public func fetchAlbums(year: Int) async throws -> [CDAlbum] {
+        try await withCheckedThrowingContinuation { continuation in
+            let context = coreDataStack.viewContext
+            context.perform {
+                let request = CDAlbum.fetchRequest()
+                request.predicate = NSPredicate(format: "year == %ld", year)
+                request.sortDescriptors = Self.albumSortDescriptors
+                request.relationshipKeyPathsForPrefetching = ["artist"]
+                do {
+                    let albums = try context.fetch(request)
+                    continuation.resume(returning: albums)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
     public func countAlbums(sourceCompositeKeys: Set<String>?) async throws -> Int {
         guard sourceCompositeKeys?.isEmpty != true else { return 0 }
         return try await withCheckedThrowingContinuation { continuation in

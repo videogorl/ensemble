@@ -96,7 +96,8 @@ struct AlbumDetailLoader: View {
         let initialPreferences = deps.settingsManager.mergingPreferences
         let candidateAlbums: [Album]
         if initialPreferences.isEnabled, initialPreferences.mergeAlbums,
-            let fetched = try? await deps.libraryRepository.fetchAlbums()
+            let year = album.year,
+            let fetched = try? await deps.libraryRepository.fetchAlbums(year: year)
         {
             candidateAlbums = fetched.map(Album.init(from:))
         } else {
