@@ -6,6 +6,7 @@ import EnsembleCloud
 import EnsembleDomain
 import EnsemblePersistence
 import EnsemblePlex
+import enum EnsembleRules.SettingsCloudRecord
 import Foundation
 import MediaPlayer
 import OSLog
