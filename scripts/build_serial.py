@@ -2,7 +2,9 @@
 """Run xcodebuild with a shared per-user lock and workspace check.
 
 Usage: python3 scripts/build_serial.py <xcodebuild arguments>
-All worktrees share the lock. Global xcodebuild-guard manages -jobs.
+All worktrees share the lock and the compilation cache. Global xcodebuild-guard manages -jobs.
+Compiled code records mapped source paths (/^src, /^repo). To set breakpoints in a command-line build,
+pass SWIFT_ENABLE_PREFIX_MAPPING=NO CLANG_ENABLE_PREFIX_MAPPING=NO.
 """
 
 import fcntl
@@ -10,6 +12,20 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def shared_cache_settings(arguments):
+    """Path mappings that let one worktree reuse what another compiled."""
+    if " " in str(ROOT) or any("_PREFIX_MAPPING" in argument for argument in arguments):
+        return []
+    mappings = f"$(OBJROOT)=/^obj $(SYMROOT)=/^sym {ROOT}=/^repo"
+    return [setting for language in ("SWIFT", "CLANG") for setting in (
+        f"{language}_ENABLE_PREFIX_MAPPING=YES",
+        f"{language}_ENABLE_PROJECT_PREFIX_MAPPING=YES",
+        f"{language}_OTHER_PREFIX_MAPPINGS={mappings}",
+    )]
 
 
 def main():
@@ -31,7 +47,7 @@ def main():
         print("Waiting for the shared Ensemble build lock…", file=sys.stderr, flush=True)
         fcntl.flock(lock, fcntl.LOCK_EX)
         print("Build lock acquired; running xcodebuild.", file=sys.stderr, flush=True)
-        with subprocess.Popen(["xcodebuild", *sys.argv[1:]]) as process:
+        with subprocess.Popen(["xcodebuild", *sys.argv[1:], *shared_cache_settings(sys.argv[1:])]) as process:
             try:
                 return process.wait()
             except KeyboardInterrupt:
