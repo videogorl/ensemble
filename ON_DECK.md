@@ -5,6 +5,14 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: MediaShelf cannot compile for tvOS (2026-12-24)
+
+- Evidence: the EnsembleTV workspace build with the tvOS 27.3 simulator SDK rejects
+  `MediaShelf.swift:39` because SwiftUI marks `scrollContentBackground` unavailable on tvOS. The same
+  modifier is present at `807151483`, before the rules extraction.
+- Impact: EnsembleTV cannot build from this revision.
+- Next step: gate the modifier by platform and rebuild the EnsembleTV scheme.
+
 ## Suspected: three small playback and playlist slips seen during UI checks (2026-12-16)
 
 - Evidence, all on `refactor/ui-consistency-audit` at c7f81e225 or ff39414e4, not compared with develop:
