@@ -1261,12 +1261,6 @@ Evidence: TVAutomation.swift:201-214 has production use, but AppleMusicConnector
 
 Evidence: BackgroundRefreshCoordinator.swift:30,108-119 permits foreground resume while a background handoff is active. Impact: overlapping refresh work can duplicate or cancel sync. Next: add an overlap test and serialize only the shared handoff.
 
-## Suspected: repeated offline target reconciliation at startup (2026-11-11)
-
-- Evidence: 23 offline reconciliation log entries in 9 seconds during startup.
-- Impact: reconciling the same target repeatedly could add work during startup sync.
-- Next step: compare target keys and committed changes across those calls to distinguish duplicate work from distinct targets.
-
 ## Suspected: leaving the scene stops network monitoring even while audio plays (2026-11-11)
 
 - Evidence: the `.background` scene-phase handler calls `networkMonitor.stopMonitoring()`

@@ -358,6 +358,9 @@ public final class OfflineDownloadService {
     private var cancellables = Set<AnyCancellable>()
     private var subscriptions: [StreamSubscription] = []
     private var lastObservedSyncBySource: [String: Date] = [:]
+    @ObservationIgnored private var syncReconcile: Task<Void, Never>?
+    @ObservationIgnored private var pendingLibrarySyncs: [String: Date] = [:]
+    @ObservationIgnored private var pendingPlaylistServerSourceKeys: Set<String> = []
 
     /// Coalesces expensive target progress refreshes so queue/network churn
     /// doesn't rebuild every target on each state transition.
@@ -1014,12 +1017,34 @@ public final class OfflineDownloadService {
         }
     }
 
-    public func handlePlaylistRefreshCompleted(serverSourceKey: String) async {
-        guard PlatformCapabilities.supportsOfflineDownloads else { return }
-        _ = await reconcileAfterRefresh(
-            librarySourceKeys: [],
-            playlistServerSourceKeys: [serverSourceKey]
+    private func scheduleSyncReconcile(librarySyncs: [String: Date], playlistServerSourceKeys: Set<String>) {
+        pendingLibrarySyncs.merge(librarySyncs) { max($0, $1) }
+        pendingPlaylistServerSourceKeys.formUnion(playlistServerSourceKeys)
+        guard syncReconcile == nil else { return }
+        syncReconcile = Task { [weak self] in
+            while let self, !self.pendingLibrarySyncs.isEmpty || !self.pendingPlaylistServerSourceKeys.isEmpty {
+                await self.reconcilePendingSyncs()
+            }
+            self?.syncReconcile = nil
+        }
+    }
+
+    private func reconcilePendingSyncs() async {
+        let librarySyncs = pendingLibrarySyncs
+        let playlistServerSourceKeys = pendingPlaylistServerSourceKeys
+        pendingLibrarySyncs = [:]
+        pendingPlaylistServerSourceKeys = []
+
+        let librariesSucceeded = await reconcileAfterRefresh(
+            librarySourceKeys: Set(librarySyncs.keys), playlistServerSourceKeys: []
         )
+        let playlistsSucceeded = await reconcileAfterRefresh(
+            librarySourceKeys: [], playlistServerSourceKeys: playlistServerSourceKeys
+        )
+        guard !librariesSucceeded || !playlistsSucceeded else { return }
+        for (key, syncDate) in librarySyncs where lastObservedSyncBySource[key] == syncDate {
+            lastObservedSyncBySource.removeValue(forKey: key)
+        }
     }
 
     /// Reconciles persisted offline targets for library and playlist phases that
@@ -2508,7 +2533,7 @@ public final class OfflineDownloadService {
             case let .contentChanged(change):
                 Task { await service.handleContentChange(change) }
             case let .playlistsRefreshed(serverSourceKey):
-                Task { await service.handlePlaylistRefreshCompleted(serverSourceKey: serverSourceKey) }
+                    service.scheduleSyncReconcile(librarySyncs: [:], playlistServerSourceKeys: [serverSourceKey])
             case .playlistRenamedLocally, .sourceCleanedUp:
                 break
             }
@@ -2559,20 +2584,10 @@ public final class OfflineDownloadService {
         for (key, syncDate) in updatedSources {
             lastObservedSyncBySource[key] = syncDate
         }
-        let librarySourceKeys = Set(updatedSources.keys)
-        let playlistServerSourceKeys = Set(
-            librarySourceKeys.compactMap(Self.serverSourceKey(fromLibrarySourceKey:))
+        scheduleSyncReconcile(
+            librarySyncs: updatedSources,
+            playlistServerSourceKeys: Set(updatedSources.keys.compactMap(Self.serverSourceKey(fromLibrarySourceKey:)))
         )
-
-        guard await reconcileAfterRefresh(
-            librarySourceKeys: librarySourceKeys,
-            playlistServerSourceKeys: playlistServerSourceKeys
-        ) else {
-            for (key, syncDate) in updatedSources where lastObservedSyncBySource[key] == syncDate {
-                lastObservedSyncBySource.removeValue(forKey: key)
-            }
-            return
-        }
     }
 
     // MARK: - Helpers

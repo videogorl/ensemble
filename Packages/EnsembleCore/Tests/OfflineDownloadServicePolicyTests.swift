@@ -132,8 +132,11 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
         var referencesByTarget: [String: [OfflineTrackReference]] = [:]
         var membershipCounts: [OfflineTrackReference: Int] = [:]
         var deletedTargetKeys: [String] = []
+        var targets: [CDOfflineDownloadTarget] = []
+        var reconciledKeys: [String] = []
+        var firstReconcileGate: AsyncStream<Void>?
 
-        func fetchTargets() async throws -> [CDOfflineDownloadTarget] { [] }
+        func fetchTargets() async throws -> [CDOfflineDownloadTarget] { targets }
         func fetchTarget(key: String) async throws -> CDOfflineDownloadTarget? { nil }
         func upsertTarget(
             key: String, kind: CDOfflineDownloadTarget.Kind, ratingKey: String?, sourceCompositeKey: String?,
@@ -150,7 +153,12 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
         func deleteAllTargets() async throws {}
         func fetchMemberships(targetKey: String) async throws -> [CDOfflineDownloadMembership] { [] }
         func fetchTrackReferences(targetKey: String) async throws -> [OfflineTrackReference] {
-            referencesByTarget[targetKey] ?? []
+            reconciledKeys.append(targetKey)
+            if let gate = firstReconcileGate {
+                firstReconcileGate = nil
+                for await _ in gate {}
+            }
+            return referencesByTarget[targetKey] ?? []
         }
         func replaceMemberships(targetKey: String, trackReferences: [OfflineTrackReference]) async throws {}
         func fetchKeyedTrackReferences(targetKey: String) async throws -> [String: OfflineTrackReference] { [:] }
@@ -196,6 +204,7 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
         targetRepository: OfflineDownloadTargetRepositoryProtocol = MockTargetRepository(),
         backgroundCoordinator: OfflineDownloadBackgroundCoordinating? = nil,
         networkMonitor suppliedNetworkMonitor: NetworkMonitor? = nil,
+        onSyncCoordinator: (SyncCoordinator) -> Void = { _ in },
         launchRecoveryStartedAt: Date = Date()
     ) async -> OfflineDownloadService {
         let accountManager = AccountManager(keychain: TestKeychain())
@@ -217,6 +226,7 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
             networkMonitor: networkMonitor,
             serverHealthChecker: serverHealthChecker
         )
+        onSyncCoordinator(syncCoordinator)
 
         let service = OfflineDownloadService(
             downloadManager: downloadManager,
@@ -641,6 +651,36 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
         XCTAssertEqual(downloadManager.removeOrphanedDownloadFilesCallCount, 1)
         XCTAssertFalse(FileManager.default.fileExists(atPath: removedCacheURL.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: retainedCacheURL.path))
+    }
+
+    func testSyncEventsDuringAReconcileShareOneFollowUpPass() async throws {
+        let stack = CoreDataStack.inMemory()
+        let repository = MockTargetRepository()
+        repository.targets = ["one", "two"].map { server in
+            let target = CDOfflineDownloadTarget(context: stack.viewContext)
+            target.key = server
+            target.kind = CDOfflineDownloadTarget.Kind.playlist.rawValue
+            target.ratingKey = "playlist"
+            target.sourceCompositeKey = "plex:account:\(server)"
+            return target
+        }
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        repository.firstReconcileGate = gate
+        var coordinator: SyncCoordinator?
+        let service = await makeService(targetRepository: repository, onSyncCoordinator: { coordinator = $0 })
+        let syncCoordinator = try XCTUnwrap(coordinator)
+
+        syncCoordinator.emit(.playlistsRefreshed(serverSourceKey: "plex:account:one"))
+        await waitUntil(timeout: 5) { repository.reconciledKeys == ["one"] }
+        for server in ["one", "one", "one", "two"] {
+            syncCoordinator.emit(.playlistsRefreshed(serverSourceKey: "plex:account:\(server)"))
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        release.finish()
+        await waitUntil(timeout: 5) { repository.reconciledKeys.contains("two") }
+
+        XCTAssertEqual(repository.reconciledKeys, ["one", "one", "two"])
+        withExtendedLifetime(service) {}
     }
 
     func testDownloadedPlaylistPollingScopesToDistinctPlexServers() {

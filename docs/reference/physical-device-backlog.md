@@ -127,6 +127,13 @@ Participant saw the description, cover and order on the SE. Open:
 - Not run: Image Playground (needs Apple Intelligence), Apple Music Edit Details, Airplane Mode playback, view-only
   participant, an older build editing a title, the 16 Pro.
 
+### Coalesced offline reconciliation, `perf/coalesce-offline-reconciles`
+
+- With several downloaded playlists and albums, launch the app and let its first sync finish. Each target should log
+  `Offline target reconciliation finished` once or twice per sync, not four or five times.
+- Add a song to a downloaded Plex playlist on the server, then sync. The song should download without a relaunch.
+  Remove it and sync again: only that song's download should go.
+
 ### Mini-player swipe gestures after removing Now Playing timers
 
 On 2026-12-08, iPhone SE Debug build `202612080748.0275` passed tapping the
