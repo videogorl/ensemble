@@ -30,7 +30,15 @@ def commands(text):
             yield words
 
 
+def polls_background_output(command):
+    loop = re.search(r"\b(while|until)\b.*?\bdo\b.*?\bdone\b", command, re.DOTALL)
+    return bool(loop and re.search(r"\bsleep\b", loop.group()) and re.search(r"/tasks/[\w-]+\.output", loop.group()))
+
+
 def problem(command):
+    if polls_background_output(command):
+        return ("Don't poll a background task's output file. The task notifies you when it exits: do other work or end "
+                "your turn (in T3, call t3_background_wait once with its task ID first).")
     for words in commands(command):
         name = words[0].rsplit("/", 1)[-1]
         args = words[1:]
@@ -42,7 +50,7 @@ def problem(command):
         if any(word.endswith("build_serial.py") for word in words) and "-project" in words:
             return "Build with `-workspace Ensemble.xcworkspace`, never `-project Ensemble.xcodeproj`."
         if name == "xcrun" and args[:1] == ["simctl"]:
-            if "booted" in args:
+            if "booted" in args and args[1:2] != ["list"]:
                 return ("Target simulators by exact UDID, never `booted`: several simulators may be running. "
                         "Run `xcrun simctl list devices` for the UDID.")
             if args[1:3] == ["shutdown", "all"]:
