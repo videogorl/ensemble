@@ -1276,6 +1276,17 @@ Evidence: BackgroundRefreshCoordinator.swift:30,108-119 permits foreground resum
   An intent-only process with no scene keeps its monitor (`prepareForBackgroundPlayback` starts it).
 - Next step: keep monitoring while playback is active, then verify with the Wi-Fi off/on phone check.
 
+## Confirmed: asking Siri for an album outside the library played a different album (2026-12-24)
+
+- Evidence: iPhone 16 Pro, iOS 27.3, app 0.4.0 (202603240735). Felicity asked Siri for "Christmastime" around 09:00.
+  `session-2026-12-24-083358.log` shows a Siri payload with `kind=album` at 09:00:09.575, then `startRequested count=2
+  origin=siri source=album`, which played "Storm" from Koethe's album "Time". The library has no album or track titled
+  "Christmastime"; Michael W. Smith's album was found only by an Apple Music catalog search.
+- Impact: Siri plays the wrong music instead of the requested album or saying it is not there. That "Time" matched as
+  part of "Christmastime" is suspected; the log does not hold the spoken request or the match.
+- Next step: run "Christmastime" through the Siri extension's album matching with an album titled "Time" in the index,
+  and log the requested name, the chosen name and the match score. Possibly related to the 2026-11-11 entry below.
+
 ## Suspected: Siri played `kind=album entity=26197` for a request that was not an album (2026-11-11)
 
 - Evidence: iPhone 16 Pro run, `$TMPDIR/ensemble-16pro/report-3.md` check 5 and `logs3` (temporary files).
