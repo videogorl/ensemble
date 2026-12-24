@@ -20,6 +20,17 @@ These items were deferred on 2026-11-02 and written for the iPhone 16 Pro. On
 2026-11-09 Felicity moved them to the iPhone SE. They are not passed and not
 verified until they run there.
 
+### Apple Music start confirmation, `fix(apple-music): confirm Apple Music actually starts` or later
+
+Needs signed-in Apple Music and an AirPlay receiver, so it runs on the iPhone 16 Pro. The failure (`play()` returned
+with `status=stopped`, playback never began) is intermittent; `[MusicKitQueue] play() returned but playback never
+started` in the session log marks each catch.
+
+- Over AirPlay, play an Apple Music album, then play a different one mid-song, ten times. Each start should stay
+  loading until sound begins, without flipping to paused.
+- Press Pause while an Apple Music track is loading or resuming. It should stay paused, and Play should then start it.
+- Let an Apple Music album advance to its next track with the phone locked.
+
 ### Shared UI pieces and the Lock Screen backdrop, `refactor/ui-consistency-audit` at `2e54be72f` or later
 
 - Play a song by an artist with at least two photos and lock the phone. The Lock Screen should loop the moving

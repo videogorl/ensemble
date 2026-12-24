@@ -1,3 +1,4 @@
+import EnsembleSupport
 import Foundation
 
 protocol AppleMusicStationPlaybackStarting: AnyObject {
@@ -368,6 +369,7 @@ protocol AppleMusicPlaybackControlling: AnyObject {
 @MainActor
 final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
     private let player = ApplicationMusicPlayer.shared
+    private let clock: any Clock<Duration>
     private var cancellables = Set<AnyCancellable>()
     private var endMonitorTask: Task<Void, Never>?
     private var lastEndMonitorDiagnosticAt = Date.distantPast
@@ -426,7 +428,8 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
     var onTrackMetadataChanged: ((Track, UInt64) -> Void)?
     var onDynamicQueueChanged: (([Track], UInt64) -> Void)?
 
-    init() {
+    init(clock: any Clock<Duration>) {
+        self.clock = clock
         observe(
             queue: player.queue.objectWillChange,
             state: player.state.objectWillChange
@@ -574,27 +577,63 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
         isRepeatOneEnabled = repeatOneEnabled
         player.state.repeatMode = repeatOneEnabled ? .one : MusicPlayer.RepeatMode.none
         player.state.shuffleMode = .off
-        player.queue = ApplicationMusicPlayer.Queue(for: [song], startingAt: song)
         publishMetadata(for: song, track: track, queueGeneration: generation)
+        do {
+            try await startQueue(song: song, startTime: startTime, journeyId: journeyId, generation: generation)
+        } catch AppleMusicSourceError.playbackDidNotStart {
+            EnsembleLogger.playback("[MusicKitQueue] '\(track.title)' did not start; rebuilding the queue once")
+            isPreparingQueue = true
+            player.stop()
+            player.queue.entries = []
+            try await startQueue(song: song, startTime: startTime, journeyId: journeyId, generation: generation)
+        }
+        operations.markPlaying(generation)
+        pausedEndTask?.cancel()
+        pausedEndTask = nil
+        wasPlaying = true
+        endStallTracker.reset()
+        publishCurrentEntry()
+    }
+
+    private func startQueue(
+        song: Song,
+        startTime: TimeInterval?,
+        journeyId: String,
+        generation: UInt64
+    ) async throws {
+        player.queue = ApplicationMusicPlayer.Queue(for: [song], startingAt: song)
         PlaybackJourneyLogger.mark("prepareToPlayStarted", trackId: journeyId)
         try await player.prepareToPlay()
         PlaybackJourneyLogger.mark("prepareToPlayCompleted", trackId: journeyId)
         try Task.checkCancellation()
-        guard acceptCompletion(for: generation) else { return }
+        guard acceptCompletion(for: generation) else { throw CancellationError() }
         player.playbackTime = startTime ?? 0
         journeyTrackIdAwaitingPlaying = journeyId
         try await player.play()
         PlaybackJourneyLogger.mark("playCompleted", trackId: journeyId, detail: "status=\(player.state.playbackStatus)")
         try Task.checkCancellation()
-        guard acceptCompletion(for: generation) else { return }
-        operations.markPlaying(generation)
-        pausedEndTask?.cancel()
-        pausedEndTask = nil
+        guard acceptCompletion(for: generation) else { throw CancellationError() }
         hasReportedEnd = false
-        wasPlaying = true
-        endStallTracker.reset()
         isPreparingQueue = false
-        publishCurrentEntry()
+        try await confirmPlaybackStarted()
+        guard acceptCompletion(for: generation) else { throw CancellationError() }
+    }
+
+    private func confirmPlaybackStarted() async throws {
+        let didStart = try await ConditionWait.until(
+            timeout: .seconds(2),
+            pollInterval: .milliseconds(50),
+            clock: clock
+        ) {
+            let status = self.player.state.playbackStatus
+            return self.isInterrupted || (status != .paused && status != .stopped)
+        }
+        guard didStart else {
+            EnsembleLogger.playback(
+                "[MusicKitQueue] play() returned but playback never started; status=\(player.state.playbackStatus)"
+            )
+            throw AppleMusicSourceError.playbackDidNotStart
+        }
     }
 
     private func musicIDs(for track: Track, song: Song) -> Set<String> {
@@ -689,6 +728,8 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
         ) { generation in
             try await self.player.play()
             try Task.checkCancellation()
+            guard self.acceptCompletion(for: generation) else { return }
+            try await self.confirmPlaybackStarted()
             guard self.acceptCompletion(for: generation) else { return }
             self.operations.markPlaying(generation)
             self.wasPlaying = true
