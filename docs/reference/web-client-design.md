@@ -297,6 +297,12 @@ transcoder to produce MP3 or AAC.
 2. **Shrink the download.** Get the rules building on `FoundationEssentials`, proving that merge results do not change.
    `DisplayGenre.normalizedTitle` and `AlbumReleaseFormat(plexTag:)` also fold text with the device's language, so a
    Turkish iPhone and an English browser could group genres differently. Settle that here.
+   Fix three more things that only matter in a browser:
+   - WebAssembly's `Int` is 32-bit, so `Int(duration.rounded())` crashes on a malformed duration above about 2.1 billion
+     seconds (`CloudPlaylistResolver` and `EnsembleMergeIdentity`).
+   - `Track` uses `URL(fileURLWithPath:)` to name a song with a blank title, which can read the file system.
+   - `Track.platformUnplayableReason` chooses its platform with `#if os(tvOS)`. The web needs to pass in what it can play,
+     since a library-only Apple Music song may not play there.
 3. **Browser test, then go or no-go.** Sign in to iCloud and Plex, show one merged album list from the shared rules,
    play a song, change a setting, and edit a Shared Playlist owned by someone else.
    Equal-ranked copies keep the order they are passed in, so the web must list its library in the same order as the apps.
