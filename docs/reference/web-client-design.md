@@ -295,6 +295,8 @@ transcoder to produce MP3 or AAC.
 1. **Shared rules package.** Move merging, visibility and Shared Playlist copy choice into `EnsembleRules`, then the
    settings conflict rules, then split the ranking in `MergedAssetResolver` from its fetching. The apps behave the same.
 2. **Shrink the download.** Get the rules building on `FoundationEssentials`, proving that merge results do not change.
+   `DisplayGenre.normalizedTitle` and `AlbumReleaseFormat(plexTag:)` also fold text with the device's language, so a
+   Turkish iPhone and an English browser could group genres differently. Settle that here.
 3. **Browser test, then go or no-go.** Sign in to iCloud and Plex, show one merged album list from the shared rules,
    play a song, change a setting, and edit a Shared Playlist owned by someone else.
 4. **First release:** sign-in, browse, search, play, queue, settings and Shared Playlists.

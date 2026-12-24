@@ -20,6 +20,9 @@
       location = "group:Packages/EnsemblePersistence">
    </FileRef>
    <FileRef
+      location = "group:Packages/EnsembleRules">
+   </FileRef>
+   <FileRef
       location = "group:Packages/EnsembleSiriShared">
    </FileRef>
 </Workspace>
