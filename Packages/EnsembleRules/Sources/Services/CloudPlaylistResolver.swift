@@ -1,5 +1,4 @@
 import EnsembleDomain
-import EnsemblePersistence
 import Foundation
 
 /// Picks the copy of a Shared Playlist song that plays on this device. Where the song was added from never
@@ -30,49 +29,6 @@ public enum CloudPlaylistResolver {
         public let track: Track?
     }
 
-    static let hydrationBatchSize = 200
-
-    /// The library rows that could be each query's copies, read without loading the library. `resolve` makes
-    /// the final checks.
-    public static func libraryRows(
-        for queries: [TrackCopyQuery],
-        sourceKeys: Set<String>,
-        repository: LibraryRepositoryProtocol
-    ) async throws -> [[Track]] {
-        guard !queries.isEmpty, !sourceKeys.isEmpty else { return queries.map { _ in [] } }
-        var indicesByIdentity: [String: [Int]] = [:]
-        var indicesByHintedID: [String: [Int]] = [:]
-        for (index, query) in queries.enumerated() {
-            if let identity = query.identity { indicesByIdentity[identity, default: []].append(index) }
-            for id in Set([query.plexRatingKey, query.appleLibraryID, query.appleCatalogID].compactMap { $0 }) {
-                indicesByHintedID[id, default: []].append(index)
-            }
-        }
-        let requests = queries.map { candidateRequest(for: $0, sourceKeys: sourceKeys) }
-        let (byIdentity, byHintedID) = (indicesByIdentity, indicesByHintedID)
-        let routed = try await repository.mapTrackCandidates(
-            for: requests,
-            inSources: sourceKeys,
-            batchSize: hydrationBatchSize
-        ) { row, chunk -> (track: Track, indices: [Int])? in
-            let track = Track(from: row)
-            var indices = MergingProjection.trackIdentity(track).flatMap { byIdentity[$0] } ?? []
-            for id in [track.id, track.appleMusicCatalogID].compactMap({ $0 }) {
-                indices += (byHintedID[id] ?? []).filter { isHinted(track, by: queries[$0]) }
-            }
-            // A row read for another chunk is routed there.
-            indices = indices.filter(chunk.contains)
-            return indices.isEmpty ? nil : (track, indices)
-        }
-
-        var rows = queries.map { _ in [Track]() }
-        for match in routed {
-            for index in Set(match.indices) { rows[index].append(match.track) }
-        }
-        EnsembleLogger.debug("[CloudPlaylistResolver] read \(routed.count) candidate rows for \(queries.count) songs")
-        return rows
-    }
-
     /// Resolves one song from `rows`, its candidates from `libraryRows`. Ignores the Songs merging switch,
     /// which only controls display; `canPlay` combines `isPlayable` with current availability.
     public static func resolve(
@@ -95,7 +51,7 @@ public enum CloudPlaylistResolver {
         return choice ?? copies.first
     }
 
-    static func rankedCopies(
+    public static func rankedCopies(
         of query: TrackCopyQuery,
         rows: [Track],
         eligibility: Eligibility,
@@ -139,7 +95,7 @@ public enum CloudPlaylistResolver {
     /// eligible, outranking the best copy and with no copy of its own. The catalog is searched only when the
     /// song has no copy at all, and needs a current subscription. A lookup the platform can't make, or that
     /// already missed, is not needed; a query without a merge key can't be accepted, so needs neither.
-    static func lookupNeeds(
+    public static func lookupNeeds(
         for query: TrackCopyQuery,
         copies: [Track],
         eligibility: Eligibility,
@@ -168,7 +124,8 @@ public enum CloudPlaylistResolver {
 
     /// The first song whose merge key equals the query's. Raw numbers are checked, so a missing disc or track
     /// number never matches.
-    static func exactMatch(in songs: [AppleMusicLookupSong], for query: TrackCopyQuery) -> AppleMusicLookupSong? {
+    public static func exactMatch(in songs: [AppleMusicLookupSong], for query: TrackCopyQuery) -> AppleMusicLookupSong?
+    {
         guard let identity = query.identity else { return nil }
         return songs.first { song in
             let standIn = Track(
@@ -180,7 +137,7 @@ public enum CloudPlaylistResolver {
     }
 
     /// An Apple Music library row for a song found by the library lookup. Nothing is written to the database.
-    static func libraryTrack(for song: AppleMusicLookupSong) -> Track {
+    public static func libraryTrack(for song: AppleMusicLookupSong) -> Track {
         Track(
             id: song.id,
             key: "apple-library:\(song.id)",
@@ -196,7 +153,7 @@ public enum CloudPlaylistResolver {
 
     /// Step 4, then a saved catalog match only when the song has no copy at all, so a saved match never beats
     /// another copy. Nil means the placeholder.
-    static func chosenTrack(
+    public static func chosenTrack(
         copies: [Track],
         savedCatalogID: String?,
         query: TrackCopyQuery,
@@ -217,7 +174,7 @@ public enum CloudPlaylistResolver {
     }
 
     /// Whether a hint stored with the song names this exact row.
-    static func isHinted(_ track: Track, by query: TrackCopyQuery) -> Bool {
+    public static func isHinted(_ track: Track, by query: TrackCopyQuery) -> Bool {
         switch track.sourceType {
         case .plex:
             guard let serverID = query.plexServerID, let ratingKey = query.plexRatingKey else { return false }
@@ -263,35 +220,6 @@ public enum CloudPlaylistResolver {
             discNumber: standIn.discNumber,
             duration: standIn.duration,
             sourceCompositeKey: MusicSourceIdentifier.appleMusic.compositeKey
-        )
-    }
-
-    private static func candidateRequest(for query: TrackCopyQuery, sourceKeys: Set<String>) -> TrackCandidateRequest {
-        var hints: [TrackCandidateRequest.Hint] = []
-        if let serverID = query.plexServerID, let ratingKey = query.plexRatingKey {
-            let servers = sourceKeys.filter {
-                MusicSourceIdentifier(compositeKey: $0)?.type == .plex && EnsembleSourceScope(sourceKey: $0)?.serverID == serverID
-            }
-            hints.append(.init(sourceCompositeKeys: servers, ratingKey: ratingKey))
-        }
-        let appleKeys = sourceKeys.filter { MusicSourceIdentifier(compositeKey: $0)?.type == .appleMusic }
-        if let libraryID = query.appleLibraryID {
-            hints.append(.init(sourceCompositeKeys: appleKeys, ratingKey: libraryID))
-        }
-        if let catalogID = query.appleCatalogID {
-            hints.append(.init(sourceCompositeKeys: appleKeys, key: "apple-library-catalog:\(catalogID)"))
-        }
-        // The key rounds to the nearest second; the range is slightly wide and the key decides. `TrackCopyQuery`
-        // bounds `durationMs`, so this can't overflow.
-        let durationRange = query.identity == nil ? nil : query.durationMs.map { ms -> ClosedRange<Int64> in
-            let second = Int64((Double(ms) / 1000).rounded())
-            return (second * 1000 - 500) ... (second * 1000 + 500)
-        }
-        return TrackCandidateRequest(
-            trackNumber: query.trackNumber,
-            discNumber: query.discNumber,
-            durationRange: durationRange,
-            hints: hints
         )
     }
 

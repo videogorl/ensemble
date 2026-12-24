@@ -1,4 +1,5 @@
 @testable import EnsembleCore
+@testable import EnsembleRules
 import EnsembleCloud
 import XCTest
 

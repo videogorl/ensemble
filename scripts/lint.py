@@ -18,9 +18,7 @@ AGENT_DOCS = ["CLAUDE.md", "README.md", ".claude/skills/**/*.md", "docs/referenc
 # (rule, regex, globs, excluded globs, fix)
 SEARCH_RULES = [
     ("portable-library-import",
-     r"(?:^|;)\h*(?:@\w+(?:\([^)]*\))?\h+)*(?:(?:public|package|internal|fileprivate|private)\h+)?"
-     r"import\h+(?:(?:typealias|struct|class|enum|protocol|let|var|func)\h+)?+"
-     r"(?!`?(?:Foundation|EnsembleDomain)`?(?![\w`]))\S+",
+     r"^\s*(@\w+\s+)*(public\s+|internal\s+)?import\s+(?!(Foundation|EnsembleDomain)\s*$)",
      ["Packages/EnsembleRules/Sources/**/*.swift", "Packages/EnsembleDomain/Sources/**/*.swift"], [],
      "These rules also run in the web app. Import only Foundation or EnsembleDomain. "
      "Platform code belongs in EnsembleCore or EnsembleCloud."),

@@ -63,7 +63,7 @@ public struct TrackCopyQuery: Hashable, Sendable {
 
     /// The merge key, or nil when a field it needs is missing. A blank title has none: `Track` would call it
     /// "Unknown Track".
-    var identity: String? {
+    public var identity: String? {
         guard EnsembleMergeIdentity.normalized(title) != nil else { return nil }
         return MergingProjection.trackIdentity(standIn)
     }

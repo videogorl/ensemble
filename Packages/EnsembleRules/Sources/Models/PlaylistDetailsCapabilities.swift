@@ -12,9 +12,3 @@ public struct PlaylistDetailsCapabilities: Equatable, Sendable {
         self.canEditCover = canEditCover
     }
 }
-
-extension Playlist {
-    public var detailsCapabilities: PlaylistDetailsCapabilities {
-        cloudPlaylistID != nil ? .all : sourceType?.capabilities.playlistDetails ?? .nameOnly
-    }
-}

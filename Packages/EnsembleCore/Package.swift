@@ -18,6 +18,7 @@ let package = Package(
     dependencies: [
         .package(path: "../EnsembleSupport"),
         .package(path: "../EnsembleDomain"),
+        .package(path: "../EnsembleRules"),
         .package(path: "../EnsembleCloud"),
         .package(path: "../EnsembleAPI"),
         .package(path: "../EnsemblePersistence"),
@@ -31,6 +32,7 @@ let package = Package(
             dependencies: [
                 "EnsembleSupport",
                 "EnsembleDomain",
+                "EnsembleRules",
                 "EnsembleCloud",
                 "EnsembleAPI",
                 "EnsemblePersistence",
@@ -42,7 +44,7 @@ let package = Package(
         ),
         .testTarget(
             name: "EnsembleCoreTests",
-            dependencies: ["EnsembleCore", "EnsembleAPI", "EnsembleDomain"],
+            dependencies: ["EnsembleCore", "EnsembleAPI", "EnsembleDomain", "EnsembleRules"],
             path: "Tests"
         ),
     ]

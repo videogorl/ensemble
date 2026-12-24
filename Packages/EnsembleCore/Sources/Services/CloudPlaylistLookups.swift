@@ -4,18 +4,6 @@ import Foundation
 import MusicKit
 #endif
 
-/// A song as MusicKit reports it. Numbers stay nil when absent: the app's own converters default a missing
-/// disc to 1, which would let a song with no disc match.
-struct AppleMusicLookupSong: Sendable, Equatable {
-    let id: String
-    let title: String
-    let artist: String?
-    let album: String?
-    let trackNumber: Int?
-    let discNumber: Int?
-    let duration: TimeInterval?
-}
-
 /// The two network reads design section 3.3 allows. Tests substitute fakes.
 protocol CloudPlaylistLookupClient: Sendable {
     /// One page (up to 100) of the user's Apple Music library songs titled exactly `title`. Never the catalog.

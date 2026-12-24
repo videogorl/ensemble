@@ -11,48 +11,6 @@ public enum AccountCredentialLoadState: Equatable, Sendable {
     case unavailable
 }
 
-/// Provider-neutral source identities that affect shared browse and playback state.
-public struct SourceConfigurationSnapshot: Equatable, Sendable {
-    public let configuredSources: [MusicSourceIdentifier]
-    public let enabledSources: [MusicSourceIdentifier]
-    public let enabledSourceKeys: Set<String>
-    public let authoritativeSourceTypes: [MusicSourceType]
-    public let hasAnySources: Bool
-    /// Whether every supported provider's configuration has settled.
-    public let isAuthoritative: Bool
-
-    public init(
-        configuredSources: [MusicSourceIdentifier],
-        enabledSources: [MusicSourceIdentifier],
-        authoritativeSourceTypes: [MusicSourceType],
-        hasAnySources: Bool,
-        isAuthoritative: Bool
-    ) {
-        self.configuredSources = configuredSources
-        self.enabledSources = enabledSources
-        self.enabledSourceKeys = Set(enabledSources.map(\.compositeKey))
-        self.authoritativeSourceTypes = authoritativeSourceTypes.sorted { $0.rawValue < $1.rawValue }
-        self.hasAnySources = hasAnySources
-        self.isAuthoritative = isAuthoritative
-    }
-
-    /// Whether this snapshot can enforce enablement for an item's provider.
-    /// Missing or malformed ownership waits for full configuration authority.
-    public func isAuthoritative(for sourceKey: String?) -> Bool {
-        guard let sourceType = MediaSourceIdentity.sourceType(from: sourceKey) else {
-            return isAuthoritative
-        }
-        return authoritativeSourceTypes.contains(sourceType)
-    }
-
-    /// Keeps valid enabled items and provisionally keeps valid items whose provider is unresolved.
-    public func shouldPreserveSourceKey(_ sourceKey: String?) -> Bool {
-        guard MediaSourceIdentity.parse(sourceKey) != nil else { return false }
-        guard isAuthoritative(for: sourceKey) else { return true }
-        return MediaSourceIdentity.isEnabledSourceKey(sourceKey, within: enabledSourceKeys)
-    }
-}
-
 /// Manages connected music source accounts (Plex, future Apple Music, etc.)
 @MainActor
 @Observable
