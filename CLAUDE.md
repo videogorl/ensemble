@@ -13,7 +13,8 @@ specific to Ensemble.
   shortcuts across every harness; a Claude hook also blocks bare `xcodebuild` and `simctl` driving. Build
   with `python3 scripts/build_serial.py -workspace Ensemble.xcworkspace <arguments>` (which enforces
   `-workspace`); drive simulators with Device MCP.
-- Package checks: `swift test --package-path Packages/<Package> --filter <Tests>`.
+- Package checks: `python3 scripts/package_test.py <Package> --filter <Tests>` (low priority, 4 jobs, one run at a
+  time across worktrees).
 - Simulator hot reload: `python3 scripts/hot_reload.py --help`.
 
 ## Judgment

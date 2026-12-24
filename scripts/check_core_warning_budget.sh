@@ -3,14 +3,13 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-PACKAGE_PATH="$REPO_ROOT/Packages/EnsembleCore"
 WARNING_BUDGET="${ENSEMBLE_CORE_WARNING_BUDGET:-0}"
 LOG_PATH="${TMPDIR:-/tmp}/ensemble-core-warning-budget.log"
 
 cd "$REPO_ROOT"
 
-echo "[warnings] swift build --package-path $PACKAGE_PATH"
-swift build --package-path "$PACKAGE_PATH" 2>&1 | tee "$LOG_PATH"
+echo "[warnings] package_test.py --build EnsembleCore"
+python3 "$SCRIPT_DIR/package_test.py" --build EnsembleCore 2>&1 | tee "$LOG_PATH"
 
 WARNING_COUNT="$(python3 - "$LOG_PATH" <<'PY'
 from pathlib import Path
