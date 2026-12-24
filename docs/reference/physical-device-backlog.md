@@ -510,6 +510,10 @@ pass before step 0 is called verified.
   After a complete refresh, confirmed removals should disappear only from their source. Use a controlled
   test server for partial responses. The save/reload regression ran in memory on Mac.
 
+- Downloads counts, `perf/downloads-summaries-when-visible`: start a large library download, leave Downloads
+  for a few minutes, then return. The library's count and size should catch up within a second and keep moving.
+  Repeat with Downloads open in two iPad windows, then close one: the other should keep updating.
+
 - Watch, step 1b at `3e063453`: Next on the last track wraps under Repeat One
   and Repeat All; with repeat off, Next and a natural end leave the last track
   paused at the start.
