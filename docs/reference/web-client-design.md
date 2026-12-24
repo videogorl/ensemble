@@ -299,6 +299,7 @@ transcoder to produce MP3 or AAC.
    Turkish iPhone and an English browser could group genres differently. Settle that here.
 3. **Browser test, then go or no-go.** Sign in to iCloud and Plex, show one merged album list from the shared rules,
    play a song, change a setting, and edit a Shared Playlist owned by someone else.
+   Equal-ranked copies keep the order they are passed in, so the web must list its library in the same order as the apps.
 4. **First release:** sign-in, browse, search, play, queue, settings and Shared Playlists.
 5. **Later:** live updates, offline downloads (section 5.6), gapless playback. Device copying (section 5.7) belongs to
    the Mac app first.

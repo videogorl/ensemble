@@ -7,8 +7,8 @@ public enum ArtistAssetRanking {
         artistName: String?,
         albumArtistName: String?
     ) -> (primary: String?, secondary: String?) {
-        let primary = nonEmptyTrimmed(storedName) ?? nonEmptyTrimmed(artistName)
-        let secondary = nonEmptyTrimmed(albumArtistName).flatMap { candidate -> String? in
+        let primary = firstNonBlank(storedName, artistName)
+        let secondary = firstNonBlank(albumArtistName).flatMap { candidate -> String? in
             let normalizedCandidate = DisplayArtist.normalizedName(candidate)
             guard !normalizedCandidate.isEmpty,
                 normalizedCandidate != "various artists",
@@ -51,10 +51,7 @@ public enum ArtistAssetRanking {
         [artist.artPath, artist.thumbPath].compactMap { $0 }.filter { !$0.isEmpty }
     }
 
-    public static func nonEmptyTrimmed(_ value: String?) -> String? {
-        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
-            !trimmed.isEmpty
-        else { return nil }
-        return trimmed
+    public static func firstNonBlank(_ values: String?...) -> String? {
+        values.lazy.compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
     }
 }

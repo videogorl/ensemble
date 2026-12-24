@@ -189,11 +189,7 @@ public final class MergedAssetResolver {
         }
 
         guard !Task.isCancelled, !requests.isEmpty else { return nil }
-        let finalName =
-            ArtistAssetRanking.nonEmptyTrimmed(resolvedName)
-            ?? ArtistAssetRanking.nonEmptyTrimmed(artistName)
-            ?? ArtistAssetRanking.nonEmptyTrimmed(albumArtistName)
-            ?? ""
+        let finalName = ArtistAssetRanking.firstNonBlank(resolvedName, artistName, albumArtistName) ?? ""
         return ArtistBackdropResolution(name: finalName, requests: requests)
     }
 
@@ -292,7 +288,8 @@ public final class MergedAssetResolver {
             .map(Artist.init(from:))
 
         if Self.needsNormalizedFallbackScan(targetName) {
-            fetched += ((try? await libraryRepository.fetchArtists()) ?? []).map(Artist.init(from:))
+            let scanned = ((try? await libraryRepository.fetchArtists()) ?? []).map(Artist.init(from:))
+            fetched += ArtistAssetRanking.matching(scanned, normalizedName: normalizedTarget)
         }
 
         if let exactStored { fetched.append(exactStored) }

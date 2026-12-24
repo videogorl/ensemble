@@ -13,6 +13,23 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Impact: EnsembleTV cannot build from this revision.
 - Next step: gate the modifier by platform and rebuild the EnsembleTV scheme.
 
+## Confirmed: the credential lint rule skips types nested in synced settings (2026-12-24)
+
+- Evidence: `secret-in-synced-settings` in `scripts/lint.py` reads only `SettingsCloudState.swift` and
+  `SettingsCloudMerge.swift`. A token field added to `HiddenMediaMutation` or `EnsembleLibraryFlagEntry`, both in
+  `EnsembleDomain`, would sync through iCloud without an error. No such field exists today.
+- Impact: the guard against syncing credentials has a gap. Nothing is exposed now.
+- Next step: move the synced payload types into their own `EnsembleDomain` file and add it to the rule. The files they
+  share today also hold watch credential types, so adding those files as they are would raise false errors.
+
+## Confirmed: a search test fails when the Mac is busy (2026-12-24)
+
+- Evidence: `SearchViewModelResponseTests.testSourceCleanupCompletionReloadsActiveLibrarySearchAfterPurge` failed on
+  unchanged code at `aab19d873` with Minibar at 100% CPU, and at `0e29935db` on Bigmac at load 52. It passed at
+  `76d48f281` on Bigmac under less load. It gives up after about six seconds with no results.
+- Impact: a red EnsembleCore run that says nothing about the change being tested.
+- Next step: make the test await the reload itself instead of a time limit.
+
 ## Suspected: three small playback and playlist slips seen during UI checks (2026-12-16)
 
 - Evidence, all on `refactor/ui-consistency-audit` at c7f81e225 or ff39414e4, not compared with develop:
