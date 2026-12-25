@@ -171,7 +171,6 @@ public final class DownloadManager: DownloadManagerProtocol, @unchecked Sendable
     /// orphan sweep leaves recently modified files for a later pass.
     public static let orphanFileGracePeriod: TimeInterval = 15 * 60
 
-    /// Directory for storing downloaded tracks
     public static let downloadsDirectory: URL = {
         let documentsURL = EnsembleDirectories.documents
         let downloadsURL = documentsURL.appendingPathComponent("Downloads", isDirectory: true)
@@ -577,13 +576,11 @@ public final class DownloadManager: DownloadManagerProtocol, @unchecked Sendable
                 do {
                     let normalizedQuality = Self.normalizedQuality(quality)
 
-                    // 1. Pre-fetch all CDTrack records in one query
                     let ratingKeys = references.map(\.trackRatingKey)
                     let trackRequest = CDTrack.fetchRequest()
                     trackRequest.predicate = NSPredicate(format: "ratingKey IN %@", ratingKeys)
                     let tracks = try context.fetch(trackRequest)
 
-                    // Build lookup: "sourceCompositeKey|ratingKey" → CDTrack
                     var trackLookup: [String: CDTrack] = [:]
                     trackLookup.reserveCapacity(tracks.count)
                     for track in tracks {
@@ -591,12 +588,10 @@ public final class DownloadManager: DownloadManagerProtocol, @unchecked Sendable
                         trackLookup[key] = track
                     }
 
-                    // 2. Pre-fetch all existing CDDownload records in one query
                     let downloadRequest = CDDownload.fetchRequest()
                     downloadRequest.predicate = NSPredicate(format: "track.ratingKey IN %@", ratingKeys)
                     let existingDownloads = try context.fetch(downloadRequest)
 
-                    // Build lookup: "sourceCompositeKey|ratingKey" → CDDownload
                     var downloadLookup: [String: CDDownload] = [:]
                     downloadLookup.reserveCapacity(existingDownloads.count)
                     for download in existingDownloads {
@@ -605,7 +600,6 @@ public final class DownloadManager: DownloadManagerProtocol, @unchecked Sendable
                         downloadLookup[key] = download
                     }
 
-                    // 3. Loop through references, creating/updating records in memory
                     var newlyCreated = 0
                     let now = Date()
                     for ref in references {
@@ -629,7 +623,6 @@ public final class DownloadManager: DownloadManagerProtocol, @unchecked Sendable
                         }
                     }
 
-                    // 4. Single save for all changes
                     if context.hasChanges {
                         try context.save()
                     }
@@ -915,7 +908,6 @@ public final class DownloadManager: DownloadManagerProtocol, @unchecked Sendable
                     let request = CDDownload.fetchRequest()
                     let downloads = try context.fetch(request)
 
-                    // Remove downloaded files and sidecars from disk
                     for download in downloads {
                         Self.removeStoredDownloadFileAndSidecar(download.filePath)
                         // Clear the track's local file path so it's no longer treated as offline
@@ -1058,15 +1050,12 @@ public final class DownloadManager: DownloadManagerProtocol, @unchecked Sendable
     /// Extract just the filename from a stored path, whether it's already a bare
     /// filename or a legacy absolute/file-URL path.
     public static func extractFilename(from storedPath: String) -> String {
-        // Handle file:// URLs
         if storedPath.hasPrefix("file://"), let url = URL(string: storedPath), !url.path.isEmpty {
             return URL(fileURLWithPath: url.path).lastPathComponent
         }
-        // Handle absolute paths — extract last component
         if storedPath.contains("/") {
             return URL(fileURLWithPath: storedPath).lastPathComponent
         }
-        // Already a bare filename
         return storedPath
     }
 

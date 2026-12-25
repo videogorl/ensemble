@@ -537,5 +537,3 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
         SiriPhraseNormalizer.bestQueryVariant(for: raw)
     }
 }
-
-// Shared helper types are defined in SiriMatchingHelpers.swift.

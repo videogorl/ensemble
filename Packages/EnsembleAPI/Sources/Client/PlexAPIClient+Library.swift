@@ -57,7 +57,6 @@ extension PlexAPIClient {
         return allItems
     }
 
-    /// Get library sections
     public func getLibrarySections() async throws -> [PlexLibrarySection] {
         let data = try await serverRequest(path: "/library/sections")
         let container = try JSONDecoder().decode(PlexMediaContainer<PlexLibrarySection>.self, from: data).mediaContainer
@@ -184,7 +183,6 @@ extension PlexAPIClient {
         )
     }
 
-    /// Get all tracks in a library section
     public func getTracks(sectionKey: String) async throws -> [PlexTrack] {
         return try await getPagedSectionItems(
             sectionKey: sectionKey,
@@ -241,7 +239,6 @@ extension PlexAPIClient {
         )
     }
 
-    /// Get tracks in an album
     public func getAlbumTracks(albumKey: String) async throws -> [PlexTrack] {
         return try await mediaContainerItems(
             path: "/library/metadata/\(albumKey)/children",
@@ -252,7 +249,6 @@ extension PlexAPIClient {
         )
     }
 
-    /// Get all tracks by an artist
     public func getArtistTracks(artistKey: String) async throws -> [PlexTrack] {
         try await mediaContainerItems(
             path: "/library/metadata/\(artistKey)/allLeaves",
@@ -345,7 +341,6 @@ extension PlexAPIClient {
         )
     }
 
-    /// Get moods in a library section
     public func getMoods(sectionKey: String) async throws -> [PlexMood] {
         let data = try await serverRequest(path: "/library/sections/\(sectionKey)/mood", query: [:])
         let container = try JSONDecoder().decode(PlexMediaContainer<PlexMood>.self, from: data).mediaContainer
@@ -359,7 +354,6 @@ extension PlexAPIClient {
         return moods
     }
 
-    /// Get tracks by genre
     public func getTracksByGenre(sectionKey: String, genreKey: String) async throws -> [PlexTrack] {
         return try await mediaContainerItems(
             path: "/library/sections/\(sectionKey)/all",
@@ -367,7 +361,6 @@ extension PlexAPIClient {
         )
     }
 
-    /// Get tracks by mood
     public func getTracksByMood(sectionKey: String, moodKey: String) async throws -> [PlexTrack] {
         return try await mediaContainerItems(
             path: "/library/sections/\(sectionKey)/all",

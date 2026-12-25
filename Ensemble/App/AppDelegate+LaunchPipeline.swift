@@ -95,8 +95,5 @@ extension AppDelegate {
         logLaunchPhase("didFinishLaunching.return")
         return true
     }
-
-    // Audio session configuration moved to PlaybackService.ensureAudioSessionConfigured()
-    // to avoid Code=-50 errors when configuring before the audio system is ready.
 }
 #endif

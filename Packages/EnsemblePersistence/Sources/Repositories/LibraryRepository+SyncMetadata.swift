@@ -180,7 +180,6 @@ extension LibraryRepository {
         guard coreDataStack.finishMembershipBackfill() else { throw CoreDataStack.MembershipBackfillPendingError() }
         do {
             try await coreDataStack.performBackgroundContext { context in
-                // Delete all library/cache entities regardless of source.
                 for entityName in [
                     "CDOfflineDownloadMembership",
                     "CDOfflineDownloadTarget",
@@ -468,11 +467,9 @@ extension LibraryRepository {
     }
 
     /// Upsert all artists in a single background context with one save.
-    /// Much faster than per-item upserts for full sync (eliminates N individual fetches + saves).
     public func batchUpsertArtists(_ inputs: [ArtistUpsertInput], sourceCompositeKey: String) async throws {
         guard !inputs.isEmpty else { return }
         try await coreDataStack.performBackgroundContext { context in
-            // Pre-fetch matching existing artists into a lookup dictionary.
             let existingRequest: NSFetchRequest<CDArtist> = CDArtist.fetchRequest()
             existingRequest.predicate = Self.sourceScopedPredicate(
                 sourceKey: sourceCompositeKey,
@@ -485,7 +482,6 @@ extension LibraryRepository {
                 artistsByKey[artist.ratingKey] = artist
             }
 
-            // Pre-fetch the CDMusicSource once
             let sourceRequest = CDMusicSource.fetchRequest()
             sourceRequest.predicate = NSPredicate(format: "compositeKey == %@", sourceCompositeKey)
             let source = try context.fetch(sourceRequest).first
@@ -537,7 +533,6 @@ extension LibraryRepository {
     public func batchUpsertAlbums(_ inputs: [AlbumUpsertInput], sourceCompositeKey: String) async throws {
         guard !inputs.isEmpty else { return }
         try await coreDataStack.performBackgroundContext { context in
-            // Pre-fetch matching existing albums into a lookup dictionary.
             let existingRequest: NSFetchRequest<CDAlbum> = CDAlbum.fetchRequest()
             existingRequest.predicate = Self.sourceScopedPredicate(
                 sourceKey: sourceCompositeKey,
@@ -550,7 +545,6 @@ extension LibraryRepository {
                 albumsByKey[album.ratingKey] = album
             }
 
-            // Pre-fetch artists needed for relationship linking.
             var artistsByKey: [String: CDArtist] = [:]
             let artistKeys = Set(inputs.compactMap(\.artistRatingKey))
             if !artistKeys.isEmpty {
@@ -566,7 +560,6 @@ extension LibraryRepository {
                 }
             }
 
-            // Pre-fetch the CDMusicSource once
             let sourceRequest = CDMusicSource.fetchRequest()
             sourceRequest.predicate = NSPredicate(format: "compositeKey == %@", sourceCompositeKey)
             let source = try context.fetch(sourceRequest).first
@@ -635,7 +628,6 @@ extension LibraryRepository {
     public func batchUpsertTracks(_ inputs: [TrackUpsertInput], sourceCompositeKey: String) async throws {
         guard !inputs.isEmpty else { return }
         try await coreDataStack.performBackgroundContext { context in
-            // Pre-fetch matching existing tracks into a lookup dictionary.
             let existingRequest: NSFetchRequest<CDTrack> = CDTrack.fetchRequest()
             existingRequest.predicate = Self.sourceScopedPredicate(
                 sourceKey: sourceCompositeKey,
@@ -648,7 +640,6 @@ extension LibraryRepository {
                 tracksByKey[track.ratingKey] = track
             }
 
-            // Pre-fetch albums needed for relationship linking.
             var albumsByKey: [String: CDAlbum] = [:]
             let albumKeys = Set(inputs.compactMap(\.albumRatingKey))
             if !albumKeys.isEmpty {
@@ -664,7 +655,6 @@ extension LibraryRepository {
                 }
             }
 
-            // Pre-fetch the CDMusicSource once
             let sourceRequest = CDMusicSource.fetchRequest()
             sourceRequest.predicate = NSPredicate(format: "compositeKey == %@", sourceCompositeKey)
             let source = try context.fetch(sourceRequest).first

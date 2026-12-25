@@ -354,7 +354,6 @@ final class ConnectionFailoverManagerTests: XCTestCase {
         )
         let elapsed = Date().timeIntervalSince(start)
 
-        // Should select the local endpoint and exit early (well under 5s)
         XCTAssertEqual(result.selected?.url, "https://local.example")
         XCTAssertLessThan(elapsed, 2.0, "Early exit should not wait for the slow remote probe")
     }
@@ -421,7 +420,6 @@ final class ConnectionFailoverManagerTests: XCTestCase {
         )
         let elapsed = Date().timeIntervalSince(start)
 
-        // Should select remote and exit via grace period (well under 5s)
         XCTAssertEqual(result.selected?.url, "https://remote.example")
         XCTAssertLessThan(elapsed, 3.0, "Grace period should exit without waiting for slow local endpoints")
     }

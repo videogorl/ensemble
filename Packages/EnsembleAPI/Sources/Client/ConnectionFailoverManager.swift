@@ -264,7 +264,6 @@ public actor ConnectionFailoverManager {
         return result
     }
     
-    /// Get connection health status
     public func getConnectionHealth(url: String) -> ConnectionHealth? {
         connectionHealth[url]
     }
@@ -331,19 +330,16 @@ public actor ConnectionFailoverManager {
         context == .remoteNetwork ? 4 : timeout
     }
 
-    /// Check if a URL is in TLS cooldown (had recent TLS failures)
     private func isInTLSCooldown(_ url: String) -> Bool {
         guard let expiry = tlsFailureCooldowns[url] else { return false }
         return Date() < expiry
     }
 
-    /// Record a TLS failure for a URL (places it in cooldown)
     private func recordTLSFailure(_ url: String) {
         tlsFailureCooldowns[url] = Date().addingTimeInterval(tlsCooldownDuration)
         EnsembleLogger.debug("🔒 ConnectionFailover: Endpoint entered TLS cooldown for \(Int(tlsCooldownDuration))s")
     }
 
-    /// Filter out endpoints that are in TLS cooldown
     private func filterByTLSCooldown(_ endpoints: [PlexEndpointDescriptor]) -> [PlexEndpointDescriptor] {
         let filtered = endpoints.filter { !isInTLSCooldown($0.url) }
         let skipped = endpoints.count - filtered.count
@@ -357,7 +353,6 @@ public actor ConnectionFailoverManager {
         return filtered
     }
 
-    /// Filter endpoints that had a recent transport-layer failure.
     private func filterByRecentTransportFailures(_ endpoints: [PlexEndpointDescriptor]) -> [PlexEndpointDescriptor] {
         let now = Date()
         var filtered: [PlexEndpointDescriptor] = []

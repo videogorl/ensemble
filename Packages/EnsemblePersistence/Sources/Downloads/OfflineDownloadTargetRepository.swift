@@ -202,7 +202,6 @@ public final class OfflineDownloadTargetRepository: OfflineDownloadTargetReposit
             request.predicate = NSPredicate(format: "sourceCompositeKey == %@", sourceKey)
             let targets = try context.fetch(request)
 
-            // Delete memberships then targets
             for target in targets {
                 if let memberships = target.memberships as? Set<CDOfflineDownloadMembership> {
                     for membership in memberships {
@@ -235,14 +234,12 @@ public final class OfflineDownloadTargetRepository: OfflineDownloadTargetReposit
 
     public func deleteAllTargets() async throws {
         try await coreDataStack.performBackgroundContext { context in
-            // Delete all memberships
             let membershipRequest = CDOfflineDownloadMembership.fetchRequest()
             let memberships = try context.fetch(membershipRequest)
             for membership in memberships {
                 context.delete(membership)
             }
 
-            // Delete all targets
             let targetRequest = CDOfflineDownloadTarget.fetchRequest()
             let targets = try context.fetch(targetRequest)
             for target in targets {

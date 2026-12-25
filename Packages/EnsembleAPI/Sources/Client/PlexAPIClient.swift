@@ -334,7 +334,6 @@ public actor PlexAPIClient {
         return devices.filter { $0.isServer }
     }
 
-    /// Get user info
     public func getUserInfo(token: String) async throws -> PlexUser {
         let request = try PlexRequestBuilder(
             baseURL: Self.plexTVBaseURL,
@@ -472,7 +471,6 @@ public actor PlexAPIClient {
 
     /// Fetches raw lyrics content from a stream key path (e.g. `/library/streams/12345`)
     /// Returns the UTF-8 text content, or nil when PMS confirms the stream is absent.
-    /// Fetch lyrics content for a given stream key.
     /// Uses format=xml (matching Plexamp). Only a confirmed 404 is unavailable;
     /// transient and server errors remain retryable failures.
     public func getLyricsContent(streamKey: String) async throws -> String? {
@@ -543,7 +541,6 @@ public actor PlexAPIClient {
         var lrcLines: [String] = []
 
         for line in lines {
-            // Get the text from Span array
             var lineText = ""
             if let spans = line["Span"] as? [[String: Any]] {
                 lineText = spans.compactMap { $0["text"] as? String }.joined()
@@ -838,7 +835,6 @@ public actor PlexAPIClient {
     }
 
     func performRequest(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        // Check if the task is already cancelled before making the request
         if Task.isCancelled {
             throw CancellationError()
         }

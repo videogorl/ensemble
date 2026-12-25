@@ -73,7 +73,6 @@ public final class AddMediaIntentHandler: NSObject, INAddMediaIntentHandling {
         intent: INAddMediaIntent,
         completion: @escaping (INAddMediaIntentResponse) -> Void
     ) {
-        // Resolve the playlist from the destination
         guard let destination = intent.mediaDestination,
               let playlistName = destination.playlistName, !playlistName.isEmpty else {
             logger.error("handle: missing playlist destination")

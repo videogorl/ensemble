@@ -370,12 +370,6 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
         return artworkURL
     }
     
-    // MARK: - Album Artwork
-    
-    // MARK: - Artist Artwork
-    
-    // MARK: - Playlist Artwork
-
     public func getLocalArtworkPath(
         ratingKey: String,
         type: ArtworkType,
@@ -592,8 +586,6 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
             throw ArtworkDownloadError.downloadFailed(error)
         }
     }
-    
-
     
     // MARK: - Single Artwork Deletion
 

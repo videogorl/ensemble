@@ -343,7 +343,6 @@ struct EnsembleApp: App {
         )
     }
 
-    /// iOS starts the session in `didFinishLaunching`; macOS, which has no such hook here, starts it with the scene.
     private func startPersistentLogSessionIfNeeded() {
         AppRoot.startPersistentLogSession(launch: .foregroundScene)
     }
@@ -365,11 +364,8 @@ struct EnsembleApp: App {
                     hasHandledInitialIOSActivePhase = true
                 }
 
-                // Start persistent log session on first activation.
-                // Wire UI + App loggers here (Core/API/Persistence wired in DependencyContainer).
                 startPersistentLogSessionIfNeeded()
 
-                // Schedule background refresh on first activation
                 if !hasScheduledBackgroundRefresh {
                     BackgroundSyncScheduler.shared.scheduleAppRefresh()
                     hasScheduledBackgroundRefresh = true
@@ -387,7 +383,6 @@ struct EnsembleApp: App {
                     // Skipping the duplicate start here keeps launch sequencing owned by one path.
                     AppLogger.debug("📱 EnsembleApp: Initial active phase — launch work owns monitor/WebSocket startup")
                 } else {
-                    // Resume network monitoring and WebSocket connections
                     AppRoot.container.networkMonitor.startMonitoring()
                     AppRoot.container.webSocketCoordinator.start()
                 await AppRoot.container.syncCoordinator.handleAppWillEnterForeground()
@@ -398,7 +393,6 @@ struct EnsembleApp: App {
                 // idle-budgeted startup sync has been able to run yet.
                 AppRoot.container.syncCoordinator.startPeriodicSync()
 
-                // Resume persisted download work when entering the foreground.
                 await AppRoot.container.offlineDownloadService.handleAppWillEnterForeground()
                 guard !Task.isCancelled else { return }
 
@@ -462,10 +456,8 @@ struct EnsembleApp: App {
             case .active:
                 let isInitialActivation = !hasStartedPlaybackRestore
                 AppRoot.container.foregroundWorkScheduler.setForegroundActive(true)
-                // Start persistent log session on first activation (macOS)
                 startPersistentLogSessionIfNeeded()
 
-                // Start monitoring when app becomes active (macOS)
                 AppRoot.container.cloudPlaylistService.setActive(true)
                 AppRoot.container.networkMonitor.startMonitoring()
                 AppRoot.container.webSocketCoordinator.start()
@@ -478,7 +470,6 @@ struct EnsembleApp: App {
                     AppRoot.container.cloudPlaylistService.scheduleRefresh(.foreground)
                 }
 
-                // Start periodic sync timer
                 AppRoot.container.syncCoordinator.startPeriodicSync()
                 Task { await AppRoot.container.systemMediaIntegrationService.resumeDeferredSpotlightRefresh() }
 
@@ -523,7 +514,6 @@ struct EnsembleApp: App {
                     }
                 }
 
-                // Perform startup sync on first activation (macOS only)
                 if !hasPerformedStartupSync {
                     hasPerformedStartupSync = true
                     Task.detached(priority: .utility) {
@@ -562,11 +552,9 @@ struct EnsembleApp: App {
                 // logs continue capturing during background activity.
                 AppRoot.container.persistentLogService.flushSession()
 
-                // Stop monitoring when app goes to background (macOS)
                 AppRoot.container.networkMonitor.stopMonitoring()
                 AppRoot.container.webSocketCoordinator.stop()
 
-                // Stop periodic sync timer
                 AppRoot.container.syncCoordinator.stopPeriodicSync()
             case .inactive:
                 AppRoot.container.foregroundWorkScheduler.setForegroundActive(false)

@@ -1,23 +1,6 @@
 import EnsembleSupport
 import Foundation
 
-/// Models representing Plex API responses
-///
-/// This file contains all data models for Plex server communication.
-/// Models are organized by category and follow Plex's JSON structure.
-///
-/// Key Model Categories:
-/// - PIN Authentication: `PlexPIN` for OAuth PIN flow
-/// - Resources/Servers: `PlexDevice`, `PlexConnection` for server discovery
-/// - Media Container: `PlexMediaContainer<T>` generic wrapper for all responses
-/// - Library Sections: `PlexLibrarySection` for library metadata
-/// - Media Types: `PlexArtist`, `PlexAlbum`, `PlexTrack` for music content
-/// - Collections: `PlexGenre`, `PlexPlaylist` for categorization
-/// - Hubs: `PlexHub`, `PlexHubMetadata` for home screen content
-/// - User Info: `PlexUser` for account information
-///
-/// Note: All models conform to Codable & Sendable for async/actor usage
-
 // MARK: - PIN Authentication
 
 public struct PlexPIN: Codable, Sendable {
@@ -266,7 +249,6 @@ public struct PlexAlbum: Codable, Sendable, Identifiable {
 
     public var id: String { ratingKey }
 
-    /// Genre names extracted from the Genre tag array
     public var genreNames: [String] { genre?.map(\.tag) ?? [] }
 
     public init(from decoder: Decoder) throws {
@@ -661,12 +643,10 @@ public struct PlexStream: Codable, Sendable {
         do {
             return try container.decodeIfPresent(Double.self, forKey: key)
         } catch DecodingError.typeMismatch {
-            // If it's not a Double, try String
             do {
                 let stringValue = try container.decode(String.self, forKey: key)
                 return Double(stringValue)
             } catch {
-                // If both fail, return nil
                 return nil
             }
         }
@@ -690,13 +670,10 @@ public struct PlexLoudnessTimeline: Codable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         
         // Plex can return loudness data in different formats
-        // Try to decode as array of doubles first
         if let values = try? container.decode([Double].self, forKey: .loudness) {
             self.loudness = values
         } else {
-            // If that fails, try decoding as string and parsing
             if let stringValue = try? container.decode(String.self, forKey: .loudness) {
-                // Parse comma-separated values
                 let components = stringValue.split(separator: ",")
                 self.loudness = components.compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
             } else {
@@ -848,7 +825,6 @@ public struct PlexServerCapabilities: Codable, Sendable, Equatable {
         self.transcoderLyrics = transcoderLyrics
     }
 
-    /// Parsed set of owner features from the comma-separated string.
     public var ownerFeatureSet: Set<String> {
         Set((ownerFeatures ?? "").split(separator: ",").map(String.init))
     }

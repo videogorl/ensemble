@@ -73,10 +73,9 @@ Now Playing and media actions:
 Playback engine affinity and continuity:
 - Establish audible/system-progress baselines with one Plex track and one Apple Music track before diagnosing mixed-source behavior.
 - Queue at least two consecutive Apple tracks. With SmartMix off, verify MusicKit-owned continuity; with SmartMix on, verify the configured Apple crossfade where the OS supports it. Never require or attempt an Apple-to-other-service crossfade.
-- Start a mixed candidate collection such as shuffled merged Favorites. The first playable track selects the engine; incompatible queue items are removed before playback, the Queue title/card discloses the removed count, and all remaining items use the selected engine.
-- Repeat the mixed shuffle until Plex starts first and until Apple Music starts first. Verify both filtering directions and confirm music never pauses merely because incompatible candidates existed.
-- With playback active, verify incompatible Play Next/Play Last actions are disabled. Mutate the compatible queue through Play Next/Last, reorder, remove, and destructive replacement; confirm playback state, current-item identity, warning count, and persisted queue stay coherent.
-- Background or lock the phone before a real track boundary. Audio and system Now Playing progress must continue into the next compatible track without relying on a cross-engine handoff.
+- Shuffle a mixed collection such as merged Favorites. Verify both Plex-to-Apple Music and Apple Music-to-Plex handoffs, with each source remaining in the queue.
+- While playing, use Play Next/Last across sources, reorder and remove tracks, and replace the queue. Confirm playback state, the current track, and the restored queue.
+- Background or lock the phone before a track boundary. Verify that playback and system Now Playing continue across the boundary, including a source handoff.
 - At queue end, verify provider-matched autoplay: Plex uses Plex recommendations and Apple Music uses an Apple station/recommendation seeded from the final Apple track. Generated tracks must become visible in Queue, avoid duplicates, and never switch playback engines silently.
 - Exercise pause/play/skip during Apple queue preparation and rapid queue replacement. Stale MusicKit completions must not resume, pause, stop, or replace newer user intent.
 
@@ -104,7 +103,7 @@ More-routed library screens:
 
 iPhone-only/compact checks:
 - Rotate Songs or Playlists to landscape and verify StageFlow if available.
-- Expand Now Playing as a sheet/full-screen cover and test carousel paging.
+- Expand Now Playing and open and close the Queue, Lyrics, and Info drawers.
 - Verify keyboard presentation on Search and text-input sheets.
 - Verify mini-player clearance with tab bar, More-pushed routes, Search keyboard, and a long list scrolled to the final row.
 

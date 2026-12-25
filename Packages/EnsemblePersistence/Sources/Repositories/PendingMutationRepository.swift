@@ -101,7 +101,6 @@ public final class PendingMutationRepository: PendingMutationRepositoryProtocol,
         }
     }
 
-    /// Enqueue a new mutation for later replay
     public func enqueueMutation(
         id: String,
         type: CDPendingMutation.MutationType,
@@ -121,7 +120,6 @@ public final class PendingMutationRepository: PendingMutationRepositoryProtocol,
         }
     }
 
-    /// Increment the retry count for a mutation
     public func incrementRetryCount(id: String) async throws {
         try await coreDataStack.performBackgroundContext { context in
             let request = CDPendingMutation.fetchRequest()
@@ -147,7 +145,6 @@ public final class PendingMutationRepository: PendingMutationRepositoryProtocol,
         }
     }
 
-    /// Reset a failed mutation back to pending so it can be retried
     public func resetToRetry(id: String) async throws {
         try await coreDataStack.performBackgroundContext { context in
             let request = CDPendingMutation.fetchRequest()
@@ -191,7 +188,6 @@ public final class PendingMutationRepository: PendingMutationRepositoryProtocol,
         }
     }
 
-    /// Delete all pending and failed mutations
     public func deleteAllMutations() async throws {
         try await coreDataStack.performBackgroundContext { context in
             let request = CDPendingMutation.fetchRequest()

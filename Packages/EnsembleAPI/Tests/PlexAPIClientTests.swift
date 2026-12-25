@@ -528,7 +528,6 @@ final class PlexAPIClientTests: XCTestCase {
     }
 
     func testPlexModelsDecoding() throws {
-        // Test PlexTrack decoding
         let trackJSON = """
         {
             "ratingKey": "12345",
@@ -1072,7 +1071,6 @@ final class PlexAPIClientTests: XCTestCase {
     }
 
     func testBatchTrackFetchDecodesMultipleTracks() throws {
-        // Test batch metadata response with multiple tracks
         let batchJSON = """
         {
             "MediaContainer": {

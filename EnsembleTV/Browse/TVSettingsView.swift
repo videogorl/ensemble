@@ -3,8 +3,6 @@ import EnsembleUI
 import SwiftUI
 import TVServices
 
-/// Settings: Plex sign-in and sign-out, Now Playing choices, and the status and diagnostics the headless
-/// milestone showed on its first screen.
 struct TVSettingsView: View {
     let container: DependencyContainer
 

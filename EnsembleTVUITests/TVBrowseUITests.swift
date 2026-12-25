@@ -212,7 +212,7 @@ final class TVBrowseUITests: TVUITestCase {
         XCTAssertTrue(app.buttons["library.section.Albums"].exists, "idle on Library stays on Library")
     }
 
-    // MARK: - Round 2
+    // MARK: - Context Menus, Settings, and Sources
 
     /// Presses Down until the context-menu item has focus, then clicks it. Menu items are cells whose label sits on a child.
     private func chooseMenuItem(_ app: XCUIApplication, _ title: String) {

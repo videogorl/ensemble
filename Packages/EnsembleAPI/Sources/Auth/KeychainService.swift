@@ -66,12 +66,10 @@ public final class KeychainService: KeychainServiceProtocol, Sendable {
         try deviceKeychain.get(key)
     }
 
-    /// Save a value to the synchronizable (iCloud Keychain) store
     public func saveSynchronizable(_ value: String, forKey key: String) throws {
         try syncKeychain.set(value, key: key)
     }
 
-    /// Read a value from the synchronizable (iCloud Keychain) store
     public func getSynchronizable(_ key: String) throws -> String? {
         try syncKeychain.get(key)
     }
@@ -86,6 +84,4 @@ public enum KeychainKey {
 
     // Syncable account credentials (JSON blob, iCloud Keychain)
     public static let plexAccountsSync = "plex_accounts_sync"
-
-    // Shared client identifier
 }

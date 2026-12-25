@@ -72,8 +72,6 @@ public actor ListeningCloudStore: CloudZoneHandler {
         isEnabled = host.isEnabled
         snapshotURL = directory.appendingPathComponent("listening-cloud.json")
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        // Older builds kept an engine state and queued deletes here; both are ignored and dropped
-        // on the next save.
         if let data = try? Data(contentsOf: snapshotURL),
            let saved = try? JSONDecoder().decode(ListeningCloudState.self, from: data) {
             state = saved
