@@ -58,8 +58,6 @@ export interface PlaylistRow {
   durationSeconds?: number
   artwork?: ArtworkRef
   otherOwnerName?: string
-  favorite?: boolean
-  lastPlayedAt?: number
   canEdit: boolean
 }
 

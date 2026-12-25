@@ -96,7 +96,7 @@ export class Catalog {
   private readonly artistCopies = new Map<string, string[]>()
   private readonly media = new Map<string, Media>()
   private readonly folded: Record<string, string>
-  private readonly hiddenItems: SearchResults
+  readonly hidden: Omit<SearchResults, 'playlists'>
   readonly rating: { favorite: number; clear: number }
   readonly genreRows: GenreRow[]
   readonly albumRows: AlbumRow[]
@@ -112,7 +112,7 @@ export class Catalog {
     locale: string,
     readonly sourceKeys: string[],
     unreachable: ReadonlySet<string>,
-    shared: SharedPlaylist[] = [],
+    shared: SharedPlaylist[],
   ) {
     const unplayableReason = (copies: string[]) =>
       copies.every(copy => unreachable.has(this.media.get(copy)!.serverID)) ? serverUnreachable : undefined
@@ -293,14 +293,13 @@ export class Catalog {
       this.playlistRows.push(page.playlist)
     }
     this.playlistRows.sort((a, b) => this.compareTitles(a.title, b.title))
-    this.hiddenItems = {
+    this.hidden = {
       albums: projection.hiddenAlbums.map(id => albumRow(id, this.media.get(id)!))
         .sort((a, b) => this.compareTitles(a.title, b.title)),
       artists: projection.hiddenArtists.map(id => artistRow(id, this.media.get(id)!, this.media.get(id)!.item.title ?? ''))
         .sort((a, b) => this.compareTitles(a.name, b.name)),
       tracks: projection.hiddenTracks.map(id => this.exactTracks.get(id)!)
         .sort((a, b) => this.compareTitles(a.title, b.title)),
-      playlists: [],
     }
   }
 
@@ -341,10 +340,6 @@ export class Catalog {
   album(id: string) { return this.albumPages.get(id) }
   artist(id: string) { return this.artistPages.get(id) }
   playlist(id: string) { return this.playlistPages.get(id) }
-  hidden() {
-    const { artists, albums, tracks } = this.hiddenItems
-    return { artists, albums, tracks }
-  }
   track(id: string) { return this.exactTracks.get(id) }
   canPlay(id: string) { return this.playableTrackIDs.has(id) }
   copies(id: string, mode: 'play' | 'rate' | 'artist' | 'album') {

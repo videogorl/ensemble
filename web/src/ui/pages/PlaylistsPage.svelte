@@ -38,9 +38,3 @@
 </Loadable>
 
 {#if openingLink}<ShareLinkDialog onclose={() => (openingLink = false)} />{/if}
-
-<style>
-  .first {
-    margin-top: 6px;
-  }
-</style>

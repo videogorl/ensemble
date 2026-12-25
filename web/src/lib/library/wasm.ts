@@ -8,9 +8,11 @@ interface Exports extends WebAssembly.Exports {
   ensemble_run: (input: number, size: number, length: number) => number
 }
 
-export async function instantiateRules(bytes: ArrayBuffer, locale: string) {
+export async function loadRules(locale: string) {
+  const response = await fetch(import.meta.env.BASE_URL + 'rules.wasm')
+  if (!response.ok) throw new Error('The library rules couldn’t load.')
   const wasi = new WASI([], [], [])
-  const { instance } = await WebAssembly.instantiate(bytes, { wasi_snapshot_preview1: wasi.wasiImport })
+  const { instance } = await WebAssembly.instantiate(await response.arrayBuffer(), { wasi_snapshot_preview1: wasi.wasiImport })
   const exports = instance.exports as Exports
   wasi.initialize({ exports })
   const encoder = new TextEncoder()
@@ -35,10 +37,4 @@ export async function instantiateRules(bytes: ArrayBuffer, locale: string) {
   }
 }
 
-export type Rules = Awaited<ReturnType<typeof instantiateRules>>
-
-export async function loadRules(locale: string) {
-  const response = await fetch(import.meta.env.BASE_URL + 'rules.wasm')
-  if (!response.ok) throw new Error('The library rules couldn’t load.')
-  return instantiateRules(await response.arrayBuffer(), locale)
-}
+export type Rules = Awaited<ReturnType<typeof loadRules>>

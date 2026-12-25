@@ -1,10 +1,11 @@
 <script lang="ts">
   import { useApp } from '../state/app.svelte'
+  import type { IconComponent } from '../state/overlays.svelte'
   import Message from './Message.svelte'
 
   interface Props {
     filtered: boolean
-    icon: unknown
+    icon: IconComponent
     title: string
     detail: string
   }

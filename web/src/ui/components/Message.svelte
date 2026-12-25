@@ -3,14 +3,13 @@
   import type { IconComponent } from '../state/overlays.svelte'
 
   interface Props {
-    icon: unknown
+    icon: IconComponent
     title: string
     detail?: string
     children?: Snippet
   }
 
-  let { icon, title, detail, children }: Props = $props()
-  const Icon = $derived(icon as IconComponent)
+  let { icon: Icon, title, detail, children }: Props = $props()
 </script>
 
 <div class="message">

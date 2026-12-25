@@ -34,7 +34,7 @@ const initial: LibraryState = { phase: 'opening', sources: [], revision: 0 }
 const isWholeByTitle = (query: ListQuery<AlbumSort | TrackSort>) =>
   query.sort === 'title' && !query.descending && !query.genre && !query.favoritesOnly
 
-class LibraryWorker {
+export class LibraryWorker {
   private session?: Session
   private lifetime = new AbortController()
   private generation = 0
@@ -164,13 +164,13 @@ class LibraryWorker {
     if (generation !== this.generation) throw new LibraryError('Plex sign-in was canceled.')
     const controller = new AbortController()
     this.pin = { id: pin.id, controller }
-    void this.finishSignIn(pin.id, pin)
+    void this.finishSignIn(pin)
     return { id: pin.id, link }
   }
 
-  private async finishSignIn(id: number, pin: Awaited<ReturnType<PlexAccount['openPin']>>['pin']) {
+  private async finishSignIn(pin: Awaited<ReturnType<PlexAccount['openPin']>>['pin']) {
     const active = this.pin
-    if (!active || active.id !== id) return
+    if (!active) return
     try {
       const token = await this.client!.finishPin(pin, active.controller.signal)
       const account = await this.client!.identify(token, active.controller.signal)
@@ -183,12 +183,12 @@ class LibraryWorker {
       this.session = { token, account }
       this.emit({ session: this.session, sessionVersion: this.sessionVersion })
       this.publish({ phase: 'opening', accountName: account.name })
-      this.emit({ signIn: id })
+      this.emit({ signIn: pin.id })
       void this.refresh().catch(() => {})
     } catch {
       if (this.pin === active) {
         this.pin = undefined
-        this.emit({ signIn: id, error: 'Plex couldn’t finish sign-in. Start again.' })
+        this.emit({ signIn: pin.id, error: 'Plex couldn’t finish sign-in. Start again.' })
       }
     }
   }
@@ -454,7 +454,7 @@ class LibraryWorker {
   }
   genres() { return this.list(lists => lists.genres, catalog => catalog.genreRows) }
   listPlaylists() { return this.list(lists => lists.playlists, catalog => catalog.playlistRows) }
-  async hidden() { await this.ready; return this.catalog?.hidden() ?? { artists: [], albums: [], tracks: [] } }
+  async hidden() { await this.ready; return this.catalog?.hidden ?? { artists: [], albums: [], tracks: [] } }
   async search(text: string) {
     await this.ready
     return this.catalog?.search(text) ?? { artists: [], albums: [], tracks: [], playlists: [] }
@@ -578,8 +578,7 @@ class LibraryWorker {
     const connected = all.filter(media => this.servers.get(media.serverID)?.origin)
     const copies = await Promise.allSettled(connected.map(async media => ({
       ...await (await this.serverFor(media)).stream(media.item),
-      generation, serverID: media.serverID, ratingKey: media.item.ratingKey!,
-      key: '/library/metadata/' + encodeURIComponent(media.item.ratingKey!), duration: track.durationSeconds,
+      generation, serverID: media.serverID, ratingKey: media.item.ratingKey!, duration: track.durationSeconds,
     })))
     if (generation !== this.generation) throw new LibraryError('The Plex session changed.')
     const copiesBestFirst = copies.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
@@ -587,11 +586,11 @@ class LibraryWorker {
     return { track, copiesBestFirst }
   }
 
-  async report(generation: number, serverID: string, ratingKey: string, key: string, duration: number, event: string, seconds: number) {
+  async report(generation: number, serverID: string, ratingKey: string, duration: number, event: string, seconds: number) {
     if (generation !== this.generation) return
     await this.servers.get(serverID)?.request('/:/timeline', {
-      ratingKey, key, state: event, time: String(Math.round(seconds * 1000)), duration: String(Math.round(duration * 1000)),
-      playQueueItemID: ratingKey,
+      ratingKey, key: '/library/metadata/' + encodeURIComponent(ratingKey), state: event, playQueueItemID: ratingKey,
+      time: String(Math.round(seconds * 1000)), duration: String(Math.round(duration * 1000)),
     })
   }
 
@@ -613,43 +612,11 @@ const port = self as unknown as {
   onmessage: (event: MessageEvent) => void
 }
 const library = new LibraryWorker(event => port.postMessage(event))
-const operations = {
-  initialize: library.initialize.bind(library),
-  signIn: library.signIn.bind(library),
-  cancelSignIn: library.cancelSignIn.bind(library),
-  signOut: library.signOut.bind(library),
-  followSession: library.followSession.bind(library),
-  refresh: library.refresh.bind(library),
-  networkChanged: library.networkChanged.bind(library),
-  setSourceEnabled: library.setSourceEnabled.bind(library),
-  setHidden: library.setHidden.bind(library),
-  activateCloud: library.activateCloud.bind(library),
-  applyCloud: library.applyCloud.bind(library),
-  cloudSettings: library.cloudSettings.bind(library),
-  sharedSongs: library.sharedSongs.bind(library),
-  albums: library.albums.bind(library),
-  artists: library.artists.bind(library),
-  tracks: library.tracks.bind(library),
-  genres: library.genres.bind(library),
-  playlists: library.listPlaylists.bind(library),
-  hidden: library.hidden.bind(library),
-  search: library.search.bind(library),
-  album: library.album.bind(library),
-  artist: library.artist.bind(library),
-  playlist: library.playlist.bind(library),
-  lyrics: library.lyrics.bind(library),
-  setFavorite: library.setFavorite.bind(library),
-  playable: library.playable.bind(library),
-  report: library.report.bind(library),
-  scrobble: library.scrobble.bind(library),
-}
 
-export type Operations = typeof operations
-
-port.onmessage = async ({ data }: MessageEvent<{ id: number; method: keyof Operations; args: never[] }>) => {
+port.onmessage = async ({ data }: MessageEvent<{ id: number; method: keyof LibraryWorker; args: never[] }>) => {
   const { id, method, args } = data
   try {
-    const result = await (operations[method] as (...args: never[]) => unknown)(...args)
+    const result = await (library[method] as (...args: never[]) => unknown).apply(library, args)
     port.postMessage({ id, result })
   } catch (error) {
     const message = error instanceof LibraryError ? error.message : 'The library couldn’t complete this request.'

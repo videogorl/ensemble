@@ -1,5 +1,5 @@
 import type { AlbumRow, ArtistRow, GenreRow, PlaylistRow, TrackRow } from '../contract'
-import { completePages, itemID, itemPath, validScope, whole } from './plex'
+import { completePages, itemID, serverPath, validScope, whole } from './plex'
 import type { PlexItem, PlexServer } from './plex'
 
 export interface Section {
@@ -142,7 +142,7 @@ const optionalNumber = (value: unknown) => value == null || (typeof value === 'n
   && value >= -2147483648 && value <= 2147483647)
 
 function validMetadata(item: PlexItem) {
-  if (!itemPath(item) || ![
+  if (!serverPath(item.key) || ![
     item.title, item.parentTitle, item.grandparentTitle, item.originalTitle, item.parentRatingKey, item.grandparentRatingKey,
     item.thumb, item.parentThumb, item.grandparentThumb, item.art, item.composite,
   ].every(optionalText) || ![

@@ -1,8 +1,7 @@
 import type { LibraryState, PlexSignIn } from '../contract'
+import { serverPath } from './plex'
 import type { BrowserLibrary, LibraryPreferences } from './preferences'
-import type { Bootstrap, Operations, Session, WorkerEvent } from './worker'
-
-export type { BrowserLibrary, HiddenMediaMutation, LibraryFlagEntry, LibraryPreferences } from './preferences'
+import type { Bootstrap, LibraryWorker, Session, WorkerEvent } from './worker'
 
 const storage = {
   client: 'ensemble.plex.client',
@@ -44,14 +43,14 @@ export function createLibrary(): BrowserLibrary {
   let sequence = 0
   let failed = false
 
-  function request<K extends keyof Operations>(method: K, ...args: Parameters<Operations[K]>) {
-    return new Promise<Awaited<ReturnType<Operations[K]>>>((resolve, reject) => {
+  function request<K extends keyof LibraryWorker>(method: K, ...args: Parameters<LibraryWorker[K]>) {
+    return new Promise<Awaited<ReturnType<LibraryWorker[K]>>>((resolve, reject) => {
       if (failed) {
         reject(new Error('The library worker stopped. Reload the page to try again.'))
         return
       }
       const id = ++sequence
-      replies.set(id, { resolve: value => resolve(value as Awaited<ReturnType<Operations[K]>>), reject })
+      replies.set(id, { resolve: value => resolve(value as Awaited<ReturnType<LibraryWorker[K]>>), reject })
       worker.postMessage({ id, method, args })
     })
   }
@@ -175,7 +174,7 @@ export function createLibrary(): BrowserLibrary {
     artists: () => request('artists'),
     tracks: query => request('tracks', query),
     genres: () => request('genres'),
-    playlists: () => request('playlists'),
+    playlists: () => request('listPlaylists'),
     hidden: () => request('hidden'),
     search: text => request('search', text),
     album: id => request('album', id),
@@ -188,7 +187,7 @@ export function createLibrary(): BrowserLibrary {
       try {
         const [server, path] = JSON.parse(ref) as [string, string]
         const template = art.get(server)
-        if (!template || !/^\/(?!\/)[^\\\u0000-\u0020]*$/.test(path)) return
+        if (!template || !serverPath(path)) return
         const size = [64, 128, 256, 384, 512, 768, 1024, 1536, 2048].find(size => size >= pixels) ?? 2048
         const url = new URL(template)
         url.searchParams.set('url', path)
@@ -203,9 +202,9 @@ export function createLibrary(): BrowserLibrary {
       const value = await request('playable', id)
       return {
         track: value.track,
-        copiesBestFirst: value.copiesBestFirst.map(({ generation, serverID, ratingKey, key, duration, direct, hls }) => ({
+        copiesBestFirst: value.copiesBestFirst.map(({ generation, serverID, ratingKey, duration, direct, hls }) => ({
           direct, hls,
-          report: (event, seconds) => request('report', generation, serverID, ratingKey, key, duration, event, seconds),
+          report: (event, seconds) => request('report', generation, serverID, ratingKey, duration, event, seconds),
           scrobble: () => request('scrobble', generation, serverID, ratingKey),
         })),
       }

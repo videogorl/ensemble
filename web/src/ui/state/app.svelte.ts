@@ -29,9 +29,7 @@ interface TrackMenuOptions {
   onremove?: { label: string; run(): void }
 }
 
-const icon = (component: unknown) => component as IconComponent
-
-export class AppModel {
+class AppModel {
   readonly router = new Router()
   readonly overlays = new Overlays()
   readonly #library: { readonly current: LibraryState }
@@ -39,7 +37,7 @@ export class AppModel {
   readonly #position: { readonly current: number }
   readonly #cloud: { readonly current: CloudState }
   readonly #revision = $derived.by(() => this.library.revision)
-  readonly #playlists: Resource<PlaylistRow[]>
+  readonly playlists: Resource<PlaylistRow[]>
   readonly #recentFavorites = new SvelteMap<string, boolean>()
 
   constructor(readonly services: Services) {
@@ -47,7 +45,7 @@ export class AppModel {
     this.#player = fromStore(services.player)
     this.#position = fromStore(services.player.position)
     this.#cloud = fromStore(services.cloud)
-    this.#playlists = this.load((library) => library.playlists())
+    this.playlists = this.load((library) => library.playlists())
   }
 
   get library() {
@@ -66,10 +64,6 @@ export class AppModel {
     return this.#cloud.current
   }
 
-  get playlists() {
-    return this.#playlists
-  }
-
   get currentTrack(): TrackRow | undefined {
     return this.player.queue[this.player.index]?.track
   }
@@ -79,7 +73,7 @@ export class AppModel {
   }
 
   get editablePlaylists() {
-    return (this.#playlists.value ?? []).filter((playlist) => playlist.kind === 'shared' && playlist.canEdit)
+    return (this.playlists.value ?? []).filter((playlist) => playlist.canEdit)
   }
 
   load<Value>(read: (library: Services['library']) => Promise<Value>) {
@@ -180,7 +174,6 @@ export class AppModel {
       (error) => error instanceof Error ? error.message : `Couldn’t add to “${playlist.title}”. Try again.`,
     )
     if (saved) this.overlays.show(`Added ${count(trackIDs.length, 'song')} to “${playlist.title}”`)
-    return saved
   }
 
   #playGroup(title: string, read: () => Promise<TrackRow[]>, play: () => void = () => void this.playFrom(read)): MenuGroup {
@@ -192,15 +185,15 @@ export class AppModel {
         this.overlays.show(message)
       })
     return [
-      { label: 'Play', icon: icon(Play), run: play },
-      { label: 'Play Next', icon: icon(ListStart), run: () => queue('playNext', `“${title}” plays next`) },
-      { label: 'Play Last', icon: icon(ListEnd), run: () => queue('playLast', `“${title}” plays last`) },
+      { label: 'Play', icon: Play, run: play },
+      { label: 'Play Next', icon: ListStart, run: () => queue('playNext', `“${title}” plays next`) },
+      { label: 'Play Last', icon: ListEnd, run: () => queue('playLast', `“${title}” plays last`) },
     ]
   }
 
-  #goTo(label: string, component: unknown, path: string): MenuItem | undefined {
-    if (this.router.path === path && !this.router.nowPlayingOpen) return undefined
-    return { label, icon: icon(component), run: () => this.router.go(path) }
+  #goTo(label: string, icon: IconComponent, path?: string): MenuGroup {
+    if (!path || (this.router.path === path && !this.router.nowPlayingOpen)) return []
+    return [{ label, icon, run: () => this.router.go(path) }]
   }
 
   #addGroup(title: string, trackIDs: () => Promise<string[]>): MenuGroup {
@@ -208,50 +201,48 @@ export class AppModel {
     const run = () => {
       this.overlays.addingToPlaylist = { title, trackIDs }
     }
-    return [{ label: 'Add to Shared Playlist…', icon: icon(ListPlus), run }]
+    return [{ label: 'Add to Shared Playlist…', icon: ListPlus, run }]
   }
 
   #hideItem(kind: HideableKind, id: string, title: string, hidden: boolean): MenuItem {
     return {
       label: hidden ? 'Unhide' : 'Hide',
-      icon: icon(hidden ? Eye : EyeOff),
+      icon: hidden ? Eye : EyeOff,
       run: () => void this.setHidden(kind, id, title, !hidden),
     }
   }
 
   trackMenu(track: TrackRow, { hidden = false, play, onremove }: TrackMenuOptions = {}): MenuGroup[] {
     const favorite = this.isFavorite(track)
-    const destinations = [
-      track.albumID && this.#goTo('Go to Album', DiscAlbum, paths.album(track.albumID)),
-      track.artistID && this.#goTo('Go to Artist', MicVocal, paths.artist(track.artistID)),
-    ].filter((item) => typeof item === 'object')
     return [
       track.unplayableReason ? [] : this.#playGroup(track.title, async () => [track], play),
-      destinations,
+      [
+        ...this.#goTo('Go to Album', DiscAlbum, track.albumID && paths.album(track.albumID)),
+        ...this.#goTo('Go to Artist', MicVocal, track.artistID && paths.artist(track.artistID)),
+      ],
       [
         {
           label: favorite ? 'Remove Favorite' : 'Favorite',
-          icon: icon(favorite ? HeartOff : Heart),
+          icon: favorite ? HeartOff : Heart,
           run: () => void this.toggleFavorite(track),
         },
         ...this.#addGroup(track.title, async () => [track.id]),
       ],
       [
         this.#hideItem('track', track.id, track.title, hidden),
-        ...(onremove ? [{ label: onremove.label, icon: icon(CircleX), run: onremove.run }] : []),
+        ...(onremove ? [{ label: onremove.label, icon: CircleX, run: onremove.run }] : []),
       ],
     ]
   }
 
   albumMenu(album: AlbumRow, { hidden = false } = {}): MenuGroup[] {
     const read = () => this.albumTracks(album.id)
-    const destinations = [
-      this.#goTo('Go to Album', DiscAlbum, paths.album(album.id)),
-      album.artistID && this.#goTo('Go to Artist', MicVocal, paths.artist(album.artistID)),
-    ].filter((item) => typeof item === 'object')
     return [
       this.#playGroup(album.title, read),
-      destinations,
+      [
+        ...this.#goTo('Go to Album', DiscAlbum, paths.album(album.id)),
+        ...this.#goTo('Go to Artist', MicVocal, album.artistID && paths.artist(album.artistID)),
+      ],
       this.#addGroup(album.title, async () => (await read()).map(({ id }) => id)),
       [this.#hideItem('album', album.id, album.title, hidden)],
     ]
@@ -259,10 +250,9 @@ export class AppModel {
 
   artistMenu(artist: ArtistRow, { hidden = false } = {}): MenuGroup[] {
     const read = () => this.artistTracks(artist.id)
-    const destination = this.#goTo('Go to Artist', MicVocal, paths.artist(artist.id))
     return [
       this.#playGroup(artist.name, read),
-      destination ? [destination] : [],
+      this.#goTo('Go to Artist', MicVocal, paths.artist(artist.id)),
       [this.#hideItem('artist', artist.id, artist.name, hidden)],
     ]
   }

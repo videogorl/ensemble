@@ -64,7 +64,6 @@ export function sharedPage(
       id: list.id, title: list.title, kind: 'shared', canEdit: list.canEdit,
       trackCount: entries.length, artwork: entries.find(entry => entry.track.artwork)?.track.artwork,
       durationSeconds: entries.reduce((total, entry) => total + entry.track.durationSeconds, 0),
-      favorite: list.favorite, lastPlayedAt: list.lastPlayedAt,
     },
     entries,
   }
