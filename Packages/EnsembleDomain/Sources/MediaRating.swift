@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// The app's one rule for reading a 0–10 rating: 8 and up is a favorite, 1–4 is
 /// a dislike, and anything else counts as no rating. Reading a rating never

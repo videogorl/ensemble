@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 public enum EnsembleKVSKey {
     public static let accentColor = "ensemble.sync.accentColor"
@@ -109,11 +113,8 @@ public enum EnsembleMergeIdentity {
                 needsSpace = !bytes.isEmpty
                 continue
             }
-            if byte == UInt8(ascii: "I") {
-                let locale = Locale.current.identifier
-                if locale.hasPrefix("tr") || locale.hasPrefix("az") {
-                    return normalizedUnicode(value)
-                }
+            if byte == UInt8(ascii: "I"), EnsembleText.usesTurkicCasing {
+                return normalizedUnicode(value)
             }
             if needsSpace {
                 bytes.append(UInt8(ascii: " "))
@@ -125,16 +126,10 @@ public enum EnsembleMergeIdentity {
     }
 
     private static func normalizedUnicode(_ value: String) -> String? {
-        var text = value
-        if value.utf8.contains(0xE2) {
-            let quotes: [(Unicode.Scalar, String)] = [("’", "'"), ("‘", "'"), ("”", "\""), ("“", "\"")]
-            for (quote, replacement) in quotes where value.unicodeScalars.contains(quote) {
-                text = text.replacingOccurrences(of: String(quote), with: replacement)
-            }
-        }
         let normalized =
-            text
-            .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current)
+            EnsembleText.fold(
+                value, widthInsensitive: true, turkic: EnsembleText.usesTurkicCasing, straightenQuotes: true
+            )
             .split(whereSeparator: \.isWhitespace)
             .joined(separator: " ")
         guard !normalized.isEmpty else { return nil }
@@ -142,16 +137,25 @@ public enum EnsembleMergeIdentity {
             ? normalized.lowercased() : normalized
     }
 
-    private static let artistSeparator = try? NSRegularExpression(pattern: #"(?<=[\p{L}\p{N}])[•·](?=[\p{L}\p{N}])"#)
-
     public static func normalizedArtist(_ value: String?) -> String? {
         guard let name = normalized(value) else { return nil }
-        guard name.unicodeScalars.contains(where: { $0 == "•" || $0 == "·" }),
-            let artistSeparator
-        else { return name }
-        return artistSeparator.stringByReplacingMatches(
-            in: name, range: NSRange(name.startIndex..., in: name), withTemplate: "-"
-        )
+        let scalars = name.unicodeScalars
+        guard scalars.contains(where: { $0 == "•" || $0 == "·" }) else { return name }
+        var result = String.UnicodeScalarView()
+        result.reserveCapacity(name.utf8.count)
+        for index in scalars.indices {
+            let scalar = scalars[index]
+            let next = scalars.index(after: index)
+            if (scalar == "•" || scalar == "·"), index != scalars.startIndex, next != scalars.endIndex,
+                EnsembleText.isArtistLetterOrNumber(scalars[scalars.index(before: index)]),
+                EnsembleText.isArtistLetterOrNumber(scalars[next])
+            {
+                result.append("-")
+            } else {
+                result.append(scalar)
+            }
+        }
+        return String(result)
     }
 
     public static func albumFamily(
@@ -174,20 +178,21 @@ public enum EnsembleMergeIdentity {
         duration: TimeInterval
     ) -> String? {
         guard let title = normalized(title),
-              let artist = normalized(artist),
-              let album = normalized(album),
-              let trackNumber,
-              trackNumber > 0,
-              let discNumber,
-              discNumber > 0,
-              duration > 0 else { return nil }
+            let artist = normalized(artist),
+            let album = normalized(album),
+            let trackNumber,
+            trackNumber > 0,
+            let discNumber,
+            discNumber > 0,
+            let seconds = EnsembleText.roundedSeconds(duration)
+        else { return nil }
         return [
             title,
             artist,
             album,
             String(discNumber),
             String(trackNumber),
-            String(Int(duration.rounded()))
+            String(seconds)
         ].joined(separator: "|")
     }
 

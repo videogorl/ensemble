@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 public enum MusicItemAction: String, Sendable, Hashable, Codable {
     case addItems, rename, reorder, delete, download, favorite, editMetadata

@@ -1,5 +1,9 @@
 import EnsembleDomain
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 public func sourceScopedIdentity(ratingKey: String, sourceCompositeKey: String?) -> String {
     guard let sourceCompositeKey, !sourceCompositeKey.isEmpty else {
@@ -155,7 +159,7 @@ public struct Track: Identifiable, Hashable, Sendable, Codable {
         localFilePath: String?,
         streamKey: String?
     ) -> String {
-        if let normalized = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty {
+        if let normalized = rawTitle.nonEmpty {
             return normalized
         }
         if let localFileName = filenameStem(fromPath: localFilePath) {
@@ -168,18 +172,35 @@ public struct Track: Identifiable, Hashable, Sendable, Codable {
     }
 
     private static func filenameStem(fromPath rawPath: String?) -> String? {
-        guard let rawPath = rawPath?.trimmingCharacters(in: .whitespacesAndNewlines), !rawPath.isEmpty else {
-            return nil
+        guard let rawPath = rawPath?.nonEmpty else { return nil }
+        var components = URLComponents()
+        if let parsed = URLComponents(string: rawPath) {
+            components.percentEncodedPath = parsed.percentEncodedPath
         }
-
-        if let components = URLComponents(string: rawPath),
-            let path = components.percentEncodedPath.removingPercentEncoding,
-            !path.isEmpty
-        {
-            return URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent.nonEmpty
+        let decodedPath = components.path
+        let path = decodedPath.isEmpty ? rawPath : decodedPath
+        if path.hasPrefix("http://") || path.hasPrefix("https://") {
+            return URL(string: path)?.deletingPathExtension().lastPathComponent.nonEmpty
         }
-
-        return URL(fileURLWithPath: rawPath).deletingPathExtension().lastPathComponent.nonEmpty
+        let absolutePath: String
+        if path.hasPrefix("/") {
+            absolutePath = path
+        } else {
+            var parts: [Substring] = []
+            for part in path.split(separator: "/") {
+                switch part {
+                case ".": break
+                case "..": if !parts.isEmpty { parts.removeLast() }
+                default: parts.append(part)
+                }
+            }
+            guard !parts.isEmpty else { return nil }
+            absolutePath = "/" + parts.joined(separator: "/")
+        }
+        components.scheme = "file"
+        components.host = ""
+        components.path = EnsembleText.decomposedFilePath(absolutePath)
+        return components.url?.deletingPathExtension().lastPathComponent.nonEmpty
     }
 }
 
@@ -191,14 +212,8 @@ public enum AlbumReleaseFormat: String, Sendable, Codable {
     case single
 
     public init?(plexTag: String?) {
-        guard
-            let normalized = plexTag?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
-                .lowercased()
-        else {
-            return nil
-        }
+        guard let plexTag else { return nil }
+        let normalized = EnsembleText.folded(EnsembleText.trimmed(plexTag), widthInsensitive: false).lowercased()
 
         switch normalized {
         case "album":
@@ -306,7 +321,7 @@ public struct Album: Identifiable, Hashable, Sendable, Codable {
 
 extension String {
     fileprivate var nonEmpty: String? {
-        let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = EnsembleText.trimmed(self)
         return trimmed.isEmpty ? nil : trimmed
     }
 }
@@ -459,15 +474,9 @@ public struct DisplayGenre: Identifiable, Equatable, Sendable {
     }
 
     public static func normalizedTitle(_ title: String) -> String {
-        let folded =
-            title
-            .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-
-        return
-            folded
-            .components(separatedBy: .whitespacesAndNewlines)
-            .filter { !$0.isEmpty }
+        EnsembleText.folded(title).unicodeScalars
+            .split(whereSeparator: EnsembleText.isWhitespace)
+            .map(String.init)
             .joined(separator: " ")
             .lowercased()
     }

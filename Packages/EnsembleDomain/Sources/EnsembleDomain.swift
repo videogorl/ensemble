@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 public enum HiddenMediaKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case playlist
@@ -75,7 +79,7 @@ public struct EnsembleAccountCredential: Codable, Equatable, Sendable, Identifia
 
     public var displayName: String {
         [displayTitle, plexUsername, email]
-            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .compactMap { $0.map(EnsembleText.trimmed) }
             .first { !$0.isEmpty } ?? "Plex Account"
     }
 
@@ -343,7 +347,7 @@ public extension String {
     /// Matches the iOS library's alphabetical section labels.
     var ensembleIndexingLetter: String {
         let key = ensembleSortingKey
-        let ignoredCharacters = CharacterSet(charactersIn: "\"'()[]")
+        let ignoredCharacters: Set<Unicode.Scalar> = ["\"", "'", "(", ")", "[", "]"]
         var cleanedKey = key
 
         while let firstScalar = cleanedKey.first?.unicodeScalars.first,
@@ -357,7 +361,7 @@ public extension String {
         }
 
         let firstCharacter = cleanedKey.prefix(1).uppercased()
-        return firstCharacter.rangeOfCharacter(from: .letters) == nil ? "#" : firstCharacter
+        return firstCharacter.unicodeScalars.contains(where: EnsembleText.isIndexingLetter) ? firstCharacter : "#"
     }
 }
 

@@ -1,5 +1,9 @@
 import EnsembleDomain
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 public struct HiddenMediaSnapshot: Equatable, Sendable {
     public static let empty = HiddenMediaSnapshot(identities: [])
