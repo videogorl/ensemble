@@ -18,9 +18,9 @@ AGENT_DOCS = ["CLAUDE.md", "README.md", ".claude/skills/**/*.md", "docs/referenc
 # (rule, regex, globs, excluded globs, fix)
 SEARCH_RULES = [
     ("portable-library-import",
-     r"^\s*(@\w+(\([^)]*\))?\s+)*(\w+\s+)?import\s+(?!(Foundation|EnsembleDomain)\s*(//|$))",
+     r"^\s*(@\w+(\([^)]*\))?\s+)*(\w+\s+)?import\s+(?!(Foundation(?:Essentials)?|EnsembleDomain)\s*(//|$))",
      ["Packages/EnsembleRules/Sources/**/*.swift", "Packages/EnsembleDomain/Sources/**/*.swift"], [],
-     "These rules also run in the web app. Import only Foundation or EnsembleDomain. "
+     "These rules also run in the web app. Import only FoundationEssentials, Foundation or EnsembleDomain. "
      "Platform code belongs in EnsembleCore or EnsembleCloud."),
     ("print-in-production", r"(^|[^.\w])(print|debugPrint|NSLog|dump)\(", PRODUCTION, NOT_PRODUCTION,
      "Use a structured os.Logger call (privacy-annotated interpolation) instead."),

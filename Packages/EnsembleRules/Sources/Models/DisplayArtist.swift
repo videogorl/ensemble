@@ -1,5 +1,9 @@
 import EnsembleDomain
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// UI artist entry that can represent one physical artist or a merged same-name group.
 public struct DisplayArtist: Identifiable, Equatable, Sendable {
@@ -25,7 +29,7 @@ public struct DisplayArtist: Identifiable, Equatable, Sendable {
     }
     public var summary: String? {
         artists.lazy
-            .compactMap { $0.summary?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .compactMap { $0.summary.map(EnsembleText.trimmed) }
             .first { !$0.isEmpty }
     }
     public var sourceKeys: [String] { artists.compactMap(\.sourceCompositeKey) }

@@ -1,5 +1,9 @@
 import EnsembleDomain
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// Picks the copy of a Shared Playlist song that plays on this device. Where the song was added from never
 /// decides: every proven copy is ranked by this device's Preferred Libraries, with the merge identity Songs
@@ -203,7 +207,7 @@ public enum CloudPlaylistResolver {
         return agrees(EnsembleMergeIdentity.normalized(standIn.albumName), EnsembleMergeIdentity.normalized(track.albumName))
             && agrees(positive(standIn.discNumber), positive(track.discNumber))
             && agrees(positive(standIn.trackNumber), positive(track.trackNumber))
-            && agrees(roundedSeconds(standIn.duration), roundedSeconds(track.duration))
+            && agrees(EnsembleText.roundedSeconds(standIn.duration), EnsembleText.roundedSeconds(track.duration))
     }
 
     /// The catalog song a stored catalog ID names, needing no lookup. It has no artwork.
@@ -229,10 +233,6 @@ public enum CloudPlaylistResolver {
     }
 
     private static func positive(_ value: Int) -> Int? { value > 0 ? value : nil }
-
-    private static func roundedSeconds(_ duration: TimeInterval) -> Int? {
-        duration > 0 ? Int(duration.rounded()) : nil
-    }
 }
 
 private extension Track {

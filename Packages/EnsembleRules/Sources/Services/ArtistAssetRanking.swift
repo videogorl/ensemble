@@ -1,5 +1,9 @@
 import EnsembleDomain
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 public enum ArtistAssetRanking {
     public static func searchNames(
@@ -52,6 +56,6 @@ public enum ArtistAssetRanking {
     }
 
     public static func firstNonBlank(_ values: String?...) -> String? {
-        values.lazy.compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
+        values.lazy.compactMap { $0.map(EnsembleText.trimmed) }.first { !$0.isEmpty }
     }
 }

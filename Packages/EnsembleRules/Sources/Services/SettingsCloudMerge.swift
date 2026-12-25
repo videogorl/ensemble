@@ -1,5 +1,9 @@
 import EnsembleDomain
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 public enum SettingsCloudRecord {
     public static let zoneName = "EnsembleSettings"

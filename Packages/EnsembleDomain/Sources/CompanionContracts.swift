@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 public enum EnsembleCompanionPlaybackState: String, Codable, Equatable, Sendable {
     case stopped, loading, buffering, playing, paused, failed
@@ -359,9 +363,9 @@ public extension EnsembleCompanionCollection {
                 let ascending: Bool
                 if lhs.key.letter != rhs.key.letter {
                     ascending = lhs.key.letter < rhs.key.letter
-                } else if case let first = lhs.key.first.localizedStandardCompare(rhs.key.first), first != .orderedSame {
+                } else if case let first = displayCompare(lhs.key.first, rhs.key.first), first != .orderedSame {
                     ascending = first == .orderedAscending
-                } else if case let second = lhs.key.second.localizedStandardCompare(rhs.key.second), second != .orderedSame {
+                } else if case let second = displayCompare(lhs.key.second, rhs.key.second), second != .orderedSame {
                     ascending = second == .orderedAscending
                 } else if lhs.key.id != rhs.key.id {
                     ascending = lhs.key.id < rhs.key.id
@@ -371,5 +375,14 @@ public extension EnsembleCompanionCollection {
                 return ascending != descending
             }
             .map(\.track)
+    }
+
+    private static func displayCompare(_ lhs: String, _ rhs: String) -> ComparisonResult {
+        #if canImport(Darwin)
+        lhs.localizedStandardCompare(rhs)
+        #else
+        if lhs < rhs { return .orderedAscending }
+        return lhs == rhs ? .orderedSame : .orderedDescending
+        #endif
     }
 }

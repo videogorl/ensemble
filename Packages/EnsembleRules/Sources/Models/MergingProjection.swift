@@ -1,5 +1,9 @@
 import EnsembleDomain
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 public enum MergingProjection {
     /// Every copy of each song in `tracks`, grouped by `trackIdentity`: the one matcher that Songs merging and

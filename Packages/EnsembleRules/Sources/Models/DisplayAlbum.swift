@@ -1,5 +1,9 @@
 import EnsembleDomain
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// Presentation album that retains every exact-source release in one album family.
 public struct DisplayAlbum: Identifiable, Hashable, Sendable {

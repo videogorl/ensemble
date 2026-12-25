@@ -1,5 +1,9 @@
 import EnsembleDomain
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// A song described by plain values, as a Shared Playlist item stores it, with optional hints to exact copies.
 /// Unknown values are nil, never 0 or 1. Values come from records other devices wrote, so numbers outside what a

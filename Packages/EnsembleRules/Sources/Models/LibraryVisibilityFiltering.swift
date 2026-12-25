@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 public protocol LibraryVisibilitySourceIdentifiable {
     var sourceCompositeKey: String? { get }
