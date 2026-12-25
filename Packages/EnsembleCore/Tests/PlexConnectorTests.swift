@@ -302,9 +302,10 @@ final class PlexConnectorTests: XCTestCase {
         let playlist = try await PlexConnector.pollForCreatedPlaylist(
             title: "Delayed Empty Playlist",
             seededEmptyPlaylist: true,
+            existingPlaylistIDs: [],
             retryDelays: [0, 1, 1],
             fetchPlaylists: { try await state.fetchPlaylists() },
-            clearPlaylistItems: { await state.clearPlaylistItems($0) },
+            removeSeed: { await state.clearPlaylistItems($0) },
             sleep: { _ in }
         )
 
@@ -326,15 +327,28 @@ final class PlexConnectorTests: XCTestCase {
                 _ = try await PlexConnector.pollForCreatedPlaylist(
                     title: "Empty Playlist",
                     seededEmptyPlaylist: true,
+                    existingPlaylistIDs: [],
                     retryDelays: [0, 1],
                     fetchPlaylists: { throw cancellation },
-                    clearPlaylistItems: { _ in XCTFail("Cancelled visibility cannot authorize cleanup") },
+                    removeSeed: { _ in XCTFail("Cancelled visibility cannot authorize cleanup") },
                     sleep: { _ in XCTFail("Cancelled visibility must stop further polling") }
                 )
                 XCTFail("Visibility fetch cancellation must propagate")
             } catch {
                 XCTAssertEqual(PlexErrorClassification.classify(error), .cancelled)
             }
+        }
+    }
+
+    func testEmptyPlaylistCreationRejectsLiveDuplicateWithoutClearingIt() async throws {
+        let (provider, session) = playlistClearProvider(failure: nil, playlistExists: true)
+        defer { session.invalidateAndCancel() }
+
+        do {
+            _ = try await provider.createPlaylist(title: "empty playlist", tracks: [])
+            XCTFail("A live duplicate must be rejected before sending a create request")
+        } catch PlaylistMutationError.duplicateName {
+            XCTAssertEqual(PlaylistClearFixture.members, ["seed"])
         }
     }
 
@@ -356,9 +370,9 @@ final class PlexConnectorTests: XCTestCase {
         for seeded in [true, false] {
             do {
                 let playlist = try await PlexConnector.pollForCreatedPlaylist(
-                    title: "Invisible Playlist", seededEmptyPlaylist: seeded, retryDelays: [0],
+                    title: "Invisible Playlist", seededEmptyPlaylist: seeded, existingPlaylistIDs: [], retryDelays: [0],
                     fetchPlaylists: { [] },
-                    clearPlaylistItems: { _ in XCTFail("Invisible playlist cannot have acknowledged cleanup") }
+                    removeSeed: { _ in XCTFail("Invisible playlist cannot have acknowledged cleanup") }
                 )
                 XCTAssertFalse(seeded, "Exhausted seeded cleanup must report failure")
                 XCTAssertNil(playlist)
@@ -387,9 +401,12 @@ final class PlexConnectorTests: XCTestCase {
         }
     }
 
-    private func playlistClearProvider(failure: URLError.Code?) -> (PlexConnector, URLSession) {
+    private func playlistClearProvider(failure: URLError.Code?, playlistExists: Bool = false) -> (
+        PlexConnector, URLSession
+    ) {
         PlaylistClearFixture.members = ["seed"]
         PlaylistClearFixture.clearFailure = failure
+        PlaylistClearFixture.playlistExists = playlistExists
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [PlaylistClearFixture.self]
         let session = URLSession(configuration: config)
@@ -408,6 +425,7 @@ final class PlexConnectorTests: XCTestCase {
         static let lock = NSLock()
         static var members: [String] = []
         static var clearFailure: URLError.Code?
+        static var playlistExists = false
         override class func canInit(with request: URLRequest) -> Bool { true }
         override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
         override func startLoading() {
@@ -420,12 +438,24 @@ final class PlexConnectorTests: XCTestCase {
             switch (request.httpMethod ?? "GET", request.url?.path) {
             case ("POST", "/playlists"):
                 if ids.isEmpty { status = 400 }
-                else { Self.members = ids }
+                else {
+                    Self.members = ids
+                    Self.playlistExists = true
+                }
             case ("GET", "/library/sections/3/all"):
                 body = ["MediaContainer": ["size": 1, "totalSize": 1, "Metadata": [["ratingKey": "seed"]]]]
             case ("GET", "/playlists"):
-                body = ["MediaContainer": ["size": 1, "Metadata": [["ratingKey": "playlist", "key": "/playlists/playlist", "title": "Empty Playlist", "leafCount": Self.members.count]]]]
-            case ("DELETE", "/playlists/playlist/items"):
+                let playlists =
+                    Self.playlistExists
+                    ? [
+                        [
+                            "ratingKey": "playlist", "key": "/playlists/playlist", "title": "Empty Playlist",
+                            "leafCount": Self.members.count,
+                        ]
+                    ]
+                    : []
+                body = ["MediaContainer": ["size": playlists.count, "Metadata": playlists]]
+            case ("DELETE", "/playlists/playlist/items"), ("DELETE", "/playlists/playlist/items/seed-item"):
                 if let failure = Self.clearFailure {
                     if failure == .networkConnectionLost {
                         // The clear succeeded; another client added an occurrence before its reply was lost.
@@ -441,7 +471,9 @@ final class PlexConnectorTests: XCTestCase {
                 Self.members.append(contentsOf: ids)
                 status = 204
             case ("GET", "/playlists/playlist/items"):
-                let items = Self.members.map { ["ratingKey": $0, "key": "/library/metadata/" + $0, "title": $0] }
+                let items = Self.members.map {
+                    ["ratingKey": $0, "key": "/library/metadata/" + $0, "title": $0, "playlistItemID": "\($0)-item"]
+                }
                 body = ["MediaContainer": ["size": items.count, "Metadata": items]]
             case ("GET", "/identity"): break
             default: XCTFail("Unexpected playlist fixture request: \(request.httpMethod ?? "GET") \(request.url?.path ?? "")")

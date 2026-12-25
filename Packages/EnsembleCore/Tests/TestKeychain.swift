@@ -9,8 +9,10 @@ final class TestKeychain: KeychainServiceProtocol, @unchecked Sendable {
     private var storage: [String: String] = [:]
     private var syncStorage: [String: String] = [:]
     var localReadFailure: Failure?
+    var localWriteFailure: Failure?
 
     func save(_ value: String, forKey key: String) throws {
+        if let localWriteFailure { throw localWriteFailure }
         storage[key] = value
     }
 

@@ -6,11 +6,15 @@ import XCTest
 final class NowPlayingActionsSyncTests: XCTestCase {
     private final class MemoryKVS: NSUbiquitousKeyValueStore {
         var values: [String: Any] = [:]
+        var onSet: ((String) -> Void)?
         var onSynchronize: (() -> Void)?
         override func synchronize() -> Bool { onSynchronize?(); return true }
         override func data(forKey key: String) -> Data? { values[key] as? Data }
         override func string(forKey key: String) -> String? { values[key] as? String }
-        override func set(_ value: Any?, forKey key: String) { values[key] = value }
+        override func set(_ value: Any?, forKey key: String) {
+            values[key] = value
+            onSet?(key)
+        }
     }
 
     func testBootstrapPullsSanitizedRemoteBeforeSeedingAndHonorsDisabledToggle() async throws {
@@ -117,18 +121,36 @@ final class NowPlayingActionsSyncTests: XCTestCase {
         XCTAssertEqual(fixture.store.data(forKey: KVSSyncService.KVSKey.nowPlayingActions), payload)
     }
 
+    func testPinEditImmediatelyAfterRemoteApplyIsPushed() async throws {
+        let fixture = makeFixture()
+        defer { fixture.cleanup() }
+        let key = KVSSyncService.KVSKey.pins
+        let remote = PinnedItem(id: "remote", sourceCompositeKey: "plex:a:s:l", type: .album, title: "Remote")
+        fixture.kvs.onRemotePinsChanged?(try JSONEncoder().encode([remote]))
+
+        let pushed = expectation(description: "Local pin edit pushed")
+        fixture.store.onSet = { if $0 == key { pushed.fulfill() } }
+        fixture.pins.pin(id: "local", sourceKey: "plex:a:s:l", type: .album, title: "Local")
+
+        await fulfillment(of: [pushed], timeout: 1.5)
+        let data = try XCTUnwrap(fixture.store.data(forKey: key))
+        XCTAssertEqual(try JSONDecoder().decode([PinnedItem].self, from: data), fixture.pins.pinnedItems)
+    }
+
     private struct Fixture {
         let store: MemoryKVS
         let kvs: KVSSyncService
         let settings: SettingsManager
         let toggles: SyncSettingsManager
+        let pins: PinManager
         let coordinator: CloudSyncCoordinator
         let cleanup: () -> Void
     }
 
     private func makeFixture() -> Fixture {
         let keys = [
-            "nowPlayingSecondaryLayout", "nowPlayingBackdropMode", "sync.masterEnabled",
+            "nowPlayingSecondaryLayout", "nowPlayingBackdropMode", "sync.masterEnabled", "pinnedItems",
+            "sync.feature.pins",
             "sync.feature.nowPlayingActions", "sync.feature.nowPlayingBackdrop", "plex_auth_migration_version",
         ]
         let saved = keys.map { ($0, UserDefaults.standard.object(forKey: $0)) }
@@ -150,20 +172,23 @@ final class NowPlayingActionsSyncTests: XCTestCase {
         let toggles = SyncSettingsManager()
         let store = MemoryKVS()
         let kvs = KVSSyncService(store: store)
+        let pins = PinManager()
         let coordinator = CloudSyncCoordinator(
             userProfileStore: UserProfileStore(profileDirectory: directory.appendingPathComponent("profile")),
             cloudSyncService: CloudSyncService(isCloudKitAvailable: false, directory: directory.appendingPathComponent("cloud")),
             syncSettingsManager: toggles,
             kvsSyncService: kvs,
             settingsManager: settings,
-            pinManager: PinManager(),
+            pinManager: pins,
             hiddenMediaStore: HiddenMediaStore(),
             accountManager: accountManager,
             accountDiscoveryService: PlexAccountDiscoveryService(),
             syncCoordinator: sync
         )
         coordinator.wireKVSSyncCallbacks()
-        return Fixture(store: store, kvs: kvs, settings: settings, toggles: toggles, coordinator: coordinator) {
+        return Fixture(
+            store: store, kvs: kvs, settings: settings, toggles: toggles, pins: pins, coordinator: coordinator
+        ) {
             for (key, value) in saved {
                 if let value { UserDefaults.standard.set(value, forKey: key) }
                 else { UserDefaults.standard.removeObject(forKey: key) }
