@@ -11,7 +11,7 @@ registerHooks({
   },
 })
 
-const { replaceSection } = await import('./cache.ts')
+const { completeMusicSections, replaceSection } = await import('./cache.ts')
 const { selectAddress } = await import('./plex.ts')
 
 test('a truncated track page leaves the entire previous section in the cache', async () => {
@@ -70,4 +70,19 @@ test('returns the responsive remote route after a short grace period and aborts 
   }, 5)
   assert.equal(chosen, remote)
   assert.equal(canceled, true)
+})
+
+test('only a complete section listing can prove that a music library was removed', async () => {
+  const music = { key: '1', type: 'artist', title: 'Music' }
+  const movies = { key: '2', type: 'movie', title: 'Movies' }
+  const list = reply => completeMusicSections({ container: async () => reply })
+  assert.deepEqual(await list({ size: 2, Directory: [music, movies] }), [music])
+  assert.deepEqual(await list({ size: 0 }), [])
+  for (const reply of [
+    { size: 2, Directory: [movies] },
+    { size: 1, totalSize: 2, Directory: [movies] },
+    { size: 2, Directory: [movies, null] },
+    { size: 2, Directory: [movies, { key: '1', title: 'Music' }] },
+    { size: 2, Directory: [movies, { ...music, key: '2' }] },
+  ]) await assert.rejects(list(reply), /incomplete/)
 })

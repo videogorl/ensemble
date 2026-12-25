@@ -124,10 +124,10 @@ export class Catalog {
     const extra = new Map<string, Media>()
     for (const section of sections) {
       const media = (item: PlexItem): Media => ({ item, serverID: section.serverID, source: section.key })
-      artists.push(...section.artists.map(media))
-      albums.push(...section.albums.map(media))
-      tracks.push(...section.tracks.map(media))
-      allGenres.push(...section.genres.map(item => media({ ...item, ratingKey: item.ratingKey ?? item.key })))
+      for (const item of section.artists) artists.push(media(item))
+      for (const item of section.albums) albums.push(media(item))
+      for (const item of section.tracks) tracks.push(media(item))
+      for (const item of section.genres) allGenres.push(media({ ...item, ratingKey: item.ratingKey ?? item.key }))
     }
     for (const media of [...artists, ...albums, ...tracks]) this.media.set(mediaID(media), media)
     const tracksByServer = new Map(tracks.map(track => [scope(track.serverID, track.item.ratingKey!), track]))
@@ -332,7 +332,8 @@ export class Catalog {
 
   lists(): SavedLists {
     return {
-      albums: this.albumRows, artists: this.artistRows, genres: this.genreRows, playlists: this.playlistRows,
+      albums: this.albumRows, artists: this.artistRows, genres: this.genreRows,
+      playlists: this.playlistRows.filter(list => list.kind !== 'shared'),
       tracks: this.trackRows.map(track => track.unplayableReason ? { ...track, unplayableReason: undefined } : track),
     }
   }
