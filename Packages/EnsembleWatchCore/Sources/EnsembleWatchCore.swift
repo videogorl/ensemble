@@ -381,6 +381,15 @@ struct WatchPlaybackQueue {
         return items[currentIndex]
     }
 
+    var autoplayShortfall: Int {
+        let upcomingCount = EnsembleQueuePolicy.autoplayLookaheadCount(
+            in: items,
+            currentQueueIndex: currentIndex ?? -1,
+            source: { $0.source }
+        )
+        return max(0, EnsembleQueuePolicy.autoplayLookaheadLimit - upcomingCount)
+    }
+
     var canAdvance: Bool {
         guard let currentIndex else { return false }
         return items.indices.contains(currentIndex + 1)
@@ -489,9 +498,10 @@ struct WatchPlaybackQueue {
             existingIDs.insert(trackIdentity)
             return WatchQueueItem(track: track, source: .autoplay)
         }
-        guard !newItems.isEmpty else { return }
-        items.append(contentsOf: newItems)
-        originalItems.append(contentsOf: newItems)
+        let shortfallItems = Array(newItems.prefix(autoplayShortfall))
+        guard !shortfallItems.isEmpty else { return }
+        items.append(contentsOf: shortfallItems)
+        originalItems.append(contentsOf: shortfallItems)
         syncTracks()
     }
 
@@ -1399,7 +1409,7 @@ public final class WatchExperienceModel: ObservableObject {
         self.hiddenMediaCloud = WatchHiddenMediaCloudStore(settings: cloudPreferences.settings)
         self.authService = authService
         playback.playbackEndedHandler = { [weak self] in
-            self?.advanceAfterPlaybackEnded()
+            self?.performQueueAdvance(.naturalEnd)
         }
         playback.playbackAdvancedHandler = { [weak self] track in
             self?.didAdvancePlayback(to: track)
@@ -1871,6 +1881,7 @@ public final class WatchExperienceModel: ObservableObject {
         playbackTarget = .local
         markQueueChanged()
         startPlayback(track)
+        refreshAutoplayQueue()
     }
 
     public func toggleShuffle() {
@@ -2090,13 +2101,7 @@ public final class WatchExperienceModel: ObservableObject {
         playback.updateQueue(index: playbackQueue.currentIndex, count: playbackQueue.tracks.count)
         playbackStatusMessage = "Playing on Apple Watch"
         preloadNextTrack()
-    }
-
-    private func advanceAfterPlaybackEnded() {
-        performQueueAdvance(.naturalEnd)
-        if playbackQueue.isAutoplayEnabled {
-            refreshAutoplayQueue()
-        }
+        refreshAutoplayQueue()
     }
 
     /// Applies the shared queue rule that the iPhone player also follows.
@@ -2118,6 +2123,7 @@ public final class WatchExperienceModel: ObservableObject {
             guard let track else { return }
             markQueueChanged()
             startPlayback(track)
+            refreshAutoplayQueue()
         case .continuation:
             refreshAutoplayQueue()
             playback.settleAtStart()
@@ -2130,6 +2136,7 @@ public final class WatchExperienceModel: ObservableObject {
         autoplayTask?.cancel()
         let items = playbackQueue.items
         guard playbackQueue.isAutoplayEnabled,
+            playbackQueue.autoplayShortfall > 0,
               !libraries.isEmpty,
             let seedIndex = EnsembleQueuePolicy.autoplaySeedIndex(in: items, source: { $0.source })
         else { return }

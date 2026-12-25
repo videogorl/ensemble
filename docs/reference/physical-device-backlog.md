@@ -514,6 +514,11 @@ pass before step 0 is called verified.
   and Repeat All; with repeat off, Next and a natural end leave the last track
   paused at the start.
 
+- Watch autoplay look-ahead, `perf/cap-watch-autoplay-queue`: with Autoplay
+  on, play through more than ten songs with the wrist down and skip a few.
+  Up Next should stay at about five songs ahead and playback should not stop.
+  Turn Autoplay on with one song left and confirm that songs are added.
+
 - Siri AirPlay handoff, route-change wait (simplification batch, 2026-11-10):
   the app now waits for `AVAudioSession.routeChangeNotification` instead of
   polling every 250 ms. Needs a HomePod (not available on a simulator): ask

@@ -42,6 +42,7 @@ public enum EnsembleQueueAdvance: Equatable, Sendable {
 
 public enum EnsembleQueuePolicy {
     public static let displayLimit = 50
+    public static let autoplayLookaheadLimit = 5
 
     /// The one rule for what follows the current item.
     ///

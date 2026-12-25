@@ -531,6 +531,19 @@ final class EnsembleWatchCoreTests: XCTestCase {
         XCTAssertEqual(Set(queue.tracks.map(\.id)), ["current-auto", "future-auto"])
     }
 
+    func testWatchAutoplayTopsUpOnlyTheLookaheadShortfall() {
+        var queue = WatchPlaybackQueue()
+        _ = queue.replace(with: [makeTrack(id: "seed")])
+
+        queue.appendAutoplay((1...10).map { makeTrack(id: "first-\($0)") })
+        XCTAssertEqual(queue.tracks.count, 6)
+
+        _ = queue.advance()
+        queue.appendAutoplay((1...10).map { makeTrack(id: "second-\($0)") })
+        XCTAssertEqual(queue.tracks.count, 7)
+        XCTAssertEqual(queue.tracks.last?.id, "second-1")
+    }
+
     func testWatchPlaylistGroupsMergeRegularSourcesButKeepSmartPlaylistsSeparate() {
         let playlists = [
             EnsembleMediaSummary(id: "a", kind: .playlist, title: "Café Mix", sourceKey: "plex:a:s1", isSmart: false),
