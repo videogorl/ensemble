@@ -61,7 +61,7 @@
     aria-disabled={track.unplayableReason ? true : undefined}
     onclick={onplay}
   >
-    <span class="title truncate">{track.title}</span>
+    <span class={['title', layout === 'stacked' ? 'truncate' : 'two-lines']}>{track.title}</span>
     {#if track.unplayableReason}
       <span class="detail truncate always">{track.unplayableReason}</span>
     {:else if artist}
@@ -173,6 +173,10 @@
     position: absolute;
     inset: 0;
     border-radius: 8px;
+  }
+
+  .title.two-lines {
+    line-height: 1.2;
   }
 
   .main:focus-visible {
@@ -291,6 +295,11 @@
   }
 
   @container (min-width: 720px) {
+    .title {
+      -webkit-line-clamp: 1;
+      line-clamp: 1;
+    }
+
     .column {
       display: block;
     }

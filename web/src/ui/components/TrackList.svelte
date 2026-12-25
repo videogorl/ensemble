@@ -41,7 +41,7 @@
   items={tracks}
   {label}
   key={(track, index) => entryIDs?.[index] ?? track.id}
-  cellHeight={(width) => (width >= 720 ? (lead === 'number' ? 44 : 50) : 58)}
+  cellHeight={(width) => (width >= 720 ? (lead === 'number' ? 44 : 50) : 62)}
 >
   {#snippet cell(track, index, tabindex)}
     {const play = () => (onplay ? onplay(index) : app.play(tracks, index))}

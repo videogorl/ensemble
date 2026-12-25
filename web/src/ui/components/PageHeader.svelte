@@ -26,7 +26,7 @@
   {/if}
   {#if titleInPage}<span class="space"></span>{:else}<h1 class="truncate" tabindex="-1">{title}</h1>{/if}
   {@render actions?.()}
-  <a class="account" href={paths.settings} aria-label="Settings"><span>{initial || 'E'}</span></a>
+  <a class="account" href={paths.settings} aria-label="Settings"><span class={{ initial }}>{initial}</span></a>
 </header>
 
 <style>
@@ -74,10 +74,14 @@
     width: 28px;
     height: 28px;
     border-radius: 50%;
-    background: var(--accent-fill);
-    color: var(--on-accent);
+    background: var(--fill-strong);
     font-size: var(--text-small);
     font-weight: 600;
+  }
+
+  .account .initial {
+    background: var(--accent-fill);
+    color: var(--on-accent);
   }
 
   @media (prefers-reduced-transparency: reduce) {

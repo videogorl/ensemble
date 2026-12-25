@@ -25,8 +25,8 @@
   key={(item) => item.id}
   minCellWidth={isCompact ? 136 : 160}
   columnGap={16}
-  rowGap={20}
-  cellHeight={(width) => width + 50}
+  rowGap={14}
+  cellHeight={(width) => width + (isCompact ? 70 : 62)}
 >
   {#snippet cell(item, _index, tabindex)}{@render card(item, tabindex)}{/snippet}
 </Collection>
