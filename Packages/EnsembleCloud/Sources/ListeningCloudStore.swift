@@ -160,24 +160,33 @@ public actor ListeningCloudStore: CloudZoneHandler {
         isReading = true
         defer { isReading = false }
         try await readZoneDirectly(container.privateCloudDatabase)
-        let names = state.unapplied
+        let names = state.unapplied.sorted()
         guard !names.isEmpty else { return }
         let epochAtStart = epoch
-        let results = try await container.privateCloudDatabase.records(for: names.map(Self.recordID))
-        guard epoch == epochAtStart else { return } // the account changed while reading
-        var days: [IncomingListeningDay] = []
-        for (id, result) in results {
-            switch result {
-            case let .success(record):
-                if let day = incomingDay(from: record) { days.append(day) } else { state.unapplied.remove(id.recordName) }
-            case let .failure(error as CKError) where error.code == .unknownItem:
-                state.unapplied.remove(id.recordName)
-            case .failure:
-                break
+        let batchSize = 100
+        for start in stride(from: 0, to: names.count, by: batchSize) {
+            let ids = names[start..<min(start + batchSize, names.count)].map(Self.recordID)
+            let results = try await container.privateCloudDatabase.records(for: ids)
+            guard epoch == epochAtStart else { return }
+            var days: [IncomingListeningDay] = []
+            for (id, result) in results {
+                switch result {
+                case let .success(record):
+                    if let day = incomingDay(from: record) {
+                        days.append(day)
+                    } else {
+                        state.unapplied.remove(id.recordName)
+                    }
+                case let .failure(error) where CloudKitSupport.code(for: error) == .unknownItem:
+                    state.unapplied.remove(id.recordName)
+                case .failure:
+                    break
+                }
             }
+            await apply(days)
+            guard epoch == epochAtStart else { return }
+            persist()
         }
-        await apply(days)
-        persist()
     }
 
     /// Reads the zone's changes since the saved token in small pages, applying each page before
