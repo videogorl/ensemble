@@ -145,7 +145,7 @@ export class LibraryWorker {
 
   private register(section: Pick<Section, 'key' | 'serverID' | 'server' | 'library'>, status: SourceRow['status'], problem?: string) {
     const { key, serverID, server, library } = section
-    const enabled = this.preferences.libraryFlags.find(flag => flag.key === key)?.isEnabled ?? true
+    const enabled = this.preferenceProjection.isEnabled(key)
     this.sourceServer.set(key, serverID)
     this.sources.set(key, { key, server, library, enabled, status, problem })
   }
@@ -384,8 +384,9 @@ export class LibraryWorker {
   private get preferences() { return this.preferenceProjection.value }
 
   private preferencesChanged(browser = false) {
-    const flags = new Map(this.preferences.libraryFlags.map(flag => [flag.key, flag.isEnabled]))
-    for (const [key, source] of this.sources) this.sources.set(key, { ...source, enabled: flags.get(key) ?? true })
+    for (const [key, source] of this.sources) {
+      this.sources.set(key, { ...source, enabled: this.preferenceProjection.isEnabled(key) })
+    }
     if (browser) this.emit({ preferences: this.preferences })
     this.rebuild()
   }

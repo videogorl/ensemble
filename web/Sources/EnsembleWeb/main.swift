@@ -40,9 +40,12 @@ private struct Settings: Codable {
             let date = Date()
             hidden += identities.map { HiddenMediaMutation(identity: $0, isHidden: isHidden, modifiedAt: date) }
         }
-        if let key = request.sourceKey, let isEnabled = request.isEnabled {
+        if let source = request.sourceKey.flatMap(MusicSourceIdentifier.init(compositeKey:)),
+            let isEnabled = request.isEnabled
+        {
             flags.append(
-                EnsembleLibraryFlagEntry(key: key, isEnabled: isEnabled, updatedAt: Date().timeIntervalSince1970))
+                EnsembleLibraryFlagEntry(
+                    key: source.libraryFlagKey, isEnabled: isEnabled, updatedAt: Date().timeIntervalSince1970))
         }
         func indexed(_ entries: [EnsembleLibraryFlagEntry]) -> [String: EnsembleLibraryFlagEntry] {
             Dictionary(entries.map { ($0.key, $0) }, uniquingKeysWith: EnsembleLibraryFlagPolicy.preferred)
@@ -133,7 +136,7 @@ private struct Projection: Decodable {
         let hidden = HiddenMediaSnapshot(identities: Set(settings.hiddenMutations.filter(\.isHidden).map(\.identity)))
         let disabled = Set(settings.libraryFlags.filter { !$0.isEnabled }.map(\.key))
         let sources = sourceKeys.compactMap(MusicSourceIdentifier.init(compositeKey:))
-        let enabled = sources.filter { !disabled.contains($0.compositeKey) }
+        let enabled = sources.filter { !disabled.contains($0.libraryFlagKey) }
         let configuration = SourceConfigurationSnapshot(
             configuredSources: sources, enabledSources: enabled, authoritativeSourceTypes: [.plex],
             hasAnySources: !sources.isEmpty, isAuthoritative: true

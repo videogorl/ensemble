@@ -62,12 +62,19 @@ export class PreferenceProjection {
   private version = 0
   private hiddenVersion = 0
   private flagVersion = 0
+  private readonly rules: Rules
 
-  constructor(private readonly rules: Rules, stored?: LibraryPreferences) {
+  constructor(rules: Rules, stored?: LibraryPreferences) {
+    this.rules = rules
     if (stored) {
       try { this.browser = this.resolve(emptyPreferences, { remote: stored }) } catch {}
     }
     this.value = this.browser
+  }
+
+  isEnabled(sourceKey: string) {
+    const flagKey = sourceKey.slice(sourceKey.indexOf(':') + 1)
+    return this.value.libraryFlags.find(flag => flag.key === flagKey)?.isEnabled ?? true
   }
 
   activate(scope?: string) {

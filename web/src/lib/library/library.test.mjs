@@ -13,6 +13,16 @@ registerHooks({
 
 const { completeMusicSections, replaceSection } = await import('./cache.ts')
 const { selectAddress } = await import('./plex.ts')
+const { PreferenceProjection } = await import('./preferences.ts')
+
+test('a library switched off in the apps is off on the web', () => {
+  const rules = ({ settings }) => ({ ...settings.local, ...settings.remote })
+  const projection = new PreferenceProjection(rules, {
+    hiddenMutations: [], libraryFlags: [{ key: 'account:server:1', isEnabled: false }],
+  })
+  assert.equal(projection.isEnabled('plex:account:server:1'), false)
+  assert.equal(projection.isEnabled('plex:account:server:2'), true)
+})
 
 test('a truncated track page leaves the entire previous section in the cache', async () => {
   const source = { key: 'plex:account:server:1', serverID: 'server', server: 'Music', library: 'Library' }

@@ -1248,7 +1248,8 @@ public final class AccountManager {
     }
 
     private func libraryFlagKey(accountId: String, serverId: String, libraryKey: String) -> String {
-        "\(accountId):\(serverId):\(libraryKey)"
+        MusicSourceIdentifier(type: .plex, accountId: accountId, serverId: serverId, libraryId: libraryKey)
+            .libraryFlagKey
     }
 
     private func shouldSuppressLibraryFlagsDuringFirstConnect(_ flags: [String: Bool]) -> Bool {

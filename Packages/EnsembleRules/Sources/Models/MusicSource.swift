@@ -164,6 +164,10 @@ public struct MusicSourceIdentifier: Hashable, Codable, Sendable, Identifiable {
         "\(type.rawValue):\(accountId):\(serverId):\(libraryId)"
     }
 
+    public var libraryFlagKey: String {
+        "\(accountId):\(serverId):\(libraryId)"
+    }
+
     public init(type: MusicSourceType, accountId: String, serverId: String, libraryId: String) {
         self.type = type
         self.accountId = accountId
