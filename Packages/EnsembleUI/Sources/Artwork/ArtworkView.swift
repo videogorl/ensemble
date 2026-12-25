@@ -64,7 +64,7 @@ public struct ArtworkView: View {
         switch size {
         case .tiny, .thumbnail, .card, .small:
             return .low
-        case .medium, .large, .extraLarge:
+        case .medium, .large:
             return .normal
         case .detail:
             return .high

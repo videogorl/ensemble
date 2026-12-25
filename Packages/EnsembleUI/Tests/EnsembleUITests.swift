@@ -291,31 +291,30 @@ final class EnsembleUITests: XCTestCase {
     func testArtistBackdropFramePansLongestEdgeWithoutFaceAndZoomsTowardFace() {
         let viewport = CGSize(width: 390, height: 844)
         let landscape = CGSize(width: 1920, height: 1080)
+        let faces = [ArtistDetectedFace(center: CGPoint(x: 0.5, y: 0.3), area: 0.1)]
 
         let start = ArtistBackdropFrame.compute(
-            imageSize: landscape, viewport: viewport, focalPoint: nil, time: 0, reduceMotion: false
+            imageSize: landscape, viewport: viewport, faces: [], time: 0, reduceMotion: false
         )
         let quarter = ArtistBackdropFrame.compute(
-            imageSize: landscape, viewport: viewport, focalPoint: nil, time: 12, reduceMotion: false
+            imageSize: landscape, viewport: viewport, faces: [], time: 12, reduceMotion: false
         )
         XCTAssertEqual(start.scale, 1, accuracy: 0.001)
         XCTAssertEqual(start.offset.width, 0, accuracy: 0.001)
         XCTAssertLessThan(quarter.offset.width, 0)
-        XCTAssertGreaterThan(quarter.nameOffsetX, 0)
 
         let faceStart = ArtistBackdropFrame.compute(
-            imageSize: landscape, viewport: viewport, focalPoint: CGPoint(x: 0.5, y: 0.3), time: 0, reduceMotion: false
+            imageSize: landscape, viewport: viewport, faces: faces, time: 0, reduceMotion: false
         )
         let facePeak = ArtistBackdropFrame.compute(
-            imageSize: landscape, viewport: viewport, focalPoint: CGPoint(x: 0.5, y: 0.3), time: 24, reduceMotion: false
+            imageSize: landscape, viewport: viewport, faces: faces, time: 24, reduceMotion: false
         )
         let faceStatic = ArtistBackdropFrame.compute(
-            imageSize: landscape, viewport: viewport, focalPoint: CGPoint(x: 0.5, y: 0.3), time: 24, reduceMotion: true
+            imageSize: landscape, viewport: viewport, faces: faces, time: 24, reduceMotion: true
         )
         XCTAssertGreaterThan(facePeak.scale, faceStart.scale)
         XCTAssertEqual(facePeak.scaleAnchor, CGPoint(x: 0.5, y: 0.3))
         XCTAssertEqual(faceStatic.scale, 1, accuracy: 0.001)
-        XCTAssertEqual(faceStatic.nameOffsetX, 0, accuracy: 0.001)
         XCTAssertGreaterThan(faceStart.nameY, viewport.height * 0.5)
     }
 
@@ -2597,23 +2596,23 @@ final class EnsembleUITests: XCTestCase {
         let key = "plex:test-server|/library/metadata/\(UUID().uuidString)/art"
 
         let cancelledTask = Task {
-            await ArtistPhotoFocus.resolve(firstImage, key: key)
+            await ArtistPhotoFocus.resolveAnalysis(firstImage, key: key, includeFingerprint: false).faces
         }
         cancelledTask.cancel()
-        let cancelledPoint = await cancelledTask.value
-        XCTAssertNil(cancelledPoint)
+        let cancelledFaces = await cancelledTask.value
+        XCTAssertTrue(cancelledFaces.isEmpty)
         XCTAssertFalse(ArtistPhotoFocus.hasCachedEntry(forKey: key))
 
-        let resolvedPoint = await ArtistPhotoFocus.resolve(firstImage, key: key)
+        let resolvedFaces = await ArtistPhotoFocus.resolveAnalysis(firstImage, key: key, includeFingerprint: false)
+            .faces
         XCTAssertTrue(ArtistPhotoFocus.hasCachedEntry(forKey: key))
-        XCTAssertEqual(ArtistPhotoFocus.cachedPoint(forKey: key), resolvedPoint)
 
         let cachedTask = Task {
-            await ArtistPhotoFocus.resolve(secondImage, key: key)
+            await ArtistPhotoFocus.resolveAnalysis(secondImage, key: key, includeFingerprint: false).faces
         }
         cachedTask.cancel()
-        let cachedPoint = await cachedTask.value
-        XCTAssertEqual(cachedPoint, resolvedPoint)
+        let cachedFaces = await cachedTask.value
+        XCTAssertEqual(cachedFaces, resolvedFaces)
     }
     #endif
 
@@ -2757,8 +2756,6 @@ private actor GatedArtworkLoader: ArtworkLoaderProtocol {
 
     func invalidateURLCache() async {}
 
-    @MainActor
-    func clearCaches() async throws {}
 }
 
 private actor RecordingArtworkLoader: ArtworkLoaderProtocol {
@@ -2813,6 +2810,4 @@ private actor RecordingArtworkLoader: ArtworkLoaderProtocol {
 
     func invalidateURLCache() async {}
 
-    @MainActor
-    func clearCaches() async throws {}
 }

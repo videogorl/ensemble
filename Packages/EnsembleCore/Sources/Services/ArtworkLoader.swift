@@ -7,7 +7,6 @@ public protocol ArtworkLoaderProtocol {
     func resolve(_ request: ArtworkRequest, policy: ArtworkResolutionPolicy) async -> ArtworkImageResolutionOutcome
     func synchronouslyCachedImage(for request: ArtworkRequest) -> ArtworkResolvedImage?
     func invalidateURLCache() async
-    @MainActor func clearCaches() async throws
 }
 
 public extension ArtworkLoaderProtocol {
@@ -72,11 +71,6 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
         "com.ensemble.artwork",
         "com.github.kean.Nuke"
     ]
-
-    private struct ArtworkLookup {
-        let path: String
-        let ratingKey: String?
-    }
 
     enum RemoteArtworkCacheResult {
         case cached(URL)
@@ -401,7 +395,7 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
         else { return .unavailable(.noArtworkURL) }
 
         let cacheResult = await cacheRemoteArtwork(
-            from: url, identity: identity, minimumPixelDimension: dimension, checkedLocalCache: true
+            from: url, identity: identity, minimumPixelDimension: dimension
         )
         switch cacheResult {
         case .cached(let localURL):
@@ -661,8 +655,7 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
     func cacheRemoteArtwork(
         from url: URL,
         identity: ArtworkRequest.Identity?,
-        minimumPixelDimension: Int? = nil,
-        checkedLocalCache: Bool = false
+        minimumPixelDimension: Int? = nil
     ) async -> RemoteArtworkCacheResult {
         guard let identity, !url.isFileURL else { return .notAttempted }
         let scopedIdentity = identity.scoped(to: identity.sourceCompositeKey)
@@ -684,53 +677,49 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
         let artworkType = scopedIdentity.kind.artworkType
         var result = RemoteArtworkCacheResult.unavailable
 
-        if !checkedLocalCache,
-            let local = await artworkDownloadManager.localArtwork(
-                for: scopedIdentity.persistentIdentity(requestedPixelDimension: minimumPixelDimension),
-                allowStale: false
-            ), local.satisfiesRequest
-        {
-            result = .cached(local.url)
-        } else {
-            do {
-                try await artworkDownloadManager.downloadAndCacheArtwork(
-                    from: url,
-                    identity: ArtworkIdentity(
-                        ratingKey: scopedIdentity.ratingKey,
-                        type: artworkType,
-                        sourcePath: scopedIdentity.sourcePath,
-                        dateModifiedSeconds: scopedIdentity.dateModifiedSeconds,
-                        requestedPixelDimension: minimumPixelDimension,
-                        sourceCompositeKey: scopedIdentity.sourceCompositeKey
-                    )
+        do {
+            try await artworkDownloadManager.downloadAndCacheArtwork(
+                from: url,
+                identity: ArtworkIdentity(
+                    ratingKey: scopedIdentity.ratingKey,
+                    type: artworkType,
+                    sourcePath: scopedIdentity.sourcePath,
+                    dateModifiedSeconds: scopedIdentity.dateModifiedSeconds,
+                    requestedPixelDimension: minimumPixelDimension,
+                    sourceCompositeKey: scopedIdentity.sourceCompositeKey
                 )
-                if !(await persistentCacheTracker.isStorageCurrent(storageGeneration)) {
-                    artworkDownloadManager.deleteArtwork(
-                        ratingKey: scopedIdentity.ratingKey,
-                        type: artworkType,
-                        sourceCompositeKey: scopedIdentity.sourceCompositeKey
-                    )
-                } else if await urlCache.isCurrent(generation),
-                   let localPath = try? await artworkDownloadManager.getLocalArtworkPath(
-                       ratingKey: scopedIdentity.ratingKey,
-                       type: artworkType,
-                       sourceCompositeKey: scopedIdentity.sourceCompositeKey,
-                       sourcePath: scopedIdentity.sourcePath,
-                       dateModifiedSeconds: scopedIdentity.dateModifiedSeconds
-                   ) {
-                    await stalePersistentArtworkTracker.clear(
-                        ratingKey: scopedIdentity.ratingKey,
-                        type: artworkType,
-                        sourceCompositeKey: scopedIdentity.sourceCompositeKey
-                    )
-                    result = .cached(URL(fileURLWithPath: localPath))
-                    EnsembleLogger.debug("🎨 ArtworkLoader: Persisted \(scopedIdentity.kind.rawValue) artwork for ratingKey=\(scopedIdentity.ratingKey)")
-                }
-            } catch let error as ArtworkDownloadError where error.isRequestDeferred {
-                // A prior response already established the retry window for this exact asset.
-            } catch {
-                EnsembleLogger.debug("🎨 ArtworkLoader: Failed to persist \(scopedIdentity.kind.rawValue) artwork for ratingKey=\(scopedIdentity.ratingKey): \(error.localizedDescription)")
+            )
+            if !(await persistentCacheTracker.isStorageCurrent(storageGeneration)) {
+                artworkDownloadManager.deleteArtwork(
+                    ratingKey: scopedIdentity.ratingKey,
+                    type: artworkType,
+                    sourceCompositeKey: scopedIdentity.sourceCompositeKey
+                )
+            } else if await urlCache.isCurrent(generation),
+                let localPath = try? await artworkDownloadManager.getLocalArtworkPath(
+                    ratingKey: scopedIdentity.ratingKey,
+                    type: artworkType,
+                    sourceCompositeKey: scopedIdentity.sourceCompositeKey,
+                    sourcePath: scopedIdentity.sourcePath,
+                    dateModifiedSeconds: scopedIdentity.dateModifiedSeconds
+                )
+            {
+                await stalePersistentArtworkTracker.clear(
+                    ratingKey: scopedIdentity.ratingKey,
+                    type: artworkType,
+                    sourceCompositeKey: scopedIdentity.sourceCompositeKey
+                )
+                result = .cached(URL(fileURLWithPath: localPath))
+                EnsembleLogger.debug(
+                    "🎨 ArtworkLoader: Persisted \(scopedIdentity.kind.rawValue) artwork for ratingKey=\(scopedIdentity.ratingKey)"
+                )
             }
+        } catch let error as ArtworkDownloadError where error.isRequestDeferred {
+            // A prior response already established the retry window for this exact asset.
+        } catch {
+            EnsembleLogger.debug(
+                "🎨 ArtworkLoader: Failed to persist \(scopedIdentity.kind.rawValue) artwork for ratingKey=\(scopedIdentity.ratingKey): \(error.localizedDescription)"
+            )
         }
 
         await persistentCacheTracker.finish(scopedIdentity)
@@ -742,26 +731,19 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
         for path: String?, 
         sourceKey: String? = nil, 
         ratingKey: String? = nil,
-        fallbackPath: String? = nil,
-        fallbackRatingKey: String? = nil,
         size: Int = 300,
         usesPersistentCache: Bool = true
     ) async -> URL? {
         // Cap size to avoid excessive memory usage while still serving retina detail headers.
         let cappedSize = min(size, Self.maximumArtworkRequestDimension)
-        guard let lookup = Self.artworkLookup(
-            path: path,
-            ratingKey: ratingKey,
-            fallbackPath: fallbackPath,
-            fallbackRatingKey: fallbackRatingKey
-        ) else { return nil }
+        guard let path, !path.isEmpty else { return nil }
         let urlCacheGeneration = await urlCache.currentGeneration()
         let artworkURLTrackerGeneration = await artworkURLTracker.currentGeneration()
 
         let local =
             usesPersistentCache
             ? await localCachedArtwork(
-                ratingKey: lookup.ratingKey, sourceCompositeKey: sourceKey, path: lookup.path,
+                ratingKey: ratingKey, sourceCompositeKey: sourceKey, path: path,
                 allowStaleIdentity: true, minimumPixelDimension: cappedSize
             ) : nil
         guard await urlCache.isCurrent(urlCacheGeneration) else { return nil }
@@ -773,7 +755,7 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
         // pre-health-check endpoint that never resolves, especially on macOS Feed startup.
         let serverAvailable = await syncCoordinator.isServerAvailable(sourceKey: sourceKey)
         let connectivityTag = isOffline ? "offline" : (serverAvailable ? "online" : "server-offline")
-        let cacheKey = "\(sourceKey ?? ""):\(lookup.path):\(lookup.ratingKey ?? ""):\(cappedSize):\(connectivityTag)"
+        let cacheKey = "\(sourceKey ?? ""):\(path):\(ratingKey ?? ""):\(cappedSize):\(connectivityTag)"
 
         if let cachedURL = await urlCache.get(cacheKey) {
             return cachedURL
@@ -781,14 +763,14 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
 
         if !isOffline, serverAvailable,
             let url = try? await syncCoordinator.getArtworkURL(
-                path: lookup.path, sourceKey: sourceKey, size: cappedSize)
+                path: path, sourceKey: sourceKey, size: cappedSize)
         {
             guard await urlCache.isCurrent(urlCacheGeneration) else { return nil }
             #if DEBUG
             await loadStats.recordNetwork()
             #endif
             // Track the URL for targeted cache eviction on invalidation
-            if let key = lookup.ratingKey {
+            if let key = ratingKey {
                 await artworkURLTracker.record(
                     url: url,
                     forRatingKey: key,
@@ -811,48 +793,6 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
         return local?.url
     }
 
-    func localArtworkURLAsync(
-        for path: String?,
-        sourceKey: String? = nil,
-        ratingKey: String? = nil,
-        fallbackPath: String? = nil,
-        fallbackRatingKey: String? = nil,
-        minimumPixelDimension: Int? = nil,
-        allowStaleIdentity: Bool = true
-    ) async -> URL? {
-        guard let lookup = Self.artworkLookup(
-            path: path,
-            ratingKey: ratingKey,
-            fallbackPath: fallbackPath,
-            fallbackRatingKey: fallbackRatingKey
-        ) else { return nil }
-
-        guard
-            let match = await localCachedArtwork(
-                ratingKey: lookup.ratingKey, sourceCompositeKey: sourceKey, path: lookup.path,
-                allowStaleIdentity: allowStaleIdentity, minimumPixelDimension: minimumPixelDimension
-            ), match.satisfiesRequest || (allowStaleIdentity && minimumPixelDimension == nil)
-        else { return nil }
-        return match.url
-    }
-
-    private static func artworkLookup(
-        path: String?,
-        ratingKey: String?,
-        fallbackPath: String?,
-        fallbackRatingKey: String?
-    ) -> ArtworkLookup? {
-        if let path, !path.isEmpty {
-            return ArtworkLookup(path: path, ratingKey: ratingKey)
-        }
-
-        if let fallbackPath, !fallbackPath.isEmpty {
-            return ArtworkLookup(path: fallbackPath, ratingKey: fallbackRatingKey)
-        }
-
-        return nil
-    }
-    
     /// Extract ratingKey from an artwork path like `/library/metadata/{ratingKey}/thumb/...`
     private static func extractRatingKey(from path: String) -> String? {
         let components = path.split(separator: "/")
@@ -911,7 +851,6 @@ public enum ArtworkSize: Int {
     case small = 200
     case medium = 300
     case large = 500
-    case extraLarge = 800
     case detail = 1000
 
     public var cgSize: CGSize {
@@ -926,7 +865,7 @@ public enum ArtworkSize: Int {
         switch self {
         case .tiny, .thumbnail, .card: return .thumbnail
         case .small, .medium, .large: return .standard
-        case .extraLarge, .detail: return .hero
+        case .detail: return .hero
         }
     }
 }

@@ -32,7 +32,6 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         }
 
         func invalidateURLCache() async {}
-        func clearCaches() async throws {}
     }
 
     private final class MockPlaybackService: PlaybackServiceProtocol {
