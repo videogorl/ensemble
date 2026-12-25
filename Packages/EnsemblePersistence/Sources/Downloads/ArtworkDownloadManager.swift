@@ -475,7 +475,7 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
         if case .deferred(let date) = await remoteArtworkRequestDecision(for: identity) {
             throw ArtworkDownloadError.requestDeferred(until: date)
         }
-        try await downloadAndCacheArtwork(from: url, identity: identity, ratingKey: identity.ratingKey, type: identity.type)
+        try await downloadAndCacheArtwork(at: url, identity: identity)
     }
 
     public func remoteArtworkRequestDecision(for identity: ArtworkIdentity) async -> ArtworkRemoteRequestDecision {
@@ -505,15 +505,13 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
     }
 
     private func downloadAndCacheArtwork(
-        from url: URL,
-        identity: ArtworkIdentity?,
-        ratingKey: String,
-        type: ArtworkType
+        at url: URL,
+        identity: ArtworkIdentity
     ) async throws {
         let localURL = Self.artworkFileURL(
-            ratingKey: ratingKey,
-            type: type,
-            sourceCompositeKey: identity?.sourceCompositeKey,
+            ratingKey: identity.ratingKey,
+            type: identity.type,
+            sourceCompositeKey: identity.sourceCompositeKey,
             in: storageDirectory
         )
         
@@ -521,9 +519,7 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
             let (tempURL, response) = try await session.download(from: url)
 
             guard let httpResponse = response as? HTTPURLResponse else {
-                if let identity {
-                    recordRemoteFailure(.transient, for: identity)
-                }
+                recordRemoteFailure(.transient, for: identity)
                 throw ArtworkDownloadError.downloadFailed(
                     NSError(
                         domain: "ArtworkDownload",
@@ -534,8 +530,7 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
             }
             guard (200...299).contains(httpResponse.statusCode) else {
                 let retryAfter = Self.retryAfterDate(from: httpResponse, now: now())
-                if let identity,
-                   httpResponse.statusCode != 401,
+                if httpResponse.statusCode != 401,
                    httpResponse.statusCode != 403 {
                     recordRemoteFailure(
                         Self.failureKind(statusCode: httpResponse.statusCode, retryAfter: retryAfter),
@@ -548,9 +543,7 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
                 )
             }
             guard ArtworkFileInspector.fileExists(at: tempURL) else {
-                if let identity {
-                    recordRemoteFailure(.transient, for: identity)
-                }
+                recordRemoteFailure(.transient, for: identity)
                 throw ArtworkDownloadError.downloadFailed(
                     NSError(
                         domain: "ArtworkDownload",
@@ -566,12 +559,8 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
                 }
                 try FileManager.default.moveItem(at: tempURL, to: localURL)
 
-                if let identity {
-                    try Self.writeIdentity(identity, for: localURL)
-                    Self.removeRemoteOutcome(for: localURL)
-                } else {
-                    try? FileManager.default.removeItem(at: Self.identityURL(for: localURL))
-                }
+                try Self.writeIdentity(identity, for: localURL)
+                Self.removeRemoteOutcome(for: localURL)
             }
         } catch is CancellationError {
             throw CancellationError()
@@ -580,9 +569,7 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
         } catch let error as ArtworkDownloadError {
             throw error
         } catch {
-            if let identity {
-                recordRemoteFailure(.transient, for: identity)
-            }
+            recordRemoteFailure(.transient, for: identity)
             throw ArtworkDownloadError.downloadFailed(error)
         }
     }

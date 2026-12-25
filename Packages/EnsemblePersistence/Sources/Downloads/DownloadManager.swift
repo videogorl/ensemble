@@ -928,25 +928,19 @@ public final class DownloadManager: DownloadManagerProtocol, @unchecked Sendable
         return storedPath
     }
 
-    private static func downloadPredicate(trackRatingKey: String, sourceCompositeKey: String?) -> NSPredicate {
-        if let sourceCompositeKey {
-            return NSPredicate(
-                format: "track.ratingKey == %@ AND track.sourceCompositeKey == %@",
-                trackRatingKey,
-                sourceCompositeKey
-            )
-        }
-        return NSPredicate(format: "track.ratingKey == %@", trackRatingKey)
+    private static func downloadPredicate(trackRatingKey: String, sourceCompositeKey: String) -> NSPredicate {
+        NSPredicate(
+            format: "track.ratingKey == %@ AND track.sourceCompositeKey == %@",
+            trackRatingKey,
+            sourceCompositeKey
+        )
     }
 
-    private static func trackPredicate(trackRatingKey: String, sourceCompositeKey: String?) -> NSPredicate {
-        if let sourceCompositeKey {
-            return NSPredicate(
-                format: "ratingKey == %@ AND sourceCompositeKey == %@",
-                trackRatingKey,
-                sourceCompositeKey
-            )
-        }
-        return NSPredicate(format: "ratingKey == %@", trackRatingKey)
+    private static func trackPredicate(trackRatingKey: String, sourceCompositeKey: String) -> NSPredicate {
+        NSPredicate(
+            format: "ratingKey == %@ AND sourceCompositeKey == %@",
+            trackRatingKey,
+            sourceCompositeKey
+        )
     }
 }

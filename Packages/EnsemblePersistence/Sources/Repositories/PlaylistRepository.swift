@@ -702,15 +702,6 @@ public final class PlaylistRepository: PlaylistRepositoryProtocol, @unchecked Se
         return try coreDataStack.viewContext.fetch(request).first?["title"] as? String
     }
 
-    public func fetchPlaylistHeader(ratingKey: String, sourceCompositeKey: String?) async throws -> CDPlaylist? {
-        guard let sourceCompositeKey else { return nil }
-        let reference = SourceScopedArtworkReference(
-            ratingKey: ratingKey,
-            sourceCompositeKey: sourceCompositeKey
-        )
-        return try await fetchPlaylistHeaders(forReferences: [reference])[reference.lookupKey]
-    }
-
     public func fetchPlaylistHeaders(forReferences references: [SourceScopedArtworkReference]) async throws -> [String: CDPlaylist] {
         guard !references.isEmpty else { return [:] }
         let sourceCompositeKeys = Set(references.map(\.sourceCompositeKey))
