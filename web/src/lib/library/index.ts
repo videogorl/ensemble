@@ -201,9 +201,9 @@ export function createLibrary(): BrowserLibrary {
       const value = await request('playable', id)
       return {
         track: value.track,
-        copiesBestFirst: value.copiesBestFirst.map(({ generation, serverID, ratingKey, key, duration, direct, hls }) => ({
+        copiesBestFirst: value.copiesBestFirst.map(({ generation, serverID, ratingKey, duration, direct, hls }) => ({
           direct, hls,
-          report: (event, seconds) => request('report', generation, serverID, ratingKey, key, duration, event, seconds),
+          report: (event, seconds) => request('report', generation, serverID, ratingKey, duration, event, seconds),
           scrobble: () => request('scrobble', generation, serverID, ratingKey),
         })),
       }

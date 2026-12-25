@@ -578,8 +578,7 @@ export class LibraryWorker {
     const connected = all.filter(media => this.servers.get(media.serverID)?.origin)
     const copies = await Promise.allSettled(connected.map(async media => ({
       ...await (await this.serverFor(media)).stream(media.item),
-      generation, serverID: media.serverID, ratingKey: media.item.ratingKey!,
-      key: '/library/metadata/' + encodeURIComponent(media.item.ratingKey!), duration: track.durationSeconds,
+      generation, serverID: media.serverID, ratingKey: media.item.ratingKey!, duration: track.durationSeconds,
     })))
     if (generation !== this.generation) throw new LibraryError('The Plex session changed.')
     const copiesBestFirst = copies.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
@@ -587,11 +586,11 @@ export class LibraryWorker {
     return { track, copiesBestFirst }
   }
 
-  async report(generation: number, serverID: string, ratingKey: string, key: string, duration: number, event: string, seconds: number) {
+  async report(generation: number, serverID: string, ratingKey: string, duration: number, event: string, seconds: number) {
     if (generation !== this.generation) return
     await this.servers.get(serverID)?.request('/:/timeline', {
-      ratingKey, key, state: event, time: String(Math.round(seconds * 1000)), duration: String(Math.round(duration * 1000)),
-      playQueueItemID: ratingKey,
+      ratingKey, key: '/library/metadata/' + encodeURIComponent(ratingKey), state: event, playQueueItemID: ratingKey,
+      time: String(Math.round(seconds * 1000)), duration: String(Math.round(duration * 1000)),
     })
   }
 
