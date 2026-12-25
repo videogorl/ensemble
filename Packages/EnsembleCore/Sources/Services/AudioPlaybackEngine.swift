@@ -5,13 +5,6 @@ import EnsembleSupport
 import QuartzCore
 
 /// General-purpose AVAudioEngine wrapper for file-based audio playback.
-/// Replaces AVQueuePlayer with direct PCM scheduling for gapless transitions,
-/// inline audio effects (AUSoundIsolation for instrumental mode), and
-/// frame-accurate time tracking.
-///
-/// Evolved from InstrumentalAudioEngine -- carries its proven patterns
-/// (generation counter, scheduleSegment, time tracking) while adding
-/// gapless FIFO scheduling, toggleable isolation, and route change recovery.
 ///
 /// Audio graph (isolation disabled):
 /// ```
@@ -86,7 +79,6 @@ public final class AudioPlaybackEngine {
 
     // MARK: - Playback State
 
-    /// The currently loaded audio file
     private var currentFile: AVAudioFile?
     /// Track ID of the currently playing file (for caller identification)
     private(set) var currentTrackId: String?
@@ -105,7 +97,6 @@ public final class AudioPlaybackEngine {
     /// Nil when the render clock cannot be tied to the current segment; the
     /// tracked playhead is used until the next stop or gapless advance.
     private var playerTimeBaseOffset: AVAudioFramePosition? = 0
-    /// Sample rate of the currently loaded file
     private var sampleRate: Double = 44100
     /// Whether the engine was playing when last paused (for resume logic)
     private var wasPlaying = false
@@ -702,12 +693,8 @@ public final class AudioPlaybackEngine {
 
     /// Lazily create the AUSoundIsolation effect node. Only called on first isolation toggle.
     ///
-    /// Uses the DEFAULT built-in model (no model override). Per the QuietNow project maintainer,
-    /// the default AUSoundIsolation already isolates background/instrumental audio from vocals.
-    /// Loading the MediaPlaybackCore model CHANGES the behavior to isolate vocals instead
     /// Explicitly sets the stream format on the AU before attaching to prevent a channel
     /// assertion crash on iOS 26+ (the AU's neural network requires stereo I/O).
-    /// Then loads the v0 neural network model for high-quality vocal isolation.
     private func createIsolationEffect() throws {
         guard !isolationNodeCreated else { return }
 
@@ -1007,15 +994,6 @@ public final class AudioPlaybackEngine {
 
     /// Apply AUSoundIsolation parameters based on current isIsolationActive state.
     ///
-    /// With the v0 model loaded, the AU performs high-quality vocal/instrumental separation.
-    /// We isolate vocals (address 1 = 1.0) then use negative wetDryMix (-100) to get the
-    /// complementary signal (instrumentals = original minus vocals).
-    ///
-    /// The wetDryMix range is -100 to 100:
-    /// - 100 = fully isolated signal (vocals only)
-    /// - 0 = 50/50 blend of original and isolated
-    /// - -100 = fully complementary signal (instrumentals only)
-    ///
     /// When disabled, the AU is bypassed via kAudioUnitProperty_BypassEffect so the neural
     /// network doesn't run at all — just setting wetDryMix=0 still invokes the render callback.
     ///
@@ -1157,7 +1135,6 @@ public final class AudioPlaybackEngine {
         playerTimeBaseOffset = 0
         updateDurablePlaybackPosition(position)
 
-        // Clear any previously scheduled gapless files
         scheduleGeneration &+= 1
         let myGeneration = scheduleGeneration
         scheduledFiles.removeAll()
@@ -1814,9 +1791,6 @@ public final class AudioPlaybackEngine {
         finishSmartMixTransition(continueAt: transition.duration)
     }
 
-    /// Remove a single scheduled track by ID (e.g. when a gapless-scheduled file fails to decode).
-    /// Only removes it from the tracking array — the playerNode's FIFO segment cannot be surgically
-    /// removed, but its completion callback will find no matching entry and be ignored.
     /// Remove all pending gapless files from the schedule.
     /// Called when the queue changes (skip, shuffle, etc.) to prevent stale transitions.
     ///
@@ -2454,7 +2428,6 @@ public final class AudioPlaybackEngine {
         return clamped
     }
 
-    /// Stop periodic time updates.
     private func stopTimeUpdates() {
         progressRevision &+= 1
         timeUpdateTimer?.cancel()
@@ -2621,7 +2594,6 @@ public final class AudioPlaybackEngine {
             onTrackAdvance?(next.trackId, playbackRequestGeneration)
             updateDurablePlaybackPosition(0)
         } else {
-            // Queue exhausted
             wasPlaying = false
             stopTimeUpdates()
             EnsembleLogger.debug("[AudioEngine] All segments complete -- queue exhausted")
@@ -2708,7 +2680,6 @@ public final class AudioPlaybackEngine {
             onTrackAdvance?(next.trackId, playbackRequestGeneration)
             updateDurablePlaybackPosition(0)
         } else {
-            // No more files
             wasPlaying = false
             stopTimeUpdates()
             EnsembleLogger.debug("[AudioEngine] All segments complete -- queue exhausted")

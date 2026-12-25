@@ -492,16 +492,11 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
 
     // MARK: - Private Properties
 
-    /// The unified audio engine for all playback (replaces AVQueuePlayer)
     var audioEngine: AudioPlaybackEngine?
     /// Live output for visualizers. The engine captures into it only while it has readers.
     public let liveAudioFeed = LiveAudioFeed()
     let maxCachedFileURLs = 10
-    /// Combine subscription for engine time updates
     var isHandlingQueueExhaustion = false
-    /// Set while handleTLSPlaybackFailure is refreshing connection and retrying.
-    /// Prevents handleQueueExhausted from racing with the TLS retry path.
-    /// Tracks consecutive playback failures to stop rapid retry loops when server is unreachable
     /// The item reached by skipping a failed one; if it fails too, playback halts (G11).
     var failureSkipItemID: String?
     /// The current halt was caused by an unreachable server or network, so a passing health
@@ -583,7 +578,6 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         var endTransitionLeaseGeneration: UInt64?
     #endif
 
-    /// True while rate-based fast-seeking (long-press skip) is active.
     var presentationRouteKind: PresentationRouteKind = .builtInOrWired
     var effectivePresentationLatency: TimeInterval = 0
 
@@ -930,7 +924,6 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         Task { @MainActor [weak self] in
             guard let self = self else { return }
             self.lastObservedNetworkState = self.networkMonitor.networkState
-            // Adaptive buffering removed — engine plays from local files
             self.networkStateObservation = self.networkMonitor.snapshots().dropFirst().observe(self) { service, snapshot in
                 let previousState = service.lastObservedNetworkState
                 service.lastObservedNetworkState = snapshot.state
@@ -943,7 +936,6 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
     }
 
     /// Subscribe to health check completions from SyncCoordinator.
-    /// When health checks complete, connection URLs may have changed - rebuild queue with fresh URLs.
     func setupHealthCheckObservation() {
         Task { @MainActor [weak self] in
             guard let self = self else { return }

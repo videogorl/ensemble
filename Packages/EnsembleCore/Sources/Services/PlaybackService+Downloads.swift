@@ -32,7 +32,6 @@ extension PlaybackService {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             guard !Task.isCancelled, let self else { return }
             await self.reloadCurrentTrackForQualityChange()
-            // Invalidate prefetch items so they're re-fetched at the new quality
             self.invalidatePrefetchForQualityChange()
         }
     }
@@ -87,14 +86,12 @@ extension PlaybackService {
         // Clear engine's gapless queue — those segments are at the old quality
         audioEngine?.clearScheduledFiles()
 
-        // Evict all cached items except the currently-playing track
         let idsToEvict = resolvedFileCache.trackIDs.filter { $0 != currentId }
         for id in idsToEvict {
             removeCachedPlayerItem(for: id)
         }
         cleanupStreamCacheFiles()
 
-        // Trigger prefetch refill at the new quality
         Task {
             await prefetchUpcomingItems(depth: 2)
         }

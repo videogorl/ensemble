@@ -39,10 +39,7 @@ extension PlaybackService {
         }
     }
 
-    /// Add or update an item in the cache with LRU tracking.
-    /// Must run on MainActor to prevent data races with KVO observers and prefetch tasks.
     /// Cache a resolved file URL with LRU eviction.
-    /// Not MainActor-isolated — called from resolveAudioFile's background Task.
     @MainActor
     func cacheFileURL(_ url: URL, for trackId: String) {
         guard resolvedFileCache.cachedFileURL(for: trackId) != url else { return }
@@ -282,12 +279,10 @@ extension PlaybackService {
             self.updateNowPlayingInfo()
         }
 
-        // Reset cache for fresh playback attempts
         if forcingFreshItem {
             await MainActor.run { removeCachedPlayerItem(for: trackIdentity) }
         }
 
-        // Generate waveform asynchronously
         generateWaveform(for: trackIdentity)
 
         // Retry loop for network errors
@@ -328,7 +323,6 @@ extension PlaybackService {
                     }
                 }
 
-                // Check if this playback request has been superseded
                 guard !PlaybackSessionStateMachine.isSuperseded(
                     requestGeneration: request.generation,
                     currentGeneration: sessionGeneration
@@ -581,7 +575,6 @@ extension PlaybackService {
         }
         guard !Task.isCancelled, generation == sessionGeneration else { return }
 
-        // Force a connection refresh to find a working endpoint
         transportCoordinator.evict(trackId: track.playbackIdentity, includeDecision: true, cancelTask: true)
         do {
             try await transportCoordinator.refreshConnection(for: track)
@@ -594,11 +587,9 @@ extension PlaybackService {
         }
         guard !Task.isCancelled, generation == sessionGeneration else { return }
 
-        // Rebuild upcoming queue items with fresh URLs
         await rebuildUpcomingQueueForNetworkTransition(shouldPrefetch: false)
         guard !Task.isCancelled, generation == sessionGeneration else { return }
 
-        // Retry the current track with fresh connection
         EnsembleLogger.debug("🔄 Retrying current track with refreshed connection")
         await playCurrentQueueItem(
             forcingFreshItem: true,
@@ -982,7 +973,6 @@ extension PlaybackService {
         EnsembleLogger.debug("[prefetch] Upcoming '\(track.title)' source=\(track.sourceCompositeKey ?? "nil")")
 
         do {
-            // Check cache first
             var fileURL: URL
             if let cachedURL = await MainActor.run(body: { getCachedFileURL(for: trackIdentity) }),
                FileManager.default.fileExists(atPath: cachedURL.path)
@@ -1351,7 +1341,6 @@ extension PlaybackService {
             playbackState = isStreamingSource ? .buffering : .playing
             updateNowPlayingInfo()
             if !isStreamingSource {
-                // Release background task protection
                 endTrackTransitionBackgroundTask(for: generation)
             }
 

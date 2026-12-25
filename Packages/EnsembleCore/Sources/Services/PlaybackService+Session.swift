@@ -918,7 +918,6 @@ extension PlaybackService {
         let queueTracks = playableQueue.tracks
 
         cancelSmartShuffleRefinement()
-        // Disable shuffle on regular play
         if isShuffleEnabled {
             isShuffleEnabled = false
             UserDefaults.standard.set(false, forKey: PlaybackPreferenceKey.shuffleEnabled)
@@ -1075,7 +1074,6 @@ extension PlaybackService {
             return
         }
 
-        // Enable shuffle
         if !isShuffleEnabled {
             isShuffleEnabled = true
             UserDefaults.standard.set(true, forKey: PlaybackPreferenceKey.shuffleEnabled)
@@ -1247,7 +1245,6 @@ extension PlaybackService {
         audioEngine?.clearScheduledFiles()
 
 
-        // Record current track to history before jumping
         if currentQueueIndex >= 0, currentQueueIndex < queue.count {
             recordToHistory(queue[currentQueueIndex])
         }
@@ -1268,7 +1265,6 @@ extension PlaybackService {
         await playCurrentQueueItem(caller: "jumpToQueueIndex(\(index))")
         savePlaybackState()
 
-        // Check queue after jumping
         await checkAndRefreshAutoplayQueue()
     }
 
@@ -1281,9 +1277,7 @@ extension PlaybackService {
 
         EnsembleLogger.debug("🔙 Playing from history: \(historyItem.track.title)")
 
-        // Check if this track already exists in the queue
         if let existingIndex = queue.firstIndex(where: { $0.track.playbackIdentity == trackId }) {
-            // Track exists in queue - just navigate to it
             EnsembleLogger.debug("   Found in queue at index \(existingIndex)")
 
             // Remove tapped item and everything after from history
@@ -1296,10 +1290,8 @@ extension PlaybackService {
             // Track not in queue - insert it at current position
             EnsembleLogger.debug("   Not in queue, inserting at current position")
 
-            // Remove from history
             playbackHistory.remove(at: historyIndex)
 
-            // Insert at current position
             let insertPosition = max(0, currentQueueIndex)
             queue.insert(historyItem, at: insertPosition)
             currentQueueIndex = insertPosition
@@ -1524,7 +1516,6 @@ extension PlaybackService {
         updateNowPlayingInfo()
 
 
-        // Check queue population on resume
         Task {
             await checkAndRefreshAutoplayQueue()
         }
@@ -1532,7 +1523,6 @@ extension PlaybackService {
         // Prefetch upcoming tracks for gapless playback
         Task { await prefetchNextItem() }
 
-        // Report playing state to Plex
         if let track = currentTrack {
             reportingController.reportState(track: track, state: "playing", time: currentTime)
         }
@@ -1561,7 +1551,6 @@ extension PlaybackService {
             }
         #endif
 
-        // Cancel any in-flight transport work
         transportCoordinator.clear(removeDecisions: false)
         clearItemFailureMarkers()
 

@@ -152,8 +152,6 @@ public final class NowPlayingViewModel {
     public private(set) var lyricsSource: LyricsSource = .none {
         didSet { lyricsProjection.updateLyricsSource(lyricsSource) }
     }
-    // High-frequency lyrics properties use CurrentValueSubject to avoid firing
-    // objectWillChange every ~0.5s — only LyricsCard needs these, not all 4 NP cards.
     private let _currentLyricsLineIndex = CurrentValueSubject<Int?, Never>(nil)
     public var currentLyricsLineIndex: Int? {
         get { _currentLyricsLineIndex.value }
@@ -250,7 +248,6 @@ public final class NowPlayingViewModel {
     public let lyricsProjection: NowPlayingLyricsProjection
     public let ratingProjection = NowPlayingRatingProjection()
 
-    // Artwork loading state
     private var artworkLoadTask: Task<Void, Never>?
     private var backdropPreparationTask: Task<Void, Never>?
     @ObservationIgnored private let artistBackdrops: NSCache<NSArray, ArtistBackdrop> = {
@@ -416,10 +413,8 @@ public final class NowPlayingViewModel {
             model.availabilityGeneration = value
         })
 
-        // Pipe lyrics state from service to view model
         subscriptions.append(lyricsService.snapshots().map(\.currentLyrics).removeDuplicates().observe(self) { model, state in
                 model.lyricsState = state
-                // Reset line index when lyrics change
                 model.currentLyricsLineIndex = nil
                 model.lyricsScrollTargetIndex = nil
                 model.instrumentalProgress = nil
@@ -447,7 +442,6 @@ public final class NowPlayingViewModel {
                 }
         })
 
-        // Pipe lyrics source and chord state from service to view model
         subscriptions.append(lyricsService.snapshots().observe(self) { model, lyrics in
             model.setIfChanged(\.lyricsSource, lyrics.currentLyricsSource)
             model.setIfChanged(\.hasChordLyrics, lyrics.hasChordLyricsForCurrentTrack)
@@ -489,7 +483,6 @@ public final class NowPlayingViewModel {
         publishPlaybackProjectionSnapshot()
         publishCurrentTrackAvailability()
 
-        // Load artwork for the new track.
         if !isArtworkLoadingEnabledForTesting {
             artworkLoadTask?.cancel()
             artworkProjection.clear(track: track)
@@ -502,7 +495,6 @@ public final class NowPlayingViewModel {
             artworkProjection.clear()
         }
 
-        // Load lyrics for the new track.
         if let track {
             lyricsService.loadLyrics(for: track)
         } else {
@@ -658,7 +650,6 @@ public final class NowPlayingViewModel {
         let threshold = lyrics.instrumentalGapThreshold
         var gapIndices = Set<Int>()
 
-        // Check intro gap (before first lyric)
         if let firstTimestamp = lyrics.lines.first?.timestamp,
            firstTimestamp >= threshold
         {
@@ -667,7 +658,6 @@ public final class NowPlayingViewModel {
             hasIntroInstrumentalGap = false
         }
 
-        // Check gaps between consecutive lines
         for i in 0 ..< lyrics.lines.count - 1 {
             guard let current = lyrics.lines[i].timestamp,
                   let next = lyrics.lines[i + 1].timestamp else { continue }
@@ -676,7 +666,6 @@ public final class NowPlayingViewModel {
             }
         }
 
-        // Check outro gap (last lyric to track end)
         if let lastTimestamp = lyrics.lines.last?.timestamp,
            duration > 0,
            duration - lastTimestamp >= threshold

@@ -223,7 +223,6 @@ extension PlaybackService {
         )
     }
 
-    /// Records the currently playing item to history before advancing
     func recordToHistory(_ item: QueueItem) {
         queueController.recordToHistory(item, playbackHistory: &playbackHistory)
     }
@@ -499,7 +498,6 @@ extension PlaybackService {
 
         EnsembleLogger.playback("SKIP: next() — idx=\(currentQueueIndex)/\(queue.count), track='\(currentTrack?.title ?? "nil")'")
 
-        // Record current track to history before advancing
         if currentQueueIndex >= 0, currentQueueIndex < queue.count {
             recordToHistory(queue[currentQueueIndex])
         }
@@ -1277,13 +1275,11 @@ extension PlaybackService {
         endScanning()
         if context.request == nil { beginPlaybackRequest() }
 
-        // Create queue items as continuePlaying and shuffle
         EnsembleLogger.debug("🔄 Creating and shuffling queue...")
         var items = makeQueueItems(tracks: tracks, source: .continuePlaying)
         shuffle(&items)
         EnsembleLogger.debug("✅ Queue shuffled")
 
-        // Set queue and start from beginning
         queue = items
         originalQueue = items
         hasPendingShuffleReorder = false
@@ -1303,7 +1299,6 @@ extension PlaybackService {
         radioMode = .trackRadio // Will use sonically similar tracks
         UserDefaults.standard.set(true, forKey: PlaybackPreferenceKey.autoplayEnabled)
 
-        // Start playing first track
         EnsembleLogger.debug("🔄 Starting playback...")
         await playCurrentQueueItem(caller: "beginRadio")
         savePlaybackState()

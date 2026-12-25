@@ -97,7 +97,6 @@ public struct ParsedLyrics: Sendable, Equatable {
             return (defaultVocal, minimumThreshold)
         }
 
-        // Collect all positive inter-line intervals
         var allIntervals: [TimeInterval] = []
         for i in 0..<lines.count - 1 {
             guard let current = lines[i].timestamp,
@@ -203,14 +202,12 @@ enum LRCParser {
             // Skip metadata tags like [au:], [by:], [ti:], [al:], [offset:]
             if isMetadataTag(trimmed) { continue }
 
-            // Try to parse as timed line
             if let match = parseTimestampLine(trimmed) {
                 lines.append(match)
             }
             // Skip lines that start with [ but aren't valid timestamps (other metadata)
         }
 
-        // Sort by timestamp
         lines.sort { ($0.timestamp ?? 0) < ($1.timestamp ?? 0) }
 
         return ParsedLyrics(lines: lines, isTimed: true)
@@ -266,7 +263,6 @@ enum LRCParser {
         return ParsedLyrics(lines: parseUntimedChordPairs(untimestampedRows), isTimed: false)
     }
 
-    // Check if a line is a metadata tag (e.g. [au:Author], [by:Creator])
     private static func isMetadataTag(_ line: String) -> Bool {
         guard line.hasPrefix("[") else { return false }
         // Metadata tags have format [key:value] where key is alphabetic
@@ -278,7 +274,6 @@ enum LRCParser {
         return key.allSatisfy { $0.isLetter }
     }
 
-    // Parse a single timed line like [01:23.45]Lyrics text here
     private static func parseTimestampLine(_ line: String) -> LyricsLine? {
         guard let parsed = parseTimestampLinePreservingText(line) else { return nil }
 
@@ -412,7 +407,6 @@ public final class LyricsService {
     private var cache: [String: LyricsState] = [:]
     private let maxCacheSize = 20
 
-    // Cancel in-flight fetch on track change
     private var loadTask: Task<Void, Never>?
     private var chordModeEnabled = false
     private var activeBundle: LyricsBundle?
@@ -514,7 +508,6 @@ public final class LyricsService {
         var content = 0
     }
 
-    // Persistent lyrics cache directory
     private nonisolated static let lyricsCacheDir: URL = {
         return EnsembleDirectories.applicationSupport.appendingPathComponent("Ensemble/LyricsCache", isDirectory: true)
     }()
@@ -656,7 +649,6 @@ public final class LyricsService {
             )
         }
 
-        // 2. Fetch normalized track metadata to discover lyrics assets.
         guard let sourceKey = track.sourceCompositeKey,
               let persistenceWork = syncCoordinator.beginCurrentSourcePersistenceWork(sourceKey: sourceKey) else {
             EnsembleLogger.debug("Lyrics: source has no lyrics provider \(track.sourceCompositeKey ?? "nil")")
