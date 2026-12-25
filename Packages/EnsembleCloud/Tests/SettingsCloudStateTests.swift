@@ -3,6 +3,7 @@ import EnsembleDomain
 import os
 import XCTest
 @testable import EnsembleCloud
+@testable import EnsembleRules
 
 final class SettingsCloudStateTests: XCTestCase {
     private let fields = Data("system".utf8)

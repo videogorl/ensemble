@@ -35,6 +35,32 @@ Read from the code by two readers each; none was reproduced. All are low impact 
   on the Watch (`EnsembleDomain.swift:359`); Apple Music fallback keys depend on the device language
   (`AppleMusicLibraryFetcher.swift:446`, needs an identity migration).
 
+## Suspected: shared-cache path mapping breaks signed iPhone builds (2026-12-24)
+
+- Evidence: at `c645bbf07` with Xcode 27.1 on Minibar, `scripts/build_serial.py` for `generic/platform=iOS` failed with
+  `WatchSessionModel.swift:577:46: error: 'playbackState' is only available in watchOS 27.0 or newer`. The same commit
+  built when `SWIFT_ENABLE_PREFIX_MAPPING=NO CLANG_ENABLE_PREFIX_MAPPING=NO` was added. One run each. The mapping
+  arrived in be54813c0. The Watch code was the same in `9a282528e`, which built that afternoon without the mapping.
+- Impact: the documented command may not produce an app to install on an iPhone. The two settings above work around it.
+- Next step: rerun both ways with an empty compilation cache, to tell a bad cache entry from the mapping itself.
+
+## Confirmed: the credential lint rule skips types nested in synced settings (2026-12-24)
+
+- Evidence: `secret-in-synced-settings` in `scripts/lint.py` reads only `SettingsCloudState.swift` and
+  `SettingsCloudMerge.swift`. A token field added to `HiddenMediaMutation` or `EnsembleLibraryFlagEntry`, both in
+  `EnsembleDomain`, would sync through iCloud without an error. No such field exists today.
+- Impact: the guard against syncing credentials has a gap. Nothing is exposed now.
+- Next step: move the synced payload types into their own `EnsembleDomain` file and add it to the rule. The files they
+  share today also hold watch credential types, so adding those files as they are would raise false errors.
+
+## Confirmed: a search test fails when the Mac is busy (2026-12-24)
+
+- Evidence: `SearchViewModelResponseTests.testSourceCleanupCompletionReloadsActiveLibrarySearchAfterPurge` failed on
+  unchanged code at `aab19d873` with Minibar at 100% CPU, and at `0e29935db` on Bigmac at load 52. It passed at
+  `76d48f281` on Bigmac under less load. It gives up after about six seconds with no results.
+- Impact: a red EnsembleCore run that says nothing about the change being tested.
+- Next step: make the test await the reload itself instead of a time limit.
+
 ## Suspected: three small playback and playlist slips seen during UI checks (2026-12-16)
 
 - Evidence, all on `refactor/ui-consistency-audit` at c7f81e225 or ff39414e4, not compared with develop:
@@ -635,6 +661,10 @@ Evidence: ordinary starts await queue resolution before assignment (PlaybackServ
   so UIKit's batch still cannot account for the extra row. The source swipe and optimistic-delete code match
   `develop`. Shared rows are unnecessary to trigger it. One run per condition shows different timing, with the same
   one-row discrepancy.
+- Seen again on 2026-12-24 on the iPhone SE (iOS 27.2.1, build `202612241753.1226`): confirming Delete on a disposable
+  Shared Playlist, not merged, crashed in the same collection view batch update
+  (`Ensemble-2026-12-24-212804.ips`). The playlist was deleted. Whether the delete came from a swipe or a menu wasn't
+  recorded, so the swipe may not be the only trigger.
 - Next step: keep the swipe row present until a source deletion is confirmed, then verify the merged-to-single
   transition and the final deletion. Temporarily turning off playlist merging allowed both disposable copies to be deleted.
 

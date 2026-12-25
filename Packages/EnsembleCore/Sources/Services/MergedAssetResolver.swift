@@ -88,15 +88,11 @@ public final class MergedAssetResolver {
             exactStored = nil
         }
 
-        let primaryName = nonEmptyTrimmed(exactStored?.name) ?? nonEmptyTrimmed(artistName)
-        let secondaryName = nonEmptyTrimmed(albumArtistName).flatMap { candidate -> String? in
-            let normalizedCandidate = DisplayArtist.normalizedName(candidate)
-            guard !normalizedCandidate.isEmpty,
-                normalizedCandidate != "various artists",
-                normalizedCandidate != primaryName.map(DisplayArtist.normalizedName)
-            else { return nil }
-            return candidate
-        }
+        let (primaryName, secondaryName) = ArtistAssetRanking.searchNames(
+            storedName: exactStored?.name,
+            artistName: artistName,
+            albumArtistName: albumArtistName
+        )
 
         var matched: [Artist] = []
         if let primaryName {
@@ -149,8 +145,9 @@ public final class MergedAssetResolver {
             guard !Task.isCancelled else { return nil }
             guard let candidateSourceKey = candidate.sourceCompositeKey else { continue }
             let countBefore = requests.count
-            appendRequest(path: candidate.artPath, sourceKey: candidateSourceKey, ratingKey: candidate.id)
-            appendRequest(path: candidate.thumbPath, sourceKey: candidateSourceKey, ratingKey: candidate.id)
+            for path in ArtistAssetRanking.backdropPaths(for: candidate) {
+                appendRequest(path: path, sourceKey: candidateSourceKey, ratingKey: candidate.id)
+            }
 
             if requests.count == countBefore,
                 !syncCoordinator.isOffline,
@@ -185,17 +182,14 @@ public final class MergedAssetResolver {
                 !hiddenMediaStore.snapshot.isHidden(remote)
             {
                 resolvedName = resolvedName ?? remote.name
-                appendRequest(path: remote.artPath, sourceKey: sourceKey, ratingKey: remote.id)
-                appendRequest(path: remote.thumbPath, sourceKey: sourceKey, ratingKey: remote.id)
+                for path in ArtistAssetRanking.backdropPaths(for: remote) {
+                    appendRequest(path: path, sourceKey: sourceKey, ratingKey: remote.id)
+                }
             }
         }
 
         guard !Task.isCancelled, !requests.isEmpty else { return nil }
-        let finalName =
-            nonEmptyTrimmed(resolvedName)
-            ?? nonEmptyTrimmed(artistName)
-            ?? nonEmptyTrimmed(albumArtistName)
-            ?? ""
+        let finalName = ArtistAssetRanking.firstNonBlank(resolvedName, artistName, albumArtistName) ?? ""
         return ArtistBackdropResolution(name: finalName, requests: requests)
     }
 
@@ -292,47 +286,27 @@ public final class MergedAssetResolver {
 
         var fetched = ((try? await libraryRepository.findArtistsByName(targetName, sourceCompositeKeys: nil)) ?? [])
             .map(Artist.init(from:))
-            .filter { DisplayArtist.normalizedName($0.name) == normalizedTarget }
 
         if Self.needsNormalizedFallbackScan(targetName) {
-            let allMatches = ((try? await libraryRepository.fetchArtists()) ?? [])
-                .map(Artist.init(from:))
-                .filter { DisplayArtist.normalizedName($0.name) == normalizedTarget }
-            fetched.append(contentsOf: allMatches)
+            let scanned = ((try? await libraryRepository.fetchArtists()) ?? []).map(Artist.init(from:))
+            fetched += ArtistAssetRanking.matching(scanned, normalizedName: normalizedTarget)
         }
 
-        if let exactStored, DisplayArtist.normalizedName(exactStored.name) == normalizedTarget {
-            fetched.append(exactStored)
-        }
+        if let exactStored { fetched.append(exactStored) }
 
-        var seenIDs = Set<String>()
-        let deduplicated = fetched.filter { seenIDs.insert($0.sourceScopedID).inserted }
-        return filterVisibleArtists(deduplicated)
+        return filterVisibleArtists(ArtistAssetRanking.matching(fetched, normalizedName: normalizedTarget))
     }
 
     private func filterVisibleArtists(_ artists: [Artist]) -> [Artist] {
         visibleCatalogPool.filterArtists(artists)
     }
 
-    func orderedArtists(
-        _ artists: [Artist],
-        preferredFallbackSourceKey: String?
-    ) -> [Artist] {
-        let preferences = settingsManager.mergingPreferences
-        let ranked = artists.enumerated().map {
-            offset, artist -> (offset: Int, artist: Artist, rank: Int, isFallbackSource: Bool) in
-            (
-                offset,
-                artist,
-                preferences.rank(for: artist.sourceCompositeKey),
-                artist.sourceCompositeKey == preferredFallbackSourceKey
-            )
-        }
-        return ranked.sorted { lhs, rhs in
-            if lhs.rank != rhs.rank { return lhs.rank < rhs.rank }
-            if lhs.isFallbackSource != rhs.isFallbackSource { return lhs.isFallbackSource }
-            return lhs.offset < rhs.offset
-        }.map(\.artist)
+    func orderedArtists(_ artists: [Artist], preferredFallbackSourceKey: String?) -> [Artist] {
+        ArtistAssetRanking.ordered(
+            artists,
+            preferences: settingsManager.mergingPreferences,
+            preferredFallbackSourceKey: preferredFallbackSourceKey
+        )
     }
 
     private func isFallbackSourceAllowed(sourceKey: String, artistID: String) -> Bool {
@@ -344,13 +318,6 @@ public final class MergedAssetResolver {
             return false
         }
         return visibleCatalogPool.isSourceVisible(sourceKey)
-    }
-
-    private func nonEmptyTrimmed(_ value: String?) -> String? {
-        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
-            !trimmed.isEmpty
-        else { return nil }
-        return trimmed
     }
 
     private static func needsNormalizedFallbackScan(_ name: String) -> Bool {

@@ -1,5 +1,5 @@
 import XCTest
-@testable import EnsembleCore
+@testable import EnsembleRules
 
 final class MediaSourceIdentityTests: XCTestCase {
     func testParsesLibraryScopedSourceKey() {

@@ -1,4 +1,5 @@
-import EnsembleCore
+import EnsembleDomain
+import EnsembleRules
 import XCTest
 
 final class DisplayGenreTests: XCTestCase {

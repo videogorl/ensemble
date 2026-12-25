@@ -1,5 +1,9 @@
 import EnsembleDomain
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 public enum MergingProjection {
     /// Every copy of each song in `tracks`, grouped by `trackIdentity`: the one matcher that Songs merging and
@@ -37,18 +41,20 @@ public enum MergingProjection {
         }
     }
 
-    struct TrackMutationIndex: Sendable {
+    public struct TrackMutationIndex: Sendable {
         private let tracks: [Track]
         private let preferences: EnsembleMergingPreferences
         private let copyIndex: TrackCopyIndex?
 
-        init(tracks: [Track], preferences: EnsembleMergingPreferences) {
+        public init(tracks: [Track], preferences: EnsembleMergingPreferences) {
             self.tracks = tracks
             self.preferences = preferences
             copyIndex = preferences.isEnabled && preferences.mergeTracks ? TrackCopyIndex(tracks: tracks) : nil
         }
 
-        func matches(tracks currentTracks: [Track], preferences currentPreferences: EnsembleMergingPreferences) -> Bool {
+        public func matches(tracks currentTracks: [Track], preferences currentPreferences: EnsembleMergingPreferences)
+            -> Bool
+        {
             guard preferences == currentPreferences, tracks.count == currentTracks.count else { return false }
             guard !tracks.isEmpty else { return true }
             return tracks.withUnsafeBufferPointer { stored in
@@ -58,7 +64,7 @@ public enum MergingProjection {
             }
         }
 
-        func candidates(for track: Track) -> [Track] {
+        public func candidates(for track: Track) -> [Track] {
             guard let copyIndex, let identity = MergingProjection.trackIdentity(track) else { return [track] }
             return copyIndex.copies(ofIdentity: identity, preferences: preferences)
         }
@@ -154,7 +160,7 @@ public enum MergingProjection {
         return twins
     }
 
-    static func trackIdentity(_ track: Track) -> String? {
+    public static func trackIdentity(_ track: Track) -> String? {
         EnsembleMergeIdentity.track(
             title: track.title,
             artist: track.artistName ?? track.albumArtistName,

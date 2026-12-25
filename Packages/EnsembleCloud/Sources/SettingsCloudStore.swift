@@ -1,5 +1,6 @@
 import CloudKit
 import EnsembleDomain
+import EnsembleRules
 import EnsembleSupport
 import Foundation
 

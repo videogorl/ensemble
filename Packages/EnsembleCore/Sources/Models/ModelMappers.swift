@@ -61,6 +61,17 @@ final class TrackBatchMapper {
     }
 }
 
+extension Track {
+    fileprivate func logUnknownTitle(rawTitle: String) {
+        guard title == "Unknown Track", rawTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return
+        }
+        EnsembleLogger.debug(
+            "[Track] normalizedTrackTitle fell through to 'Unknown Track' — rawTitle='\(rawTitle)', localFilePath=\(localFilePath ?? "nil"), streamKey=\(streamKey ?? "nil")"
+        )
+    }
+}
+
 // MARK: - Plex API to Domain Model Mappers
 
 public extension Track {
@@ -90,6 +101,7 @@ public extension Track {
             rating: 0,
             playCount: plex.viewCount ?? 0
         )
+        logUnknownTitle(rawTitle: plex.title)
     }
 
     /// Initialize from PlexTrack with explicit sourceKey for radio providers
@@ -120,6 +132,7 @@ public extension Track {
             playCount: plex.viewCount ?? 0,
             sourceCompositeKey: sourceKey
         )
+        logUnknownTitle(rawTitle: plex.title)
     }
 
     init(from cd: CDTrack) {
@@ -168,10 +181,11 @@ public extension Track {
         let album = cd.album
         let artist = album?.artist
         let albumID = album?.ratingKey
+        let rawTitle = cd.title
         self.init(
             id: cd.ratingKey,
             key: cd.key,
-            title: cd.title,
+            title: rawTitle,
             artistName: cd.artistName,
             albumArtistName: artist?.name,  // Album artist from artist entity
             albumName: cd.albumName,
@@ -198,6 +212,7 @@ public extension Track {
             sourceCompositeKey: cd.sourceCompositeKey,
             actionCapabilities: capabilities
         )
+        logUnknownTitle(rawTitle: rawTitle)
     }
 }
 
@@ -209,22 +224,27 @@ public extension PlaylistItem {
     internal init(from membership: CDPlaylistTrack, track linkedTrack: Track?) {
         let ratingKey = linkedTrack?.id ?? membership.trackRatingKey ?? "unknown"
         let sourceKey = linkedTrack?.sourceCompositeKey ?? membership.trackSourceCompositeKey
-        let track =
-            linkedTrack
-            ?? Track(
-            id: ratingKey,
-            key: membership.trackKey ?? "/library/metadata/\(ratingKey)",
-            title: membership.trackTitle ?? "Unavailable Track",
-            artistName: membership.trackArtistName,
-            albumName: membership.trackAlbumName,
-            duration: membership.trackDuration,
-            thumbPath: membership.trackThumbPath,
-            fallbackThumbPath: membership.trackThumbPath,
-            sourceCompositeKey: sourceKey,
-            unavailableReason: sourceKey == MusicSourceIdentifier.appleMusic.compositeKey
-                ? nil
-                : "Library not synced"
-        )
+        let track: Track
+        if let linkedTrack {
+            track = linkedTrack
+        } else {
+            let rawTitle = membership.trackTitle ?? "Unavailable Track"
+            track = Track(
+                id: ratingKey,
+                key: membership.trackKey ?? "/library/metadata/\(ratingKey)",
+                title: rawTitle,
+                artistName: membership.trackArtistName,
+                albumName: membership.trackAlbumName,
+                duration: membership.trackDuration,
+                thumbPath: membership.trackThumbPath,
+                fallbackThumbPath: membership.trackThumbPath,
+                sourceCompositeKey: sourceKey,
+                unavailableReason: sourceKey == MusicSourceIdentifier.appleMusic.compositeKey
+                    ? nil
+                    : "Library not synced"
+            )
+            track.logUnknownTitle(rawTitle: rawTitle)
+        }
         let order = Int(membership.order)
         let itemID = membership.playlistItemID
         self.init(
@@ -592,10 +612,11 @@ public extension HubItem {
                 sourceCompositeKey: sourceKey
             )
         } else if type == "track" {
+            let rawTitle = plex.displayTitle
             track = Track(
                 id: plex.ratingKey,
                 key: plex.key,
-                title: plex.displayTitle,
+                title: rawTitle,
                 artistName: plex.originalTitle ?? plex.grandparentTitle,  // Prefer track artist over album artist
                 albumArtistName: plex.grandparentTitle,
                 albumName: plex.parentTitle,
@@ -608,6 +629,7 @@ public extension HubItem {
                 lastPlayed: plex.lastViewedAt.map { Date(timeIntervalSince1970: TimeInterval($0)) },
                 sourceCompositeKey: sourceKey
             )
+            track?.logUnknownTitle(rawTitle: rawTitle)
         } else if type == "artist" {
             artist = Artist(
                 id: plex.ratingKey,
@@ -696,10 +718,11 @@ public extension HubItem {
                 sourceCompositeKey: cd.sourceCompositeKey
             )
         } else if type == "track" {
+            let rawTitle = cd.title
             track = Track(
                 id: cd.id,
                 key: itemKey,
-                title: cd.title,
+                title: rawTitle,
                 artistName: cd.subtitle,
                 thumbPath: cd.thumbPath,
                 dateAdded: cd.addedAt,
@@ -707,6 +730,7 @@ public extension HubItem {
                 playCount: cd.viewCount?.intValue ?? 0,
                 sourceCompositeKey: cd.sourceCompositeKey
             )
+            track?.logUnknownTitle(rawTitle: rawTitle)
         } else if type == "artist" {
             artist = Artist(
                 id: cd.id,

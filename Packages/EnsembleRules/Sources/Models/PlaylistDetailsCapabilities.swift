@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 public struct PlaylistDetailsCapabilities: Equatable, Sendable {
     public let canEditSummary: Bool
@@ -10,11 +14,5 @@ public struct PlaylistDetailsCapabilities: Equatable, Sendable {
     public init(canEditSummary: Bool, canEditCover: Bool) {
         self.canEditSummary = canEditSummary
         self.canEditCover = canEditCover
-    }
-}
-
-extension Playlist {
-    public var detailsCapabilities: PlaylistDetailsCapabilities {
-        cloudPlaylistID != nil ? .all : sourceType?.capabilities.playlistDetails ?? .nameOnly
     }
 }

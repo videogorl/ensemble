@@ -17,6 +17,11 @@ AGENT_DOCS = ["CLAUDE.md", "README.md", ".claude/skills/**/*.md", "docs/referenc
 
 # (rule, regex, globs, excluded globs, fix)
 SEARCH_RULES = [
+    ("portable-library-import",
+     r"^\s*(@\w+(\([^)]*\))?\s+)*(\w+\s+)?import\s+(?!(Foundation(?:Essentials)?|EnsembleDomain)\s*(//|$))",
+     ["Packages/EnsembleRules/Sources/**/*.swift", "Packages/EnsembleDomain/Sources/**/*.swift"], [],
+     "These rules also run in the web app. Import only FoundationEssentials, Foundation or EnsembleDomain. "
+     "Platform code belongs in EnsembleCore or EnsembleCloud."),
     ("print-in-production", r"(^|[^.\w])(print|debugPrint|NSLog|dump)\(", PRODUCTION, NOT_PRODUCTION,
      "Use a structured os.Logger call (privacy-annotated interpolation) instead."),
     ("track-list-host", r"\bMediaTrackList\(", ["Packages/EnsembleUI/Sources/**/*.swift"],
@@ -35,7 +40,8 @@ SEARCH_RULES = [
      ["Packages/EnsembleCore/Sources/**/*Connector*.swift"], [],
      "Connectors return batches; the shared library writer applies them to the repository."),
     ("secret-in-synced-settings", r"(?i)\b\w*(token|credential|password|secret)\w*\b",
-     ["Packages/EnsembleCloud/Sources/SettingsCloudState.swift"], [],
+     ["Packages/EnsembleCloud/Sources/SettingsCloudState.swift",
+      "Packages/EnsembleRules/Sources/Services/SettingsCloudMerge.swift"], [],
      "Synced settings travel through iCloud; keep credentials in the Keychain, never in this payload."),
     ("shared-store-in-tests", r"CoreDataStack\.shared", ["Packages/*/Tests/**/*.swift"], [],
      "Tests use an in-memory CoreDataStack so they can't read or damage the app's real store."),

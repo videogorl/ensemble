@@ -20,6 +20,15 @@ These items were deferred on 2026-11-02 and written for the iPhone 16 Pro. On
 2026-11-09 Felicity moved them to the iPhone SE. They are not passed and not
 verified until they run there.
 
+### Shared library rules, `docs/review-web-app-plan` at `97d9c18c7` or later
+
+These need Albums and Songs merging, a Shared Playlist and a second device, which the iPhone SE doesn't have set up.
+
+- Turn on Albums and Songs merging. Merged albums and songs should show one copy, from the preferred library, and play.
+- Hide an album, then show it again. It should leave and return to Albums, Songs and search, here and on another device.
+- Open a Shared Playlist. Each song should play from the preferred library.
+- With the Artist backdrop selected, play a song by an artist with photos. The photos should appear.
+
 ### Shared UI pieces and the Lock Screen backdrop, `refactor/ui-consistency-audit` at `2e54be72f` or later
 
 - Play a song by an artist with at least two photos and lock the phone. The Lock Screen should loop the moving

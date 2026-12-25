@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 public enum EnsembleMediaAction: String, CaseIterable, Codable, Equatable, Sendable {
     case play

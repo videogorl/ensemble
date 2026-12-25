@@ -8,6 +8,11 @@
 @_exported import EnsembleAPI
 @_exported import EnsembleDomain
 @_exported import EnsemblePersistence
+@_exported import EnsembleRules
+
+public typealias Album = EnsembleRules.Album
+public typealias Artist = EnsembleRules.Artist
+public typealias Track = EnsembleRules.Track
 
 #if os(iOS)
 /// Shared notifications for coordinating iOS-specific app orientation behavior.

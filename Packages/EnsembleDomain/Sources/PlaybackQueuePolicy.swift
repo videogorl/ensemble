@@ -1,4 +1,8 @@
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// Identifies the user-visible origin of a logical queue item.
 public enum EnsembleQueueItemSource: String, Codable, Equatable, Sendable {

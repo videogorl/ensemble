@@ -20,6 +20,7 @@ let package = Package(
         .package(path: "../EnsembleDomain"),
         .package(path: "../EnsemblePersistence"),
         .package(path: "../EnsemblePlex"),
+        .package(path: "../EnsembleRules"),
     ],
     targets: [
         .target(
@@ -30,6 +31,7 @@ let package = Package(
                 "EnsembleDomain",
                 "EnsemblePersistence",
                 "EnsemblePlex",
+                "EnsembleRules",
             ],
             path: "Sources"
         ),

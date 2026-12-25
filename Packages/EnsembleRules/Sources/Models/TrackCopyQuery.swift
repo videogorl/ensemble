@@ -1,5 +1,9 @@
 import EnsembleDomain
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// A song described by plain values, as a Shared Playlist item stores it, with optional hints to exact copies.
 /// Unknown values are nil, never 0 or 1. Values come from records other devices wrote, so numbers outside what a
@@ -63,7 +67,7 @@ public struct TrackCopyQuery: Hashable, Sendable {
 
     /// The merge key, or nil when a field it needs is missing. A blank title has none: `Track` would call it
     /// "Unknown Track".
-    var identity: String? {
+    public var identity: String? {
         guard EnsembleMergeIdentity.normalized(title) != nil else { return nil }
         return MergingProjection.trackIdentity(standIn)
     }

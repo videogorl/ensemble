@@ -121,6 +121,7 @@ Ensemble uses a **layered modular architecture** with Swift Package Manager:
 |---------|---------|----------------|
 | **EnsembleAPI** | Plex networking & auth | `PlexAPIClient` (with timeline/scrobble support), `PlexAuthService`, `KeychainService`, `ConnectionFailoverManager` |
 | **EnsembleDomain** | Portable domain models | Watch-safe account credentials, media summaries, tracks, library categories, playback target/status |
+| **EnsembleRules** | Portable library rules | Media models, merging, visibility, and shared playlist copy ranking |
 | **EnsemblePlex** | Portable Plex facade | Watch account discovery, selected-library catalog snapshots, detail track loading, low-bitrate stream URL resolution |
 | **EnsembleWatchCore** | watchOS runtime | Plex Link fallback, iCloud credential restore, watch-local library selection, local catalog cache, watch-local playback, local/remote Now Playing target |
 | **EnsemblePersistence** | CoreData & downloads | `CoreDataStack`, `LibraryRepository`, `HubRepository`, `DownloadManager`, `ArtworkDownloadManager` |
@@ -149,6 +150,7 @@ ensemble/
 └── Packages/                     # Swift Package modules
     ├── EnsembleAPI/
     ├── EnsembleDomain/
+    ├── EnsembleRules/
     ├── EnsemblePlex/
     ├── EnsembleWatchCore/
     ├── EnsemblePersistence/

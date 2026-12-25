@@ -14,6 +14,7 @@ echo "[baseline] Recompiling Core Data model snapshot"
 declare -a PACKAGES=(
   "Packages/EnsemblePersistence"
   "Packages/EnsembleCore"
+  "Packages/EnsembleRules"
   "Packages/EnsembleAPI"
   "Packages/EnsembleUI"
   "Packages/EnsembleCloud"

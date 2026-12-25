@@ -18,17 +18,18 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../EnsembleDomain"),
+        .package(path: "../EnsembleRules"),
         .package(path: "../EnsembleSupport"),
     ],
     targets: [
         .target(
             name: "EnsembleCloud",
-            dependencies: ["EnsembleDomain", "EnsembleSupport"],
+            dependencies: ["EnsembleDomain", "EnsembleRules", "EnsembleSupport"],
             path: "Sources"
         ),
         .testTarget(
             name: "EnsembleCloudTests",
-            dependencies: ["EnsembleCloud", "EnsembleDomain"],
+            dependencies: ["EnsembleCloud", "EnsembleDomain", "EnsembleRules"],
             path: "Tests"
         ),
     ]

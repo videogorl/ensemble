@@ -1,6 +1,9 @@
 import EnsembleDomain
-import EnsemblePersistence
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// Presentation album that retains every exact-source release in one album family.
 public struct DisplayAlbum: Identifiable, Hashable, Sendable {
@@ -29,33 +32,6 @@ public struct DisplayAlbum: Identifiable, Hashable, Sendable {
         precondition(!albums.isEmpty, "DisplayAlbum requires at least one backing album")
         self.id = id
         self.albums = albums
-    }
-
-    /// Loads every constituent before projecting matching songs to their preferred copies.
-    @MainActor
-    public func resolvedTracks(
-        using repository: LibraryRepositoryProtocol,
-        preferences: EnsembleMergingPreferences,
-        syncCoordinator: SyncCoordinator? = nil,
-        visibleCatalogPool: VisibleCatalogPool? = nil,
-        includesHidden: Bool = false,
-        canPlay: ((Track) -> Bool)? = nil
-    ) async throws -> [Track] {
-        let candidateAlbums =
-            visibleCatalogPool?.filterAlbums(albums, includesHidden: includesHidden) ?? albums
-        var tracks: [Track] = []
-        var lastError: Error?
-        for album in candidateAlbums {
-            do {
-                tracks.append(contentsOf: try await album.resolvedTracks(using: repository, syncCoordinator: syncCoordinator))
-            } catch {
-                lastError = error
-            }
-        }
-        if tracks.isEmpty, let lastError { throw lastError }
-        let visibleTracks =
-            visibleCatalogPool?.filterTracks(tracks, includesHidden: includesHidden) ?? tracks
-        return MergingProjection.albumTracks(visibleTracks, preferences: preferences, canPlay: canPlay)
     }
 
     public static func single(_ album: Album) -> DisplayAlbum {
@@ -124,23 +100,5 @@ public struct DisplayAlbum: Identifiable, Hashable, Sendable {
         return group(visibleAlbums, preferences: preferences)
             .first { $0.albums.contains { $0.sourceScopedID == album.sourceScopedID } }
             ?? .single(album)
-    }
-}
-
-public extension Album {
-    @MainActor
-    func resolvedTracks(
-        using repository: LibraryRepositoryProtocol,
-        syncCoordinator: SyncCoordinator? = nil
-    ) async throws -> [Track] {
-        guard let sourceKey = sourceCompositeKey,
-              MediaSourceIdentity.parse(sourceKey) != nil else { return [] }
-        do {
-            let cached = try await repository.fetchTracks(forAlbum: id, sourceCompositeKey: sourceKey)
-            if !cached.isEmpty { return cached.map { Track(from: $0) } }
-        } catch {
-            guard syncCoordinator != nil else { throw error }
-        }
-        return try await syncCoordinator?.getAlbumTracks(albumId: id, sourceKey: sourceKey) ?? []
     }
 }

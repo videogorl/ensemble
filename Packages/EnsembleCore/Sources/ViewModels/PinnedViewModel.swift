@@ -70,14 +70,14 @@ public enum ResolvedPin: Identifiable {
 }
 
 extension ResolvedPin: LibraryVisibilitySourceIdentifiable {
-    var sourceCompositeKey: String? {
+    public var sourceCompositeKey: String? {
         switch self {
         case .mergedAlbum, .mergedArtist, .mergedPlaylist: return nil
         default: return pinnedItem.sourceCompositeKey
         }
     }
 
-    func isHidden(in snapshot: HiddenMediaSnapshot) -> Bool {
+    public func isHidden(in snapshot: HiddenMediaSnapshot) -> Bool {
         switch self {
         case .album(let album, _): return snapshot.isHidden(album)
         case .mergedAlbum(let display, _): return display.albums.allSatisfy(snapshot.isHidden)
