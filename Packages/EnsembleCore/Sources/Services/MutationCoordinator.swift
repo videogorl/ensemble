@@ -587,23 +587,6 @@ public final class MutationCoordinator {
         }
     }
 
-    /// Replace playlist contents. Throws `MutationError.unavailableOffline` when offline or
-    /// server unreachable — multi-step clear+add is ordering-sensitive and risks data loss if queued.
-    public func replacePlaylistContents(_ playlist: Playlist, with orderedTracks: [Track]) async throws {
-        _ = try requireSourceKey(for: playlist)
-        guard playlist.supportsPlaylistEditing else {
-            throw PlaylistMutationError.smartPlaylistReadOnly
-        }
-        if syncCoordinator.isOffline {
-            throw MutationError.unavailableOffline("Edit playlist tracks")
-        }
-        do {
-            try await syncCoordinator.replacePlaylistContents(playlist, with: orderedTracks)
-        } catch where isConnectionFailure(error) {
-            throw MutationError.unavailableOffline("Edit playlist tracks")
-        }
-    }
-
     /// Edit playlist items without clearing memberships that are unavailable locally.
     public func editPlaylistItems(
         _ playlist: Playlist,

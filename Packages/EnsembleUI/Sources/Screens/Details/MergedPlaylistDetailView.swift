@@ -247,7 +247,7 @@ public struct MergedPlaylistDetailView: View {
                 deps.toastCenter.show(
                     deps.mutationCoordinator.deleteFailureToast(
                         playlist: playlist,
-                        errorMessage: error.localizedDescription
+                        error: error
                     )
                 )
             }
