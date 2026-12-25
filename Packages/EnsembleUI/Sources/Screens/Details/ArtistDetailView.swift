@@ -15,7 +15,6 @@ private struct SendableArtistPlatformImage: @unchecked Sendable {
 
 final class ArtistDetailArtworkContinuityStore {
     var lastImage: PlatformImage?
-    var lastBlurredImage: PlatformImage?
     var lastIdentity: String?
 }
 
@@ -132,22 +131,6 @@ public struct ArtistDetailView: View {
     @State private var favoritedTrackListWidth: CGFloat = 0
     @Environment(\.artistDetailArtworkContinuity) private var artistArtworkContinuity
     @Environment(\.openURL) private var openURL
-
-    public init(
-        artist: Artist,
-        nowPlayingVM: NowPlayingViewModel,
-        dependencies: DependencyContainer,
-        includesHidden: Bool = false,
-        exactSource: Bool = false
-    ) {
-        self.init(
-            displayArtist: .single(artist),
-            nowPlayingVM: nowPlayingVM,
-            dependencies: dependencies,
-            includesHidden: includesHidden,
-            exactSource: exactSource
-        )
-    }
 
     public init(
         displayArtist: DisplayArtist,
@@ -455,7 +438,6 @@ public struct ArtistDetailView: View {
                     continuityArtworkImage = nil
                     if artistArtworkContinuity.lastIdentity == continuityIdentity {
                         artistArtworkContinuity.lastImage = nil
-                        artistArtworkContinuity.lastBlurredImage = nil
                         artistArtworkContinuity.lastIdentity = nil
                     }
                 } else if isInitialLoad, artistArtworkContinuity.lastIdentity == continuityIdentity {
@@ -501,7 +483,6 @@ public struct ArtistDetailView: View {
         await MainActor.run {
             guard currentArtworkLoadIdentity == loadIdentity else { return }
             blurredArtworkImage = blurredImage
-            artistArtworkContinuity.lastBlurredImage = blurredImage
         }
     }
 

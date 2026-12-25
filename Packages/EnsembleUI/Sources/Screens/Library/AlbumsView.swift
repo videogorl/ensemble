@@ -253,27 +253,8 @@ public struct AlbumDetailView: View {
     @State private var metadataEditorRequest: ContextMenuMetadataEditorRequest?
 
     private let album: Album
-    private let displayAlbum: DisplayAlbum
     private let selectedTrackId: String?
     private let includesHidden: Bool
-
-    public init(
-        album: Album,
-        nowPlayingVM: NowPlayingViewModel,
-        dependencies: DependencyContainer,
-        initialTracks: [Track]? = nil,
-        selectedTrackId: String? = nil,
-        includesHidden: Bool = false
-    ) {
-        self.init(
-            displayAlbum: .single(album),
-            nowPlayingVM: nowPlayingVM,
-            dependencies: dependencies,
-            initialTracks: initialTracks,
-            selectedTrackId: selectedTrackId,
-            includesHidden: includesHidden
-        )
-    }
 
     public init(
         displayAlbum: DisplayAlbum,
@@ -284,7 +265,6 @@ public struct AlbumDetailView: View {
         includesHidden: Bool = false,
         exactSource: Bool = false
     ) {
-        self.displayAlbum = displayAlbum
         self.album = displayAlbum.primaryAlbum
         self.selectedTrackId = selectedTrackId
         self.includesHidden = includesHidden
@@ -295,15 +275,6 @@ public struct AlbumDetailView: View {
                 includesHidden: includesHidden,
                 exactSource: exactSource
         ))
-        self.nowPlayingVM = nowPlayingVM
-    }
-
-    public init(viewModel: AlbumDetailViewModel, nowPlayingVM: NowPlayingViewModel) {
-        self.displayAlbum = viewModel.displayAlbum
-        self.album = viewModel.album
-        self.selectedTrackId = nil
-        self.includesHidden = false
-        self._viewModel = State(initialValue: viewModel)
         self.nowPlayingVM = nowPlayingVM
     }
 

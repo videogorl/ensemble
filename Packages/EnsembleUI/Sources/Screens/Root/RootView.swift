@@ -674,7 +674,6 @@ private struct MacWindowNowPlayingChromeBridge: NSViewRepresentable {
             applyHiddenTitlebarChrome(on: window)
             setToolbarChromeHidden(true, on: window)
 
-            validateWindowButtons(on: window)
             scheduleToolbarReapplyIfNeeded(for: window)
         }
 
@@ -751,7 +750,6 @@ private struct MacWindowNowPlayingChromeBridge: NSViewRepresentable {
 
                 self.applyHiddenTitlebarChrome(on: window)
                 self.setToolbarChromeHidden(true, on: window)
-                self.validateWindowButtons(on: window)
             }
         }
 
@@ -874,23 +872,6 @@ private struct MacWindowNowPlayingChromeBridge: NSViewRepresentable {
                 visibility.view.isHidden = visibility.isHidden
             }
             originalToolbarChromeViewVisibility.removeAll()
-        }
-
-        private func validateWindowButtons(on window: NSWindow) {
-            #if DEBUG
-            let buttonTypes: [NSWindow.ButtonType] = [
-                .closeButton,
-                .miniaturizeButton,
-                .zoomButton
-            ]
-
-            for buttonType in buttonTypes {
-                guard let button = window.standardWindowButton(buttonType), !button.isHidden else {
-                    EnsembleLogger.debug("[NowPlayingChrome] Missing or hidden standard window button: \(buttonType.rawValue)")
-                    continue
-                }
-            }
-            #endif
         }
     }
 }

@@ -2,12 +2,6 @@ import EnsembleDesignTokens
 import EnsembleCore
 import SwiftUI
 
-#if canImport(UIKit)
-    import UIKit
-#elseif canImport(AppKit)
-    import AppKit
-#endif
-
 /// View showing favorited/loved tracks (rated 4+ stars)
 /// Offline-first hub that displays tracks from CoreData across all servers and libraries
 public struct FavoritesView: View {

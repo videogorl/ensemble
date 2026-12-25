@@ -1,12 +1,6 @@
 #if !os(tvOS)
 import EnsembleCore
 import SwiftUI
-#if canImport(UIKit)
-import UIKit
-#endif
-#if os(macOS)
-import AppKit
-#endif
 
 struct RootSceneLayerHost<Content: View>: View {
     let nowPlayingVM: NowPlayingViewModel

@@ -1,7 +1,4 @@
 import SwiftUI
-#if os(macOS)
-import AppKit
-#endif
 
 /// Native macOS auxiliary window shell for Profile, Downloads, and similar tools.
 public struct MacAuxiliaryWindowScaffold<Content: View>: View {

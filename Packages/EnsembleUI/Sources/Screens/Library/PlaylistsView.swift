@@ -97,7 +97,6 @@ public struct PlaylistsView: View {
     private var isRestoringCloudSources: Bool { deps.accountManager.isAwaitingCloudSources }
     private var demoModeEnabled: Bool { deps.settingsManager.demoModeEnabled }
     @Environment(DependencyContainer.self) private var deps
-    private var settingsManager: SettingsManager { deps.settingsManager }
     private var accountManager: AccountManager { deps.accountManager }
     private var syncCoordinator: SyncCoordinator { deps.syncCoordinator }
     @Environment(MediaSourceActionPresenter.self) private var sourceActionPresenter
@@ -903,18 +902,6 @@ public struct PlaylistDetailView: View {
         self._isEditingPlaylist = State(initialValue: startInEditMode)
         self.startedInEditMode = startInEditMode
         self.initialArtworkImage = initialArtworkImage
-    }
-
-    public init(
-        viewModel: PlaylistDetailViewModel,
-        nowPlayingVM: NowPlayingViewModel,
-        startInEditMode: Bool = false
-    ) {
-        self._viewModel = State(initialValue: viewModel)
-        self.nowPlayingVM = nowPlayingVM
-        self._isEditingPlaylist = State(initialValue: startInEditMode)
-        self.startedInEditMode = startInEditMode
-        self.initialArtworkImage = nil
     }
 
     public var body: some View {

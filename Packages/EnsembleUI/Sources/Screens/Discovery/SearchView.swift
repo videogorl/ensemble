@@ -129,9 +129,6 @@ public struct SearchView: View {
             if isActive != wasSearchTabActive { wasSearchTabActive = isActive }
         }
         .onChange(of: shouldShowSearchChrome) { shouldShow in
-            EnsembleLogger.debug(
-                "🔎 SearchView search chrome active=\(shouldShow) (tabActive: \(isSearchTabActive), pathEmpty: \(isSearchPathEmpty), moreRoot: \(isMoreSearchRootActive))"
-            )
             if !shouldShow {
                 collapseSearchPresentation()
             }

@@ -94,8 +94,6 @@ public struct GenreChipBar: View {
         self.reservesEmptySpace = reservesEmptySpace
     }
 
-    static let reservedHeight = GenreChipBarLayout.barHeight
-
     /// Whether any genre chips are active (included or excluded)
     private var hasActiveChips: Bool {
         favoriteFilter != nil || !selectedGenres.isEmpty || !excludedGenres.isEmpty

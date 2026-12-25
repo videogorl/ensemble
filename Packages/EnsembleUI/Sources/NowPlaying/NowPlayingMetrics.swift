@@ -66,7 +66,6 @@ struct NowPlayingMetrics: Equatable {
 
     var controlsWidth: CGFloat { column + margin * 2 }
 
-    var chipSize: CGFloat { 13 * scale }
     var chipHeight: CGFloat { 30 * scale }
     var chipRowHeight: CGFloat { max(44, chipHeight) }
     var playGlyph: CGFloat { 40 * scale }

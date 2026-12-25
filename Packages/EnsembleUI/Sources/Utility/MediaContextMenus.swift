@@ -589,7 +589,6 @@ struct ArtistActionsContextMenu: View {
     var onEditMetadata: ((Artist) -> Void)? = nil
     var customPinAction: ((Bool) -> Void)? = nil
     var customIsPinned: (() -> Bool)? = nil
-    var includesHidden: Bool = false
 
     @Environment(DependencyContainer.self) private var deps
     @Environment(MediaSourceActionPresenter.self) private var sourceActionPresenter

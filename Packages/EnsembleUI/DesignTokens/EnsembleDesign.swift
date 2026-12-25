@@ -36,7 +36,6 @@ public enum EnsembleDesign {
         public static let control: CGFloat = 10
         public static let compactControl: CGFloat = 8
         public static let card: CGFloat = 12
-        public static let sheet: CGFloat = 20
         public static let miniPlayer: CGFloat = 28
 
         public static func artworkSquare(for dimension: CGFloat) -> CGFloat {
@@ -52,7 +51,6 @@ public enum EnsembleDesign {
     public enum Color {
         public static let primaryText = SwiftUI.Color.primary
         public static let secondaryText = SwiftUI.Color.secondary
-        public static let mutedPrimaryText = SwiftUI.Color.primary.opacity(0.7)
         public static let placeholderText = SwiftUI.Color.secondary
         public static let accent = SwiftUI.Color.accentColor
         public static let accentSelection = SwiftUI.Color.accentColor.opacity(0.12)
@@ -67,7 +65,6 @@ public enum EnsembleDesign {
         public static let neutralStatus = SwiftUI.Color.gray
         public static let favorite = SwiftUI.Color.pink
         public static let generated = SwiftUI.Color.purple
-        public static let addToPlaylist = SwiftUI.Color.orange
         public static let onAccent = SwiftUI.Color.white
         public static let onArtwork = SwiftUI.Color.white.opacity(0.9)
         public static let divider = SwiftUI.Color.secondary.opacity(0.18)
@@ -105,7 +102,6 @@ public enum EnsembleDesign {
         public static let editPlaylist = "slider.horizontal.3"
         public static let error = "exclamationmark.triangle.fill"
         public static let errorOutline = "exclamationmark.triangle"
-        public static let failure = "xmark.octagon.fill"
         public static let externalLink = "arrow.up.forward.app"
         public static let externalLinkSquare = "arrow.up.right.square"
         public static let favorite = "heart"
@@ -148,7 +144,6 @@ public enum EnsembleDesign {
         public static let play = "play.fill"
         public static let playCircleFilled = "play.circle.fill"
         public static let pause = "pause.fill"
-        public static let pauseCircleFilled = "pause.circle.fill"
         public static let profile = "person.crop.circle"
         public static let profilePlaceholder = "person.circle"
         public static let playlist = "music.note.list"
@@ -171,7 +166,6 @@ public enum EnsembleDesign {
         public static let speakerPlaying = "speaker.wave.3.fill"
         public static let unpin = "pin.slash"
         public static let aurora = "sparkles"
-        public static let visualizer = "music.note.tv"
         public static let scrobble = "checkmark.circle"
         public static let waveform = "waveform"
         public static let secureConnection = "lock.shield"
@@ -196,7 +190,6 @@ public enum EnsembleDesign {
         public static let trackActions = more
         public static let trackActionsCircle = moreCircle
 
-        public static let airPlayAudio = "airplayaudio"
         public static let devicePhone = "iphone"
         public static let deviceWatch = "applewatch"
         public static let librarySelections = "books.vertical"

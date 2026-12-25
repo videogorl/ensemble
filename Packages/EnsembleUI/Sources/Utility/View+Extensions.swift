@@ -108,17 +108,6 @@ public extension View {
         }
     }
     
-    /// Conditionally applies a view modifier if both optional values are non-nil
-    /// Used for namespace-based matched geometry effects
-    @ViewBuilder
-    func ifLet<V, ID, T: View>(_ value: V?, _ id: ID?, transform: (Self, V, ID) -> T) -> some View {
-        if let value = value, let id = id {
-            transform(self, value, id)
-        } else {
-            self
-        }
-    }
-    
     /// Enables/disables StageFlow landscape rotation support from the root shell.
     @ViewBuilder
     func stageFlowRotationSupport(isEnabled: Bool) -> some View {

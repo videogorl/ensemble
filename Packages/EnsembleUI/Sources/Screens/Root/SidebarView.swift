@@ -3,7 +3,6 @@ import EnsembleCloud
 import EnsembleDesignTokens
 import EnsembleCore
 import EnsembleDomain
-import Combine
 import SwiftUI
 #if os(macOS)
 import AppKit
@@ -36,7 +35,6 @@ public struct SidebarView: View {
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
     private let rootSidebarChromeRegistrationHandler: ((RootSidebarChromeRegistration) -> Void)?
     @Environment(DependencyContainer.self) private var deps
-    private var settingsManager: SettingsManager { deps.settingsManager }
     @Environment(\.isViewportNowPlayingPresented) private var isViewportNowPlayingPresented
     @Environment(\.isSoftwareKeyboardVisible) private var isSoftwareKeyboardVisible
     #if os(macOS)
@@ -818,7 +816,7 @@ public struct SidebarView: View {
         if let resolvedPin = resolvedPin(id: id, sourceKey: sourceKey, type: type) {
             switch resolvedPin {
             case .album(let album, _):
-                AlbumDetailView(album: album, nowPlayingVM: nowPlayingVM, dependencies: deps)
+                AlbumDetailView(displayAlbum: .single(album), nowPlayingVM: nowPlayingVM, dependencies: deps)
             case .mergedAlbum(let displayAlbum, _):
                 AlbumDetailView(displayAlbum: displayAlbum, nowPlayingVM: nowPlayingVM, dependencies: deps)
             case .artist(let artist, _):
