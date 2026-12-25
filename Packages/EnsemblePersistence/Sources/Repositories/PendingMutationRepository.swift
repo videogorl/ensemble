@@ -7,23 +7,6 @@ public struct PendingMutationRecord: Sendable {
     public let payload: Data
     public let sourceCompositeKey: String?
     public let retryCount: Int16
-    public let status: CDPendingMutation.MutationStatus
-
-    public init(
-        id: String,
-        mutationType: CDPendingMutation.MutationType,
-        payload: Data,
-        sourceCompositeKey: String?,
-        retryCount: Int16,
-        status: CDPendingMutation.MutationStatus
-    ) {
-        self.id = id
-        self.mutationType = mutationType
-        self.payload = payload
-        self.sourceCompositeKey = sourceCompositeKey
-        self.retryCount = retryCount
-        self.status = status
-    }
 }
 
 public protocol PendingMutationRepositoryProtocol: Sendable {
@@ -101,7 +84,6 @@ public final class PendingMutationRepository: PendingMutationRepositoryProtocol,
         }
     }
 
-    /// Enqueue a new mutation for later replay
     public func enqueueMutation(
         id: String,
         type: CDPendingMutation.MutationType,
@@ -121,7 +103,6 @@ public final class PendingMutationRepository: PendingMutationRepositoryProtocol,
         }
     }
 
-    /// Increment the retry count for a mutation
     public func incrementRetryCount(id: String) async throws {
         try await coreDataStack.performBackgroundContext { context in
             let request = CDPendingMutation.fetchRequest()
@@ -147,7 +128,6 @@ public final class PendingMutationRepository: PendingMutationRepositoryProtocol,
         }
     }
 
-    /// Reset a failed mutation back to pending so it can be retried
     public func resetToRetry(id: String) async throws {
         try await coreDataStack.performBackgroundContext { context in
             let request = CDPendingMutation.fetchRequest()
@@ -191,7 +171,6 @@ public final class PendingMutationRepository: PendingMutationRepositoryProtocol,
         }
     }
 
-    /// Delete all pending and failed mutations
     public func deleteAllMutations() async throws {
         try await coreDataStack.performBackgroundContext { context in
             let request = CDPendingMutation.fetchRequest()
@@ -220,8 +199,7 @@ private extension PendingMutationRecord {
             mutationType: mutation.mutationType,
             payload: mutation.payload,
             sourceCompositeKey: mutation.sourceCompositeKey,
-            retryCount: mutation.retryCount,
-            status: mutation.mutationStatus
+            retryCount: mutation.retryCount
         )
     }
 }

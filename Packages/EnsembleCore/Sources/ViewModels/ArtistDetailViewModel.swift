@@ -1,4 +1,3 @@
-import Combine
 import EnsemblePersistence
 import EnsembleSupport
 import Foundation
@@ -30,13 +29,8 @@ public struct ArtistDetailDisplaySnapshot: Equatable, Sendable {
         self.singlesAndEPs = filteredAlbums.filter { $0.isLikelySingleOrEP() }
         self.filteredTracks = filteredTracks
         self.favoritedTracks = tracks.filter(\.isFavorite)
-        self.availableGenres = Self.extractUniqueGenres(from: tracks.flatMap(\.genres))
+        self.availableGenres = LibraryViewModel.extractUniqueGenres(from: tracks.flatMap(\.genres))
         self.trackCount = filteredTracks.count
-    }
-
-    private static func extractUniqueGenres(from names: [String]) -> [String] {
-        let filtered = names.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-        return Array(Set(filtered)).sorted()
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
@@ -88,18 +82,14 @@ public final class ArtistDetailViewModel {
     /// Similar artists resolved to local library Artist objects (for navigation)
     public private(set) var resolvedSimilarArtists: [Artist] = []
     private var unfilteredSimilarArtists: [Artist] = []
-    /// Whether detail metadata is still loading
-    public private(set) var isLoadingDetail = false
 
     private let constituentArtists: [Artist]
     private let libraryRepository: LibraryRepositoryProtocol
     private let syncCoordinator: SyncCoordinator
     private let visibleCatalogPool: VisibleCatalogPool
-    private let hiddenMediaStore: HiddenMediaStore
     private let mergedAssetResolver: MergedAssetResolver?
     private let includesHidden: Bool
     private let exactSource: Bool
-    private var cancellables = Set<AnyCancellable>()
     private var detailLoadGeneration: UInt64 = 0
     private var albumLoadGeneration: UInt64 = 0
     @ObservationIgnored private var remoteAlbumSupplement: (artistID: String, albums: [Album])?
@@ -137,7 +127,6 @@ public final class ArtistDetailViewModel {
             visibilityStore: visibilityStore,
             hiddenMediaStore: hiddenMediaStore
         )
-        self.hiddenMediaStore = hiddenMediaStore
         self.mergedAssetResolver = mergedAssetResolver
         self.includesHidden = includesHidden
         self.exactSource = exactSource
@@ -281,8 +270,6 @@ public final class ArtistDetailViewModel {
     public func loadArtistDetail() async {
         hasRequestedDetail = true
         let generation = detailLoadGeneration
-        isLoadingDetail = true
-        defer { isLoadingDetail = false }
 
         let bypassVisibility = includesHidden || exactSource
         var combined: [Artist] = bypassVisibility ? constituentArtists : filterVisibleArtists(constituentArtists)
@@ -465,27 +452,6 @@ public final class ArtistDetailViewModel {
 
     private func filterVisibleArtists(_ artists: [Artist]) -> [Artist] {
         visibleCatalogPool.filterArtists(artists, includesHidden: includesHidden)
-    }
-
-    // MARK: - Filtered Collections
-
-    /// Filtered albums based on current filter options
-    public var filteredAlbums: [Album] {
-        displaySnapshot.filteredAlbums
-    }
-
-    /// Filtered tracks based on current filter options
-    public var filteredTracks: [Track] {
-        displaySnapshot.filteredTracks
-    }
-
-    public var trackCount: Int {
-        displaySnapshot.trackCount
-    }
-
-    /// Tracks favorited through their source provider.
-    public var favoritedTracks: [Track] {
-        displaySnapshot.favoritedTracks
     }
 
     private func rebuildDisplaySnapshot() {

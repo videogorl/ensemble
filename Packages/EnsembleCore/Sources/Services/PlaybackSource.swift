@@ -1,15 +1,7 @@
 import Foundation
 
-enum PlaybackSourceOrigin: String, Sendable {
-    case localFile
-    case streamCache
-    case transcodeCache
-}
-
 struct PlaybackSourceMetadata: Sendable, Equatable {
     let trackId: String
-    let ratingKey: String?
-    let estimatedContentLength: Int64?
     let duration: TimeInterval?
     let startTime: TimeInterval
     let isSeekable: Bool
@@ -20,8 +12,6 @@ struct PlaybackSourceMetadata: Sendable, Equatable {
 
     init(
         trackId: String,
-        ratingKey: String?,
-        estimatedContentLength: Int64?,
         duration: TimeInterval?,
         startTime: TimeInterval = 0,
         isSeekable: Bool,
@@ -30,8 +20,6 @@ struct PlaybackSourceMetadata: Sendable, Equatable {
         directServerKey: String? = nil
     ) {
         self.trackId = trackId
-        self.ratingKey = ratingKey
-        self.estimatedContentLength = estimatedContentLength
         self.duration = duration
         self.startTime = startTime
         self.isSeekable = isSeekable
@@ -43,13 +31,13 @@ struct PlaybackSourceMetadata: Sendable, Equatable {
 
 enum PlaybackSource: Sendable {
     case localFile(URL)
-    case cachedFile(URL, origin: PlaybackSourceOrigin)
+    case cachedFile(URL)
     case directHTTP(URLRequest, metadata: PlaybackSourceMetadata)
     case transcodedHTTP(URLRequest, metadata: PlaybackSourceMetadata)
 
     var fileURL: URL? {
         switch self {
-        case let .localFile(url), let .cachedFile(url, _):
+        case let .localFile(url), let .cachedFile(url):
             return url
         case .directHTTP, .transcodedHTTP:
             return nil
@@ -78,8 +66,8 @@ enum PlaybackSource: Sendable {
         switch self {
         case .localFile:
             return "kind=localFile"
-        case let .cachedFile(_, origin):
-            return "kind=cachedFile origin=\(origin.rawValue)"
+        case .cachedFile:
+            return "kind=cachedFile"
         case let .directHTTP(_, metadata):
             return "kind=directHTTP seekable=\(metadata.isSeekable) start=\(String(format: "%.2f", metadata.startTime)) ext=\(metadata.cacheFileExtension)"
         case let .transcodedHTTP(_, metadata):

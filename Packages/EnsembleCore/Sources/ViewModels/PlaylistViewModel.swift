@@ -205,7 +205,6 @@ public final class PlaylistViewModel {
         self.filterOptions = savedFilters
         self.presentedSearchText = savedFilters.searchText
 
-        // Load sort option from filters
         if let savedSort = PlaylistSortOption(rawValue: savedFilters.sortBy) {
             self.playlistSortOption = savedSort
         }
@@ -297,14 +296,12 @@ public final class PlaylistViewModel {
     /// Sync playlists from server, then reload from cache. Shared Playlists refresh alongside.
     public func refreshFromServer() async {
         cloudPlaylistService?.scheduleRefresh(.pullToRefresh)
-        // Check if offline
         if syncCoordinator.isOffline {
             EnsembleLogger.debug("📴 Offline - loading playlists from cache only")
             await loadPlaylists()
             return
         }
 
-        // Check if sync is already in progress
         if syncCoordinator.isSyncing {
             EnsembleLogger.debug("⏳ Sync already in progress - loading playlists from cache")
             toastCenter.show(
@@ -342,17 +339,6 @@ public final class PlaylistViewModel {
         isRefreshingFromServer = false
     }
 
-    public func deletePlaylist(_ playlist: Playlist) async -> Bool {
-        do {
-            _ = try await mutationCoordinator.deletePlaylist(playlist)
-            applyOptimisticDelete(for: playlist)
-            return true
-        } catch {
-            self.error = error.localizedDescription
-            return false
-        }
-    }
-
     public func applyOptimisticDelete(for playlist: Playlist) {
         let identity = playlist.sourceScopedID
         optimisticDeletedPlaylistIdentities.insert(identity)
@@ -366,16 +352,6 @@ public final class PlaylistViewModel {
 
     public func clearOptimisticDelete(forPlaylistIdentity playlistIdentity: String) {
         optimisticDeletedPlaylistIdentities.remove(playlistIdentity)
-    }
-
-    public func createPlaylist(title: String, serverSourceKey: String) async -> Bool {
-        do {
-            try await createPlaylistOptimistically(title: title, serverSourceKey: serverSourceKey)
-            return true
-        } catch {
-            self.error = error.localizedDescription
-            return false
-        }
     }
 
     public func createPlaylists(title: String, serverSourceKeys: [String]) async -> PlaylistBatchMutationResult {
@@ -419,11 +395,8 @@ public final class PlaylistViewModel {
         }
     }
 
-    public func isPlaylistPendingCreation(_ playlist: Playlist) -> Bool {
-        Self.isOptimisticCreatingPlaylistID(playlist.id)
-    }
     
-    // MARK: - Sort & Filter (static, used by Combine pipeline)
+    // MARK: - Sort & Filter
 
     nonisolated public static func sortDisplayPlaylists(
         _ playlists: [DisplayPlaylist],
@@ -451,8 +424,6 @@ public final class PlaylistViewModel {
         let searchLower = searchText.lowercased()
         return playlists.filter { $0.title.lowercased().contains(searchLower) }
     }
-
-    /// Background queue for sort/filter computation so the main thread stays responsive
 
     /// Rebuilds the merge-aware presentation off the main actor, coalescing
     /// changes within 50 ms and dropping results a newer change superseded.
@@ -793,10 +764,13 @@ public final class PlaylistViewModel {
     }
 
     private func removeOptimisticCreatingPlaylist(title: String, serverSourceKey: String) {
-        optimisticCreatingPlaylists.removeAll {
-            normalizedTitle($0.title) == normalizedTitle(title) &&
-            $0.sourceCompositeKey == serverSourceKey
+        let matchesPlaceholder: (Playlist) -> Bool = {
+            Self.isOptimisticCreatingPlaylistID($0.id)
+                && self.normalizedTitle($0.title) == self.normalizedTitle(title)
+                && $0.sourceCompositeKey == serverSourceKey
         }
+        optimisticCreatingPlaylists.removeAll(where: matchesPlaceholder)
+        publishPlaylistsIfChanged(allPlaylists.filter { !matchesPlaceholder($0) })
     }
 
     private func mergeWithOptimisticCreatingPlaylists(_ serverPlaylists: [Playlist]) -> [Playlist] {
@@ -945,7 +919,7 @@ public final class PlaylistDetailViewModel: MediaDetailViewModelProtocol {
     public var filterOptions: FilterOptions {
         didSet {
             updateDerivedTrackState()
-            FilterPersistence.save(filterOptions, for: "PlaylistDetail-\(playlist.id)")
+            FilterPersistence.save(filterOptions, for: "PlaylistDetail-\(playlist.sourceScopedID)")
         }
     }
 
@@ -1002,7 +976,7 @@ public final class PlaylistDetailViewModel: MediaDetailViewModelProtocol {
         self.visibilityStore = visibilityStore
         self.hiddenMediaStore = hiddenMediaStore
         self.includesHidden = includesHidden
-        self.filterOptions = FilterPersistence.load(for: "PlaylistDetail-\(playlist.id)")
+        self.filterOptions = FilterPersistence.load(for: "PlaylistDetail-\(playlist.sourceScopedID)")
         self.observesExternalChanges = observesExternalChanges
         updateDerivedTrackState(refreshGenres: true)
     }
@@ -1243,32 +1217,6 @@ public final class PlaylistDetailViewModel: MediaDetailViewModelProtocol {
     }
 
     @discardableResult
-    public func renamePlaylist(to newTitle: String) async -> Bool {
-        let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            error = "Playlist name cannot be empty."
-            return false
-        }
-
-        let previousPlaylist = playlist
-        trackSnapshotRevision &+= 1
-        playlist = playlist.withTitle(trimmed)
-        error = nil
-
-        do {
-            _ = try await mutationCoordinator.renamePlaylist(playlist, to: trimmed)
-            // Keep the optimistic title. MutationCoordinator persists it and emits
-            // a refresh notification after the cache update succeeds.
-            return true
-        } catch {
-            trackSnapshotRevision &+= 1
-            playlist = previousPlaylist
-            self.error = error.localizedDescription
-            return false
-        }
-    }
-
-    @discardableResult
     public func renamePlaylist(
         toTrimmedTitle trimmed: String,
         scope: PlaylistMutationToastScope = .playlist
@@ -1291,16 +1239,6 @@ public final class PlaylistDetailViewModel: MediaDetailViewModelProtocol {
             playlist = previousPlaylist
             self.error = error.localizedDescription
             throw error
-        }
-    }
-
-    public func deletePlaylist() async -> Bool {
-        do {
-            try await mutationCoordinator.deletePlaylist(playlist)
-            return true
-        } catch {
-            self.error = error.localizedDescription
-            return false
         }
     }
 

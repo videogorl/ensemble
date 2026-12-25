@@ -2,6 +2,23 @@ import CoreData
 import Foundation
 
 extension LibraryRepository {
+    private static let sourceOwnedEntities = ["CDTrack", "CDAlbum", "CDArtist", "CDGenre", "CDMood", "CDPlaylist"]
+    private static let libraryEntities = [
+        "CDOfflineDownloadMembership",
+        "CDOfflineDownloadTarget",
+        "CDTrack",
+        "CDAlbum",
+        "CDArtist",
+        "CDGenre",
+        "CDMood",
+        "CDPlaylist",
+        "CDHubItem",
+        "CDHub",
+        "CDHomeFeedSnapshot",
+        "CDMusicSource",
+        "CDServer",
+    ]
+
     private static let maximumScopedKeyFetchCount = 500
 
     // MARK: - Music Source
@@ -83,7 +100,7 @@ extension LibraryRepository {
     public func deleteAllData(forSourceCompositeKey sourceKey: String) async throws {
         guard coreDataStack.finishMembershipBackfill() else { throw CoreDataStack.MembershipBackfillPendingError() }
         try await coreDataStack.performBackgroundContext { context in
-            for entityName in ["CDTrack", "CDAlbum", "CDArtist", "CDGenre", "CDMood", "CDPlaylist"] {
+            for entityName in Self.sourceOwnedEntities {
                 let request = NSFetchRequest<NSManagedObject>(entityName: entityName)
                 request.predicate = NSPredicate(format: "sourceCompositeKey == %@", sourceKey)
                 let objects = try context.fetch(request)
@@ -106,7 +123,7 @@ extension LibraryRepository {
     /// source-owned entity or the source row itself. One limit-1 fetch per entity.
     public func hasStoredData(forSourceCompositeKey sourceKey: String) async throws -> Bool {
         try await coreDataStack.performBackgroundContext { context in
-            for entityName in ["CDTrack", "CDAlbum", "CDArtist", "CDGenre", "CDMood", "CDPlaylist"] {
+            for entityName in Self.sourceOwnedEntities {
                 let request = NSFetchRequest<NSFetchRequestResult>(entityName: entityName)
                 request.predicate = NSPredicate(format: "sourceCompositeKey == %@", sourceKey)
                 request.fetchLimit = 1
@@ -142,7 +159,7 @@ extension LibraryRepository {
     public func countLibraryItems(forSourceCompositeKey sourceKey: String) async throws -> Int {
         try await coreDataStack.performBackgroundContext { context in
             var total = 0
-            for entityName in ["CDTrack", "CDAlbum", "CDArtist", "CDGenre", "CDMood", "CDPlaylist"] {
+            for entityName in Self.sourceOwnedEntities {
                 let request = NSFetchRequest<NSFetchRequestResult>(entityName: entityName)
                 request.predicate = NSPredicate(format: "sourceCompositeKey == %@", sourceKey)
                 total += try context.count(for: request)
@@ -154,21 +171,7 @@ extension LibraryRepository {
     public func countAllLibraryItems() async throws -> Int {
         try await coreDataStack.performBackgroundContext { context in
             var total = 0
-            for entityName in [
-                "CDOfflineDownloadMembership",
-                "CDOfflineDownloadTarget",
-                "CDTrack",
-                "CDAlbum",
-                "CDArtist",
-                "CDGenre",
-                "CDMood",
-                "CDPlaylist",
-                "CDHubItem",
-                "CDHub",
-                "CDHomeFeedSnapshot",
-                "CDMusicSource",
-                "CDServer"
-            ] {
+            for entityName in Self.libraryEntities {
                 let request = NSFetchRequest<NSFetchRequestResult>(entityName: entityName)
                 total += try context.count(for: request)
             }
@@ -180,22 +183,7 @@ extension LibraryRepository {
         guard coreDataStack.finishMembershipBackfill() else { throw CoreDataStack.MembershipBackfillPendingError() }
         do {
             try await coreDataStack.performBackgroundContext { context in
-                // Delete all library/cache entities regardless of source.
-                for entityName in [
-                    "CDOfflineDownloadMembership",
-                    "CDOfflineDownloadTarget",
-                    "CDTrack",
-                    "CDAlbum",
-                    "CDArtist",
-                    "CDGenre",
-                    "CDMood",
-                    "CDPlaylist",
-                    "CDHubItem",
-                    "CDHub",
-                    "CDHomeFeedSnapshot",
-                    "CDMusicSource",
-                    "CDServer"
-                ] {
+                for entityName in Self.libraryEntities {
                     let request = NSFetchRequest<NSManagedObject>(entityName: entityName)
                     let objects = try context.fetch(request)
                     for object in objects {
@@ -468,11 +456,9 @@ extension LibraryRepository {
     }
 
     /// Upsert all artists in a single background context with one save.
-    /// Much faster than per-item upserts for full sync (eliminates N individual fetches + saves).
     public func batchUpsertArtists(_ inputs: [ArtistUpsertInput], sourceCompositeKey: String) async throws {
         guard !inputs.isEmpty else { return }
         try await coreDataStack.performBackgroundContext { context in
-            // Pre-fetch matching existing artists into a lookup dictionary.
             let existingRequest: NSFetchRequest<CDArtist> = CDArtist.fetchRequest()
             existingRequest.predicate = Self.sourceScopedPredicate(
                 sourceKey: sourceCompositeKey,
@@ -485,7 +471,6 @@ extension LibraryRepository {
                 artistsByKey[artist.ratingKey] = artist
             }
 
-            // Pre-fetch the CDMusicSource once
             let sourceRequest = CDMusicSource.fetchRequest()
             sourceRequest.predicate = NSPredicate(format: "compositeKey == %@", sourceCompositeKey)
             let source = try context.fetch(sourceRequest).first
@@ -537,7 +522,6 @@ extension LibraryRepository {
     public func batchUpsertAlbums(_ inputs: [AlbumUpsertInput], sourceCompositeKey: String) async throws {
         guard !inputs.isEmpty else { return }
         try await coreDataStack.performBackgroundContext { context in
-            // Pre-fetch matching existing albums into a lookup dictionary.
             let existingRequest: NSFetchRequest<CDAlbum> = CDAlbum.fetchRequest()
             existingRequest.predicate = Self.sourceScopedPredicate(
                 sourceKey: sourceCompositeKey,
@@ -550,7 +534,6 @@ extension LibraryRepository {
                 albumsByKey[album.ratingKey] = album
             }
 
-            // Pre-fetch artists needed for relationship linking.
             var artistsByKey: [String: CDArtist] = [:]
             let artistKeys = Set(inputs.compactMap(\.artistRatingKey))
             if !artistKeys.isEmpty {
@@ -566,7 +549,6 @@ extension LibraryRepository {
                 }
             }
 
-            // Pre-fetch the CDMusicSource once
             let sourceRequest = CDMusicSource.fetchRequest()
             sourceRequest.predicate = NSPredicate(format: "compositeKey == %@", sourceCompositeKey)
             let source = try context.fetch(sourceRequest).first
@@ -635,7 +617,6 @@ extension LibraryRepository {
     public func batchUpsertTracks(_ inputs: [TrackUpsertInput], sourceCompositeKey: String) async throws {
         guard !inputs.isEmpty else { return }
         try await coreDataStack.performBackgroundContext { context in
-            // Pre-fetch matching existing tracks into a lookup dictionary.
             let existingRequest: NSFetchRequest<CDTrack> = CDTrack.fetchRequest()
             existingRequest.predicate = Self.sourceScopedPredicate(
                 sourceKey: sourceCompositeKey,
@@ -648,7 +629,6 @@ extension LibraryRepository {
                 tracksByKey[track.ratingKey] = track
             }
 
-            // Pre-fetch albums needed for relationship linking.
             var albumsByKey: [String: CDAlbum] = [:]
             let albumKeys = Set(inputs.compactMap(\.albumRatingKey))
             if !albumKeys.isEmpty {
@@ -664,7 +644,6 @@ extension LibraryRepository {
                 }
             }
 
-            // Pre-fetch the CDMusicSource once
             let sourceRequest = CDMusicSource.fetchRequest()
             sourceRequest.predicate = NSPredicate(format: "compositeKey == %@", sourceCompositeKey)
             let source = try context.fetch(sourceRequest).first

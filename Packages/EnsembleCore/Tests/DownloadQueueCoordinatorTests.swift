@@ -3,26 +3,6 @@ import XCTest
 
 @MainActor
 final class DownloadQueueCoordinatorTests: XCTestCase {
-    private final class LockedBox<Value>: @unchecked Sendable {
-        private let lock = NSLock()
-        private var storage: Value
-
-        init(_ value: Value) {
-            storage = value
-        }
-
-        func set(_ value: Value) {
-            lock.lock()
-            storage = value
-            lock.unlock()
-        }
-
-        func withValue<T>(_ body: (Value) -> T) -> T {
-            lock.lock()
-            defer { lock.unlock() }
-            return body(storage)
-        }
-    }
 
     func testStartIfNeededMarksQueueIdleWhenAutomaticRunDisabled() {
         var runningStates: [Bool] = []
@@ -51,7 +31,7 @@ final class DownloadQueueCoordinatorTests: XCTestCase {
     }
 
     func testHandleBackgroundExecutionRequestFinishesWhenNoPendingDownloads() async {
-        let finished = LockedBox<[Bool]>([])
+        let finished = LockedTestBox<[Bool]>([])
 
         let coordinator = DownloadQueueCoordinator(
             dependencies: .init(
@@ -77,8 +57,8 @@ final class DownloadQueueCoordinatorTests: XCTestCase {
 
     func testCancellationWaitsForWorkerShutdownBeforeClearingTask() async {
         var backgroundFinishes = 0
-        let workerStarted = LockedBox(false)
-        let workerFinished = LockedBox(false)
+        let workerStarted = LockedTestBox(false)
+        let workerFinished = LockedTestBox(false)
 
         let coordinator = DownloadQueueCoordinator(
             dependencies: .init(

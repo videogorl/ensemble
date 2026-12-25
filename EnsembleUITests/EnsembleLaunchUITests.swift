@@ -292,7 +292,7 @@ final class SharedPlaylistsUITests: XCTestCase {
         let ids = sharedRowIDs()
         var prefixByID: [String: String] = [:]
         for id in ids {
-            prefixByID[id] = try openAndReadSongs(id, title: title)
+            prefixByID[id] = try openAndReadSongs(id, title: title, prefixes: ("Alpha", "Beta"))
         }
         XCTAssertEqual(Set(prefixByID.values), ["Alpha", "Beta"])
 
@@ -404,7 +404,9 @@ final class SharedPlaylistsUITests: XCTestCase {
             XCTAssertEqual(rows.filter { $0.hasSuffix("/\(other)") }.count, 1, "No joined row from \(other): \(rows)")
             for id in rows {
                 let expected = id.hasSuffix("/\(other)") ? joinedSongs : ownSongs
-                XCTAssertEqual(try openAndReadSongs(of: id, title: title), expected, "\(id) opened the wrong songs")
+                XCTAssertEqual(
+                    try openAndReadSongs(id, title: title, prefixes: ("Mine", "Theirs")), expected,
+                    "\(id) opened the wrong songs")
             }
             if other == "user-b" {
                 link("memoryuser&user=user-b")
@@ -488,33 +490,19 @@ final class SharedPlaylistsUITests: XCTestCase {
         return true
     }
 
-    /// Opens the row, checks the page's title, and returns the prefix of its songs ("Mine" or "Theirs").
-    private func openAndReadSongs(of id: String, title: String) throws -> String {
+    private func openAndReadSongs(_ id: String, title: String, prefixes: (String, String)) throws -> String {
         XCTAssertTrue(waitFor { self.app.buttons[id].exists && self.app.buttons[id].isHittable }, "Row \(id) is not tappable: \(hierarchyExcerpt())")
         app.buttons[id].tap()
         let detailTitle = app.descendants(matching: .any)["cloudPlaylist.detail.title"]
         XCTAssertTrue(detailTitle.waitForExistence(timeout: 20), "Row \(id) did not open: \(hierarchyExcerpt())")
         XCTAssertEqual(detailTitle.label, title)
-        let songs = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Mine Song' OR label BEGINSWITH 'Theirs Song'"))
+        let songs = app.staticTexts.matching(
+            NSPredicate(
+                format: "label BEGINSWITH %@ OR label BEGINSWITH %@", "\(prefixes.0) Song", "\(prefixes.1) Song"))
         XCTAssertTrue(waitFor { songs.count >= 2 }, "No songs on the page: \(hierarchyExcerpt())")
-        let prefix = String(try XCTUnwrap(songs.element(boundBy: 0).label.split(separator: " ").first))
-        XCTAssertEqual(songs.count, prefix == "Mine" ? 2 : 3)
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        XCTAssertTrue(app.buttons[id].waitForExistence(timeout: 10))
-        return prefix
-    }
-
-    /// Opens the Shared Playlist row, checks the page, and returns the prefix of its songs ("Alpha" or "Beta").
-    private func openAndReadSongs(_ id: String, title: String) throws -> String {
-        XCTAssertTrue(waitFor { self.app.buttons[id].exists && self.app.buttons[id].isHittable }, "Row \(id) is not tappable: \(hierarchyExcerpt())")
-        app.buttons[id].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["cloudPlaylist.detail.title"].waitForExistence(timeout: 20), "Row \(id) did not open: \(hierarchyExcerpt())")
-        XCTAssertEqual(app.descendants(matching: .any)["cloudPlaylist.detail.title"].label, title)
-        let songs = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Alpha Song' OR label BEGINSWITH 'Beta Song'"))
-        XCTAssertTrue(waitFor { songs.count >= 2 })
         let first = songs.element(boundBy: 0).label
         let prefix = String(try XCTUnwrap(first.split(separator: " ").first))
-        XCTAssertEqual(songs.count, prefix == "Alpha" ? 2 : 3)
+        XCTAssertEqual(songs.count, prefix == prefixes.0 ? 2 : 3)
         XCTAssertTrue(first.hasPrefix("\(prefix) Song 1"), first)
         app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(app.buttons[id].waitForExistence(timeout: 10))
@@ -523,7 +511,9 @@ final class SharedPlaylistsUITests: XCTestCase {
 
     private func assertOpens(_ prefixByID: [String: String], title: String) throws {
         for (id, prefix) in prefixByID {
-            XCTAssertEqual(try openAndReadSongs(id, title: title), prefix, "Row \(id) opened different songs")
+            XCTAssertEqual(
+                try openAndReadSongs(id, title: title, prefixes: ("Alpha", "Beta")), prefix,
+                "Row \(id) opened different songs")
         }
     }
 }

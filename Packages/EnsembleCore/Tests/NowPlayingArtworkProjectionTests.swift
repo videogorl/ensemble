@@ -94,7 +94,7 @@ final class NowPlayingArtworkProjectionTests: XCTestCase {
         XCTAssertTrue(projection.blurredArtworkImage === blurredArtwork)
 
         projection.resolveArtwork(resolved, for: firstTrack)
-        XCTAssertEqual(projection.currentTrack?.sourceScopedID, otherSourceTrack.sourceScopedID)
+        XCTAssertEqual(projection.state.currentTrack?.sourceScopedID, otherSourceTrack.sourceScopedID)
         XCTAssertNil(projection.state.artworkIdentityKey)
 
         projection.clear(track: otherSourceTrack)

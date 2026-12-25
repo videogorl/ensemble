@@ -139,46 +139,6 @@ final class ForegroundWorkSchedulerTests: XCTestCase {
         XCTAssertFalse(allowed)
     }
 
-    func testPlaybackSafeWorkReturnsFalseWhenForegroundInactive() async {
-        let scheduler = ForegroundWorkScheduler(
-            configuration: ForegroundWorkSchedulerConfiguration(
-                isConstrainedLegacyDevice: true,
-                idleDelay: 0,
-                pollingInterval: 0.01
-            )
-        )
-        scheduler.clearLaunchState()
-        scheduler.setForegroundActive(false)
-
-        let allowed = await scheduler.waitUntilAllowed(.logExport, policy: .playbackSafe)
-
-        XCTAssertFalse(allowed)
-    }
-
-    func testDownloadTransferDefersPlaybackSafeWorkUntilQueueStops() async {
-        let scheduler = ForegroundWorkScheduler(
-            configuration: ForegroundWorkSchedulerConfiguration(
-                isConstrainedLegacyDevice: false,
-                idleDelay: 0,
-                pollingInterval: 0.01
-            )
-        )
-        scheduler.clearLaunchState()
-        scheduler.beginInteraction(.downloadTransfer)
-
-        var didRun = false
-        let task = Task { @MainActor in
-            didRun = await scheduler.waitUntilAllowed(.logExport, policy: .playbackSafe)
-        }
-
-        try? await Task.sleep(nanoseconds: 30_000_000)
-        XCTAssertFalse(didRun)
-
-        scheduler.endInteraction(.downloadTransfer)
-        await task.value
-        XCTAssertTrue(didRun)
-    }
-
     func testIdleOnlyWorkReturnsFalseWhenWaitingTaskIsCancelled() async {
         let scheduler = ForegroundWorkScheduler(
             configuration: ForegroundWorkSchedulerConfiguration(

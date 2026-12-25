@@ -24,11 +24,9 @@ public enum WatchBootstrapState: Equatable, Sendable {
 
 public struct WatchLinkState: Equatable, Sendable {
     public let code: String
-    public let url: URL
 
-    public init(code: String, url: URL) {
+    public init(code: String) {
         self.code = code
-        self.url = url
     }
 }
 
@@ -58,17 +56,11 @@ public struct WatchSourceServerSection: Identifiable, Equatable, Sendable {
 
 public struct WatchSourceLibraryRow: Identifiable, Equatable, Sendable {
     public let id: String
-    public let accountId: String
-    public let serverId: String
-    public let libraryKey: String
     public let title: String
     public let isEnabled: Bool
 
     public init(accountId: String, serverId: String, libraryKey: String, title: String, isEnabled: Bool) {
         self.id = Self.flagKey(accountId: accountId, serverId: serverId, libraryKey: libraryKey)
-        self.accountId = accountId
-        self.serverId = serverId
-        self.libraryKey = libraryKey
         self.title = title
         self.isEnabled = isEnabled
     }
@@ -149,7 +141,6 @@ public struct WatchMediaGroup: Identifiable, Equatable, Sendable {
     }
     public var primaryItem: EnsembleMediaSummary { items[0] }
     public var isMerged: Bool { items.count > 1 }
-    public var title: String { primaryItem.title }
 
     private init(items: [EnsembleMediaSummary]) {
         self.items = items
@@ -382,6 +373,15 @@ struct WatchPlaybackQueue {
         return items[currentIndex]
     }
 
+    var autoplayShortfall: Int {
+        let upcomingCount = EnsembleQueuePolicy.autoplayLookaheadCount(
+            in: items,
+            currentQueueIndex: currentIndex ?? -1,
+            source: { $0.source }
+        )
+        return max(0, EnsembleQueuePolicy.autoplayLookaheadLimit - upcomingCount)
+    }
+
     var canAdvance: Bool {
         guard let currentIndex else { return false }
         return items.indices.contains(currentIndex + 1)
@@ -390,6 +390,23 @@ struct WatchPlaybackQueue {
     var nextTrack: EnsembleTrack? {
         guard let currentIndex, items.indices.contains(currentIndex + 1) else { return nil }
         return items[currentIndex + 1].track
+    }
+
+    var nextTrackForPreload: EnsembleTrack? {
+        guard case .item(_, wrapped: false) = advanceDecision(for: .naturalEnd) else { return nil }
+        return nextTrack
+    }
+
+    func advanceDecision(for trigger: EnsembleQueueAdvanceTrigger) -> EnsembleQueueAdvance {
+        guard let currentIndex else { return .endOfQueue }
+        return EnsembleQueuePolicy.advance(
+            after: currentIndex,
+            count: items.count,
+            trigger: trigger,
+            repeatMode: repeatMode.queueRepeat,
+            isAutoplayEnabled: isAutoplayEnabled,
+            isPlayable: { _ in true }
+        )
     }
 
     mutating func replace(
@@ -490,9 +507,10 @@ struct WatchPlaybackQueue {
             existingIDs.insert(trackIdentity)
             return WatchQueueItem(track: track, source: .autoplay)
         }
-        guard !newItems.isEmpty else { return }
-        items.append(contentsOf: newItems)
-        originalItems.append(contentsOf: newItems)
+        let shortfallItems = Array(newItems.prefix(autoplayShortfall))
+        guard !shortfallItems.isEmpty else { return }
+        items.append(contentsOf: shortfallItems)
+        originalItems.append(contentsOf: shortfallItems)
         syncTracks()
     }
 
@@ -580,14 +598,6 @@ struct WatchPlaybackQueue {
         return true
     }
 
-    mutating func cycleRepeatMode() {
-        let nextRawValue = EnsembleQueuePolicy.nextRepeatRawValue(
-            current: repeatMode.rawValue,
-            caseCount: WatchQueueRepeatMode.allCases.count
-        )
-        repeatMode = WatchQueueRepeatMode(rawValue: nextRawValue) ?? .off
-    }
-
     @discardableResult
     mutating func setRepeatMode(_ mode: WatchQueueRepeatMode) -> Bool {
         guard repeatMode != mode else { return false }
@@ -605,20 +615,6 @@ struct WatchPlaybackQueue {
 
     mutating func setCurrentTime(_ time: TimeInterval) {
         currentTime = max(0, time)
-    }
-
-    func snapshot() -> WatchPlaybackQueueSnapshot {
-        WatchPlaybackQueueSnapshot(
-            queue: items,
-            originalQueue: originalItems,
-            history: history,
-            currentIndex: currentIndex,
-            currentTime: currentTime,
-            isShuffleEnabled: isShuffleEnabled,
-            repeatMode: repeatMode,
-            isAutoplayEnabled: isAutoplayEnabled,
-            hasUserQueueEdits: hasUserQueueEdits
-        )
     }
 
     func snapshotForPersistence() -> WatchPlaybackQueueSnapshot {
@@ -648,12 +644,25 @@ struct WatchPlaybackQueue {
         )
     }
 
-    func isNext(_ track: EnsembleTrack) -> Bool {
-        nextTrack.map { Self.sameTrack($0, track) } == true
-    }
-
     static func sameTrack(_ lhs: EnsembleTrack, _ rhs: EnsembleTrack) -> Bool {
         lhs.id == rhs.id && lhs.playlistItemID == rhs.playlistItemID && lhs.sourceKey == rhs.sourceKey
+    }
+
+    mutating func setFavorite(_ isFavorite: Bool, for track: EnsembleTrack) -> Bool {
+        func update(_ item: WatchQueueItem) -> WatchQueueItem {
+            WatchQueueItem(id: item.id, track: item.track.updatingFavorite(isFavorite, for: track), source: item.source)
+        }
+        let updatedItems = items.map(update)
+        let updatedOriginalItems = originalItems.map(update)
+        let updatedHistory = history.map(update)
+        guard updatedItems != items || updatedOriginalItems != originalItems || updatedHistory != history else {
+            return false
+        }
+        items = updatedItems
+        originalItems = updatedOriginalItems
+        history = updatedHistory
+        syncTracks()
+        return true
     }
 
     private mutating func recordCurrentToHistory() {
@@ -733,6 +742,8 @@ public final class WatchPlaybackController: ObservableObject {
     private weak var timeObserverPlayer: AVPlayer?
     private var timeObserver: Any?
     private var cancellables = Set<AnyCancellable>()
+    private var currentItemCancellables = Set<AnyCancellable>()
+    private var preloadedItemCancellables = Set<AnyCancellable>()
     private var currentItem: AVPlayerItem?
     private var preloadedItem: AVPlayerItem?
     private var preloadedTrack: EnsembleTrack?
@@ -780,12 +791,7 @@ public final class WatchPlaybackController: ObservableObject {
     }
 
     func prepare(track: EnsembleTrack) {
-        player?.pause()
-        tearDownPlaybackObservers()
-        player = nil
-        currentItem = nil
-        preloadedItem = nil
-        preloadedTrack = nil
+        discardPlayer()
         nowPlayingArtwork = nil
         currentTrack = track
         currentTime = 0
@@ -795,19 +801,14 @@ public final class WatchPlaybackController: ObservableObject {
     }
 
     func fail(track: EnsembleTrack, error: Error) {
-        guard currentTrack == track else { return }
+        guard let currentTrack, WatchPlaybackQueue.sameTrack(currentTrack, track) else { return }
         status = .failed
         errorMessage = error.localizedDescription
         updateNowPlayingInfo()
     }
 
     public func restore(track: EnsembleTrack, time: TimeInterval) {
-        player?.pause()
-        tearDownPlaybackObservers()
-        player = nil
-        currentItem = nil
-        preloadedItem = nil
-        preloadedTrack = nil
+        discardPlayer()
         nowPlayingArtwork = nil
         currentTrack = track
         currentTime = max(0, min(time, track.duration > 0 ? track.duration : time))
@@ -834,20 +835,36 @@ public final class WatchPlaybackController: ObservableObject {
 
     @discardableResult
     func preload(track: EnsembleTrack, url: URL) -> Bool {
-        guard let player, preloadedItem == nil, player.items().count == 1 else { return false }
+        guard let player, let currentItem, player.currentItem === currentItem,
+            preloadedItem == nil
+        else { return false }
 
         let item = AVPlayerItem(url: url)
-        guard player.canInsert(item, after: player.items().last) else { return false }
+        guard player.canInsert(item, after: currentItem) else { return false }
         preloadedItem = item
         preloadedTrack = track
-        observe(item: item, player: player)
-        player.insert(item, after: player.items().last)
+        preloadedItemCancellables = itemObservers(for: item, player: player)
+        player.insert(item, after: currentItem)
         return true
+    }
+
+    func reconcilePreload(with track: EnsembleTrack?) -> Bool {
+        guard let player, let currentItem, player.currentItem === currentItem else { return false }
+        if let preloadedItem {
+            if let track, let preloadedTrack, WatchPlaybackQueue.sameTrack(preloadedTrack, track) {
+                return false
+            }
+            self.preloadedItem = nil
+            preloadedTrack = nil
+            preloadedItemCancellables.removeAll()
+            player.remove(preloadedItem)
+        }
+        return track != nil
     }
 
     @discardableResult
     func advanceToPreloadedTrack(_ track: EnsembleTrack) -> Bool {
-        guard let player,
+        guard let player, let currentItem, player.currentItem === currentItem,
               let preloadedTrack,
               WatchPlaybackQueue.sameTrack(preloadedTrack, track) else {
             return false
@@ -855,7 +872,7 @@ public final class WatchPlaybackController: ObservableObject {
 
         player.advanceToNextItem()
         handleCurrentItemChange(player.currentItem)
-        player.play()
+        if self.player === player { player.play() }
         return true
     }
 
@@ -893,17 +910,12 @@ public final class WatchPlaybackController: ObservableObject {
         player?.pause()
         player?.seek(to: .zero)
         currentTime = 0
-        if player != nil { status = .paused }
+        if currentTrack != nil { status = .paused }
         updateNowPlayingInfo()
     }
 
     public func stop() {
-        player?.pause()
-        tearDownPlaybackObservers()
-        player = nil
-        currentItem = nil
-        preloadedItem = nil
-        preloadedTrack = nil
+        discardPlayer()
         nowPlayingArtwork = nil
         currentTrack = nil
         currentTime = 0
@@ -913,6 +925,17 @@ public final class WatchPlaybackController: ObservableObject {
         updateRemoteCommandAvailability()
         #endif
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
+
+    private func discardPlayer() {
+        player?.pause()
+        tearDownPlaybackObservers()
+        player = nil
+        currentItem = nil
+        preloadedItem = nil
+        preloadedTrack = nil
+        currentItemCancellables.removeAll()
+        preloadedItemCancellables.removeAll()
     }
 
     /// Enables system transport handlers while Watch-local playback owns Now Playing.
@@ -938,9 +961,17 @@ public final class WatchPlaybackController: ObservableObject {
         updateNowPlayingInfo()
     }
 
+    func updateFavorite(_ isFavorite: Bool, for track: EnsembleTrack) {
+        if let currentTrack {
+            let updatedTrack = currentTrack.updatingFavorite(isFavorite, for: track)
+            if updatedTrack != currentTrack { self.currentTrack = updatedTrack }
+        }
+        preloadedTrack = preloadedTrack?.updatingFavorite(isFavorite, for: track)
+    }
+
     #if canImport(UIKit)
     public func setNowPlayingArtwork(_ image: UIImage, for track: EnsembleTrack) {
-        guard currentTrack == track else { return }
+        guard let currentTrack, WatchPlaybackQueue.sameTrack(currentTrack, track) else { return }
         nowPlayingArtwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
         updateNowPlayingInfo()
     }
@@ -977,9 +1008,13 @@ public final class WatchPlaybackController: ObservableObject {
         timeObserver = player.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 1, preferredTimescale: 1),
             queue: .main
-        ) { [weak self] time in
+        ) { [weak self, weak player] _ in
             Task { @MainActor in
-                self?.currentTime = time.seconds.isFinite ? time.seconds : 0
+                guard let self, let player, self.player === player, let item = player.currentItem,
+                    item === self.currentItem
+                else { return }
+                let seconds = player.currentTime().seconds
+                self.currentTime = seconds.isFinite ? seconds : 0
             }
         }
         timeObserverPlayer = player
@@ -987,7 +1022,7 @@ public final class WatchPlaybackController: ObservableObject {
         player.publisher(for: \.timeControlStatus, options: [.initial, .new])
             .sink { [weak self, weak player] timeControlStatus in
                 Task { @MainActor in
-                    guard let self, self.player === player else { return }
+                    guard let self, let player, self.player === player else { return }
                     switch timeControlStatus {
                     case .playing:
                         self.status = .playing
@@ -1006,26 +1041,25 @@ public final class WatchPlaybackController: ObservableObject {
             .store(in: &cancellables)
 
         player.publisher(for: \.currentItem, options: [.initial, .new])
-            .sink { [weak self, weak player] item in
+            .sink { [weak self, weak player] _ in
                 Task { @MainActor in
-                    guard let self, self.player === player else { return }
-                    self.handleCurrentItemChange(item)
+                    guard let self, let player, self.player === player else { return }
+                    self.handleCurrentItemChange(player.currentItem)
                 }
             }
             .store(in: &cancellables)
 
-        observe(item: item, player: player)
+        currentItemCancellables = itemObservers(for: item, player: player)
     }
 
-    private func observe(item: AVPlayerItem, player: AVQueuePlayer) {
+    private func itemObservers(for item: AVPlayerItem, player: AVQueuePlayer) -> Set<AnyCancellable> {
+        var observers = Set<AnyCancellable>()
         item.publisher(for: \.status, options: [.initial, .new])
-            .sink { [weak self, weak item] itemStatus in
+            .sink { [weak self, weak item, weak player] itemStatus in
                 Task { @MainActor in
-                    guard let self, let item, self.player === player, itemStatus == .failed else { return }
+                    guard let self, let item, let player, self.player === player, itemStatus == .failed else { return }
                     if self.preloadedItem === item, player.currentItem !== item {
-                        player.remove(item)
-                        self.preloadedItem = nil
-                        self.preloadedTrack = nil
+                        _ = self.reconcilePreload(with: nil)
                         return
                     }
                     guard player.currentItem === item else { return }
@@ -1034,7 +1068,7 @@ public final class WatchPlaybackController: ObservableObject {
                     self.updateNowPlayingInfo()
                 }
             }
-            .store(in: &cancellables)
+            .store(in: &observers)
 
         NotificationCenter.default.publisher(for: .AVPlayerItemFailedToPlayToEndTime, object: item)
             .sink { [weak self, weak player, weak item] notification in
@@ -1046,13 +1080,14 @@ public final class WatchPlaybackController: ObservableObject {
                     self.updateNowPlayingInfo()
                 }
             }
-            .store(in: &cancellables)
+            .store(in: &observers)
+        return observers
     }
 
     private func handleCurrentItemChange(_ item: AVPlayerItem?) {
         guard let item else {
             guard currentItem != nil else { return }
-            currentItem = nil
+            discardPlayer()
             currentTime = 0
             status = .idle
             updateNowPlayingInfo()
@@ -1068,6 +1103,8 @@ public final class WatchPlaybackController: ObservableObject {
         guard preloadedItem === item, let track = preloadedTrack else { return }
         preloadedItem = nil
         preloadedTrack = nil
+        currentItemCancellables = preloadedItemCancellables
+        preloadedItemCancellables.removeAll()
         nowPlayingArtwork = nil
         currentTrack = track
         updateNowPlayingInfo()
@@ -1160,7 +1197,11 @@ public final class WatchPlaybackController: ObservableObject {
         commandCenter.playCommand.isEnabled = currentTrack != nil && status != .playing
         commandCenter.pauseCommand.isEnabled = status == .playing
         commandCenter.togglePlayPauseCommand.isEnabled = currentTrack != nil
-        commandCenter.nextTrackCommand.isEnabled = queueIndex.map { $0 + 1 < queueCount } == true
+        commandCenter.nextTrackCommand.isEnabled =
+            currentTrack != nil
+            && queueIndex.map {
+                $0 + 1 < queueCount || repeatMode != .off
+            } == true
         commandCenter.previousTrackCommand.isEnabled = currentTrack != nil
         commandCenter.changeShuffleModeCommand.isEnabled = currentTrack != nil
         commandCenter.changeRepeatModeCommand.isEnabled = currentTrack != nil
@@ -1245,8 +1286,8 @@ public final class WatchPlaybackController: ObservableObject {
     }
 
     private func resume() {
-        guard let player, status != .playing else { return }
-        player.play()
+        guard status != .playing else { return }
+        if let player { player.play() } else { resumeHandler?() }
     }
     #endif
 
@@ -1373,7 +1414,7 @@ public final class WatchExperienceModel: ObservableObject {
     private var playbackTask: Task<Void, Never>?
     private var playbackPrefetchTask: Task<Void, Never>?
     private var playbackRequestID: UUID?
-    private var playbackPrefetchRequestID: UUID?
+    private var favoriteUpdates = Set<String>()
     private var hasRestoredPlaybackQueue = false
     private var playbackQueue: WatchPlaybackQueue
 
@@ -1400,7 +1441,7 @@ public final class WatchExperienceModel: ObservableObject {
         self.hiddenMediaCloud = WatchHiddenMediaCloudStore(settings: cloudPreferences.settings)
         self.authService = authService
         playback.playbackEndedHandler = { [weak self] in
-            self?.advanceAfterPlaybackEnded()
+            self?.performQueueAdvance(.naturalEnd)
         }
         playback.playbackAdvancedHandler = { [weak self] track in
             self?.didAdvancePlayback(to: track)
@@ -1448,8 +1489,6 @@ public final class WatchExperienceModel: ObservableObject {
         return Array(playbackQueue.items.dropFirst(currentIndex + 1))
     }
 
-    public var queueCount: Int { playbackQueue.items.count }
-    public var queueIndex: Int? { playbackQueue.currentIndex }
     public var isShuffleEnabled: Bool { playbackQueue.isShuffleEnabled }
     public var repeatMode: WatchQueueRepeatMode { playbackQueue.repeatMode }
     public var isAutoplayEnabled: Bool { playbackQueue.isAutoplayEnabled }
@@ -1708,13 +1747,26 @@ public final class WatchExperienceModel: ObservableObject {
 
     public func loadPlaylistTargets() async {
         guard !libraries.isEmpty else { return }
-        playlistTargets = (try? await catalog.playlistTargets(in: libraries)) ?? []
+        do {
+            let targets = try await catalog.playlistTargets(in: libraries)
+            guard !Task.isCancelled else { return }
+            playlistTargets = targets
+        } catch {
+            guard !Task.isCancelled else { return }
+            statusMessage = error.localizedDescription
+        }
     }
 
-    public var recentPlaylistTarget: EnsemblePlexPlaylistTarget? {
-        playlistTargets.max {
+    public func recentPlaylistTarget(for sourceKeys: [String]) -> EnsemblePlexPlaylistTarget? {
+        playlistTargets.filter { target in
+            !target.isSmart && sourceKeys.contains { EnsembleSourceScope.isCompatible($0, target.sourceKey) }
+        }.max {
             ($0.updatedAt ?? 0, $0.id) < ($1.updatedAt ?? 0, $1.id)
         }
+    }
+
+    public func playlistServerTitle(for sourceKey: String) -> String {
+        discoveredServers.first { $0.sourceKey == sourceKey }?.name ?? "Plex Server"
     }
 
     @discardableResult
@@ -1759,15 +1811,57 @@ public final class WatchExperienceModel: ObservableObject {
         }
     }
 
+    public func isFavorite(_ track: EnsembleTrack) -> Bool {
+        let stored =
+            detailTracks.first { $0.matchesFavoriteSource(of: track) }
+            ?? (allCatalogSnapshot ?? catalogSnapshot)?.tracks.first { $0.matchesFavoriteSource(of: track) }
+            ?? playbackQueue.tracks.first { $0.matchesFavoriteSource(of: track) }
+        return (stored ?? track).isFavorite == true
+    }
+
     public func toggleFavorite(_ track: EnsembleTrack) {
+        let key = "\(track.sourceKey)||\(track.id)"
+        guard favoriteUpdates.insert(key).inserted else { return }
+        let isFavorite = !self.isFavorite(track)
         Task { [weak self] in
             guard let self else { return }
+            defer { favoriteUpdates.remove(key) }
             do {
-                try await catalog.rateTrack(track, rating: track.isFavorite == true ? nil : 10, in: libraries)
-                statusMessage = track.isFavorite == true ? "Unfavorited \(track.title)" : "Favorited \(track.title)"
+                try await catalog.rateTrack(track, rating: isFavorite ? 10 : nil, in: libraries)
+                applyFavorite(isFavorite, for: track)
+                await detailStore.updateFavorite(isFavorite, for: track)
+                try? await catalogStore.updateFavorite(isFavorite, for: track)
+                statusMessage = isFavorite ? "Favorited \(track.title)" : "Unfavorited \(track.title)"
             } catch {
                 statusMessage = error.localizedDescription
             }
+        }
+    }
+
+    private func applyFavorite(_ isFavorite: Bool, for track: EnsembleTrack) {
+        let updatedDetails = detailTracks.map { $0.updatingFavorite(isFavorite, for: track) }
+        if updatedDetails != detailTracks { detailTracks = updatedDetails }
+        if let snapshot = allCatalogSnapshot ?? catalogSnapshot,
+            let index = snapshot.tracks.firstIndex(where: { $0.matchesFavoriteSource(of: track) })
+        {
+            var tracks = snapshot.tracks
+            tracks[index] = tracks[index].updatingFavorite(isFavorite, for: track)
+            allCatalogSnapshot = EnsemblePlexCatalogSnapshot(
+                fetchedAt: snapshot.fetchedAt,
+                libraries: snapshot.libraries,
+                pins: snapshot.pins,
+                albums: snapshot.albums,
+                artists: snapshot.artists,
+                playlists: snapshot.playlists,
+                recentlyAdded: snapshot.recentlyAdded,
+                tracks: tracks,
+                genres: snapshot.genres
+            )
+            applyHiddenMediaFilter()
+        }
+        playback.updateFavorite(isFavorite, for: track)
+        if playbackQueue.setFavorite(isFavorite, for: track) {
+            persistPlaybackQueue()
         }
     }
 
@@ -1816,11 +1910,6 @@ public final class WatchExperienceModel: ObservableObject {
         }
     }
 
-    public func play(_ track: EnsembleTrack) {
-        let queue = detailTracks.contains(where: { Self.sameTrack($0, track) }) ? detailTracks : [track]
-        play(track, in: queue)
-    }
-
     public func play(_ track: EnsembleTrack, in queue: [EnsembleTrack]) {
         guard !isHidden(track) else { return }
         queuePreparationTask?.cancel()
@@ -1852,6 +1941,7 @@ public final class WatchExperienceModel: ObservableObject {
             return
         }
         playbackQueue.insert(visibleTracks, source: .upNext, playNext: true)
+        preloadNextTrack()
         markQueueChanged()
     }
 
@@ -1863,6 +1953,7 @@ public final class WatchExperienceModel: ObservableObject {
             return
         }
         playbackQueue.insert(visibleTracks, source: .continuePlaying, playNext: false)
+        preloadNextTrack()
         markQueueChanged()
     }
 
@@ -1872,6 +1963,7 @@ public final class WatchExperienceModel: ObservableObject {
         playbackTarget = .local
         markQueueChanged()
         startPlayback(track)
+        refreshAutoplayQueue()
     }
 
     public func toggleShuffle() {
@@ -1880,23 +1972,22 @@ public final class WatchExperienceModel: ObservableObject {
 
     public func setShuffleEnabled(_ isEnabled: Bool) {
         guard playbackQueue.setShuffleEnabled(isEnabled) else { return }
-        markQueueChanged()
-        playback.updateQueue(index: playbackQueue.currentIndex, count: playbackQueue.items.count)
-        playback.updatePlaybackModes(isShuffleEnabled: isEnabled, repeatMode: playbackQueue.repeatMode)
         preloadNextTrack()
+        markQueueChanged()
+        playback.updatePlaybackModes(isShuffleEnabled: isEnabled, repeatMode: playbackQueue.repeatMode)
     }
 
     public func cycleRepeatMode() {
-        playbackQueue.cycleRepeatMode()
-        markQueueChanged()
-        playback.updatePlaybackModes(
-            isShuffleEnabled: playbackQueue.isShuffleEnabled,
-            repeatMode: playbackQueue.repeatMode
+        let nextRawValue = EnsembleQueuePolicy.nextRepeatRawValue(
+            current: playbackQueue.repeatMode.rawValue,
+            caseCount: WatchQueueRepeatMode.allCases.count
         )
+        setRepeatMode(WatchQueueRepeatMode(rawValue: nextRawValue) ?? .off)
     }
 
     public func setRepeatMode(_ mode: WatchQueueRepeatMode) {
         guard playbackQueue.setRepeatMode(mode) else { return }
+        preloadNextTrack()
         markQueueChanged()
         playback.updatePlaybackModes(isShuffleEnabled: playbackQueue.isShuffleEnabled, repeatMode: mode)
     }
@@ -1970,7 +2061,8 @@ public final class WatchExperienceModel: ObservableObject {
     }
 
     public var canPlayNext: Bool {
-        playbackQueue.canAdvance || playbackQueue.repeatMode != .off
+        if case .item = playbackQueue.advanceDecision(for: .next) { return true }
+        return false
     }
 
     public func playPrevious() {
@@ -2051,7 +2143,7 @@ public final class WatchExperienceModel: ObservableObject {
             do {
                 let url = try await catalog.streamURL(for: track, in: libraries)
                 guard !Task.isCancelled, playbackRequestID == requestID else { return }
-                playback.play(track: track, url: url, startTime: restoringTime ?? 0)
+                playback.play(track: playback.currentTrack ?? track, url: url, startTime: restoringTime ?? 0)
                 playbackStatusMessage = "Playing on Apple Watch"
                 preloadNextTrack()
             } catch is CancellationError {
@@ -2066,18 +2158,18 @@ public final class WatchExperienceModel: ObservableObject {
 
     private func preloadNextTrack() {
         playbackPrefetchTask?.cancel()
-        guard let track = playbackQueue.nextTrack else { return }
+        let nextTrack = playbackQueue.nextTrackForPreload
+        guard playback.reconcilePreload(with: nextTrack), let track = nextTrack else { return }
 
-        let requestID = UUID()
-        playbackPrefetchRequestID = requestID
         playbackPrefetchTask = Task { [weak self] in
             guard let self else { return }
             do {
                 let url = try await catalog.streamURL(for: track, in: libraries)
                 guard !Task.isCancelled,
-                      playbackPrefetchRequestID == requestID,
-                      playbackQueue.isNext(track) else { return }
-                playback.preload(track: track, url: url)
+                    let nextTrack = playbackQueue.nextTrackForPreload,
+                    WatchPlaybackQueue.sameTrack(nextTrack, track)
+                else { return }
+                playback.preload(track: nextTrack, url: url)
             } catch {
                 return
             }
@@ -2085,33 +2177,24 @@ public final class WatchExperienceModel: ObservableObject {
     }
 
     private func didAdvancePlayback(to track: EnsembleTrack) {
-        guard playbackQueue.isNext(track) else { return }
+        guard let nextTrack = playbackQueue.nextTrackForPreload, WatchPlaybackQueue.sameTrack(nextTrack, track) else {
+            if let currentTrack = playbackQueue.currentTrack {
+                playback.restore(track: currentTrack, time: 0)
+                performQueueAdvance(.naturalEnd)
+            }
+            return
+        }
         _ = playbackQueue.advance()
         markQueueChanged()
-        playback.updateQueue(index: playbackQueue.currentIndex, count: playbackQueue.tracks.count)
         playbackStatusMessage = "Playing on Apple Watch"
         preloadNextTrack()
-    }
-
-    private func advanceAfterPlaybackEnded() {
-        performQueueAdvance(.naturalEnd)
-        if playbackQueue.isAutoplayEnabled {
-            refreshAutoplayQueue()
-        }
+        refreshAutoplayQueue()
     }
 
     /// Applies the shared queue rule that the iPhone player also follows.
     private func performQueueAdvance(_ trigger: EnsembleQueueAdvanceTrigger) {
         guard let currentIndex = playbackQueue.currentIndex else { return }
-        let advance = EnsembleQueuePolicy.advance(
-            after: currentIndex,
-            count: playbackQueue.items.count,
-            trigger: trigger,
-            repeatMode: playbackQueue.repeatMode.queueRepeat,
-            isAutoplayEnabled: playbackQueue.isAutoplayEnabled,
-            isPlayable: { _ in true }
-        )
-        switch advance {
+        switch playbackQueue.advanceDecision(for: trigger) {
         case .repeatCurrent:
             playback.restart()
         case let .item(index, _):
@@ -2119,6 +2202,7 @@ public final class WatchExperienceModel: ObservableObject {
             guard let track else { return }
             markQueueChanged()
             startPlayback(track)
+            refreshAutoplayQueue()
         case .continuation:
             refreshAutoplayQueue()
             playback.settleAtStart()
@@ -2131,6 +2215,7 @@ public final class WatchExperienceModel: ObservableObject {
         autoplayTask?.cancel()
         let items = playbackQueue.items
         guard playbackQueue.isAutoplayEnabled,
+            playbackQueue.autoplayShortfall > 0,
               !libraries.isEmpty,
             let seedIndex = EnsembleQueuePolicy.autoplaySeedIndex(in: items, source: { $0.source })
         else { return }
@@ -2167,6 +2252,7 @@ public final class WatchExperienceModel: ObservableObject {
     private func markQueueChanged() {
         hasRestoredPlaybackQueue = true
         queueRevision &+= 1
+        playback.updateQueue(index: playbackQueue.currentIndex, count: playbackQueue.tracks.count)
         persistPlaybackQueue()
     }
 
@@ -2479,11 +2565,7 @@ public final class WatchExperienceModel: ObservableObject {
         if trackCount > 0 {
             return failureCount > 0 ? "Some sources unavailable." : "Ready"
         }
-        return failureCount > 0 ? "Playlist unavailable." : "No tracks found."
-    }
-
-    private static func sameTrack(_ lhs: EnsembleTrack, _ rhs: EnsembleTrack) -> Bool {
-        lhs.id == rhs.id && lhs.playlistItemID == rhs.playlistItemID && lhs.sourceKey == rhs.sourceKey
+        return failureCount > 0 ? "Could not load tracks." : "No tracks found."
     }
 
     private func startBootstrapTask(forceRefresh: Bool) {
@@ -2541,13 +2623,6 @@ public final class WatchExperienceModel: ObservableObject {
         guard !Task.isCancelled else { return }
         bootstrapState = catalogSnapshot == nil ? .loading : .ready
         Self.logger.info("WATCH_STARTUP cachedAlbums=\(self.catalogSnapshot?.albums.count ?? 0) cachedTracks=\(self.catalogSnapshot?.tracks.count ?? 0) elapsedMs=\(Int((ProcessInfo.processInfo.systemUptime - startTime) * 1000))")
-        #if DEBUG
-        if UserDefaults.standard.bool(forKey: "EnsembleAutomationDisableNetwork") {
-            isCatalogRefreshing = false
-            statusMessage = "Using cached library (offline simulation)"
-            return
-        }
-        #endif
         isCatalogRefreshing = true
         defer { if !Task.isCancelled { isCatalogRefreshing = false } }
         refreshHiddenMedia()
@@ -2602,13 +2677,16 @@ public final class WatchExperienceModel: ObservableObject {
     }
 
     private func requestAndPollLink() async {
-        bootstrapState = .loading
+        guard !Task.isCancelled else { return }
+        linkState = nil
+        if catalogSnapshot == nil { bootstrapState = .loading }
         statusMessage = "Requesting Plex Link code"
 
         do {
             let state = try await authService.requestPIN()
-            linkState = WatchLinkState(code: state.pin.code, url: state.linkURL)
-            bootstrapState = .needsLink
+            try Task.checkCancellation()
+            linkState = WatchLinkState(code: state.pin.code)
+            if catalogSnapshot == nil { bootstrapState = .needsLink }
             statusMessage = "Enter the code at plex.tv/link"
 
             let token = try await authService.waitForAuthorization(
@@ -2616,13 +2694,18 @@ public final class WatchExperienceModel: ObservableObject {
                 pollInterval: 3,
                 timeout: 300
             )
+            try Task.checkCancellation()
             statusMessage = "Registering account"
             let credential = try await discovery.credential(from: token)
+            try Task.checkCancellation()
             try await discovery.saveSyncedCredential(credential)
+            try Task.checkCancellation()
             linkState = nil
             refresh()
         } catch {
-            bootstrapState = .failed(error.localizedDescription)
+            guard !Task.isCancelled else { return }
+            linkState = nil
+            if catalogSnapshot == nil { bootstrapState = .failed(error.localizedDescription) }
             statusMessage = error.localizedDescription
         }
     }
@@ -2731,24 +2814,6 @@ public final class WatchExperienceModel: ObservableObject {
         now: Date = Date()
     ) -> Bool {
         now.timeIntervalSince(snapshot.fetchedAt) >= 10 * 60
-    }
-
-    nonisolated static func snapshotDuringRefresh(
-        previous: EnsemblePlexCatalogSnapshot?,
-        selected: EnsemblePlexCatalogSnapshot
-    ) -> EnsemblePlexCatalogSnapshot {
-        guard !hasBrowseContent(selected), let previous, hasBrowseContent(previous) else { return selected }
-        return previous
-    }
-
-    nonisolated static func hasBrowseContent(_ snapshot: EnsemblePlexCatalogSnapshot) -> Bool {
-        !snapshot.pins.isEmpty
-            || !snapshot.albums.isEmpty
-            || !snapshot.artists.isEmpty
-            || !snapshot.playlists.isEmpty
-            || !snapshot.recentlyAdded.isEmpty
-            || !snapshot.tracks.isEmpty
-            || !snapshot.genres.isEmpty
     }
 
     nonisolated static func containsPinnedItem(
@@ -2905,72 +2970,6 @@ public final class WatchExperienceModel: ObservableObject {
             tracks: snapshot.tracks.filter { enabledKeys.contains($0.sourceKey) },
             genres: snapshot.genres.filter { enabledKeys.contains($0.sourceKey) }
         )
-    }
-
-    nonisolated static func filteredSnapshot(
-        _ snapshot: EnsemblePlexCatalogSnapshot,
-        for libraries: [EnsemblePlexLibrary]
-    ) -> EnsemblePlexCatalogSnapshot {
-        let selectedSourceKeys = Set(libraries.flatMap { [$0.sourceKey, $0.server.sourceKey] })
-        let libraryRefs = libraries.map {
-            EnsembleLibraryReference(id: $0.id, key: $0.key, title: $0.title, isEnabled: true)
-        }
-
-        guard !selectedSourceKeys.isEmpty else {
-            return EnsemblePlexCatalogSnapshot(
-                fetchedAt: snapshot.fetchedAt,
-                libraries: [],
-                pins: [],
-                albums: [],
-                artists: [],
-                playlists: [],
-                recentlyAdded: [],
-                tracks: [],
-                genres: []
-            )
-        }
-
-        var playlistServerKeys: [String: String] = [:]
-        for library in libraries {
-            playlistServerKeys[library.sourceKey] = library.server.sourceKey
-            playlistServerKeys[library.server.sourceKey] = library.server.sourceKey
-        }
-        var seenPlaylists = Set<String>()
-        let playlists = snapshot.playlists.compactMap { playlist -> EnsembleMediaSummary? in
-            guard let serverKey = playlistServerKeys[playlist.sourceKey],
-                  seenPlaylists.insert("\(serverKey)||\(playlist.id)").inserted else {
-                return nil
-            }
-            guard playlist.sourceKey != serverKey else { return playlist }
-            return EnsembleMediaSummary(
-                id: playlist.id,
-                kind: playlist.kind,
-                title: playlist.title,
-                subtitle: playlist.subtitle,
-                artworkPath: playlist.artworkPath,
-                sourceKey: serverKey,
-                isSmart: playlist.isSmart
-            )
-        }
-
-        return EnsemblePlexCatalogSnapshot(
-            fetchedAt: snapshot.fetchedAt,
-            libraries: libraryRefs,
-            pins: snapshot.pins.filter { selectedSourceKeys.contains($0.sourceKey) },
-            albums: snapshot.albums.filter { selectedSourceKeys.contains($0.sourceKey) },
-            artists: snapshot.artists.filter { selectedSourceKeys.contains($0.sourceKey) },
-            playlists: playlists,
-            recentlyAdded: snapshot.recentlyAdded.filter { selectedSourceKeys.contains($0.sourceKey) },
-            tracks: snapshot.tracks.filter { selectedSourceKeys.contains($0.sourceKey) },
-            genres: snapshot.genres.filter { selectedSourceKeys.contains($0.sourceKey) }
-        )
-    }
-}
-
-public extension TimeInterval {
-    var ensembleWatchClockText: String {
-        let totalSeconds = max(0, Int(self))
-        return String(format: "%d:%02d", totalSeconds / 60, totalSeconds % 60)
     }
 }
 

@@ -53,7 +53,7 @@ final class PlexConnectionOwnershipTests: XCTestCase {
                 if !rotatesCredentials { XCTFail("Current newer evidence remains usable") }
             }
             let selection = try await client.refreshConnection()
-            XCTAssertEqual(selection.selectedEndpoint.url, "https://primary.invalid")
+            XCTAssertEqual(selection.url, "https://primary.invalid")
             XCTAssertEqual(network.requests.last?.value(forHTTPHeaderField: "X-Plex-Token"),
                 rotatesCredentials ? "token-B" : "token-A")
         }
@@ -131,7 +131,7 @@ final class PlexConnectionOwnershipTests: XCTestCase {
             let cancelled = Task { try await client.refreshConnection() }
             await fulfillment(of: [network.started], timeout: 2)
             cancelled.cancel()
-            let live: Task<ConnectionRefreshResult, Error>?
+            let live: Task<PlexEndpointDescriptor, Error>?
             if hasLiveWaiter {
                 live = Task { try await client.refreshConnection() }
                 let liveAuthorized = XCTestExpectation(description: "Live caller reached authorization")
@@ -144,7 +144,7 @@ final class PlexConnectionOwnershipTests: XCTestCase {
             catch is CancellationError {} catch { XCTFail("Unexpected error: \(error)") }
             if let live {
                 let selection = try await live.value
-                XCTAssertEqual(selection.selectedEndpoint.url, "https://primary.invalid")
+                XCTAssertEqual(selection.url, "https://primary.invalid")
             }
             let snapshot = await client.currentConnectionSnapshot()
             XCTAssertEqual(snapshot.availability, hasLiveWaiter ? .available : .unknown,

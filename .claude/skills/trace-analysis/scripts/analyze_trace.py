@@ -45,10 +45,6 @@ TABLES_TO_EXPORT = [
     "region-of-interest",
 ]
 
-TIME_RE = re.compile(r'<(?:sample-time|start-time)[^>]*>(\d+)</(?:sample-time|start-time)>')
-THREAD_RE = re.compile(r'<thread[^>]*fmt="([^"]+)"')
-SAMPLE_FMT_RE = re.compile(r'<sample-time[^>]*fmt="([^"]+)"')
-START_FMT_RE = re.compile(r'<start-time[^>]*fmt="([^"]+)"')
 ROW_RE = re.compile(r"<row>")
 
 
@@ -220,9 +216,33 @@ def export_table(trace_path: Path, run_number: int, schema: str, output_dir: Pat
     return output_path
 
 
-def read_small_xml_rows(xml_path: Path) -> list[ET.Element]:
-    root = ET.parse(xml_path).getroot()
-    return list(root.iter("row"))
+def iter_xml_rows(xml_path: Path) -> Iterable[ET.Element]:
+    definitions: dict[str, ET.Element] = {}
+    parents: list[ET.Element] = []
+
+    def resolve(element: ET.Element) -> ET.Element:
+        if (definition := definitions.get(element.get("ref", ""))) is not None:
+            if definition.tag == element.tag:
+                return definition
+            resolved = ET.Element(element.tag, definition.attrib)
+            resolved.text = definition.text
+            resolved.extend(definition)
+            return resolved
+        for index, child in enumerate(element):
+            element[index] = resolve(child)
+        if (identifier := element.get("id")) is not None:
+            definitions[identifier] = element
+        return element
+
+    for event, element in ET.iterparse(xml_path, events=("start", "end")):
+        if event == "start":
+            parents.append(element)
+            continue
+        parents.pop()
+        if strip_tag(element.tag) == "row":
+            yield resolve(element)
+            if parents:
+                parents[-1].remove(element)
 
 
 def child_texts(row: ET.Element) -> dict[str, str]:
@@ -252,27 +272,25 @@ def count_rows_fast(xml_path: Path) -> int:
 
 
 def summarize_lifecycle(xml_path: Path, run_info: RunInfo) -> list[str]:
-    rows = read_small_xml_rows(xml_path)
     return [
         f"{format_wall_clock(run_info.start, values.get('start-time'))} | "
         f"{values.get('app-period_fmt', 'Unknown')} | "
         f"{values.get('duration_fmt', values.get('duration', 'n/a'))}"
-        for values in (child_texts(row) for row in rows)
+        for values in (child_texts(row) for row in iter_xml_rows(xml_path))
     ]
 
 
 def summarize_thermal(xml_path: Path, run_info: RunInfo) -> list[str]:
-    rows = read_small_xml_rows(xml_path)
     return [
         f"{format_wall_clock(run_info.start, values.get('start-time'))} -> "
         f"{values.get('thermal-state_fmt', values.get('thermal-state', 'Unknown'))} "
         f"for {values.get('duration_fmt', values.get('duration', 'n/a'))}"
-        for values in (child_texts(row) for row in rows)
+        for values in (child_texts(row) for row in iter_xml_rows(xml_path))
     ]
 
 
 def summarize_event_table(xml_path: Path, run_info: RunInfo, max_rows: int = 10) -> list[str]:
-    rows = read_small_xml_rows(xml_path)
+    rows = list(iter_xml_rows(xml_path))
     lines = [f"rows: {len(rows)}"]
     for row in rows[:max_rows]:
         values = child_texts(row)
@@ -297,26 +315,25 @@ def iter_symbol_hits(xml_path: Path, run_info: RunInfo, symbols: Iterable[str]) 
     hits: list[tuple[str, str, str]] = []
     seen: set[tuple[str, str]] = set()
 
-    with xml_path.open("r", encoding="utf-8", errors="ignore") as handle:
-        for line in handle:
-            if "<row>" not in line:
-                continue
+    symbols = tuple(symbols)
+    for row in iter_xml_rows(xml_path):
+        matched = {
+            symbol
+            for element in row.iter()
+            for value in (element.text or "", *element.attrib.values())
+            for symbol in symbols
+            if symbol in value
+        }
+        if not matched:
+            continue
 
-            matched = [symbol for symbol in symbols if symbol in line]
-            if not matched:
-                continue
-
-            sample_match = SAMPLE_FMT_RE.search(line) or START_FMT_RE.search(line)
-            sample_ns_match = TIME_RE.search(line)
-            sample_ns = sample_ns_match.group(1) if sample_ns_match else None
-            wall_clock = format_wall_clock(run_info.start, sample_ns)
-            thread_match = THREAD_RE.search(line)
-            thread_fmt = thread_match.group(1) if thread_match else "Unknown thread"
-
-            for symbol in matched:
-                key = (wall_clock, symbol)
-                if key in seen:
-                    continue
+        values = child_texts(row)
+        sample_ns = values.get("sample-time") or values.get("start-time")
+        wall_clock = format_wall_clock(run_info.start, sample_ns)
+        thread_fmt = values.get("thread_fmt", "Unknown thread")
+        for symbol in symbols:
+            key = (wall_clock, symbol)
+            if symbol in matched and key not in seen:
                 seen.add(key)
                 hits.append((wall_clock, thread_fmt, symbol))
 

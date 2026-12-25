@@ -85,7 +85,7 @@ public struct HomeView: View {
         #if os(macOS)
         .toolbarMaterialBackground()
         #else
-        .artworkBackedToolbarBleed()
+        .toolbarMaterialBleed()
         #endif
         .task(id: viewModel.hasEnabledLibraries) {
             await viewModel.loadHubsIfNeeded()
@@ -159,14 +159,7 @@ public struct HomeView: View {
     @ViewBuilder
     private var emptyView: some View {
         let readiness = viewModel.readinessSnapshot
-        if let errorMessage = viewModel.error {
-            EnsembleStateScaffold(
-                kind: .error,
-                title: "Unable to load content",
-                message: errorMessage,
-                iconSystemName: EnsembleDesign.Icon.error
-            )
-        } else if readiness.isRestoringCloudSources {
+        if readiness.isRestoringCloudSources {
             EnsembleLibraryEmptyStateScaffold(
                 title: "Welcome Home",
                 iconSystemName: EnsembleDesign.Icon.library,
@@ -442,15 +435,7 @@ struct HubItemLink: View {
     }
 
     private func handleTrackTap() {
-        let track = item.track ?? Track(
-            id: item.id,
-            key: item.id,
-            title: item.title,
-            artistName: item.subtitle,
-            thumbPath: item.thumbPath,
-            sourceCompositeKey: item.sourceCompositeKey
-        )
-        nowPlayingVM.play(tracks: [track])
+        nowPlayingVM.play(tracks: [resolvedTrack])
     }
 
     // MARK: - Context Menus

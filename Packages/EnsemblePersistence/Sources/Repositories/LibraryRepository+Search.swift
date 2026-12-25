@@ -5,128 +5,86 @@ extension LibraryRepository {
     // MARK: - Search
 
     public func searchTracks<Value: Sendable>(query: String, map: @escaping @Sendable ([CDTrack]) -> [Value]) async throws -> [Value] {
-        try await withCheckedThrowingContinuation { continuation in
-            let context = coreDataStack.newBackgroundContext()
-            context.perform {
-                let request = CDTrack.fetchRequest()
-                request.predicate = RepositoryPredicates.tokenized(
-                    query: query,
-                    fieldNames: ["title", "artistName", "albumName"]
-                )
-                request.sortDescriptors = [NSSortDescriptor(key: "title", ascending: true)]
-                request.relationshipKeyPathsForPrefetching = ["album", "album.artist", "download"]
-                do {
-                    let tracks = try context.fetch(request)
-                    continuation.resume(returning: map(tracks))
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
+        try await coreDataStack.performBackgroundContext { context in
+            let request = CDTrack.fetchRequest()
+            request.predicate = RepositoryPredicates.tokenized(
+                query: query,
+                fieldNames: ["title", "artistName", "albumName"]
+            )
+            request.sortDescriptors = [NSSortDescriptor(key: "title", ascending: true)]
+            request.relationshipKeyPathsForPrefetching = ["album", "album.artist", "download"]
+            let tracks = try context.fetch(request)
+            return map(tracks)
         }
     }
 
     public func findTracksByTitle(_ title: String, sourceCompositeKeys: Set<String>? = nil) async throws -> [CDTrack] {
-        try await withCheckedThrowingContinuation { continuation in
-            let context = coreDataStack.viewContext
-            context.perform {
-                let request = CDTrack.fetchRequest()
-                request.predicate = Self.scopedNameSearchPredicate(
-                    fieldName: "title",
-                    query: title,
-                    sourceCompositeKeys: sourceCompositeKeys
-                )
-                request.sortDescriptors = Self.precisionSortDescriptors(primaryName: "title")
+        try await coreDataStack.performViewContext { context in
+            let request = CDTrack.fetchRequest()
+            request.predicate = Self.scopedNameSearchPredicate(
+                fieldName: "title",
+                query: title,
+                sourceCompositeKeys: sourceCompositeKeys
+            )
+            request.sortDescriptors = Self.precisionSortDescriptors(primaryName: "title")
 
-                do {
-                    continuation.resume(returning: try context.fetch(request))
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
+            return try context.fetch(request)
         }
     }
 
     public func searchArtists<Value: Sendable>(query: String, map: @escaping @Sendable ([CDArtist]) -> [Value]) async throws -> [Value] {
-        try await withCheckedThrowingContinuation { continuation in
-            let context = coreDataStack.newBackgroundContext()
-            context.perform {
-                let request = CDArtist.fetchRequest()
-                request.predicate = RepositoryPredicates.tokenized(
-                    query: query,
-                    fieldNames: ["name"]
-                )
-                request.sortDescriptors = [NSSortDescriptor(key: "name", ascending: true)]
-                request.relationshipKeyPathsForPrefetching = ["albums"]
-                do {
-                    let artists = try context.fetch(request)
-                    continuation.resume(returning: map(artists))
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
+        try await coreDataStack.performBackgroundContext { context in
+            let request = CDArtist.fetchRequest()
+            request.predicate = RepositoryPredicates.tokenized(
+                query: query,
+                fieldNames: ["name"]
+            )
+            request.sortDescriptors = [NSSortDescriptor(key: "name", ascending: true)]
+            request.relationshipKeyPathsForPrefetching = ["albums"]
+            let artists = try context.fetch(request)
+            return map(artists)
         }
     }
 
     public func findArtistsByName(_ name: String, sourceCompositeKeys: Set<String>? = nil) async throws -> [CDArtist] {
-        try await withCheckedThrowingContinuation { continuation in
-            let context = coreDataStack.viewContext
-            context.perform {
-                let request = CDArtist.fetchRequest()
-                request.predicate = Self.scopedNameSearchPredicate(
-                    fieldName: "name",
-                    query: name,
-                    sourceCompositeKeys: sourceCompositeKeys
-                )
-                request.sortDescriptors = Self.precisionSortDescriptors(primaryName: "name")
+        try await coreDataStack.performViewContext { context in
+            let request = CDArtist.fetchRequest()
+            request.predicate = Self.scopedNameSearchPredicate(
+                fieldName: "name",
+                query: name,
+                sourceCompositeKeys: sourceCompositeKeys
+            )
+            request.sortDescriptors = Self.precisionSortDescriptors(primaryName: "name")
 
-                do {
-                    continuation.resume(returning: try context.fetch(request))
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
+            return try context.fetch(request)
         }
     }
 
     public func searchAlbums<Value: Sendable>(query: String, map: @escaping @Sendable ([CDAlbum]) -> [Value]) async throws -> [Value] {
-        try await withCheckedThrowingContinuation { continuation in
-            let context = coreDataStack.newBackgroundContext()
-            context.perform {
-                let request = CDAlbum.fetchRequest()
-                request.predicate = RepositoryPredicates.tokenized(
-                    query: query,
-                    fieldNames: ["title", "artistName"]
-                )
-                request.sortDescriptors = [NSSortDescriptor(key: "title", ascending: true)]
-                request.relationshipKeyPathsForPrefetching = ["artist", "tracks"]
-                do {
-                    let albums = try context.fetch(request)
-                    continuation.resume(returning: map(albums))
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
+        try await coreDataStack.performBackgroundContext { context in
+            let request = CDAlbum.fetchRequest()
+            request.predicate = RepositoryPredicates.tokenized(
+                query: query,
+                fieldNames: ["title", "artistName"]
+            )
+            request.sortDescriptors = [NSSortDescriptor(key: "title", ascending: true)]
+            request.relationshipKeyPathsForPrefetching = ["artist", "tracks"]
+            let albums = try context.fetch(request)
+            return map(albums)
         }
     }
 
     public func findAlbumsByTitle(_ title: String, sourceCompositeKeys: Set<String>? = nil) async throws -> [CDAlbum] {
-        try await withCheckedThrowingContinuation { continuation in
-            let context = coreDataStack.viewContext
-            context.perform {
-                let request = CDAlbum.fetchRequest()
-                request.predicate = Self.scopedNameSearchPredicate(
-                    fieldName: "title",
-                    query: title,
-                    sourceCompositeKeys: sourceCompositeKeys
-                )
-                request.sortDescriptors = Self.precisionSortDescriptors(primaryName: "title")
+        try await coreDataStack.performViewContext { context in
+            let request = CDAlbum.fetchRequest()
+            request.predicate = Self.scopedNameSearchPredicate(
+                fieldName: "title",
+                query: title,
+                sourceCompositeKeys: sourceCompositeKeys
+            )
+            request.sortDescriptors = Self.precisionSortDescriptors(primaryName: "title")
 
-                do {
-                    continuation.resume(returning: try context.fetch(request))
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
+            return try context.fetch(request)
         }
     }
 
@@ -194,27 +152,22 @@ extension LibraryRepository {
             tiers.append(NSCompoundPredicate(andPredicateWithSubpredicates: [allWords, NSCompoundPredicate(notPredicateWithSubpredicate: contains)]))
         }
         let scope = sourceCompositeKeys.map { NSPredicate(format: "sourceCompositeKey IN %@", Array($0)) }
-        return try await withCheckedThrowingContinuation { continuation in
-            let context = coreDataStack.viewContext
-            context.perform {
-                var rows: [T] = []
-                var seen = Set<String>()
-                do {
-                    for tier in tiers where rows.count < limit {
-                        let request = makeRequest()
-                        request.predicate = scope.map { NSCompoundPredicate(andPredicateWithSubpredicates: [tier, $0]) } ?? tier
-                        request.sortDescriptors = Self.precisionSortDescriptors(primaryName: fieldName)
-                        request.fetchLimit = limit * 20
-                        for row in try context.fetch(request) where rows.count < limit {
-                            let identity = "\(row.value(forKey: "sourceCompositeKey") ?? "")||\(row.value(forKey: "ratingKey") ?? "")"
-                            if seen.insert(identity).inserted, isEligible(row) { rows.append(row) }
-                        }
-                    }
-                    continuation.resume(returning: rows)
-                } catch {
-                    continuation.resume(throwing: error)
+        return try await coreDataStack.performViewContext { context in
+            var rows: [T] = []
+            var seen = Set<String>()
+            for tier in tiers where rows.count < limit {
+                let request = makeRequest()
+                request.predicate =
+                    scope.map { NSCompoundPredicate(andPredicateWithSubpredicates: [tier, $0]) } ?? tier
+                request.sortDescriptors = Self.precisionSortDescriptors(primaryName: fieldName)
+                request.fetchLimit = limit * 20
+                for row in try context.fetch(request) where rows.count < limit {
+                    let identity =
+                        "\(row.value(forKey: "sourceCompositeKey") ?? "")||\(row.value(forKey: "ratingKey") ?? "")"
+                    if seen.insert(identity).inserted, isEligible(row) { rows.append(row) }
                 }
             }
+            return rows
         }
     }
 
@@ -233,11 +186,7 @@ extension LibraryRepository {
         if trimmed.isEmpty {
             base = NSPredicate(value: false)
         } else {
-            base = NSCompoundPredicate(orPredicateWithSubpredicates: [
-                NSPredicate(format: "%K ==[cd] %@", fieldName, trimmed),
-                NSPredicate(format: "%K BEGINSWITH[cd] %@", fieldName, trimmed),
-                NSPredicate(format: "%K CONTAINS[cd] %@", fieldName, trimmed)
-            ])
+            base = NSPredicate(format: "%K CONTAINS[cd] %@", fieldName, trimmed)
         }
 
         guard let sourceCompositeKeys else {

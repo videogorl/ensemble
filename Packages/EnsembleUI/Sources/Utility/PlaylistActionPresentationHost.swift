@@ -92,30 +92,48 @@ public enum PlaylistActionPresentationHost {
 
     public static func addToRecentPlaylist(
         _ tracks: [Track],
-        nowPlayingVM: NowPlayingViewModel
+        nowPlayingVM: NowPlayingViewModel,
+        toastCenter: ToastCenter
     ) {
         guard recentPlaylistTitle(for: tracks, nowPlayingVM: nowPlayingVM) != nil else { return }
         Task {
             guard let playlist = await nowPlayingVM.resolveLastPlaylistTarget(for: tracks) else { return }
-            await add(tracks, to: playlist, nowPlayingVM: nowPlayingVM)
+            await add(tracks, to: playlist, nowPlayingVM: nowPlayingVM, toastCenter: toastCenter)
         }
     }
 
     public static func addToRecentPlaylist(
         _ tracks: [Track],
         target: Playlist?,
-        nowPlayingVM: NowPlayingViewModel
+        nowPlayingVM: NowPlayingViewModel,
+        toastCenter: ToastCenter
     ) {
         guard recentPlaylistTitle(for: tracks, target: target, nowPlayingVM: nowPlayingVM) != nil,
               let target else { return }
-        Task { await add(tracks, to: target, nowPlayingVM: nowPlayingVM) }
+        Task { await add(tracks, to: target, nowPlayingVM: nowPlayingVM, toastCenter: toastCenter) }
     }
 
-    private static func add(_ tracks: [Track], to playlist: Playlist, nowPlayingVM: NowPlayingViewModel) async {
+    private static func add(
+        _ tracks: [Track],
+        to playlist: Playlist,
+        nowPlayingVM: NowPlayingViewModel,
+        toastCenter: ToastCenter
+    ) async {
         if playlist.cloudPlaylistID != nil {
             await nowPlayingVM.addToSharedPlaylist(tracks, playlist)
         } else {
-            _ = try? await nowPlayingVM.addTracks(tracks, to: playlist)
+            do {
+                _ = try await nowPlayingVM.addTracks(tracks, to: playlist)
+            } catch {
+                toastCenter.show(
+                    ToastPayload(
+                        style: .error,
+                        iconSystemName: "xmark.octagon.fill",
+                        title: "Couldn’t add to playlist",
+                        message: error.localizedDescription,
+                        dedupeKey: "playlist-add-error-\(playlist.id)"
+                    ))
+            }
         }
     }
 }

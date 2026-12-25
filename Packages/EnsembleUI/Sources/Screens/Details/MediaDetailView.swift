@@ -317,6 +317,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
     @State private var resolvedHeaderBlurCacheKey: String?
     @State private var headerArtworkRetryToken = 0
     @State private var showFilterSheet = false
+    @State private var isRetryingTrackLoad = false
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
     @State private var libraryItemInfoRequest: LibraryItemInfoRequest?
     @State private var lastPlaylistQuickTarget: Playlist?
@@ -381,8 +382,6 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
     public var body: some View {
         searchableContent
         .task { viewModel.start() }
-        // Native track lists manage their own bottom inset so rows can scroll
-        // behind the floating mini player without shrinking the table host.
         .playlistActionPresentation(request: $playlistActionRequest, nowPlayingVM: nowPlayingVM)
         .libraryItemInfoPresentation(request: $libraryItemInfoRequest)
         .sheet(isPresented: $showFilterSheet) {
@@ -439,11 +438,6 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         } else {
             baseContent
         }
-    }
-
-    /// Whether the radio button should be shown.
-    private var hasRadioButton: Bool {
-        isAlbum
     }
 
     private var playableTracks: [Track] {
@@ -560,7 +554,6 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         }
     }
 
-    /// Toolbar menu with Pin/Unpin action
     private func pinMenuButton(ratingKey: String, mediaType: PinnedItemType) -> some View {
         let isPinned = isPinnedForHeader
         let sourceKey = headerData.sourceKey
@@ -609,7 +602,8 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                             PlaylistActionPresentationHost.addToRecentPlaylist(
                                 viewModel.filteredTracks,
                                 target: lastPlaylistQuickTarget,
-                                nowPlayingVM: nowPlayingVM
+                                nowPlayingVM: nowPlayingVM,
+                                toastCenter: deps.toastCenter
                             )
                         } label: {
                             MediaActionLabel(kind: .addToRecentPlaylist(recentPlaylistTitle))
@@ -632,8 +626,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                             albumMenuActions.onToggleFavorite()
                         } label: {
                             MediaActionLabel(kind: .favorite(
-                                isFavorited: albumMenuActions.isFavorite,
-                                usesFilledIcon: false
+                                    isFavorited: albumMenuActions.isFavorite
                             ))
                         }
                         .disabled(!albumMenuActions.favoriteAvailability.isAvailable)
@@ -806,8 +799,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                         playlistMenuActions.onToggleFavorite()
                     } label: {
                         MediaActionLabel(kind: .favorite(
-                            isFavorited: playlistMenuActions.isFavorite,
-                            usesFilledIcon: false
+                                isFavorited: playlistMenuActions.isFavorite
                         ))
                     }
                     .disabled(!playlistMenuActions.favoriteAvailability.isAvailable)
@@ -950,7 +942,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 Button {
                     rating.tap(.favorite)
                 } label: {
-                    MediaActionLabel(kind: .favorite(isFavorited: rating.selection == .favorite, usesFilledIcon: false))
+                    MediaActionLabel(kind: .favorite(isFavorited: rating.selection == .favorite))
                 }
                 .accessibilityIdentifier("cloudPlaylist.detail.menu.favorite")
             }
@@ -1167,10 +1159,6 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
     }
 
     /// Base content without filter UI — shared between filtered and unfiltered modes.
-    /// The header is embedded in the `TrackListHost` table. The only safe-area
-    /// override left here is the top toolbar bleed for artwork-backed detail
-    /// chrome; bottom spacing stays owned by the native table inset and the
-    /// root mini-player container.
     private var baseContent: some View {
         DetailScreen(
             title: navigationTitle,
@@ -1213,10 +1201,6 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         #if os(iOS)
         // Always use the native table, even with 0 tracks.
         // Loading/empty indicators are shown via tableFooterContent.
-        // This keeps the header (genre chips + artwork + buttons) in a single
-        // code path with consistent safe area handling. The table uses UIKit's
-        // automatic top content inset so rows can pass under transparent toolbar
-        // chrome without a SwiftUI spacer or titlebar compensation shim.
         tracksSection
         #else
         VStack(spacing: EnsembleDesign.Spacing.none) {
@@ -1535,7 +1519,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         MediaDetailSurface<EmptyView>.AdaptivePlaybackActionRow(
             availableWidth: availableWidth,
             isDisabled: playableTracks.isEmpty,
-            includesExtraActions: hasRadioButton,
+            includesExtraActions: isAlbum,
             play: { playDetail(shuffle: false) },
             shuffle: { playDetail(shuffle: true) }
         ) {
@@ -1584,17 +1568,13 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
             Button {
                 nowPlayingVM.enableRadio(tracks: viewModel.filteredTracks)
             } label: {
-                radioButtonLabel
+                MediaDetailSurface<EmptyView>.IconActionLabel(systemImage: EnsembleDesign.Icon.radio)
             }
             .mediaDetailActionButtonStyle(role: .secondary)
             #if os(macOS)
             .help("Album Radio - Queue all shuffled, enable sonically similar")
             #endif
         }
-    }
-
-    private var radioButtonLabel: some View {
-        MediaDetailSurface<EmptyView>.IconActionLabel(systemImage: EnsembleDesign.Icon.radio)
     }
 
     private var tableFooterContent: AnyView? {
@@ -1608,12 +1588,29 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
 
     @ViewBuilder
     private var emptyStateFooter: some View {
-        if viewModel.isLoading || !viewModel.hasLoadedTracks {
+        if viewModel.isLoading || !viewModel.hasLoadedTracks || isRetryingTrackLoad {
             EnsembleStateScaffold(
                 kind: .loading,
                 title: "Loading songs…",
                 presentation: .compactFooter
             )
+        } else if viewModel.tracks.isEmpty, let error = viewModel.error {
+            EnsembleStateScaffold(
+                kind: .error,
+                title: "Failed to load tracks",
+                message: error,
+                presentation: .compactFooter
+            ) {
+                Button("Retry") {
+                    guard !isRetryingTrackLoad else { return }
+                    isRetryingTrackLoad = true
+                    Task {
+                        defer { isRetryingTrackLoad = false }
+                        await viewModel.loadTracks()
+                    }
+                }
+                .buttonStyle(.bordered)
+            }
         } else if isPlaylistPage, viewModel.tracks.isEmpty {
             EnsembleStateScaffold(
                 kind: .empty,
@@ -1677,7 +1674,8 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 presentPlaylistPicker(with: [track], title: "Add to Playlist")
             },
             onAddToRecentPlaylist: { track in
-                PlaylistActionPresentationHost.addToRecentPlaylist([track], nowPlayingVM: nowPlayingVM)
+                PlaylistActionPresentationHost.addToRecentPlaylist(
+                    [track], nowPlayingVM: nowPlayingVM, toastCenter: deps.toastCenter)
             },
             onSetRating: { await nowPlayingVM.setTrackRating($1, for: $0) },
             onGoToAlbum: isAlbum ? nil : { track in
@@ -1850,9 +1848,10 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
 
     private var tableFooterRevision: String {
         [
-            viewModel.isLoading ? "loading" : "idle",
+            viewModel.isLoading || isRetryingTrackLoad ? "loading" : "idle",
             viewModel.hasLoadedTracks ? "loaded" : "unloaded",
             viewModel.tracks.isEmpty ? "empty" : "tracks",
+            viewModel.tracks.isEmpty ? (viewModel.error ?? "") : "",
             viewModel.filteredTracks.isEmpty ? "filtered-empty" : "filtered-tracks",
             canAddSongsToPlaylist ? "can-add" : "no-add",
             configuration.footerRevision ?? "none"
@@ -1861,8 +1860,6 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
 
     /// SwiftUI header content embedded as the UITableView's self-sizing first row.
     /// Scrolls with the track list while preserving cell recycling.
-    /// The header is structurally identical across all states (loading, empty, populated)
-    /// so the genre chips and artwork maintain consistent positioning.
     private var tableHeaderForTrackList: some View {
         MediaDetailSurface<EmptyView>.Header(
             artworkWidth: ArtworkSize.medium.cgSize.width,

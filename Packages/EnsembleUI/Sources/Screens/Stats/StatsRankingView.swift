@@ -12,9 +12,6 @@ struct StatsRankingView: View {
     /// The lists `items` were resolved for, so a period or source switch keeps the old rows until the new ones land.
     @State private var resolvedLists: [StatsMetric: [StatsEntry]] = [:]
 
-    /// The rows resolved for exactly this snapshot; rows for another are ignored, so a source or range
-    /// switch never leaves Play and Shuffle on the old copies. They cover both measures' lists, so
-    /// switching Minutes and Plays only reorders what is already on screen.
     private var itemsKey: String { "\(viewModel.revision)" }
     private var resolvedEntries: [StatsEntry] {
         var seen = Set<String>()

@@ -40,6 +40,32 @@ These need Albums and Songs merging, a Shared Playlist and a second device, whic
 - Rotate to landscape on Albums and Songs and back. StageFlow should open and the page should return unchanged.
 - Open Hidden with items in it. The cards should match the ones in Albums and Artists.
 
+### Audit bug fixes, `fix/audit-bugs`
+
+Compiled and unit tested only. Nothing here has run in the app.
+
+- Pause, take a call, hang up. Playback should stay paused and the Lock Screen's Next should still work.
+- Turn on instrumental mode just before and just after SmartMix takes over. The song should not go silent.
+- Change streaming quality while paused, then press Play. It should resume in place and survive a brief stall.
+- Switch from the speaker to headphones between two gapless songs, and play a short beat-matched blend.
+- Open a Stats reel with the silent switch on, then off.
+- Ask Siri for an album by an artist, and for a title in a non-Latin script.
+- Add a second Plex account, pin an album and hide a song. Each should reach a second device and stay there.
+- Remove a Plex account and relaunch both devices. It should not come back.
+- Create an empty playlist on Plex. It should appear once with no songs, and other playlists should be unchanged.
+- Shuffle a mood, and swipe the mini player sideways and diagonally. Only the sideways swipe should skip.
+- Apple Watch, needs the paired watch: Play Next and Shuffle mid-song, Repeat One, then press Play after the queue ends,
+  also from the system Now Playing screen. Start a large playlist on the iPhone from the Watch and walk out of range;
+  the controls should come back.
+- Apple TV, needs a TV: click to seek with a finger resting on the remote, and disable a library that has a pinned album.
+  The album should leave Top Shelf.
+
+### Album opening with merging on, `perf/album-open-candidates-by-year`
+
+- With Merge Albums on, open from Feed or search an album that two libraries
+  hold, one that only one library holds, and one with no year. The first should
+  show one merged album, and all three should list the same songs as before.
+
 ### Media detail headers, `refactor/shared-detail-header` at `15a7a1dba` or later
 
 - Open an existing downloaded album or playlist from Downloads > Items and a library with downloaded tracks.
@@ -465,6 +491,9 @@ pass before step 0 is called verified.
   again and the insight is still open, and Back returns to the Stats page. The first two
   passed on Minibar on 2026-12-04 in a Debug build; Back from the restored insight was not
   checked. 
+- Reused CloudKit failures, `perf/reuse-failed-cloudkit-fetch`: turn Wi-Fi off, launch the Mac app, and look for one
+  `CloudKit fetchChanges` line per sync pass instead of one per setting. Turn Wi-Fi on: a scheduled retry should
+  settle Settings > iCloud Sync without a relaunch.
 - Share Link with Apple Music access denied: confirm what is shared (the code
   falls back to plain text) and whether the prompt needs in-app context. Access
   is currently allowed on this Mac, so this needs a reset of that permission.
@@ -519,9 +548,18 @@ pass before step 0 is called verified.
   After a complete refresh, confirmed removals should disappear only from their source. Use a controlled
   test server for partial responses. The save/reload regression ran in memory on Mac.
 
+- Downloads counts, `perf/downloads-summaries-when-visible`: start a large library download, leave Downloads
+  for a few minutes, then return. The library's count and size should catch up within a second and keep moving.
+  Repeat with Downloads open in two iPad windows, then close one: the other should keep updating.
+
 - Watch, step 1b at `3e063453`: Next on the last track wraps under Repeat One
   and Repeat All; with repeat off, Next and a natural end leave the last track
   paused at the start.
+
+- Watch autoplay look-ahead, `perf/cap-watch-autoplay-queue`: with Autoplay
+  on, play through more than ten songs with the wrist down and skip a few.
+  Up Next should stay at about five songs ahead and playback should not stop.
+  Turn Autoplay on with one song left and confirm that songs are added.
 
 - Siri AirPlay handoff, route-change wait (simplification batch, 2026-11-10):
   the app now waits for `AVAudioSession.routeChangeNotification` instead of

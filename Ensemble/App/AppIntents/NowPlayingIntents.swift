@@ -79,52 +79,42 @@ func add(_ tracks: [Track], to playlist: SiriMediaIndexItem) async throws -> Int
 /// Applies a playback mode, then reports the mode the player holds afterwards rather than the one requested.
 @MainActor
 func setShuffle(_ enabled: Bool) async -> IntentDialog {
-    let playback = intentContainer.playbackService
+    let playback = AppRoot.container.playbackService
     playback.setShuffleEnabled(enabled)
-    await Task.yield()
     return playback.isShuffleEnabled ? IntentDialog("Shuffle is on.") : IntentDialog("Shuffle is off.")
 }
 
 @MainActor
 func setRepeat(_ setting: EnsembleRepeatSetting) async -> IntentDialog {
-    let playback = intentContainer.playbackService
+    let playback = AppRoot.container.playbackService
     playback.setRepeatMode(setting.mode)
-    await Task.yield()
-    let actual = EnsembleRepeatSetting(playback.repeatMode)
-    if actual != setting {
-        AppIntentsLog.logger.error(
-            "SIRI_SHORTCUT: repeat requested=\(setting.rawValue, privacy: .public) actual=\(actual.rawValue, privacy: .public)"
-        )
-    }
-    return IntentDialog("Repeat is set to \(actual.rawValue).")
+    return IntentDialog("Repeat is set to \(setting.rawValue).")
 }
 
 @MainActor
 func setAutoplay(_ enabled: Bool) async throws -> IntentDialog {
-    let playback = intentContainer.playbackService
+    let playback = AppRoot.container.playbackService
     if playback.isAutoplayEnabled != enabled {
         // Turning Autoplay on requests recommendations from a provider; turning it off only edits the queue.
         if enabled { _ = try await readyContainer() }
         playback.toggleAutoplay()
     }
-    await Task.yield()
     return playback.isAutoplayEnabled ? IntentDialog("Autoplay is on.") : IntentDialog("Autoplay is off.")
 }
 
 @MainActor
 func setSmartMix(_ enabled: Bool) async throws -> IntentDialog {
-    let playback = intentContainer.playbackService
+    let playback = AppRoot.container.playbackService
     // A change re-prefetches the next item, which can resolve a stream.
     if playback.isSmartMixEnabled != enabled { _ = try await readyContainer() }
     playback.setSmartMixEnabled(enabled)
-    await Task.yield()
     return playback.isSmartMixEnabled ? IntentDialog("SmartMix is on.") : IntentDialog("SmartMix is off.")
 }
 
 /// "playing" or "paused", as the player reports it now.
 @MainActor
 private var playbackStatus: String {
-    switch intentContainer.playbackService.playbackState {
+    switch AppRoot.container.playbackService.playbackState {
     case .playing, .buffering, .loading: return "playing"
     case .paused, .stopped: return "paused"
     case .failed: return "stopped after an error"
@@ -262,14 +252,6 @@ enum EnsembleRepeatSetting: String, AppEnum {
         .one: "One"
     ]
 
-    init(_ mode: RepeatMode) {
-        switch mode {
-        case .off: self = .off
-        case .all: self = .all
-        case .one: self = .one
-        }
-    }
-
     var mode: RepeatMode {
         switch self {
         case .off: return .off
@@ -344,7 +326,7 @@ struct TogglePlayPauseEnsembleIntent: AudioPlaybackIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        let playback = intentContainer.playbackService
+        let playback = AppRoot.container.playbackService
         _ = try await currentTrackOrThrow()
         switch playback.playbackState {
         case .playing, .buffering, .loading:
@@ -379,7 +361,7 @@ struct NextEnsembleSongIntent: AudioPlaybackIntent {
     func perform() async throws -> some IntentResult & ProvidesDialog {
         _ = try await currentTrackOrThrow()
         _ = try await readyContainer()
-        let playback = intentContainer.playbackService
+        let playback = AppRoot.container.playbackService
         let before = QueuePosition(playback)
         let titleBefore = playback.currentTrack?.title ?? "this song"
         playback.next()
@@ -419,7 +401,7 @@ struct PreviousEnsembleSongIntent: AudioPlaybackIntent {
     func perform() async throws -> some IntentResult & ProvidesDialog {
         _ = try await currentTrackOrThrow()
         _ = try await readyContainer()
-        let playback = intentContainer.playbackService
+        let playback = AppRoot.container.playbackService
         let before = QueuePosition(playback)
         let titleBefore = playback.currentTrack?.title ?? "this song"
         playback.previous()

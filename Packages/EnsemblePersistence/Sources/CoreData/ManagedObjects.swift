@@ -38,12 +38,6 @@ public class CDServer: NSManagedObject {
     @NSManaged public var artists: NSSet?
 }
 
-extension CDServer {
-    @nonobjc public class func fetchRequest() -> NSFetchRequest<CDServer> {
-        return NSFetchRequest<CDServer>(entityName: "CDServer")
-    }
-}
-
 // MARK: - CDSyncCursor
 
 @objc(CDSyncCursor)
@@ -162,17 +156,6 @@ extension CDAlbum {
     @nonobjc public class func fetchRequest() -> NSFetchRequest<CDAlbum> {
         return NSFetchRequest<CDAlbum>(entityName: "CDAlbum")
     }
-
-    public var tracksArray: [CDTrack] {
-        let set = tracks as? Set<CDTrack> ?? []
-        return set.sorted {
-            if $0.discNumber != $1.discNumber {
-                return $0.discNumber < $1.discNumber
-            }
-            return $0.trackNumber < $1.trackNumber
-        }
-    }
-
 }
 
 // MARK: - CDTrack
@@ -217,10 +200,6 @@ extension CDTrack {
     public var durationSeconds: TimeInterval {
         TimeInterval(duration) / 1000.0
     }
-
-    public var isDownloaded: Bool {
-        localFilePath != nil
-    }
 }
 
 // MARK: - CDPlaylist
@@ -260,13 +239,7 @@ extension CDPlaylist {
     }
 
     public var tracksArray: [CDTrack] {
-        let memberships = playlistItemsArray
-        let result = memberships.compactMap { $0.track }
-        if result.count != memberships.count {
-            let nilIndices = memberships.enumerated().filter { $0.element.track == nil }.map { $0.offset }
-            EnsembleLogger.debug("⚠️ CDPlaylist.tracksArray '\(title)': \(memberships.count) CDPlaylistTrack entries but only \(result.count) have non-nil track. Nil at indices: \(nilIndices)")
-        }
-        return result
+        playlistItemsArray.compactMap(\.track)
     }
 
     /// Rows in position order. A store that has not finished its membership backfill can

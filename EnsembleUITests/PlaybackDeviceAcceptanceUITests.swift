@@ -41,7 +41,7 @@ final class PlaybackDeviceAcceptanceUITests: XCTestCase {
         let current = try waitForMiniPlayerTrack(other: first)
         XCTAssertTrue(app.buttons["Pause"].firstMatch.waitForExistence(timeout: 20))
 
-        openQueue(currentTrack: current)
+        openQueue()
         XCTAssertTrue(waitUntil { self.queueRowTitles().count > 3 }, "The playlist should leave several upcoming tracks")
         let cleared = Set(queueRowTitles())
         attach("queue-before-clear")
@@ -95,8 +95,8 @@ final class PlaybackDeviceAcceptanceUITests: XCTestCase {
     func testQueueDrawerAndOverflowOfferRemoveFromThePlaylistTheyCameFrom() throws {
         startPlaylist(named: "Ambient Electric", atTrackNumber: 1)
         XCTAssertTrue(app.buttons["Pause"].firstMatch.waitForExistence(timeout: 30), "Plex track did not start")
-        let current = try XCTUnwrap(miniPlayerTrackLabel())
-        openQueue(currentTrack: current)
+        _ = try XCTUnwrap(miniPlayerTrackLabel())
+        openQueue()
 
         let rowActions = app.buttons.matching(NSPredicate(format: "label == 'Track Actions'"))
             .allElementsBoundByIndex.first(where: \.isHittable)
@@ -148,7 +148,7 @@ final class PlaybackDeviceAcceptanceUITests: XCTestCase {
         attach("apple-music-started")
 
         for step in 1...2 {
-            openNowPlaying(currentTrack: current)
+            openNowPlaying()
             seekNearEnd()
             closeNowPlaying()
             let previous = current
@@ -213,14 +213,14 @@ final class PlaybackDeviceAcceptanceUITests: XCTestCase {
         button?.tap()
     }
 
-    private func openNowPlaying(currentTrack: String) {
+    private func openNowPlaying() {
         XCTAssertNotNil(miniPlayerButton(), "Mini player not found")
         miniPlayerButton()?.tap()
         XCTAssertTrue(app.buttons["Close Now Playing"].firstMatch.waitForExistence(timeout: 10))
     }
 
-    private func openQueue(currentTrack: String) {
-        openNowPlaying(currentTrack: currentTrack)
+    private func openQueue() {
+        openNowPlaying()
         let queueButton = app.buttons["nowPlaying.bar.queue"].firstMatch
         XCTAssertTrue(queueButton.waitForExistence(timeout: 5), "Queue button not found")
         if !queueButton.isSelected { queueButton.tap() }

@@ -14,12 +14,10 @@ import Foundation
 ///
 /// 3. UI Feedback
 ///    - `StatusColor`: Color coding for connection states
-///    - Used in OfflineIndicatorOverlay and throughout UI
 ///
 /// Architecture:
 /// - NetworkMonitor uses NWPathMonitor for OS-level connectivity detection
 /// - ServerHealthChecker performs active health checks on configured servers
-/// - ConnectionFailoverManager uses these states to choose optimal connection URLs
 ///
 /// Usage:
 /// - NetworkMonitor publishes NetworkState changes in its snapshot stream
@@ -151,7 +149,6 @@ public enum ServerConnectionFailureReason: String, Equatable, Sendable {
     case relayUnavailable
     case tlsPolicyBlocked
     case offline
-    case unknown
 
     public var userMessage: String {
         switch self {
@@ -165,8 +162,6 @@ public enum ServerConnectionFailureReason: String, Equatable, Sendable {
             return "Secure connection failed. Check certificate and secure connection settings."
         case .offline:
             return "Server is currently offline."
-        case .unknown:
-            return "Server is unavailable."
         }
     }
 }
@@ -179,5 +174,4 @@ public enum StatusColor: Equatable, Sendable {
     case yellow
     case orange
     case red
-    case gray
 }

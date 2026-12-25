@@ -12,7 +12,6 @@ public struct FilterSheet: View {
     @Binding var filterOptions: FilterOptions
     @Environment(\.dismiss) private var dismiss
     
-    // Available options for filtering
     let availableArtists: [String]
     let availableGenres: [String]
     let showYearFilter: Bool
@@ -97,7 +96,6 @@ public struct FilterSheet: View {
 
     @ViewBuilder
     private var filterRows: some View {
-            // Downloaded Only Section
             Section {
                 Toggle("Downloaded Only", isOn: $filterOptions.showDownloadedOnly)
             } header: {
@@ -122,7 +120,7 @@ public struct FilterSheet: View {
                         HStack {
                             Text("Year Range")
                             Spacer()
-                            Text("\(yearRange.lowerBound) - \(yearRange.upperBound)")
+                        Text("\(String(yearRange.lowerBound)) - \(String(yearRange.upperBound))")
                                 .foregroundColor(EnsembleDesign.Color.secondaryText)
                         }
                         
@@ -162,7 +160,6 @@ public struct FilterSheet: View {
                 }
             }
             
-            // Artist Filter Section
             if showArtistFilter && !availableArtists.isEmpty {
                 Section {
                     if filterOptions.selectedArtists.isEmpty {
@@ -201,7 +198,6 @@ public struct FilterSheet: View {
                 }
             }
             
-            // Genre Filter Section
             if showGenreFilter && !availableGenres.isEmpty {
                 Section {
                     if filterOptions.selectedGenres.isEmpty {
@@ -240,7 +236,6 @@ public struct FilterSheet: View {
                 }
             }
             
-            // Clear All Section
             if filterOptions.hasActiveFilters {
                 Section {
                     Button("Clear All Filters") {
@@ -254,7 +249,6 @@ public struct FilterSheet: View {
     }
 
     private func initializeYearRange() {
-        // Initialize year range fields if already set
         if let yearRange = filterOptions.yearRange {
             minYear = String(yearRange.lowerBound)
             maxYear = String(yearRange.upperBound)

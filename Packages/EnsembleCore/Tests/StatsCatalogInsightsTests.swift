@@ -18,7 +18,7 @@ final class StatsCatalogInsightsTests: XCTestCase {
 
     private func snapshot(songs: [StatsEntry], artists: [StatsEntry]) -> StatsSnapshot {
         StatsSnapshot(
-            period: StatsPeriod(range: .week), interval: nil, totalSeconds: 36_000, previousSeconds: nil,
+            period: StatsPeriod(range: .week), interval: nil, totalSeconds: 36_000,
             songCount: songs.count, artistCount: artists.count, buckets: [], songs: songs, artists: artists, albums: [],
             sources: nil, previousInterval: nil, artistNames: ArtistNameResolver(names: [String?]())
         )

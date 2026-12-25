@@ -425,11 +425,9 @@ private final class RecordingForegroundWorkScheduler: ForegroundWorkScheduling, 
     var activeStates: Set<ForegroundInteractionState> = []
     var beginStates: [ForegroundInteractionState] = []
     var endStates: [ForegroundInteractionState] = []
-    var startupSyncInFlight = false
-    var isForegroundActive = true
 
     var isIdleForNonessentialWork: Bool {
-        activeStates.isEmpty && !startupSyncInFlight && isForegroundActive
+        activeStates.isEmpty
     }
 
     func beginInteraction(_ state: ForegroundInteractionState) {
@@ -440,14 +438,6 @@ private final class RecordingForegroundWorkScheduler: ForegroundWorkScheduling, 
     func endInteraction(_ state: ForegroundInteractionState) {
         endStates.append(state)
         activeStates.remove(state)
-    }
-
-    func setStartupSyncInFlight(_ inFlight: Bool) {
-        startupSyncInFlight = inFlight
-    }
-
-    func setForegroundActive(_ active: Bool) {
-        isForegroundActive = active
     }
 
     func waitUntilAllowed(_ kind: ForegroundWorkKind, policy: ForegroundWorkPolicy) async -> Bool {

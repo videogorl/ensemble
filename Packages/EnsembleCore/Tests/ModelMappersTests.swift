@@ -170,59 +170,66 @@ final class ModelMappersTests: XCTestCase {
         ])
         let data = try XCTUnwrap(capabilities.persistenceData)
 
-        try await repository.batchUpsertArtists([
-            ArtistUpsertInput(
-                ratingKey: "artist",
-                key: "/artist",
-                name: "Artist",
-                summary: nil,
-                thumbPath: nil,
-                artPath: nil,
-                dateAdded: nil,
-                dateModified: nil,
-                actionCapabilitiesData: data
-            )
-        ], sourceCompositeKey: sourceKey)
-        try await repository.batchUpsertAlbums([
-            AlbumUpsertInput(
-                ratingKey: "album",
-                key: "/album",
-                title: "Album",
-                artistName: "Artist",
-                albumArtist: "Artist",
-                artistRatingKey: nil,
-                summary: nil,
-                thumbPath: nil,
-                artPath: nil,
-                year: nil,
-                trackCount: 1,
-                dateAdded: nil,
-                dateModified: nil,
-                rating: nil,
-                actionCapabilitiesData: data
-            )
-        ], sourceCompositeKey: sourceKey)
-        try await repository.batchUpsertTracks([
-            TrackUpsertInput(
-                ratingKey: "track",
-                key: "/track",
-                title: "Track",
-                artistName: "Artist",
-                albumName: "Album",
-                albumRatingKey: nil,
-                trackNumber: 1,
-                discNumber: 1,
-                duration: 180_000,
-                thumbPath: nil,
-                streamKey: nil,
-                dateAdded: nil,
-                dateModified: nil,
-                lastPlayed: nil,
-                rating: nil,
-                playCount: nil,
-                actionCapabilitiesData: data
-            )
-        ], sourceCompositeKey: sourceKey)
+        func upsertItems(capabilitiesData: Data) async throws {
+            try await repository.batchUpsertArtists(
+                [
+                    ArtistUpsertInput(
+                        ratingKey: "artist",
+                        key: "/artist",
+                        name: "Artist",
+                        summary: nil,
+                        thumbPath: nil,
+                        artPath: nil,
+                        dateAdded: nil,
+                        dateModified: nil,
+                        actionCapabilitiesData: capabilitiesData
+                    )
+                ], sourceCompositeKey: sourceKey)
+            try await repository.batchUpsertAlbums(
+                [
+                    AlbumUpsertInput(
+                        ratingKey: "album",
+                        key: "/album",
+                        title: "Album",
+                        artistName: "Artist",
+                        albumArtist: "Artist",
+                        artistRatingKey: nil,
+                        summary: nil,
+                        thumbPath: nil,
+                        artPath: nil,
+                        year: nil,
+                        trackCount: 1,
+                        dateAdded: nil,
+                        dateModified: nil,
+                        rating: nil,
+                        actionCapabilitiesData: capabilitiesData
+                    )
+                ], sourceCompositeKey: sourceKey)
+            try await repository.batchUpsertTracks(
+                [
+                    TrackUpsertInput(
+                        ratingKey: "track",
+                        key: "/track",
+                        title: "Track",
+                        artistName: "Artist",
+                        albumName: "Album",
+                        albumRatingKey: nil,
+                        trackNumber: 1,
+                        discNumber: 1,
+                        duration: 180_000,
+                        thumbPath: nil,
+                        streamKey: nil,
+                        dateAdded: nil,
+                        dateModified: nil,
+                        lastPlayed: nil,
+                        rating: nil,
+                        playCount: nil,
+                        actionCapabilitiesData: capabilitiesData
+                    )
+                ], sourceCompositeKey: sourceKey)
+        }
+
+        try await upsertItems(capabilitiesData: data)
 
         let fetchedArtist = try await repository.fetchArtist(ratingKey: "artist", sourceCompositeKey: sourceKey)
         let fetchedAlbum = try await repository.fetchAlbum(ratingKey: "album", sourceCompositeKey: sourceKey)
@@ -237,59 +244,7 @@ final class ModelMappersTests: XCTestCase {
 
         let emptyCapabilities = MusicItemActionCapabilities([:])
         let emptyData = try XCTUnwrap(emptyCapabilities.persistenceData)
-        try await repository.batchUpsertArtists([
-            ArtistUpsertInput(
-                ratingKey: "artist",
-                key: "/artist",
-                name: "Artist",
-                summary: nil,
-                thumbPath: nil,
-                artPath: nil,
-                dateAdded: nil,
-                dateModified: nil,
-                actionCapabilitiesData: emptyData
-            )
-        ], sourceCompositeKey: sourceKey)
-        try await repository.batchUpsertAlbums([
-            AlbumUpsertInput(
-                ratingKey: "album",
-                key: "/album",
-                title: "Album",
-                artistName: "Artist",
-                albumArtist: "Artist",
-                artistRatingKey: nil,
-                summary: nil,
-                thumbPath: nil,
-                artPath: nil,
-                year: nil,
-                trackCount: 1,
-                dateAdded: nil,
-                dateModified: nil,
-                rating: nil,
-                actionCapabilitiesData: emptyData
-            )
-        ], sourceCompositeKey: sourceKey)
-        try await repository.batchUpsertTracks([
-            TrackUpsertInput(
-                ratingKey: "track",
-                key: "/track",
-                title: "Track",
-                artistName: "Artist",
-                albumName: "Album",
-                albumRatingKey: nil,
-                trackNumber: 1,
-                discNumber: 1,
-                duration: 180_000,
-                thumbPath: nil,
-                streamKey: nil,
-                dateAdded: nil,
-                dateModified: nil,
-                lastPlayed: nil,
-                rating: nil,
-                playCount: nil,
-                actionCapabilitiesData: emptyData
-            )
-        ], sourceCompositeKey: sourceKey)
+        try await upsertItems(capabilitiesData: emptyData)
 
         let clearedArtist = try await repository.fetchArtist(ratingKey: "artist", sourceCompositeKey: sourceKey)
         let clearedAlbum = try await repository.fetchAlbum(ratingKey: "album", sourceCompositeKey: sourceKey)

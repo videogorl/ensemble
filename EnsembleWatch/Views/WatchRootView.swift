@@ -3,13 +3,10 @@ import EnsembleDesignTokens
 import EnsemblePlex
 import EnsembleWatchCore
 import Foundation
-import OSLog
 import SwiftUI
 import WatchKit
-#if canImport(UIKit)
 import CoreGraphics
 import UIKit
-#endif
 
 struct WatchRootView: View {
     @Environment(\.scenePhase) private var scenePhase
@@ -540,13 +537,6 @@ private struct WatchPersonalizationView: View {
     }
 }
 
-#if DEBUG
-/// Simulator measurements (`log stream --predicate 'category == "probe"'`).
-enum WatchProbe {
-    static let logger = Logger(subsystem: "com.videogorl.ensemble.watchkitapp", category: "probe")
-}
-#endif
-
 private struct WatchCategoryView: View {
     @EnvironmentObject private var experience: WatchExperienceModel
     /// Read on tap only: observing it would redraw every song on each iPhone update (about once a second).
@@ -619,13 +609,7 @@ private struct WatchCategoryView: View {
     }
 
     private var songList: some View {
-        #if DEBUG
-        let probeStart = Date()
-        #endif
         let sections = songSections
-        #if DEBUG
-        WatchProbe.logger.debug("songs rebuild count=\(sections.reduce(0) { $0 + $1.tracks.count }, privacy: .public) ms=\(Int(Date().timeIntervalSince(probeStart) * 1000), privacy: .public)")
-        #endif
         let collection = songCollection
         return List {
             if sections.isEmpty {
@@ -803,18 +787,14 @@ private struct WatchCategoryView: View {
     }
 
     private var items: [EnsembleMediaSummary] {
-        guard let snapshot = experience.catalogSnapshot else { return [] }
+        guard experience.catalogSnapshot != nil else { return [] }
         switch category {
-        case .songs, .favorites:
-            return snapshot.tracks.map(\.summary)
-        case .genres:
+        case .songs, .favorites, .genres, .playlists:
             return []
         case .albums:
             return experience.libraryAlbums
         case .artists:
             return experience.libraryArtists
-        case .playlists:
-            return snapshot.playlists
         case .hidden:
             return experience.hiddenItems
         case .recentlyAdded:
@@ -1201,27 +1181,12 @@ private enum WatchTrackCollectionSource {
     case artistAlbum(WatchArtistAlbumSummary)
 }
 
-private enum WatchMediaActionTarget: Identifiable {
+private enum WatchMediaActionTarget {
     case media(EnsembleMediaSummary)
     case playlistGroup(WatchPlaylistGroup)
     case genre(EnsembleGenreSummary)
     case artistAlbum(WatchArtistAlbumSummary)
     case track(EnsembleTrack)
-
-    var id: String {
-        switch self {
-        case .media(let item):
-            return "media:\(item.id)"
-        case .playlistGroup(let group):
-            return "playlistGroup:\(group.id)"
-        case .genre(let genre):
-            return "genre:\(genre.sourceKey):\(genre.id)"
-        case .artistAlbum(let album):
-            return "artistAlbum:\(album.id)"
-        case .track(let track):
-            return "track:\(track.id)"
-        }
-    }
 
     var title: String {
         switch self {
@@ -1292,38 +1257,9 @@ private enum WatchMediaActionTarget: Identifiable {
                 )
             )
         case .track(let track):
-            guard let artistID = track.artistID,
-                  let artistTitle = track.artistName,
-                  !artistID.isEmpty,
-                  !artistTitle.isEmpty else {
-                return nil
-            }
-            return WatchMediaActionDestination(
-                item: EnsembleMediaSummary(
-                    id: artistID,
-                    kind: .artist,
-                    title: artistTitle,
-                    artworkPath: track.artworkPath,
-                    sourceKey: track.sourceKey
-                )
-            )
+            return Self.media(track.summary).artistDestination
         case .artistAlbum(let album):
-            guard let track = album.representativeTrack,
-                  let artistID = track.artistID,
-                  let artistTitle = track.artistName,
-                  !artistID.isEmpty,
-                  !artistTitle.isEmpty else {
-                return nil
-            }
-            return WatchMediaActionDestination(
-                item: EnsembleMediaSummary(
-                    id: artistID,
-                    kind: .artist,
-                    title: artistTitle,
-                    artworkPath: track.artworkPath,
-                    sourceKey: track.sourceKey
-                )
-            )
+            return album.representativeTrack.flatMap { Self.track($0).artistDestination }
         case .playlistGroup, .genre:
             return nil
         }
@@ -1478,7 +1414,12 @@ private enum WatchMediaActionTarget: Identifiable {
         var components = URLComponents()
         components.scheme = "https"
         components.host = "ensemble.videogorl.me"
-        components.path = "/media/v1/\(kind == .track ? "song" : kind.rawValue)/\(title)"
+        guard
+            let encodedTitle = title.addingPercentEncoding(
+                withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
+            )
+        else { return nil }
+        components.percentEncodedPath = "/media/v1/\(kind == .track ? "song" : kind.rawValue)/\(encodedTitle)"
         components.queryItems = [
             artistName.map { URLQueryItem(name: "artist", value: $0) },
             albumTitle.map { URLQueryItem(name: "album", value: $0) },
@@ -1547,12 +1488,6 @@ private enum WatchMediaActionTarget: Identifiable {
         } else {
             experience.play(tracks, shuffled: shuffled)
         }
-    }
-
-    @MainActor
-    func playRadio(in experience: WatchExperienceModel) async {
-        let tracks = await loadTracks(in: experience)
-        experience.playRadio(tracks)
     }
 }
 
@@ -1730,9 +1665,9 @@ private struct WatchMediaActionButtons: View {
                 } label: {
                     Label("Add to \(recent.title)", systemImage: descriptor.systemImage)
                 }
-            } else if let recent = experience.recentPlaylistTarget,
-                      !recent.isSmart,
-                      targetCanAddToPlaylist(target, with: recent) {
+            } else if experience.playbackTarget == .local,
+                let recent = experience.recentPlaylistTarget(for: target.sourceKeys)
+            {
                 Button {
                     Task {
                         let tracks = await target.loadTracks(in: experience)
@@ -1746,6 +1681,8 @@ private struct WatchMediaActionButtons: View {
             }
         case .favorite:
             if let track = target.trackForFavorite {
+                let isFavorite =
+                    experience.playbackTarget == .remote ? track.isFavorite == true : experience.isFavorite(track)
                 Button {
                     if experience.playbackTarget == .remote {
                         remoteSession.send(
@@ -1759,8 +1696,8 @@ private struct WatchMediaActionButtons: View {
                     didPerform()
                 } label: {
                     Label(
-                        track.isFavorite == true ? "Unfavorite" : descriptor.title,
-                        systemImage: track.isFavorite == true
+                        isFavorite ? "Unfavorite" : descriptor.title,
+                        systemImage: isFavorite
                             ? EnsembleDesign.Icon.favoriteRemove
                             : descriptor.systemImage
                     )
@@ -1874,15 +1811,6 @@ private struct WatchMediaActionButtons: View {
             .first
     }
 
-    private func targetCanAddToPlaylist(
-        _ target: WatchMediaActionTarget,
-        with playlist: EnsemblePlexPlaylistTarget
-    ) -> Bool {
-        target.sourceKeys.contains {
-            $0 == playlist.sourceKey || $0.hasPrefix(playlist.sourceKey + ":")
-        }
-    }
-
     private func isCompatible(_ track: EnsembleTrack, with playlist: EnsemblePlexPlaylistTarget) -> Bool {
         track.sourceKey == playlist.sourceKey || track.sourceKey.hasPrefix(playlist.sourceKey + ":")
     }
@@ -1904,9 +1832,7 @@ private struct WatchPlaylistPicker: View {
 
     var body: some View {
         List {
-            if let recent = experience.recentPlaylistTarget,
-               !recent.isSmart,
-               tracks.contains(where: { isCompatible($0, with: recent) }) {
+            if let recent = experience.recentPlaylistTarget(for: tracks.map(\.sourceKey)) {
                 Section("Recent") {
                     Button {
                         add(to: recent)
@@ -1927,7 +1853,7 @@ private struct WatchPlaylistPicker: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(target.title)
-                                Text(sourceTitle(for: target))
+                                Text(experience.playlistServerTitle(for: target.sourceKey))
                                     .font(.caption2)
                                     .foregroundStyle(EnsembleDesign.Color.secondaryText)
                             }
@@ -1978,10 +1904,6 @@ private struct WatchPlaylistPicker: View {
 
     private func isCompatible(_ track: EnsembleTrack, with target: EnsemblePlexPlaylistTarget) -> Bool {
         track.sourceKey == target.sourceKey || track.sourceKey.hasPrefix(target.sourceKey + ":")
-    }
-
-    private func sourceTitle(for target: EnsemblePlexPlaylistTarget) -> String {
-        target.sourceKey.split(separator: ":").last.map(String.init) ?? target.sourceKey
     }
 
     private var newPlaylistSourceKeys: [String] {
@@ -2077,6 +1999,7 @@ private struct WatchRemotePlaylistPicker: View {
 }
 
 private struct WatchNewPlaylistView: View {
+    @EnvironmentObject private var experience: WatchExperienceModel
     @Environment(\.dismiss) private var dismiss
     let sourceKeys: [String]
     let create: (String, String) async -> Bool
@@ -2092,7 +2015,7 @@ private struct WatchNewPlaylistView: View {
             if sourceKeys.count > 1 {
                 Picker("Source", selection: $selectedSourceKey) {
                     ForEach(sourceKeys, id: \.self) { sourceKey in
-                        Text(sourceTitle(sourceKey)).tag(sourceKey)
+                        Text(experience.playlistServerTitle(for: sourceKey)).tag(sourceKey)
                     }
                 }
             }
@@ -2119,10 +2042,6 @@ private struct WatchNewPlaylistView: View {
 
     private var sourceKey: String? {
         sourceKeys.contains(selectedSourceKey) ? selectedSourceKey : sourceKeys.first
-    }
-
-    private func sourceTitle(_ sourceKey: String) -> String {
-        sourceKey.split(separator: ":").last.map(String.init) ?? sourceKey
     }
 }
 
@@ -2444,11 +2363,6 @@ private struct WatchArtistAlbumSummary: Identifiable {
             artworkPath: representativeTrack?.artworkPath,
             sourceKey: sourceKey
         )
-    }
-
-    var subtitle: String {
-        let count = tracks.count
-        return count == 1 ? "1 track" : "\(count) tracks"
     }
 
     static func albums(
@@ -3115,10 +3029,7 @@ private struct WatchNowPlayingView: View {
         if experience.playbackTarget == .local {
             return !experience.canPlayNext
         }
-        guard remoteSession.isReachable, let snapshot = remoteSession.snapshot else { return true }
-        return snapshot.currentTrack == nil
-            || snapshot.currentQueueIndex >= snapshot.queueCount - 1
-            || remoteSession.isCommandInFlight
+        return !remoteSession.isReachable || !remoteSession.canPlayNext || remoteSession.isCommandInFlight
     }
 
     private var currentEmptyMessage: String {
@@ -3336,12 +3247,12 @@ private struct WatchPinArtworkFrame: View {
             let side = min(proxy.size.width, proxy.size.height)
 
             if item.kind == .artist {
-                artworkContent
+                WatchArtworkImage(url: artworkURL)
                     .frame(width: side, height: side)
                     .clipShape(Circle())
                     .background(Circle().fill(EnsembleDesign.Color.subtleFill))
             } else {
-                artworkContent
+                WatchArtworkImage(url: artworkURL)
                     .frame(width: side, height: side)
                     .clipShape(RoundedRectangle(cornerRadius: WatchPinsGrid.cornerRadius, style: .continuous))
                     .background(
@@ -3350,11 +3261,6 @@ private struct WatchPinArtworkFrame: View {
                     )
             }
         }
-    }
-
-    @ViewBuilder
-    private var artworkContent: some View {
-        WatchArtworkImage(url: artworkURL)
     }
 }
 
@@ -3540,16 +3446,5 @@ private enum WatchArtworkLoader {
         let result = UIImage(cgImage: output)
         blurredCache.setObject(result, forKey: cacheKey)
         return result
-    }
-}
-
-private extension EnsembleMediaKind {
-    var title: String {
-        switch self {
-        case .album: return "Album"
-        case .artist: return "Artist"
-        case .playlist: return "Playlist"
-        case .track: return "Track"
-        }
     }
 }

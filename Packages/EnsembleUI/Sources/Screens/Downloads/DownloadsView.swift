@@ -6,6 +6,7 @@ import SwiftUI
 public struct DownloadsView: View {
     @Environment(DependencyContainer.self) private var dependencies
     @State private var viewModel: DownloadsViewModel
+    @State private var screenID = UUID()
     private var settingsManager: SettingsManager { dependencies.settingsManager }
     @State private var showTemporaryResumeConfirmation = false
     @State private var temporaryResumeReason: QueueStatusReason = .idle
@@ -39,6 +40,8 @@ public struct DownloadsView: View {
                 queueControlButton
             }
         }
+        .onAppear { viewModel.setVisible(true, screenID: screenID) }
+        .onDisappear { viewModel.setVisible(false, screenID: screenID) }
         .task {
             viewModel.start()
             await viewModel.refresh()
@@ -86,7 +89,6 @@ public struct DownloadsView: View {
                 Text("Toggle to enable entire libraries for offline playback. Tap a row to see downloaded tracks.")
             }
 
-            // Pending Changes entry — only when there are queued mutations
             if viewModel.pendingMutationCount > 0 {
                 Section {
                     NavigationLink {
@@ -104,7 +106,6 @@ public struct DownloadsView: View {
                 } else {
                     ForEach(viewModel.items) { item in
                         if let progress = viewModel.removalInProgress[item.key] {
-                            // Show removal progress indicator instead of normal row
                             RemovalProgressRow(progress: progress)
                         } else {
                             targetRow(for: item)
@@ -219,7 +220,7 @@ public struct DownloadsView: View {
                 .labelsHidden()
                 .accessibilityLabel(libraryDownloadToggleLabel(for: library))
                 .accessibilityValue(libraryDownloadToggleValue(for: library))
-                .accessibilityHint(libraryDownloadToggleHint(for: library))
+                .accessibilityHint(String("Enables or removes offline downloads for this library."))
                 .disabled(viewModel.libraryTogglesInProgress.contains(library.sourceCompositeKey))
             }
         }
@@ -292,7 +293,6 @@ public struct DownloadsView: View {
         // The visible row uses a ZStack overlay so the toggle stays interactive
         // while tapping anywhere else navigates.
         ZStack(alignment: .trailing) {
-            // Invisible NavigationLink fills the row for tap-to-navigate
             NavigationLink {
                 LibraryDownloadDetailView(
                     sourceCompositeKey: library.sourceCompositeKey,
@@ -327,7 +327,7 @@ public struct DownloadsView: View {
                 .labelsHidden()
                 .accessibilityLabel(libraryDownloadToggleLabel(for: library))
                 .accessibilityValue(libraryDownloadToggleValue(for: library))
-                .accessibilityHint(libraryDownloadToggleHint(for: library))
+                .accessibilityHint(String("Enables or removes offline downloads for this library."))
                 .disabled(viewModel.libraryTogglesInProgress.contains(library.sourceCompositeKey))
 
                 // Manual chevron since the hidden NavigationLink won't render one
@@ -342,7 +342,6 @@ public struct DownloadsView: View {
     private func libraryRowLabel(for library: LibraryDownloadSummary) -> some View {
         VStack(alignment: .leading, spacing: EnsembleScaffold.UtilityRow.inlineSpacing) {
             HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
-                // Library icon
                 Image(systemName: EnsembleDesign.Icon.libraryBuilding)
                     .font(EnsembleDesign.Typography.detailSubtitle)
                     .foregroundColor(EnsembleDesign.Color.accent)
@@ -365,13 +364,11 @@ public struct DownloadsView: View {
                             .lineLimit(1)
                     }
 
-                    // Track count line
                     Text(libraryTrackCountText(for: library))
                         .font(EnsembleDesign.Typography.rowSecondary)
                         .foregroundColor(EnsembleDesign.Color.secondaryText)
                         .lineLimit(1)
 
-                    // Size line
                     Text(librarySizeText(for: library))
                         .font(EnsembleDesign.Typography.rowSecondary)
                         .foregroundColor(EnsembleDesign.Color.secondaryText)
@@ -380,7 +377,6 @@ public struct DownloadsView: View {
                 }
             }
 
-            // Toggle-in-progress spinner
             if viewModel.libraryTogglesInProgress.contains(library.sourceCompositeKey) {
                 HStack(spacing: EnsembleScaffold.UtilityRow.rowSpacing) {
                     ProgressView()
@@ -401,10 +397,11 @@ public struct DownloadsView: View {
     }
 
     private func libraryTrackCountText(for library: LibraryDownloadSummary) -> String {
+        let total = "\(library.totalTrackCount) \(trackLabel(for: library.totalTrackCount))"
         if library.downloadedTrackCount > 0 {
-            return "\(library.downloadedTrackCount) of \(library.totalTrackCount) tracks downloaded"
+            return "\(library.downloadedTrackCount) of \(total) downloaded"
         }
-        return "\(library.totalTrackCount) tracks"
+        return total
     }
 
     private func librarySizeText(for library: LibraryDownloadSummary) -> String {
@@ -444,10 +441,6 @@ public struct DownloadsView: View {
 
     private func libraryDownloadToggleValue(for library: LibraryDownloadSummary) -> String {
         viewModel.isLibraryEnabled(sourceCompositeKey: library.sourceCompositeKey) ? "On" : "Off"
-    }
-
-    private func libraryDownloadToggleHint(for library: LibraryDownloadSummary) -> String {
-        "Enables or removes offline downloads for this library."
     }
 
     // MARK: - Target Rows
@@ -580,9 +573,9 @@ private struct DownloadedItemRow: View {
 
                 Spacer()
 
-                Text(statusText)
+                Text(item.status.downloadStatusLabel)
                     .font(EnsembleDesign.Typography.rowSecondary)
-                    .foregroundColor(statusColor)
+                    .foregroundColor(item.status.downloadStatusColor)
             }
 
             if item.totalTrackCount > 0 && item.status != .completed {
@@ -616,38 +609,6 @@ private struct DownloadedItemRow: View {
         return "0 tracks \u{2022} \(size)"
     }
 
-    private func trackLabel(for count: Int) -> String {
-        count == 1 ? "track" : "tracks"
-    }
-
-    private var statusText: String {
-        switch item.status {
-        case .pending:
-            return "Queued"
-        case .downloading:
-            return "Downloading"
-        case .completed:
-            return "Downloaded"
-        case .paused:
-            return "Paused"
-        case .failed:
-            return "Failed"
-        }
-    }
-
-    private var statusColor: Color {
-        switch item.status {
-        case .failed:
-            return EnsembleDesign.Color.destructive
-        case .downloading:
-            return EnsembleDesign.Color.accent
-        case .paused:
-            return EnsembleDesign.Color.warning
-        case .pending, .completed:
-            return EnsembleDesign.Color.secondaryText
-        }
-    }
-
     private var artworkIdentity: ArtworkRequest.Identity? {
         guard let kind = ArtworkRequest.Identity.Kind(item.kind) else { return nil }
         return ArtworkRequest.Identity(
@@ -657,6 +618,10 @@ private struct DownloadedItemRow: View {
         )
     }
 
+}
+
+private func trackLabel(for count: Int) -> String {
+    count == 1 ? "track" : "tracks"
 }
 
 /// Shows a spinner + progress bar while a target is being removed

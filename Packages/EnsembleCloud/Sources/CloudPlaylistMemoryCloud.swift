@@ -13,18 +13,13 @@ public actor CloudPlaylistMemoryCloud {
     /// older read conflicts. Here the tag is this field on the root, which every read carries.
     private static let tagField = "memoryTag"
 
-    private struct Member {
-        var access: CloudPlaylistAccess
-        var since: Int
-    }
-
     private struct Zone {
         /// Keyed by the owner's view of each record ID.
         var records: [CKRecord.ID: (record: CKRecord, changed: Int)] = [:]
         var deletedRecords: [CKRecord.ID: Int] = [:]
         var changed = 0
         var shareChanged = 0
-        var members: [String: Member] = [:]
+        var members: [String: CloudPlaylistAccess] = [:]
     }
 
     private struct ZoneKey: Hashable {
@@ -95,11 +90,12 @@ public actor CloudPlaylistMemoryCloud {
         let id = CloudPlaylistID(uuid: UUID())
         users[user, default: User()].zones[id.zoneName] = Zone(changed: tick())
         let root = CKRecord(recordType: CloudPlaylistRecord.rootType, recordID: Self.recordID(CloudPlaylistRecord.rootName, id.zoneName, owner: user))
-        Self.setFields(CloudPlaylistRecord.fields(of: CloudPlaylistRoot(title: title, createdAt: Date())), on: root)
+        CloudPlaylistStore.setFields(
+            CloudPlaylistRecord.fields(of: CloudPlaylistRoot(title: title, createdAt: Date())), on: root)
         store(root, owner: user)
         for item in CloudPlaylistItem.stamped(items, from: Date()) {
             let record = CKRecord(recordType: CloudPlaylistRecord.itemType, recordID: Self.recordID(UUID().uuidString, id.zoneName, owner: user))
-            Self.setFields(CloudPlaylistRecord.fields(of: item), on: record)
+            CloudPlaylistStore.setFields(CloudPlaylistRecord.fields(of: item), on: record)
             record.setParent(Self.recordID(CloudPlaylistRecord.rootName, id.zoneName, owner: user))
             store(record, owner: user)
             bumpRootTag(ZoneKey(owner: user, zone: id.zoneName))
@@ -121,7 +117,7 @@ public actor CloudPlaylistMemoryCloud {
             bumpRootTag(key)
         }
         let at = tick()
-        users[key.owner]?.zones[key.zone]?.members[user] = Member(access: access == .view ? .view : .edit, since: at)
+        users[key.owner]?.zones[key.zone]?.members[user] = access == .view ? .view : .edit
         // Joining again after being removed: the old deletion no longer applies.
         users[user, default: User()].sharedGone[key] = nil
         users[key.owner]?.zones[key.zone]?.changed = at
@@ -148,7 +144,7 @@ public actor CloudPlaylistMemoryCloud {
         guard let key = zone(titled: title, for: user) else { throw CKError(.zoneNotFound) }
         let records = CloudPlaylistItem.stamped(items, from: Date()).map { item -> CKRecord in
             let record = CKRecord(recordType: CloudPlaylistRecord.itemType, recordID: Self.recordID(UUID().uuidString, key.zone, owner: key.owner))
-            Self.setFields(CloudPlaylistRecord.fields(of: item), on: record)
+            CloudPlaylistStore.setFields(CloudPlaylistRecord.fields(of: item), on: record)
             record.setParent(view(Self.recordID(CloudPlaylistRecord.rootName, key.zone, owner: key.owner), of: key, as: user))
             return record
         }
@@ -218,7 +214,7 @@ public actor CloudPlaylistMemoryCloud {
 
     private func access(_ key: ZoneKey, as viewer: String) -> CloudPlaylistAccess? {
         guard let zone = users[key.owner]?.zones[key.zone] else { return nil }
-        return key.owner == viewer ? .owner : zone.members[viewer]?.access
+        return key.owner == viewer ? .owner : zone.members[viewer]
     }
 
     private func zone(titled title: String, for viewer: String) -> ZoneKey? {
@@ -246,7 +242,8 @@ public actor CloudPlaylistMemoryCloud {
         if key.owner == viewer {
             return CloudPlaylistShareInfo(access: .owner, sharedWith: zone.members.count, ownerName: key.owner, recordName: recordID.recordName)
         }
-        return CloudPlaylistShareInfo(access: zone.members[viewer]?.access ?? .view, sharedWith: zone.members.count - 1,
+        return CloudPlaylistShareInfo(
+            access: zone.members[viewer] ?? .view, sharedWith: zone.members.count - 1,
                                       ownerName: key.owner, recordName: recordID.recordName)
     }
 
@@ -472,16 +469,5 @@ public actor CloudPlaylistMemoryCloud {
         CKRecord.ID(recordName: name, zoneID: CKRecordZone.ID(zoneName: zone, ownerName: owner))
     }
 
-    private static func setFields(_ fields: [String: any Sendable], on record: CKRecord) {
-        for (key, value) in fields {
-            switch value {
-            case let value as String: record[key] = value
-            case let value as Date: record[key] = value
-            case let value as Int64: record[key] = value
-                case let value as Double: record[key] = value
-            default: break
-            }
-        }
-    }
 }
 #endif

@@ -5,11 +5,6 @@ import XCTest
 @testable import EnsemblePersistence
 
 final class LibraryRepositoryTests: XCTestCase {
-    func testCoreDataStackInitializationWithInMemoryStore() throws {
-        let stack = CoreDataStack.inMemory()
-        XCTAssertNotNil(stack.viewContext)
-    }
-
     func testArtworkInvalidationBufferScopesSourcesAndLetsRemovalDominate() {
         let buffer = ArtworkInvalidationBuffer()
         let sourceA = "plex:account:server:library-a"
@@ -610,7 +605,7 @@ final class LibraryRepositoryTests: XCTestCase {
         let sourceKey = "appleMusic:device:system:library"
         let ratingKey = "signed-\(UUID().uuidString)"
         let artworkURL = ArtworkDownloadManager.artworkFileURL(ratingKey: ratingKey, type: .playlist, sourceCompositeKey: sourceKey)
-        let identityURL = artworkURL.deletingPathExtension().appendingPathExtension("identity.json")
+        let identityURL = ArtworkDownloadManager.identityURL(for: artworkURL)
         defer { [artworkURL, identityURL].forEach { try? FileManager.default.removeItem(at: $0) } }
         func url(_ image: String, _ signature: String) -> String {
             "https://b.s3.amazonaws.com/\(image).jpg?X-Amz-Date=\(signature)&X-Amz-Signature=\(signature)"
@@ -643,9 +638,7 @@ final class LibraryRepositoryTests: XCTestCase {
                 type: type,
                 sourceCompositeKey: sourceKey
             )
-            let identityURL = artworkURL
-                .deletingPathExtension()
-                .appendingPathExtension("identity.json")
+            let identityURL = ArtworkDownloadManager.identityURL(for: artworkURL)
             cleanupURLs.append(contentsOf: [artworkURL, identityURL])
 
             let sourcePath = "/library/metadata/\(ratingKey)/thumb/1000"
@@ -697,9 +690,7 @@ final class LibraryRepositoryTests: XCTestCase {
             type: .album,
             sourceCompositeKey: sourceKey
         )
-        let identityURL = artworkURL
-            .deletingPathExtension()
-            .appendingPathExtension("identity.json")
+        let identityURL = ArtworkDownloadManager.identityURL(for: artworkURL)
         defer {
             try? FileManager.default.removeItem(at: artworkURL)
             try? FileManager.default.removeItem(at: identityURL)
@@ -791,9 +782,7 @@ final class LibraryRepositoryTests: XCTestCase {
             type: .album,
             sourceCompositeKey: sourceKey
         )
-        let identityURL = artworkURL
-            .deletingPathExtension()
-            .appendingPathExtension("identity.json")
+        let identityURL = ArtworkDownloadManager.identityURL(for: artworkURL)
         defer {
             try? FileManager.default.removeItem(at: artworkURL)
             try? FileManager.default.removeItem(at: identityURL)
@@ -934,9 +923,7 @@ final class LibraryRepositoryTests: XCTestCase {
             type: .artist,
             sourceCompositeKey: sourceKey
         )
-        let identityURL = artworkURL
-            .deletingPathExtension()
-            .appendingPathExtension("identity.json")
+        let identityURL = ArtworkDownloadManager.identityURL(for: artworkURL)
         defer {
             try? FileManager.default.removeItem(at: artworkURL)
             try? FileManager.default.removeItem(at: identityURL)
@@ -1346,6 +1333,27 @@ final class LibraryRepositoryTests: XCTestCase {
         XCTAssertEqual(Set(sourceAArtists.map(\.ratingKey)), ["artist-a", "artist-shared"])
         XCTAssertEqual(Set(sourceAAlbums.compactMap(\.sourceCompositeKey)), [sourceA])
         XCTAssertEqual(Set(sourceAAlbums.map(\.ratingKey)), ["album-a", "album-shared"])
+    }
+
+    func testAlbumsByYearMatchTheFullFetchFilteredToThatYear() async throws {
+        let repository = LibraryRepository(coreDataStack: .inMemory())
+        for (source, years) in [
+            ("plex/account/server/library-a", [2023, 2024]),
+            ("plex/account/server/library-b", [2024, 2024]),
+        ] {
+            try await repository.batchUpsertAlbums(
+                years.enumerated().map { index, year in
+                    makeAlbumInput(ratingKey: "album-\(index)", thumbPath: nil, dateModified: nil, year: year)
+                },
+                sourceCompositeKey: source
+            )
+        }
+
+        let expected = try await repository.fetchAlbums().filter { $0.year == 2024 }.map(\.objectID)
+        let albums = try await repository.fetchAlbums(year: 2024).map(\.objectID)
+
+        XCTAssertEqual(albums.count, 3)
+        XCTAssertEqual(albums, expected)
     }
 
     func testLibraryMetadataCountsUseDirectSourceScope() async throws {
@@ -1899,7 +1907,8 @@ final class LibraryRepositoryTests: XCTestCase {
         releaseFormat: String? = nil,
         updatesReleaseFormat: Bool = false,
         updatesDateAdded: Bool = false,
-        actionCapabilitiesData: Data? = nil
+        actionCapabilitiesData: Data? = nil,
+        year: Int = 2024
     ) -> AlbumUpsertInput {
         AlbumUpsertInput(
             ratingKey: ratingKey,
@@ -1911,7 +1920,7 @@ final class LibraryRepositoryTests: XCTestCase {
             summary: nil,
             thumbPath: thumbPath,
             artPath: nil,
-            year: 2024,
+            year: year,
             trackCount: trackCount,
             dateAdded: dateAdded,
             dateModified: dateModified,

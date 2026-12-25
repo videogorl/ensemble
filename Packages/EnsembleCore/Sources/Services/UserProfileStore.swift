@@ -1,7 +1,6 @@
 import EnsembleSupport
 import Foundation
 import Observation
-import Combine
 #if canImport(UIKit)
 import UIKit
 #elseif canImport(AppKit)
@@ -19,23 +18,18 @@ public final class UserProfileStore {
 
     // MARK: - File Paths
 
-    /// Base directory for profile data
     private let profileDirectory: URL
 
-    /// Path to the JSON profile metadata file
     private var profileJSONURL: URL {
         profileDirectory.appendingPathComponent("profile.json")
     }
 
-    /// Path to the avatar image file
     private var avatarImageURL: URL {
         profileDirectory.appendingPathComponent("avatar.jpg")
     }
 
-    /// Maximum avatar dimension (width and height)
     private static let avatarMaxSize: CGFloat = 400
 
-    /// JPEG compression quality for avatar
     private static let avatarCompressionQuality: CGFloat = 0.8
 
     // MARK: - Callbacks
@@ -52,17 +46,14 @@ public final class UserProfileStore {
     init(profileDirectory: URL) {
         self.profileDirectory = profileDirectory
 
-        // Load existing profile or create empty one
         profile = UserProfile()
 
-        // Ensure directory exists and load profile
         createDirectoryIfNeeded()
         loadProfile()
     }
 
     // MARK: - Public API
 
-    /// Update the user's display name
     public func updateName(_ name: String?) {
         let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalName = (trimmed?.isEmpty == true) ? nil : trimmed
@@ -90,7 +81,6 @@ public final class UserProfileStore {
         }
     }
 
-    /// Remove the profile image
     public func clearProfileImage() {
         guard profile.profileImagePath != nil else { return }
 
@@ -129,7 +119,6 @@ public final class UserProfileStore {
         profile.displayName = remoteProfile.displayName
         profile.lastModified = remoteProfile.lastModified
 
-        // Update image if provided
         if let imageData = imageData {
             if let processed = Self.processImageData(imageData) {
                 try? processed.write(to: avatarImageURL)
@@ -180,22 +169,30 @@ public final class UserProfileStore {
         }
     }
 
+    private static func avatarCropRect(for imageSize: CGSize, canvas: CGSize) -> CGRect {
+        let scale = max(canvas.width / imageSize.width, canvas.height / imageSize.height)
+        let width = imageSize.width * scale
+        let height = imageSize.height * scale
+        return CGRect(x: (canvas.width - width) / 2, y: (canvas.height - height) / 2, width: width, height: height)
+    }
+
     /// Resize and compress image data to a square JPEG thumbnail
     private static func processImageData(_ data: Data) -> Data? {
         #if canImport(UIKit)
-        guard let image = UIImage(data: data) else { return nil }
+        guard let image = UIImage(data: data), image.size.width > 0, image.size.height > 0 else { return nil }
         let size = CGSize(width: avatarMaxSize, height: avatarMaxSize)
         let renderer = UIGraphicsImageRenderer(size: size)
         let resized = renderer.image { _ in
-            image.draw(in: CGRect(origin: .zero, size: size))
+            image.draw(in: avatarCropRect(for: image.size, canvas: size))
         }
         return resized.jpegData(compressionQuality: avatarCompressionQuality)
         #elseif canImport(AppKit)
-        guard let nsImage = NSImage(data: data) else { return nil }
+        guard let nsImage = NSImage(data: data), nsImage.size.width > 0, nsImage.size.height > 0 else { return nil }
         let size = NSSize(width: avatarMaxSize, height: avatarMaxSize)
         let resized = NSImage(size: size)
         resized.lockFocus()
-        nsImage.draw(in: NSRect(origin: .zero, size: size),
+        nsImage.draw(
+            in: avatarCropRect(for: nsImage.size, canvas: size),
                      from: NSRect(origin: .zero, size: nsImage.size),
                      operation: .copy,
                      fraction: 1.0)

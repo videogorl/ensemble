@@ -678,11 +678,12 @@ final class DownloadManagerTests: XCTestCase {
             fileSize: 1,
             quality: "high"
         )
-        try await updateDownloads(in: stack) { context in
+        try await stack.performViewContext { context in
             let valid = try XCTUnwrap(context.existingObject(with: validDownload.objectID) as? CDDownload)
             valid.filePath = validURL.path
             valid.fileSize = 0
             valid.track?.localFilePath = nil
+            if context.hasChanges { try context.save() }
         }
 
         _ = try await downloadManager.fetchDownloads()
@@ -705,26 +706,6 @@ final class DownloadManagerTests: XCTestCase {
         XCTAssertEqual(healedMissing.downloadStatus, .failed)
         XCTAssertEqual(healedMissing.progress, 0)
         XCTAssertNil(healedMissing.track?.localFilePath)
-    }
-
-    private func updateDownloads(
-        in stack: CoreDataStack,
-        _ update: @escaping (NSManagedObjectContext) throws -> Void
-    ) async throws {
-        try await withCheckedThrowingContinuation { continuation in
-            let context = stack.viewContext
-            context.perform {
-                do {
-                    try update(context)
-                    if context.hasChanges {
-                        try context.save()
-                    }
-                    continuation.resume()
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
-        }
     }
 
     private func seedTrack(

@@ -59,7 +59,7 @@ final class DisplayPlaylistResolvedTracksTests: XCTestCase {
         repository.playlists["source-b|playlist-2"] = makeCachedPlaylist(second, trackIDs: ["b1", "b2"], context: context)
 
         let playlist = DisplayPlaylist.merged(title: "Mix", isSmart: false, playlists: [first, second])
-        let tracks = try await playlist.resolvedTracks(using: repository)
+        let (tracks, _) = try await playlist.resolvedTracksWithOrigins(using: repository)
 
         XCTAssertEqual(tracks.map(\.id), ["a1", "b1", "a2", "b2"])
         XCTAssertEqual(repository.fetchPlaylistBodiesCalls.count, 1)
@@ -90,7 +90,8 @@ final class DisplayPlaylistResolvedTracksTests: XCTestCase {
         repository.playlists["source-b|playlist-2"] = cachedSecond
 
         let expected = DisplayPlaylist.interleave([cachedFirst, cachedSecond].map { $0.tracksArray.map { Track(from: $0) } })
-        let tracks = try await DisplayPlaylist.resolvedTracks(for: [first, second], using: repository)
+        let (tracks, _) = try await DisplayPlaylist.resolvedTracksWithOrigins(
+            for: [first, second], title: first.title, using: repository)
         let items = try await DisplayPlaylist.resolvedItems(for: [first, second], using: repository)
 
         XCTAssertEqual(tracks.map(\.id), expected.map(\.id))
@@ -104,8 +105,9 @@ final class DisplayPlaylistResolvedTracksTests: XCTestCase {
         let repository = PlaylistRepositoryMock()
         repository.playlists["|playlist-legacy"] = makeCachedPlaylist(playlist, trackIDs: ["legacy-1"], context: context)
 
-        let tracks = try await DisplayPlaylist.resolvedTracks(
+        let (tracks, _) = try await DisplayPlaylist.resolvedTracksWithOrigins(
             for: [playlist],
+            title: playlist.title,
             using: repository
         )
 

@@ -36,7 +36,7 @@ public struct MediaShelf<Content: View>: View {
                 .scrollTargetLayout()
             }
             .scrollIndicators(.hidden)
-            .scrollContentBackground(.hidden)
+            .modifier(ClearScrollContentBackgroundModifier())
             .contentMargins(.horizontal, EnsembleScaffold.MediaCard.pageMargin, for: .scrollContent)
             .fixedSize(horizontal: false, vertical: true)
             .environment(\.mediaCardLayout, .shelf)

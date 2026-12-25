@@ -11,10 +11,6 @@ public struct PlaylistBatchMutationResult {
     public let failedSourceKeys: [String]
     public let resultToast: ToastPayload
 
-    public var completedAll: Bool {
-        succeededCount == totalCount
-    }
-
     public init(
         succeededCount: Int,
         totalCount: Int,
@@ -107,12 +103,12 @@ extension MutationCoordinator {
             throw PlaylistMutationError.emptySelection
         }
 
-        let outcome = try await enqueuePlaylistAddOptimistically(tracks, playlist: playlist)
+        let (outcome, count) = try await enqueuePlaylistAddWithCount(tracks, playlist: playlist)
         return (
             outcome: outcome,
             toast: optimisticAddToast(
                 playlist: playlist,
-                addedCount: tracks.count,
+                addedCount: count,
                 outcome: outcome,
                 openPlaylist: openPlaylist
             )
@@ -227,19 +223,11 @@ extension MutationCoordinator {
         error: Error,
         scope: PlaylistMutationToastScope = .playlist
     ) -> ToastPayload {
-        renameFailureToast(playlist: playlist, errorMessage: error.localizedDescription, scope: scope)
-    }
-
-    public func renameFailureToast(
-        playlist: Playlist,
-        errorMessage: String?,
-        scope: PlaylistMutationToastScope = .playlist
-    ) -> ToastPayload {
         ToastPayload(
             style: .error,
             iconSystemName: PlaylistIcon.failure,
             title: "Could not rename playlist",
-            message: errorMessage ?? "Try again later.",
+            message: error.localizedDescription,
             dedupeKey: dedupeKey(scope: scope, action: "rename", state: "error", playlistID: playlist.sourceScopedID)
         )
     }
@@ -269,25 +257,11 @@ extension MutationCoordinator {
         return (
             outcome: outcome,
             successToast: ToastPayload(
-                style: .success,
-                iconSystemName: PlaylistIcon.success,
-                title: "Deleted \(playlist.title)",
+                style: outcome == .queued ? .info : .success,
+                iconSystemName: outcome == .queued ? PlaylistIcon.queued : PlaylistIcon.success,
+                title: outcome == .queued ? "Delete queued — will sync when online" : "Deleted \(playlist.title)",
                 dedupeKey: dedupeKey(scope: scope, action: "delete", state: "success", playlistID: playlist.sourceScopedID)
             )
-        )
-    }
-
-    public func deleteFailureToast(
-        playlist: Playlist,
-        errorMessage: String?,
-        scope: PlaylistMutationToastScope = .playlist
-    ) -> ToastPayload {
-        ToastPayload(
-            style: .error,
-            iconSystemName: PlaylistIcon.failure,
-            title: "Could not delete \(playlist.title)",
-            message: errorMessage ?? "Try again later.",
-            dedupeKey: dedupeKey(scope: scope, action: "delete", state: "error", playlistID: playlist.sourceScopedID)
         )
     }
 
@@ -296,118 +270,12 @@ extension MutationCoordinator {
         error: Error,
         scope: PlaylistMutationToastScope = .playlist
     ) -> ToastPayload {
-        deleteFailureToast(playlist: playlist, errorMessage: error.localizedDescription, scope: scope)
-    }
-
-    public func beginRenameAll(
-        displayPlaylist: DisplayPlaylist,
-        to proposedTitle: String
-    ) -> (trimmedTitle: String, pendingToast: ToastPayload)? {
-        let trimmedTitle = proposedTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedTitle.isEmpty, !displayPlaylist.editablePlaylists.isEmpty else { return nil }
-
-        let count = displayPlaylist.editablePlaylists.count
-        return (
-            trimmedTitle: trimmedTitle,
-            pendingToast: ToastPayload(
-                style: .info,
-                iconSystemName: PlaylistIcon.edit,
-                title: "Renaming on \(count) source\(count == 1 ? "" : "s")...",
-                isPersistent: true,
-                dedupeKey: "merged-rename-\(displayPlaylist.id)",
-                showsActivityIndicator: true
-            )
-        )
-    }
-
-    public func finishRenameAll(
-        displayPlaylist: DisplayPlaylist,
-        trimmedTitle: String
-    ) async -> PlaylistBatchMutationResult {
-        var succeededCount = 0
-        for playlist in displayPlaylist.editablePlaylists {
-            do {
-                _ = try await renamePlaylist(playlist, to: trimmedTitle)
-                succeededCount += 1
-            } catch {
-                EnsembleLogger.debug("Merged playlist rename failed for \(playlist.sourceScopedID): \(error.localizedDescription)")
-            }
-        }
-
-        let totalCount = displayPlaylist.editablePlaylists.count
-        let style: ToastStyle
-        let icon: String
-        let title: String
-        let message: String?
-        if succeededCount == totalCount {
-            style = .success
-            icon = PlaylistIcon.editSuccess
-            title = "Renamed playlist"
-            message = nil
-        } else if succeededCount > 0 {
-            style = .warning
-            icon = PlaylistIcon.queued
-            title = "Renamed on \(succeededCount)/\(totalCount) sources"
-            message = "Some copies could not be renamed."
-        } else {
-            style = .error
-            icon = PlaylistIcon.failure
-            title = "Could not rename playlist"
-            message = "No copies were renamed."
-        }
-
-        return PlaylistBatchMutationResult(
-            succeededCount: succeededCount,
-            totalCount: totalCount,
-            resultToast: ToastPayload(
-                style: style,
-                iconSystemName: icon,
-                title: title,
-                message: message,
-                dedupeKey: "merged-rename-result-\(displayPlaylist.id)"
-            )
-        )
-    }
-
-    public func beginDeleteAll(displayPlaylist: DisplayPlaylist) -> ToastPayload? {
-        guard !displayPlaylist.deletablePlaylists.isEmpty else { return nil }
-
-        let count = displayPlaylist.deletablePlaylists.count
-        return ToastPayload(
-            style: .info,
-            iconSystemName: PlaylistIcon.delete,
-            title: "Deleting from \(count) source\(count == 1 ? "" : "s")...",
-            isPersistent: true,
-            dedupeKey: "merged-delete-\(displayPlaylist.id)",
-            showsActivityIndicator: true
-        )
-    }
-
-    public func finishDeleteAll(
-        displayPlaylist: DisplayPlaylist
-    ) async -> PlaylistBatchMutationResult {
-        var succeededCount = 0
-        for playlist in displayPlaylist.deletablePlaylists {
-            do {
-                _ = try await deletePlaylist(playlist)
-                succeededCount += 1
-            } catch {
-                EnsembleLogger.debug("Merged playlist delete failed for \(playlist.sourceScopedID): \(error.localizedDescription)")
-            }
-        }
-
-        let totalCount = displayPlaylist.deletablePlaylists.count
-        let completedAll = succeededCount == totalCount
-        return PlaylistBatchMutationResult(
-            succeededCount: succeededCount,
-            totalCount: totalCount,
-            resultToast: ToastPayload(
-                style: completedAll ? .success : .error,
-                iconSystemName: completedAll ? PlaylistIcon.success : PlaylistIcon.failure,
-                title: completedAll ? "Deleted \(displayPlaylist.title)" : "Could not delete all copies",
-                message: completedAll ? nil : "Deleted \(succeededCount)/\(totalCount) copies.",
-                dedupeKey: "merged-delete-result-\(displayPlaylist.id)"
-            )
+        ToastPayload(
+            style: .error,
+            iconSystemName: PlaylistIcon.failure,
+            title: "Could not delete \(playlist.title)",
+            message: error.localizedDescription,
+            dedupeKey: dedupeKey(scope: scope, action: "delete", state: "error", playlistID: playlist.sourceScopedID)
         )
     }
 

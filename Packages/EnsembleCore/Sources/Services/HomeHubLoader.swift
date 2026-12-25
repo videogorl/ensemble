@@ -1,54 +1,35 @@
 import Foundation
-import os.signpost
 
 /// Metadata describing how a home hub snapshot was resolved.
 public struct HomeHubSnapshotMetadata: Sendable {
-    public let currentSourceKey: String?
     public let currentSourceName: String
-    public let fetchTaskCount: Int
-    public let usedGlobalFallback: Bool
     public let networkFetchCompletedAt: Date?
-    public let cacheCreatedAt: Date?
     public let cacheFetchedAt: Date?
     public let freshnessState: HomeFeedSnapshotFreshnessState?
-    public let refreshReason: String?
 
     public init(
-        currentSourceKey: String?,
         currentSourceName: String,
-        fetchTaskCount: Int,
-        usedGlobalFallback: Bool,
         networkFetchCompletedAt: Date?,
-        cacheCreatedAt: Date? = nil,
         cacheFetchedAt: Date? = nil,
-        freshnessState: HomeFeedSnapshotFreshnessState? = nil,
-        refreshReason: String? = nil
+        freshnessState: HomeFeedSnapshotFreshnessState? = nil
     ) {
-        self.currentSourceKey = currentSourceKey
         self.currentSourceName = currentSourceName
-        self.fetchTaskCount = fetchTaskCount
-        self.usedGlobalFallback = usedGlobalFallback
         self.networkFetchCompletedAt = networkFetchCompletedAt
-        self.cacheCreatedAt = cacheCreatedAt
         self.cacheFetchedAt = cacheFetchedAt
         self.freshnessState = freshnessState
-        self.refreshReason = refreshReason
     }
 }
 
 /// Ordered home hubs plus the metadata needed by Feed to coordinate refresh behavior.
 public struct HomeHubSnapshot: Sendable {
     public let orderedHubs: [Hub]
-    public let failedHubKeys: Set<String>
     public let metadata: HomeHubSnapshotMetadata
 
     public init(
         orderedHubs: [Hub],
-        failedHubKeys: Set<String>,
         metadata: HomeHubSnapshotMetadata
     ) {
         self.orderedHubs = orderedHubs
-        self.failedHubKeys = failedHubKeys
         self.metadata = metadata
     }
 }
@@ -60,7 +41,6 @@ public protocol HomeHubLoaderProtocol: Sendable {
         applySavedOrder: Bool, hubCount: String, cachedHubs: [Hub],
         onPartial: (@MainActor ([Hub]) async -> Void)?
     ) async -> HomeHubSnapshot?
-    @MainActor func clearFailedHubKeys()
 }
 
 public extension HomeHubLoaderProtocol {
@@ -96,7 +76,6 @@ public final class HomeHubLoader: HomeHubLoaderProtocol, @unchecked Sendable {
     private let hubRepository: HubRepositoryProtocol
     private let hubOrderManager: HubOrderManager
 
-    private static let failedHubKeysKey = "failedHubKeys"
     static let feedOrderKey = "plex:feed:global"
 
     public init(
@@ -140,17 +119,11 @@ public final class HomeHubLoader: HomeHubLoaderProtocol, @unchecked Sendable {
 
         return HomeHubSnapshot(
             orderedHubs: orderedHubs,
-            failedHubKeys: failedHubKeys,
             metadata: HomeHubSnapshotMetadata(
-                currentSourceKey: sourceContext.sourceKey,
                 currentSourceName: sourceContext.sourceName,
-                fetchTaskCount: 0,
-                usedGlobalFallback: false,
                 networkFetchCompletedAt: nil,
-                cacheCreatedAt: cachedSnapshot?.createdAt,
                 cacheFetchedAt: cachedSnapshot?.fetchedAt,
-                freshnessState: cachedSnapshot?.freshnessState,
-                refreshReason: cachedSnapshot?.refreshReason
+                freshnessState: cachedSnapshot?.freshnessState
             )
         )
     }
@@ -160,12 +133,6 @@ public final class HomeHubLoader: HomeHubLoaderProtocol, @unchecked Sendable {
         applySavedOrder: Bool, hubCount: String, cachedHubs: [Hub],
         onPartial: (@MainActor ([Hub]) async -> Void)?
     ) async -> HomeHubSnapshot? {
-        let signpostID = OSSignpostID(log: HomeHubLoaderSignposts.log)
-        os_signpost(.begin, log: HomeHubLoaderSignposts.log, name: HomeHubLoaderSignposts.loadSnapshot, signpostID: signpostID)
-        defer {
-            os_signpost(.end, log: HomeHubLoaderSignposts.log, name: HomeHubLoaderSignposts.loadSnapshot, signpostID: signpostID)
-        }
-
         let sourceContext = currentSourceContext()
         let registrations = syncCoordinator.configuredSourceProviderRegistrations
         let providerWork = registrations.compactMap {
@@ -262,7 +229,6 @@ public final class HomeHubLoader: HomeHubLoaderProtocol, @unchecked Sendable {
                 }
             }
         }
-        persistFailedHubKeys(updatedFailedHubKeys)
         let fetchedAt = hasNetworkItems ? Date() : nil
         let freshness: HomeFeedSnapshotFreshnessState = updatedFailedHubKeys.isEmpty ? .fresh : .stale
         let reason = updatedFailedHubKeys.isEmpty ? "network" : "partial-network"
@@ -288,17 +254,11 @@ public final class HomeHubLoader: HomeHubLoaderProtocol, @unchecked Sendable {
 
         return HomeHubSnapshot(
             orderedHubs: orderedHubs,
-            failedHubKeys: updatedFailedHubKeys,
             metadata: HomeHubSnapshotMetadata(
-                currentSourceKey: sourceContext.sourceKey,
                 currentSourceName: sourceContext.sourceName,
-                fetchTaskCount: providerWork.count,
-                usedGlobalFallback: false,
                 networkFetchCompletedAt: fetchedAt,
-                cacheCreatedAt: hasNetworkItems ? nil : cachedSnapshot?.createdAt,
                 cacheFetchedAt: hasNetworkItems ? nil : cachedSnapshot?.fetchedAt,
-                freshnessState: freshness,
-                refreshReason: reason
+                freshnessState: freshness
             )
         )
     }
@@ -318,46 +278,16 @@ public final class HomeHubLoader: HomeHubLoaderProtocol, @unchecked Sendable {
     }
 
     @MainActor
-    public func clearFailedHubKeys() {
-        UserDefaults.standard.removeObject(forKey: Self.failedHubKeysKey)
-        EnsembleLogger.debug("🏠 Hub loader cleared failed hub keys")
-    }
-
-    static func removeFailedHubKey(forSourceCompositeKey sourceCompositeKey: String) {
-        let defaults = UserDefaults.standard
-        var keys = Set(defaults.stringArray(forKey: failedHubKeysKey) ?? [])
-        guard keys.remove(sourceCompositeKey) != nil else { return }
-        if keys.isEmpty {
-            defaults.removeObject(forKey: failedHubKeysKey)
-        } else {
-            defaults.set(Array(keys), forKey: failedHubKeysKey)
-        }
-    }
-
-    private var failedHubKeys: Set<String> {
-        let saved = UserDefaults.standard.stringArray(forKey: Self.failedHubKeysKey) ?? []
-        return Set(saved)
-    }
-
-    private func persistFailedHubKeys(_ keys: Set<String>) {
-        UserDefaults.standard.set(Array(keys), forKey: Self.failedHubKeysKey)
-        if keys.isEmpty {
-            EnsembleLogger.debug("🏠 Hub loader failed key cache empty")
-        } else {
-            EnsembleLogger.debug("🏠 Hub loader failed key cache count=\(keys.count)")
-        }
-    }
-
-    @MainActor
     private func currentSourceContext() -> SourceContext {
-        let servers = accountManager.plexAccounts.flatMap(\.servers)
-        let hasMultipleServers = servers.count > 1
+        let sources = accountManager.plexAccounts.flatMap(\.servers).flatMap(\.libraries).filter(\.isEnabled)
+        let multipleSources = sources.count > 1 || accountManager.isAppleMusicEnabled
+        let hasMultipleServers = accountManager.plexAccounts.flatMap(\.servers).count > 1
 
         for account in accountManager.plexAccounts {
             for server in account.servers {
-                let enabledLibraries = server.libraries.filter(\.isEnabled)
-                if !enabledLibraries.isEmpty {
-                    let sourceName = hasMultipleServers ? "Editing Music (on \(server.name))" : "Editing Music"
+                if let library = server.libraries.first(where: \.isEnabled) {
+                    let libraryName = hasMultipleServers ? "\(library.title) (on \(server.name))" : library.title
+                    let sourceName = multipleSources ? "Feed" : libraryName
                     return SourceContext(
                         sourceKey: "plex:\(account.id):\(server.id)",
                         sourceName: sourceName
@@ -366,7 +296,7 @@ public final class HomeHubLoader: HomeHubLoaderProtocol, @unchecked Sendable {
             }
         }
 
-        return SourceContext(sourceKey: nil, sourceName: "Editing Music")
+        return SourceContext(sourceKey: nil, sourceName: accountManager.isAppleMusicEnabled ? "Apple Music" : "Feed")
     }
 
     private static func fetchHubs(
@@ -628,9 +558,4 @@ public final class HomeHubLoader: HomeHubLoaderProtocol, @unchecked Sendable {
         }
         return "\(source.type):\(source.serverId):\(source.libraryId ?? ""):\(item.id)"
     }
-}
-
-private enum HomeHubLoaderSignposts {
-    static let log = OSLog(subsystem: "com.videogorl.ensemble", category: "startup-performance")
-    static let loadSnapshot: StaticString = "Home Feed Snapshot"
 }

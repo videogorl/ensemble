@@ -528,7 +528,6 @@ final class PlexAPIClientTests: XCTestCase {
     }
 
     func testPlexModelsDecoding() throws {
-        // Test PlexTrack decoding
         let trackJSON = """
         {
             "ratingKey": "12345",
@@ -685,7 +684,7 @@ final class PlexAPIClientTests: XCTestCase {
         let track = try JSONDecoder().decode(PlexTrack.self, from: Data(trackJSON.utf8))
         XCTAssertEqual(track.lyricsStreams.map(\.id), [111, 222])
         XCTAssertEqual(track.normalLyricsStreams.map(\.id), [111])
-        XCTAssertEqual(track.lyricsStream?.id, 111)
+        XCTAssertEqual(track.normalLyricsStreams.first?.id, 111)
         XCTAssertEqual(track.chordCandidateStreams.map(\.id), [222])
         XCTAssertEqual(track.chordCandidateStreams.first?.file, "/music/Test Song.chord.lrc")
     }
@@ -746,7 +745,7 @@ final class PlexAPIClientTests: XCTestCase {
         let track = try JSONDecoder().decode(PlexTrack.self, from: Data(trackJSON.utf8))
 
         XCTAssertEqual(track.normalLyricsStreams.map(\.id), [222, 111])
-        XCTAssertEqual(track.lyricsStream?.id, 222)
+        XCTAssertEqual(track.normalLyricsStreams.first?.id, 222)
         XCTAssertEqual(track.chordCandidateStreams.map(\.id), [111, 333])
     }
 
@@ -961,7 +960,7 @@ final class PlexAPIClientTests: XCTestCase {
         XCTAssertEqual(supported.plexPassSupport, .supported)
     }
 
-    func testDeletePlaylistBuildsDeleteRequest() async throws {
+    func testServerRequestIncludesTokenQueryItem() async throws {
         let keychain = TestKeychain()
         let client = PlexAPIClient(
             connection: PlexServerConnection(
@@ -975,12 +974,10 @@ final class PlexAPIClientTests: XCTestCase {
 
         let request = try await client.makeServerRequest(
             url: "https://example.com",
-            method: "DELETE",
-            path: "/playlists/abc123"
+            method: "GET",
+            path: "/library/sections"
         )
 
-        XCTAssertEqual(request.httpMethod, "DELETE")
-        XCTAssertEqual(request.url?.path, "/playlists/abc123")
         XCTAssertEqual(
             URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?
                 .queryItems?
@@ -1072,7 +1069,6 @@ final class PlexAPIClientTests: XCTestCase {
     }
 
     func testBatchTrackFetchDecodesMultipleTracks() throws {
-        // Test batch metadata response with multiple tracks
         let batchJSON = """
         {
             "MediaContainer": {

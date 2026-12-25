@@ -42,7 +42,6 @@ private struct SharedPlaylistMenuModifier: ViewModifier {
 // MARK: - Playlist Row
 
 /// List row for a single or merged playlist entry.
-/// Handles navigation to either a single playlist or merged playlist detail.
 public struct PlaylistRow: View {
     let displayPlaylist: DisplayPlaylist
     let chipStyle: PlaylistRowChip.Style?

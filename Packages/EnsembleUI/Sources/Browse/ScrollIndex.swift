@@ -6,7 +6,6 @@ import UIKit
 
 public struct ScrollIndex: View {
     let letters: [String]
-    @Binding var currentLetter: String?
     let onLetterTap: (String) -> Void
 
     #if os(iOS)
@@ -19,9 +18,8 @@ public struct ScrollIndex: View {
     private let letterSpacing = EnsembleScaffold.ScrollIndex.letterSpacing
     private let hitTargetWidth = EnsembleScaffold.ScrollIndex.hitTargetWidth
     
-    public init(letters: [String], currentLetter: Binding<String?>, onLetterTap: @escaping (String) -> Void) {
+    public init(letters: [String], onLetterTap: @escaping (String) -> Void) {
         self.letters = letters
-        self._currentLetter = currentLetter
         self.onLetterTap = onLetterTap
     }
 

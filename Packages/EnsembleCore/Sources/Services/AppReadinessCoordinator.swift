@@ -1,4 +1,3 @@
-import Combine
 import EnsembleSupport
 import Foundation
 
@@ -7,11 +6,8 @@ public struct AppReadinessSnapshot: Equatable, Sendable {
     public let hasEnabledLibraries: Bool
     public let credentialLoadState: AccountCredentialLoadState
     public let isRestoringCloudSources: Bool
-    public let isOfflineMode: Bool
     public let hasCachedLibrary: Bool
     public let hasCachedFeed: Bool
-    public let isHealthCheckComplete: Bool
-    public let isStartupSyncComplete: Bool
     public let isBootstrapSettled: Bool
 
     public init(
@@ -19,22 +15,16 @@ public struct AppReadinessSnapshot: Equatable, Sendable {
         hasEnabledLibraries: Bool = false,
         credentialLoadState: AccountCredentialLoadState = .loaded,
         isRestoringCloudSources: Bool = false,
-        isOfflineMode: Bool = false,
         hasCachedLibrary: Bool = false,
         hasCachedFeed: Bool = false,
-        isHealthCheckComplete: Bool = false,
-        isStartupSyncComplete: Bool = false,
         isBootstrapSettled: Bool = false
     ) {
         self.hasConfiguredAccounts = hasConfiguredAccounts
         self.hasEnabledLibraries = hasEnabledLibraries
         self.credentialLoadState = credentialLoadState
         self.isRestoringCloudSources = isRestoringCloudSources
-        self.isOfflineMode = isOfflineMode
         self.hasCachedLibrary = hasCachedLibrary
         self.hasCachedFeed = hasCachedFeed
-        self.isHealthCheckComplete = isHealthCheckComplete
-        self.isStartupSyncComplete = isStartupSyncComplete
         self.isBootstrapSettled = isBootstrapSettled
     }
 
@@ -48,10 +38,6 @@ public struct AppReadinessSnapshot: Equatable, Sendable {
     public var canRetryUnavailableCredentials: Bool {
         isBootstrapSettled && credentialLoadState == .unavailable
     }
-
-    public var canShowCachedLibrary: Bool {
-        hasCachedLibrary || hasCachedFeed
-    }
 }
 
 /// Owns UI-safe launch/source readiness so browse views do not infer empty states
@@ -61,7 +47,7 @@ public struct AppReadinessSnapshot: Equatable, Sendable {
 public final class AppReadinessCoordinator {
     public private(set) var snapshot: AppReadinessSnapshot {
         didSet {
-            if snapshot != oldValue { broadcast.send(snapshot) }
+            broadcast.send(snapshot)
         }
     }
     @ObservationIgnored private let broadcast = Broadcast<AppReadinessSnapshot>()
@@ -81,7 +67,6 @@ public final class AppReadinessCoordinator {
     private var isHealthCheckComplete = false
     private var isStartupSyncComplete = false
     private var forcedBootstrapSettled = false
-    private var cancellables = Set<AnyCancellable>()
     private var subscriptions: [StreamSubscription] = []
 
     public init(
@@ -147,11 +132,8 @@ public final class AppReadinessCoordinator {
             hasEnabledLibraries: hasEnabledLibraries,
             credentialLoadState: credentialLoadState,
             isRestoringCloudSources: isRestoringCloudSources,
-            isOfflineMode: isOfflineMode,
             hasCachedLibrary: hasCachedLibrary,
             hasCachedFeed: hasCachedFeed,
-            isHealthCheckComplete: isHealthCheckComplete,
-            isStartupSyncComplete: isStartupSyncComplete,
             isBootstrapSettled: isSettled
         )
         guard snapshot != next else { return }

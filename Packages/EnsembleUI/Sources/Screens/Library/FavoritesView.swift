@@ -2,12 +2,6 @@ import EnsembleDesignTokens
 import EnsembleCore
 import SwiftUI
 
-#if canImport(UIKit)
-    import UIKit
-#elseif canImport(AppKit)
-    import AppKit
-#endif
-
 /// View showing favorited/loved tracks (rated 4+ stars)
 /// Offline-first hub that displays tracks from CoreData across all servers and libraries
 public struct FavoritesView: View {
@@ -59,12 +53,11 @@ public struct FavoritesView: View {
         }
         .ensembleBrowseToolbarMinimization()
         .task { viewModel.start() }
-        .onChange(of: nowPlayingVM.currentTrack?.playbackIdentity, initial: true) { _, id in
-            if id != currentTrackId { currentTrackId = id }
-        }
-        .onChange(of: nowPlayingVM.lastPlaylistTarget?.title, initial: true) { _, title in
-            if title != nvmRecentPlaylistTitle { nvmRecentPlaylistTitle = title }
-        }
+        .nowPlayingTrackListObservation(
+            nowPlayingVM: nowPlayingVM,
+            currentTrackId: $currentTrackId,
+            recentPlaylistTitle: $nvmRecentPlaylistTitle
+        )
         .onChange(of: viewModel.isLoading, initial: true) { _, isLoading in
             if !isLoading && !hasCompletedInitialLoad {
                 hasCompletedInitialLoad = true
@@ -130,26 +123,20 @@ public struct FavoritesView: View {
             EnsembleStateScaffold(
                 kind: .empty,
                 title: "No Favorites Yet",
-                message: "Rate tracks 4 or 5 stars to add them here\n\(viewModel.tracks.count) total tracks • Showing favorites from visible libraries",
+                message: "Rate tracks 4 or 5 stars to add them here",
                 iconSystemName: EnsembleDesign.Icon.favorite
             )
         }
     }
 
     private var favoritesEmptyRecovery: EnsembleLibraryEmptyStateScaffold.Recovery {
-        if isRestoringCloudSources {
-            return .restoringCloudSources
-        }
-        if !hasAnySources {
-            return .noSources
-        }
-        if isSyncing {
-            return .syncing
-        }
-        if !hasEnabledLibrariesState {
-            return .noEnabledLibraries
-        }
-        return .empty(message: "Rate tracks 4 or 5 stars to add them here")
+        EnsembleLibraryEmptyStateScaffold.recovery(
+            isRestoringCloudSources: isRestoringCloudSources,
+            hasAnySources: hasAnySources,
+            isSyncing: isSyncing,
+            hasEnabledLibraries: hasEnabledLibrariesState,
+            emptyMessage: "Rate tracks 4 or 5 stars to add them here"
+        )
     }
 
     @ViewBuilder
@@ -210,9 +197,11 @@ public struct FavoritesView: View {
 
     /// Adaptive Favorites header with shared detail artwork and action layout.
     private var favoritesHeaderSurface: some View {
-        MediaDetailSurface<EmptyView>.PlaybackHeader(
+        let count = viewModel.filteredTracks.count
+        let tracks = count == 1 ? "1 track" : "\(count) tracks"
+        return MediaDetailSurface<EmptyView>.PlaybackHeader(
             title: "Favorites",
-            subtitle: "\(viewModel.filteredTracks.count) tracks \u{2022} \(viewModel.totalDuration)",
+            subtitle: "\(tracks) \u{2022} \(viewModel.totalDuration)",
             tertiary: "All libraries",
             isDisabled: viewModel.filteredTracks.isEmpty,
             artwork: {

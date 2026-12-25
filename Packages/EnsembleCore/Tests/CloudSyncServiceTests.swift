@@ -1,5 +1,6 @@
 import CloudKit
 import EnsemblePersistence
+import os
 import XCTest
 @testable import EnsembleCore
 
@@ -32,6 +33,36 @@ final class CloudSyncServiceTests: XCTestCase {
         XCTAssertNil(profile)
         XCTAssertNil(hidden, "an unknown zone state must not read as an empty hidden list")
         XCTAssertEqual(finalState, .unavailable)
+    }
+
+    func testSettingsReadTogetherShareOneFailedFetch() async {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let attempts = OSAllocatedUnfairLock(initialState: 0)
+        let service = CloudSyncService(
+            isCloudKitAvailable: true, directory: directory,
+            fetchChanges: {
+                if attempts.withLock({
+                    $0 += 1; return $0
+                }) < 3 {
+                    throw CKError(.networkUnavailable)
+                }
+            }
+        )
+
+        for key in ["one", "two", "three", "four"] {
+            let snapshot = await service.settingSnapshot(for: key)
+            XCTAssertFalse(snapshot.fetched)
+        }
+        XCTAssertEqual(attempts.withLock { $0 }, 1)
+
+        let forced = await service.refresh(force: true)
+        XCTAssertFalse(forced)
+        XCTAssertEqual(attempts.withLock { $0 }, 2, "a forced refresh must reach CloudKit")
+
+        try? await Task.sleep(for: .seconds(2.1))
+        let retried = await service.refresh()
+        XCTAssertTrue(retried, "a retry after the reuse window must reach CloudKit")
     }
 
     /// Seeding and deletion safety: a missing record is seeded, preferring the

@@ -23,10 +23,6 @@ public enum ArtistPhotoFocus {
         return cache
     }()
 
-    static func cachedPoint(forKey key: String) -> CGPoint? {
-        cache.object(forKey: key as NSString)?.faces.first?.center
-    }
-
     static func hasCachedEntry(forKey key: String) -> Bool {
         cache.object(forKey: key as NSString) != nil
     }
@@ -43,10 +39,6 @@ public enum ArtistPhotoFocus {
             totalDifference += abs(Int(a) - Int(b))
         }
         return Double(totalDifference) / Double(lhs.count) < 8
-    }
-
-    static func resolve(_ image: PlatformImage, key: String) async -> CGPoint? {
-        await resolveAnalysis(image, key: key, includeFingerprint: false).faces.first?.center
     }
 
     public static func resolveAnalysis(
@@ -77,13 +69,13 @@ public enum ArtistPhotoFocus {
         }
 
         let request = VNDetectFaceRectanglesRequest()
-        let task = Task.detached(priority: .userInitiated) { () -> ([CGRect], Data?) in
-            guard !Task.isCancelled else { return ([], nil) }
+        let task = Task.detached(priority: .userInitiated) { () -> ([CGRect]?, Data?) in
+            guard !Task.isCancelled else { return (nil, nil) }
             let fingerprint = includeFingerprint ? Self.makeFingerprint(pixels) : nil
             do {
                 try VNImageRequestHandler(cgImage: pixels, orientation: orientation).perform([request])
             } catch {
-                return ([], fingerprint)
+                return (nil, fingerprint)
             }
             let boxes = request.results?.map(\.boundingBox) ?? []
             return (boxes, fingerprint)
@@ -95,6 +87,7 @@ public enum ArtistPhotoFocus {
             request.cancel()
         }
         guard !Task.isCancelled else { return ([], nil) }
+        guard let boxes else { return ([], fingerprint) }
         let faces = Self.filterFaces(from: boxes)
         cache.setObject(CachedFocus(faces), forKey: cacheKey)
         return (faces, fingerprint)

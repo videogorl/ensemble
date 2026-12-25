@@ -34,6 +34,14 @@ enum StatsIdentifiers {
 }
 
 enum StatsRankingKind: String {
+    init(_ kind: StatsEntry.Kind) {
+        switch kind {
+        case .song: self = .songs
+        case .artist: self = .artists
+        case .album: self = .albums
+        }
+    }
+
     case songs
     case artists
     case albums
@@ -258,12 +266,6 @@ struct StatsTrendLabel: View {
         self.color = color
     }
 
-    init(text: String, trend: StatsTrend, color: Color = EnsembleDesign.Color.secondaryText) {
-        self.text = text
-        self.trend = trend
-        self.color = color
-    }
-
     var body: some View {
         Label {
             Text(text)
@@ -286,16 +288,6 @@ extension RankMovement {
         case .same: return nil
         }
     }
-
-    /// A short mark for lists that are plain text: an arrow and the place it came from, or "New".
-    var shortText: String? {
-        switch self {
-        case .up(_, let from): return "↑ from \(from)"
-        case .down(_, let from): return "↓ from \(from)"
-        case .new: return "New"
-        case .same: return nil
-        }
-    }
 }
 
 /// An arrow or a "new" sparkle beside a rank number. It always takes the same room, so rank numbers
@@ -303,7 +295,6 @@ extension RankMovement {
 struct RankMovementMarker: View {
     let movement: RankMovement
     let period: StatsPeriod
-    var width: CGFloat = 14
 
     private var symbol: String? {
         switch movement {
@@ -324,7 +315,7 @@ struct RankMovementMarker: View {
                 Color.clear
             }
         }
-        .frame(width: width, height: 12)
+        .frame(width: 14, height: 12)
         .accessibilityHidden(symbol == nil)
         .accessibilityLabel(movement.accessibilityText(for: period) ?? "")
     }
@@ -343,7 +334,7 @@ struct RankBadge: View {
                 .font(.footnote.weight(.heavy).monospacedDigit())
                 .foregroundColor(EnsembleDesign.Color.primaryText)
             if movement != .same {
-                RankMovementMarker(movement: movement, period: period, width: 14)
+                RankMovementMarker(movement: movement, period: period)
             }
         }
         .padding(.horizontal, EnsembleDesign.Spacing.xs + 2)

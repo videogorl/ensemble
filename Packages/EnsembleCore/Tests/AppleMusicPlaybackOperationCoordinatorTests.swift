@@ -2,19 +2,6 @@ import XCTest
 @testable import EnsembleCore
 
 final class AppleMusicPlaybackOperationCoordinatorTests: XCTestCase {
-    private final class StationPlayer: AppleMusicStationPlaybackStarting {
-        enum Operation: Equatable {
-            case prepare
-            case skip
-            case play
-        }
-
-        private(set) var operations: [Operation] = []
-
-        func prepareToPlay() async throws { operations.append(.prepare) }
-        func skipToNextEntry() async throws { operations.append(.skip) }
-        func play() async throws { operations.append(.play) }
-    }
 
     private enum ExpectedError: Error {
         case stale
@@ -216,7 +203,7 @@ final class AppleMusicPlaybackOperationCoordinatorTests: XCTestCase {
     }
 
     func testStationSequenceChecksGenerationBetweenMusicKitOperations() async {
-        let player = StationPlayer()
+        let player = PlaybackServiceTests.RecordingAppleMusicStationPlayer()
         var validationCount = 0
 
         do {
@@ -227,6 +214,6 @@ final class AppleMusicPlaybackOperationCoordinatorTests: XCTestCase {
             XCTFail("Expected stale station sequence to stop")
         } catch {}
 
-        XCTAssertEqual(player.operations, [.prepare, .skip])
+        XCTAssertEqual(player.operations, [.prepare, .skipToNextEntry])
     }
 }

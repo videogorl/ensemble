@@ -58,7 +58,6 @@ final class PlaybackSessionStateMachineTests: XCTestCase {
                 "code \(testCase.code) attempt \(testCase.attempt)"
             )
         }
-        // The wider set that classifies terminal failures and schedules prefetch retries is unchanged.
         XCTAssertFalse(PlaybackSessionStateMachine.isRecoverableNetworkFailure(NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotFindHost)))
     }
 

@@ -1,23 +1,6 @@
 import EnsembleSupport
 import Foundation
 
-/// Models representing Plex API responses
-///
-/// This file contains all data models for Plex server communication.
-/// Models are organized by category and follow Plex's JSON structure.
-///
-/// Key Model Categories:
-/// - PIN Authentication: `PlexPIN` for OAuth PIN flow
-/// - Resources/Servers: `PlexDevice`, `PlexConnection` for server discovery
-/// - Media Container: `PlexMediaContainer<T>` generic wrapper for all responses
-/// - Library Sections: `PlexLibrarySection` for library metadata
-/// - Media Types: `PlexArtist`, `PlexAlbum`, `PlexTrack` for music content
-/// - Collections: `PlexGenre`, `PlexPlaylist` for categorization
-/// - Hubs: `PlexHub`, `PlexHubMetadata` for home screen content
-/// - User Info: `PlexUser` for account information
-///
-/// Note: All models conform to Codable & Sendable for async/actor usage
-
 // MARK: - PIN Authentication
 
 public struct PlexPIN: Codable, Sendable {
@@ -96,26 +79,24 @@ public struct PlexDevice: Codable, Sendable, Identifiable {
         selectionPolicy: ConnectionSelectionPolicy,
         allowInsecure: AllowInsecureConnectionsPolicy
     ) -> [PlexConnection] {
-        let indexed = connections.enumerated().map { index, connection in
-            (
-                index: index,
-                descriptor: PlexEndpointDescriptor(
-                    url: connection.uri,
-                    local: connection.local,
-                    relay: connection.relay ?? false,
-                    secure: connection.protocol == "https"
-                )
+        let descriptors = connections.map { connection in
+            PlexEndpointDescriptor(
+                url: connection.uri,
+                local: connection.local,
+                relay: connection.relay ?? false,
+                secure: connection.protocol == "https"
             )
         }
         let ordering = PlexEndpointPolicy.orderedCandidates(
-            from: indexed.map(\.descriptor),
+            from: descriptors,
             selectionPolicy: selectionPolicy,
             allowInsecure: allowInsecure
         )
-        let indexByURL = Dictionary(uniqueKeysWithValues: indexed.map { ($0.descriptor.url, $0.index) })
+        let connectionsByDescriptor = Dictionary(zip(descriptors, connections), uniquingKeysWith: { first, _ in first })
+        var seenURLs = Set<String>()
         return ordering.candidates.compactMap { descriptor in
-            guard let index = indexByURL[descriptor.url], index < connections.count else { return nil }
-            return connections[index]
+            guard seenURLs.insert(descriptor.url).inserted else { return nil }
+            return connectionsByDescriptor[descriptor]
         }
     }
 }
@@ -198,11 +179,6 @@ public struct PlexLibrarySection: Codable, Sendable, Identifiable {
 public struct PlexInventoryItem: Codable, Sendable {
     public let ratingKey: String
     public let parentRatingKey: String?
-
-    public init(ratingKey: String, parentRatingKey: String? = nil) {
-        self.ratingKey = ratingKey
-        self.parentRatingKey = parentRatingKey
-    }
 }
 
 // MARK: - Artist
@@ -268,7 +244,6 @@ public struct PlexAlbum: Codable, Sendable, Identifiable {
 
     public var id: String { ratingKey }
 
-    /// Genre names extracted from the Genre tag array
     public var genreNames: [String] { genre?.map(\.tag) ?? [] }
 
     public init(from decoder: Decoder) throws {
@@ -417,11 +392,6 @@ public struct PlexTrack: Codable, Sendable, Identifiable {
             .first(where: { $0.streamType == 2 })?.id
     }
 
-    /// Returns the best available lyrics stream (prefers timed LRC over plain TXT)
-    public var lyricsStream: PlexStream? {
-        normalLyricsStreams.first
-    }
-
     /// Regular lyric streams in display priority order.
     public var normalLyricsStreams: [PlexStream] {
         let streams = lyricsStreams.filter { !$0.isLikelyChordStream }
@@ -510,7 +480,7 @@ private enum PlexTitleFallback {
         else {
             return nil
         }
-        return URL(fileURLWithPath: filePath).deletingPathExtension().lastPathComponent.nonEmptyTitle
+        return normalized(URL(fileURLWithPath: filePath).deletingPathExtension().lastPathComponent)
     }
 
     private static func parentDirectoryName(from media: [PlexMedia]?) -> String? {
@@ -522,14 +492,7 @@ private enum PlexTitleFallback {
         }
 
         let directoryPath = URL(fileURLWithPath: filePath).deletingLastPathComponent().path
-        return URL(fileURLWithPath: directoryPath).lastPathComponent.nonEmptyTitle
-    }
-}
-
-private extension String {
-    var nonEmptyTitle: String? {
-        let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        return normalized(URL(fileURLWithPath: directoryPath).lastPathComponent)
     }
 }
 
@@ -660,17 +623,13 @@ public struct PlexStream: Codable, Sendable {
     }
 
     private static func decodeDoubleOrString(container: KeyedDecodingContainer<CodingKeys>, forKey key: CodingKeys) throws -> Double? {
-        guard container.contains(key) else { return nil }
-        
         do {
-            return try container.decode(Double.self, forKey: key)
+            return try container.decodeIfPresent(Double.self, forKey: key)
         } catch DecodingError.typeMismatch {
-            // If it's not a Double, try String
             do {
                 let stringValue = try container.decode(String.self, forKey: key)
                 return Double(stringValue)
             } catch {
-                // If both fail, return nil
                 return nil
             }
         }
@@ -694,13 +653,10 @@ public struct PlexLoudnessTimeline: Codable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         
         // Plex can return loudness data in different formats
-        // Try to decode as array of doubles first
         if let values = try? container.decode([Double].self, forKey: .loudness) {
             self.loudness = values
         } else {
-            // If that fails, try decoding as string and parsing
             if let stringValue = try? container.decode(String.self, forKey: .loudness) {
-                // Parse comma-separated values
                 let components = stringValue.split(separator: ",")
                 self.loudness = components.compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
             } else {
@@ -753,10 +709,6 @@ public struct PlexPlaylist: Codable, Sendable, Identifiable {
 
     public var id: String { ratingKey }
 
-    public var isAudioPlaylist: Bool {
-        playlistType == "audio"
-    }
-
     /// Removes duplicate Plex playlist records while preserving server order.
     public static func deduplicated(_ playlists: [PlexPlaylist]) -> [PlexPlaylist] {
         var seen = Set<String>()
@@ -805,12 +757,6 @@ public struct PlexSubscription: Codable, Sendable, Equatable {
     public let active: Bool?
     public let status: String?    // "Active", "Inactive", etc.
     public let features: [String]?
-
-    public init(active: Bool? = nil, status: String? = nil, features: [String]? = nil) {
-        self.active = active
-        self.status = status
-        self.features = features
-    }
 }
 
 // MARK: - Server Capabilities (from GET / root endpoint)
@@ -852,7 +798,6 @@ public struct PlexServerCapabilities: Codable, Sendable, Equatable {
         self.transcoderLyrics = transcoderLyrics
     }
 
-    /// Parsed set of owner features from the comma-separated string.
     public var ownerFeatureSet: Set<String> {
         Set((ownerFeatures ?? "").split(separator: ",").map(String.init))
     }
@@ -882,8 +827,6 @@ public struct PlexServerCapabilities: Codable, Sendable, Equatable {
         return ownerSupport
     }
 
-    public var hasLyrics: Bool { lyricsSupport.isSupported }
-    public var hasRadio: Bool { radioSupport.isSupported }
     public var hasPlexPass: Bool { plexPassSupport.isSupported }
 
     private func ownerFeatureSupport(anyOf features: Set<String>) -> PlexFeatureSupport {
@@ -982,10 +925,6 @@ public struct PlexHubMetadata: Codable, Sendable, Identifiable {
 /// Plex uses the same `{ "tag": "value" }` shape for Genre, Country, Similar, Style, etc.
 public struct PlexTag: Codable, Sendable, Hashable {
     public let tag: String
-
-    public init(tag: String) {
-        self.tag = tag
-    }
 }
 
 // MARK: - GUID Reference
@@ -993,10 +932,6 @@ public struct PlexTag: Codable, Sendable, Hashable {
 /// External identifier reference (e.g. MusicBrainz, Last.fm)
 public struct PlexGuid: Codable, Sendable, Hashable {
     public let id: String
-
-    public init(id: String) {
-        self.id = id
-    }
 }
 
 // MARK: - Artist Detail (full metadata from /library/metadata/{id})
@@ -1096,10 +1031,4 @@ public struct PlexServerDevice: Codable, Sendable, Equatable {
     public let id: Int
     public let name: String?
     public let platform: String?
-
-    public init(id: Int, name: String?, platform: String?) {
-        self.id = id
-        self.name = name
-        self.platform = platform
-    }
 }

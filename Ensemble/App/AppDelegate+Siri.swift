@@ -18,11 +18,11 @@ extension AppDelegate {
                 let appDelegate = Unmanaged<AppDelegate>.fromOpaque(observer).takeUnretainedValue()
                 appDelegate.handleSiriPendingPlaybackNotification()
             },
-            Self.darwinNotificationName as CFString,
+            SiriSharedConstants.darwinNotificationName as CFString,
             nil,
             .deliverImmediately
         )
-        AppLogger.info("SIRI_APP: Registered for Darwin notification: \(Self.darwinNotificationName)")
+        AppLogger.info("SIRI_APP: Registered for Darwin notification: \(SiriSharedConstants.darwinNotificationName)")
     }
 
     func registerForSiriAffinityNotification() {
@@ -37,11 +37,12 @@ extension AppDelegate {
                 let appDelegate = Unmanaged<AppDelegate>.fromOpaque(observer).takeUnretainedValue()
                 appDelegate.handleSiriPendingAffinityNotification()
             },
-            Self.darwinAffinityNotificationName as CFString,
+            SiriSharedConstants.darwinAffinityNotificationName as CFString,
             nil,
             .deliverImmediately
         )
-        AppLogger.info("SIRI_APP: Registered for Darwin notification: \(Self.darwinAffinityNotificationName)")
+        AppLogger.info(
+            "SIRI_APP: Registered for Darwin notification: \(SiriSharedConstants.darwinAffinityNotificationName)")
     }
 
     private func handleSiriPendingAffinityNotification() {
@@ -51,7 +52,7 @@ extension AppDelegate {
             forSecurityApplicationGroupIdentifier: Self.appGroupIdentifier
         ) else { return }
 
-        let fileURL = containerURL.appendingPathComponent(Self.pendingAffinityFilename)
+        let fileURL = containerURL.appendingPathComponent(SiriSharedConstants.pendingAffinityFilename)
 
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
             AppLogger.debug("SIRI_APP: No pending affinity file found")
@@ -68,13 +69,7 @@ extension AppDelegate {
                 return
             }
 
-            let affinityType: SiriAffinityType
-            switch affinityTypeStr {
-            case "love": affinityType = .love
-            case "dislike": affinityType = .dislike
-            case "remove": affinityType = .remove
-            default: affinityType = .love
-            }
+            let affinityType = SiriAffinityType(rawValue: affinityTypeStr) ?? .love
 
             let payload = SiriAffinityRequestPayload(affinityType: affinityType)
             AppLogger.info("SIRI_APP: Executing affinity request: \(affinityTypeStr)")
@@ -99,11 +94,12 @@ extension AppDelegate {
                 let appDelegate = Unmanaged<AppDelegate>.fromOpaque(observer).takeUnretainedValue()
                 appDelegate.handleSiriPendingAddToPlaylistNotification()
             },
-            Self.darwinAddToPlaylistNotificationName as CFString,
+            SiriSharedConstants.darwinAddToPlaylistNotificationName as CFString,
             nil,
             .deliverImmediately
         )
-        AppLogger.info("SIRI_APP: Registered for Darwin notification: \(Self.darwinAddToPlaylistNotificationName)")
+        AppLogger.info(
+            "SIRI_APP: Registered for Darwin notification: \(SiriSharedConstants.darwinAddToPlaylistNotificationName)")
     }
 
     private func handleSiriPendingAddToPlaylistNotification() {
@@ -114,7 +110,7 @@ extension AppDelegate {
             forSecurityApplicationGroupIdentifier: Self.appGroupIdentifier
         ) else { return }
 
-        let fileURL = containerURL.appendingPathComponent(Self.pendingAddToPlaylistFilename)
+        let fileURL = containerURL.appendingPathComponent(SiriSharedConstants.pendingAddToPlaylistFilename)
 
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
             AppLogger.debug("SIRI_APP: No pending add-to-playlist file found")
@@ -159,7 +155,7 @@ extension AppDelegate {
             return nil
         }
 
-        let pendingFile = containerURL.appendingPathComponent(Self.pendingPlaybackFilename)
+        let pendingFile = containerURL.appendingPathComponent(SiriSharedConstants.pendingPlaybackFilename)
 
         guard FileManager.default.fileExists(atPath: pendingFile.path) else {
             return nil
@@ -199,16 +195,6 @@ extension AppDelegate {
             return InAppPlayMediaIntentHandler()
         }
 
-        if intent is INAddMediaIntent {
-            AppLogger.info("SIRI_APP: Returning handler for INAddMediaIntent")
-            // INAddMediaIntent is handled via NSUserActivity delivery, not in-app handler
-        }
-
-        if intent is INUpdateMediaAffinityIntent {
-            AppLogger.info("SIRI_APP: Returning handler for INUpdateMediaAffinityIntent")
-            // INUpdateMediaAffinityIntent is handled via NSUserActivity delivery
-        }
-
         AppLogger.info("SIRI_APP: No handler for intent type, returning nil")
         return nil
     }
@@ -220,17 +206,6 @@ extension AppDelegate {
     ) -> Bool {
         AppLogger.info("SIRI_APP: AppDelegate.continue(userActivity:) ENTRY - type=\(userActivity.activityType)")
 
-        // Log all details about the incoming activity
-        let forwardedIntent: String
-        if let intent = userActivity.interaction?.intent {
-            forwardedIntent = String(describing: type(of: intent))
-        } else {
-            forwardedIntent = "nil"
-        }
-        AppLogger.info("SIRI_APP: activity type=\(userActivity.activityType), intent=\(forwardedIntent)")
-        AppLogger.info(
-            "SIRI_APP: interaction=\(userActivity.interaction != nil ? "present" : "nil"), userInfo keys=\(String(describing: userActivity.userInfo?.keys.map { "\($0)" } ?? []))"
-        )
 
         if SystemMediaSpotlightRouter.isSpotlightActivity(userActivity) {
             Task { @MainActor in
@@ -239,21 +214,6 @@ extension AppDelegate {
             return true
         }
 
-        // Log if this is a Siri-initiated activity
-        if let interaction = userActivity.interaction {
-            AppLogger.info("SIRI_APP: interaction.intentHandlingStatus=\(interaction.intentHandlingStatus.rawValue)")
-            if let playMediaIntent = interaction.intent as? INPlayMediaIntent {
-                AppLogger.info("SIRI_APP: INPlayMediaIntent found in interaction")
-                AppLogger.info(
-                    "SIRI_APP: mediaItems count=\(playMediaIntent.mediaItems?.count ?? 0), container=\(playMediaIntent.mediaContainer?.title ?? "nil")"
-                )
-                if let firstItem = playMediaIntent.mediaItems?.first {
-                    AppLogger.info(
-                        "SIRI_APP: firstItem title=\(firstItem.title ?? "nil"), identifier=\(firstItem.identifier ?? "nil")"
-                    )
-                }
-            }
-        }
 
         guard let payload = siriPlaybackPayload(from: userActivity) else {
             AppLogger.error("SIRI_APP: Payload decode FAILED - returning false")
@@ -298,8 +258,9 @@ func executeSiriPlaybackInBackground(
     let backgroundTaskID = application.beginBackgroundTask(withName: "SiriPlayback.\(origin)")
 
     Task { @MainActor in
+        var executionSucceeded = false
         defer {
-            SiriPlaybackExecutionGate.finishExecution(signature: executionSignature)
+            SiriPlaybackExecutionGate.finishExecution(signature: executionSignature, succeeded: executionSucceeded)
             if backgroundTaskID != .invalid {
                 application.endBackgroundTask(backgroundTaskID)
             }
@@ -352,6 +313,7 @@ func executeSiriPlaybackInBackground(
             AppLogger.info("SIRI_APP: [origin=\(origin)] Calling coordinator.execute()")
             do {
                 try await AppRoot.container.siriPlaybackCoordinator.execute(payload: payload)
+                executionSucceeded = true
             } catch {
                 startDeferredServerHealthChecks(origin: origin)
                 throw error
@@ -371,7 +333,6 @@ func executeSiriPlaybackInBackground(
             // AirPlay route to HomePod. Once we see it, nudge the player.
             let switchedAfterExecute = await waitForPotentialExternalRoute(
                 origin: origin,
-                phase: "postExecute",
                 timeoutNanoseconds: 10_000_000_000
             )
             if switchedAfterExecute {
@@ -404,11 +365,9 @@ private func restoreQueueSuppressedForSiri(origin: String) async {
 }
 
 @MainActor
-@discardableResult
 private func waitForPotentialExternalRoute(
     origin: String,
-    phase: String = "preExecute",
-    timeoutNanoseconds: UInt64 = 6_000_000_000
+    timeoutNanoseconds: UInt64
 ) async -> Bool {
     let session = AVAudioSession.sharedInstance()
     let initialOutputs = session.currentRoute.outputs
@@ -416,27 +375,20 @@ private func waitForPotentialExternalRoute(
         return true
     }
 
-    // HomePod requests can establish the AirPlay route shortly after Siri
-    // wakes the app. Wait briefly before and after playback setup to avoid
-    // racing local speaker playback when route transfer is still in flight.
     let switched = await NotificationCenter.default.waitUntil(
         { hasExternalOutputRoute(session.currentRoute.outputs) },
         after: AVAudioSession.routeChangeNotification,
         timeout: .nanoseconds(Int64(timeoutNanoseconds))
     )
-    if switched {
-        let route = session.currentRoute.outputs
-            .map { "\($0.portType.rawValue):\($0.portName)" }
-            .joined(separator: ",")
-        AppLogger.info("SIRI_APP: [origin=\(origin)][phase=\(phase)] Route switched to external: \(route)")
-        return true
-    }
-
     let route = session.currentRoute.outputs
         .map { "\($0.portType.rawValue):\($0.portName)" }
         .joined(separator: ",")
-    AppLogger.info("SIRI_APP: [origin=\(origin)][phase=\(phase)] Route remained local after wait: \(route)")
-    return false
+    if switched {
+        AppLogger.info("SIRI_APP: [origin=\(origin)][phase=postExecute] Route switched to external: \(route)")
+    } else {
+        AppLogger.info("SIRI_APP: [origin=\(origin)][phase=postExecute] Route remained local after wait: \(route)")
+    }
+    return switched
 }
 
 private func hasExternalOutputRoute(_ outputs: [AVAudioSessionPortDescription]) -> Bool {
@@ -459,7 +411,8 @@ enum SiriPlaybackExecutionGate {
             payload.kind.rawValue,
             payload.entityID,
             payload.shuffle == true ? "shuffle" : "ordered",
-            (payload.queueLocation ?? .now).rawValue
+            (payload.queueLocation ?? .now).rawValue,
+            payload.repeatMode?.rawValue ?? ""
         ].joined(separator: "|")
 
         let now = Date()
@@ -479,10 +432,13 @@ enum SiriPlaybackExecutionGate {
         return signature
     }
 
-    static func finishExecution(signature: String) {
+    static func finishExecution(signature: String, succeeded: Bool) {
         lock.lock()
         defer { lock.unlock() }
         inFlightSignatures.remove(signature)
+        if !succeeded {
+            lastExecutionDates.removeValue(forKey: signature)
+        }
     }
 
     /// Returns true if any Siri playback execution is currently in-flight.

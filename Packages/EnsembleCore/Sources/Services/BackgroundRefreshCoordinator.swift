@@ -1,13 +1,7 @@
 import Foundation
 
 public struct BackgroundRefreshResult: Sendable, Equatable {
-    public let startedAt: Date
-    public let completedAt: Date
-    public let didRunEndpointRefresh: Bool
     public let didRunIncrementalSync: Bool
-    public let didRefreshFeedSnapshot: Bool
-    public let didRebuildSiriIndex: Bool
-    public let didUpdateSiriContext: Bool
     public let errorDescriptions: [String]
 
     public var succeeded: Bool { errorDescriptions.isEmpty }
@@ -18,7 +12,6 @@ public final class BackgroundRefreshCoordinator {
     public typealias AsyncStep = @MainActor @Sendable () async throws -> Void
     public typealias FeedStep = @MainActor @Sendable () async throws -> Bool
     public typealias SiriIndexStep = @MainActor @Sendable () async throws -> Bool
-    public typealias ScheduleStep = @MainActor @Sendable () -> Void
 
     private let appEndpointRefresh: AsyncStep
     private let incrementalSync: AsyncStep
@@ -26,7 +19,6 @@ public final class BackgroundRefreshCoordinator {
     private let siriIndexRefresh: SiriIndexStep
     private let siriContextRefresh: AsyncStep
     private let isNetworkAvailable: @MainActor @Sendable () -> Bool
-    private let scheduleNextAppRefresh: ScheduleStep?
     private var isRefreshInFlight = false
     private let willBeginRefresh: @MainActor () throws -> Void
     private let prepareLocalData: AsyncStep
@@ -40,10 +32,8 @@ public final class BackgroundRefreshCoordinator {
     public convenience init(
         syncCoordinator: SyncCoordinator,
         homeHubLoader: HomeHubLoaderProtocol,
-        siriMediaIndexStore: SiriMediaIndexStore,
         siriMediaUserContextManager: SiriMediaUserContextManager,
-        systemMediaIntegrationService: SystemMediaIntegrationService? = nil,
-        scheduleNextAppRefresh: ScheduleStep? = nil
+        systemMediaIntegrationService: SystemMediaIntegrationService
     ) {
         self.init(
             appEndpointRefresh: {
@@ -56,10 +46,7 @@ public final class BackgroundRefreshCoordinator {
                 await homeHubLoader.loadSnapshot(applySavedOrder: true, hubCount: "12") != nil
             },
             siriIndexRefresh: {
-                if let systemMediaIntegrationService {
-                    return await systemMediaIntegrationService.refreshSiriCatalog()
-                }
-                return await siriMediaIndexStore.rebuildIndex() != nil
+                await systemMediaIntegrationService.refreshSiriCatalog()
             },
             siriContextRefresh: {
                 await siriMediaUserContextManager.updateMediaUserContext()
@@ -67,16 +54,11 @@ public final class BackgroundRefreshCoordinator {
             isNetworkAvailable: {
                 !syncCoordinator.isOffline
             },
-            scheduleNextAppRefresh: scheduleNextAppRefresh,
             willBeginRefresh: { try syncCoordinator.requestBackgroundRefresh() },
             prepareLocalData: {
-                let succeeded: Bool
-                if let systemMediaIntegrationService {
-                    succeeded = await systemMediaIntegrationService.refreshSiriCatalog()
-                } else {
-                    succeeded = await siriMediaIndexStore.rebuildIndex() != nil
+                if !(await systemMediaIntegrationService.refreshSiriCatalog()) {
+                    throw BackgroundRefreshIncompleteError(message: "Siri catalog refresh remains pending.")
                 }
-                if !succeeded { throw BackgroundRefreshIncompleteError(message: "Siri catalog refresh remains pending.") }
             }
         )
     }
@@ -88,7 +70,6 @@ public final class BackgroundRefreshCoordinator {
         siriIndexRefresh: @escaping SiriIndexStep,
         siriContextRefresh: @escaping AsyncStep,
         isNetworkAvailable: @escaping @MainActor @Sendable () -> Bool = { true },
-        scheduleNextAppRefresh: ScheduleStep? = nil,
         willBeginRefresh: @escaping @MainActor () throws -> Void = {},
         prepareLocalData: @escaping AsyncStep = {}
     ) {
@@ -100,13 +81,11 @@ public final class BackgroundRefreshCoordinator {
         self.siriIndexRefresh = siriIndexRefresh
         self.siriContextRefresh = siriContextRefresh
         self.isNetworkAvailable = isNetworkAvailable
-        self.scheduleNextAppRefresh = scheduleNextAppRefresh
     }
 
     @discardableResult
     @MainActor
     public func performAppRefresh() async -> BackgroundRefreshResult {
-        scheduleNextAppRefresh?()
         var budget: TimeInterval = 25
         var delay: TimeInterval = 0
         #if DEBUG
@@ -131,16 +110,9 @@ public final class BackgroundRefreshCoordinator {
     @MainActor
     private func run(initialDelay: TimeInterval) async -> BackgroundRefreshResult {
         if isRefreshInFlight {
-            let now = Date()
             EnsembleLogger.debug("🔄 BackgroundRefreshCoordinator: app refresh coalesced")
             return BackgroundRefreshResult(
-                startedAt: now,
-                completedAt: now,
-                didRunEndpointRefresh: false,
                 didRunIncrementalSync: false,
-                didRefreshFeedSnapshot: false,
-                didRebuildSiriIndex: false,
-                didUpdateSiriContext: false,
                 errorDescriptions: []
             )
         }
@@ -148,13 +120,9 @@ public final class BackgroundRefreshCoordinator {
         isRefreshInFlight = true
         defer { isRefreshInFlight = false }
 
-        let startedAt = Date()
         var errors: [String] = []
-        var didRunEndpointRefresh = false
         var didRunIncrementalSync = false
         var didRefreshFeedSnapshot = false
-        var didRebuildSiriIndex = false
-        var didUpdateSiriContext = false
 
         var handoffReady = false
         do {
@@ -170,16 +138,9 @@ public final class BackgroundRefreshCoordinator {
         }
 
         guard handoffReady, isNetworkAvailable(), !Task.isCancelled else {
-            let completedAt = Date()
             EnsembleLogger.info("Background refresh deferred cancelled=\(Task.isCancelled) networkAvailable=\(isNetworkAvailable())")
             return BackgroundRefreshResult(
-                startedAt: startedAt,
-                completedAt: completedAt,
-                didRunEndpointRefresh: false,
                 didRunIncrementalSync: false,
-                didRefreshFeedSnapshot: false,
-                didRebuildSiriIndex: false,
-                didUpdateSiriContext: false,
                 errorDescriptions: errors
             )
         }
@@ -188,7 +149,6 @@ public final class BackgroundRefreshCoordinator {
             try RefreshExecution.checkCancellation()
             try await appEndpointRefresh()
             try RefreshExecution.checkCancellation()
-            didRunEndpointRefresh = true
         } catch {
             record("endpoint", error, in: &errors)
         }
@@ -211,8 +171,7 @@ public final class BackgroundRefreshCoordinator {
 
         do {
             try RefreshExecution.checkCancellation()
-            didRebuildSiriIndex = try await siriIndexRefresh()
-            if !didRebuildSiriIndex { errors.append("siri-index: deferred") }
+            if !(try await siriIndexRefresh()) { errors.append("siri-index: deferred") }
         } catch {
             record("siri-index", error, in: &errors)
         }
@@ -220,23 +179,15 @@ public final class BackgroundRefreshCoordinator {
         do {
             try RefreshExecution.checkCancellation()
             try await siriContextRefresh()
-            didUpdateSiriContext = true
         } catch {
             record("siri-context", error, in: &errors)
         }
 
-        let completedAt = Date()
         EnsembleLogger.debug(
             "Background refresh finished syncComplete=\(didRunIncrementalSync) feed=\(didRefreshFeedSnapshot) cancelled=\(Task.isCancelled) errors=\(errors.count)"
         )
         return BackgroundRefreshResult(
-            startedAt: startedAt,
-            completedAt: completedAt,
-            didRunEndpointRefresh: didRunEndpointRefresh,
             didRunIncrementalSync: didRunIncrementalSync,
-            didRefreshFeedSnapshot: didRefreshFeedSnapshot,
-            didRebuildSiriIndex: didRebuildSiriIndex,
-            didUpdateSiriContext: didUpdateSiriContext,
             errorDescriptions: errors
         )
     }

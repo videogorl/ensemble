@@ -15,22 +15,9 @@ public enum EnsembleRootNavigationShell: Equatable {
     case nativeBrowse
 }
 
-public enum EnsembleMiniPlayerMenuRenderer: Equatable {
-    case compactButtons
-    case popover
-    case appKitMenu
-}
-
-public enum EnsembleNativeTrackListBackend: Equatable {
-    case compactRows
-    case uiKitTable
-    case appKitTable
-}
-
 public struct EnsembleCommandFeaturePolicy: Equatable {
     public let providesSettingsShortcut: Bool
     public let providesRefreshCommand: Bool
-    public let removesSystemSidebarCommand: Bool
     public let providesPlaybackCommandMenu: Bool
 }
 
@@ -38,77 +25,49 @@ public struct EnsembleCommandFeaturePolicy: Equatable {
 /// while rendering remains native to each platform family.
 public struct EnsemblePlatformFeaturePolicy: Equatable {
     public let rootNavigationShell: EnsembleRootNavigationShell
-    public let miniPlayerMenuRenderer: EnsembleMiniPlayerMenuRenderer
-    public let nativeTrackListBackend: EnsembleNativeTrackListBackend
-    public let usesUtilityCardScaffold: Bool
     public let commandPolicy: EnsembleCommandFeaturePolicy
 
     public var usesNativeBrowse: Bool {
         rootNavigationShell == .nativeBrowse
     }
 
-    public static func resolve(
-        family: EnsemblePlatformFamily,
-        usesLargeMiniPlayer: Bool
-    ) -> EnsemblePlatformFeaturePolicy {
+    public static func resolve(family: EnsemblePlatformFamily) -> EnsemblePlatformFeaturePolicy {
         let rootNavigationShell: EnsembleRootNavigationShell
-        let miniPlayerMenuRenderer: EnsembleMiniPlayerMenuRenderer
-        let nativeTrackListBackend: EnsembleNativeTrackListBackend
-        let usesUtilityCardScaffold: Bool
         let commandPolicy: EnsembleCommandFeaturePolicy
 
         switch family {
         case .iPhone:
             rootNavigationShell = .tabs
-            miniPlayerMenuRenderer = usesLargeMiniPlayer ? .popover : .compactButtons
-            nativeTrackListBackend = .compactRows
-            usesUtilityCardScaffold = false
             commandPolicy = EnsembleCommandFeaturePolicy(
                 providesSettingsShortcut: true,
                 providesRefreshCommand: true,
-                removesSystemSidebarCommand: false,
                 providesPlaybackCommandMenu: false
             )
         case .iPad:
             rootNavigationShell = .nativeBrowse
-            miniPlayerMenuRenderer = .popover
-            nativeTrackListBackend = .uiKitTable
-            usesUtilityCardScaffold = false
             commandPolicy = EnsembleCommandFeaturePolicy(
                 providesSettingsShortcut: true,
                 providesRefreshCommand: true,
-                removesSystemSidebarCommand: false,
                 providesPlaybackCommandMenu: false
             )
         case .macOS:
             rootNavigationShell = .nativeBrowse
-            miniPlayerMenuRenderer = .appKitMenu
-            nativeTrackListBackend = .appKitTable
-            usesUtilityCardScaffold = true
             commandPolicy = EnsembleCommandFeaturePolicy(
                 providesSettingsShortcut: true,
                 providesRefreshCommand: true,
-                removesSystemSidebarCommand: true,
                 providesPlaybackCommandMenu: true
             )
         case .other:
             rootNavigationShell = .tabs
-            miniPlayerMenuRenderer = .compactButtons
-            nativeTrackListBackend = .compactRows
-            usesUtilityCardScaffold = false
             commandPolicy = EnsembleCommandFeaturePolicy(
                 providesSettingsShortcut: false,
                 providesRefreshCommand: false,
-                removesSystemSidebarCommand: false,
                 providesPlaybackCommandMenu: false
             )
         }
 
         return EnsemblePlatformFeaturePolicy(
             rootNavigationShell: rootNavigationShell,
-            miniPlayerMenuRenderer: miniPlayerMenuRenderer,
-            nativeTrackListBackend: nativeTrackListBackend,
-            usesUtilityCardScaffold: usesUtilityCardScaffold,
             commandPolicy: commandPolicy
         )
     }
@@ -116,14 +75,11 @@ public struct EnsemblePlatformFeaturePolicy: Equatable {
     public static var current: EnsemblePlatformFeaturePolicy {
         #if os(iOS)
         let family: EnsemblePlatformFamily = UIDevice.current.userInterfaceIdiom == .pad ? .iPad : .iPhone
-        return resolve(
-            family: family,
-            usesLargeMiniPlayer: UIDevice.current.userInterfaceIdiom == .pad
-        )
+        return resolve(family: family)
         #elseif os(macOS)
-        return resolve(family: .macOS, usesLargeMiniPlayer: true)
+        return resolve(family: .macOS)
         #else
-        return resolve(family: .other, usesLargeMiniPlayer: false)
+        return resolve(family: .other)
         #endif
     }
 

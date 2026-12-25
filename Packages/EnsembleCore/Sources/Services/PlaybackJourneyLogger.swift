@@ -11,8 +11,7 @@ enum PlaybackJourneyLogger {
     private static let lock = NSLock()
     private static var activeJourneysByTrackId: [String: Journey] = [:]
 
-    @discardableResult
-    static func start(trackId: String, title: String, caller: String) -> String {
+    static func start(trackId: String, title: String, caller: String) {
         let journey = Journey(
             id: UUID().uuidString.prefix(8).lowercased(),
             startedAt: ProcessInfo.processInfo.systemUptime
@@ -21,7 +20,6 @@ enum PlaybackJourneyLogger {
         activeJourneysByTrackId[trackId] = journey
         lock.unlock()
         log(event: "queueCommandReceived", trackId: trackId, journey: journey, detail: "caller=\(caller) title=\(title)")
-        return journey.id
     }
 
     static func mark(_ event: String, trackId: String, detail: String? = nil) {

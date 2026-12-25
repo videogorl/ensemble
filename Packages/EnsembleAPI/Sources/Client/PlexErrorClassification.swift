@@ -1,8 +1,6 @@
 import Foundation
 
 /// Unified error taxonomy for Plex API errors.
-/// Replaces duplicated classification logic in MutationCoordinator, PlexAPIClient,
-/// and ConnectionFailoverManager with a single source of truth.
 public enum PlexErrorClassification: Sendable {
     /// Transport/connectivity failure — safe to retry or queue for later.
     /// Includes: connection refused, timeout, DNS, network loss, TLS.

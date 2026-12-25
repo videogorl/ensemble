@@ -6,17 +6,6 @@ protocol AppleMusicStationPlaybackStarting: AnyObject {
     func play() async throws
 }
 
-enum AppleMusicPlaybackResolutionPolicy {
-    static func libraryFallbackID(
-        for track: Track,
-        resolvedCatalogIDs: Set<String>
-    ) -> String? {
-        guard let libraryID = track.appleMusicLibraryID else { return nil }
-        guard let catalogID = track.appleMusicCatalogID else { return libraryID }
-        return resolvedCatalogIDs.contains(catalogID) ? nil : libraryID
-    }
-}
-
 enum AppleMusicScanStep {
     static func destination(
         from position: TimeInterval,
@@ -81,14 +70,6 @@ enum AppleMusicPlaybackEndPolicy {
         wasPlaying && !isEndSuppressed
     }
 
-    static func shouldReportUnexpectedPause(
-        wasPlaying: Bool,
-        isEndSuppressed: Bool,
-        reachedFinalEntryBoundary: Bool
-    ) -> Bool {
-        wasPlaying && !isEndSuppressed && !reachedFinalEntryBoundary
-    }
-
     static func shouldReportFinalEntryReset(
         playbackTime: TimeInterval,
         lastPlayingTime: TimeInterval?,
@@ -121,14 +102,11 @@ enum AppleMusicPlaybackEndPolicy {
 
 enum AppleMusicPlaybackItemMatchingPolicy {
     static func matches(
-        currentMusicID: String,
         currentTitle: String,
         currentArtistName: String,
         currentDuration: TimeInterval?,
-        submittedMusicIDs: Set<String>,
         submittedTrack: Track
     ) -> Bool {
-        if submittedMusicIDs.contains(currentMusicID) { return true }
         guard DisplayPlaylist.normalizedTitle(currentTitle)
             == DisplayPlaylist.normalizedTitle(submittedTrack.title) else { return false }
         if let artistName = submittedTrack.artistName,
@@ -604,13 +582,11 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
         return ids
     }
 
-    private func matches(_ song: Song, track: Track, musicIDs: Set<String> = []) -> Bool {
+    private func matches(_ song: Song, track: Track) -> Bool {
         AppleMusicPlaybackItemMatchingPolicy.matches(
-            currentMusicID: String(describing: song.id),
             currentTitle: song.title,
             currentArtistName: song.artistName,
             currentDuration: song.duration,
-            submittedMusicIDs: musicIDs,
             submittedTrack: track
         )
     }
@@ -634,7 +610,7 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
         }
         if let catalogSong { return catalogSong }
 
-        if let id = AppleMusicPlaybackResolutionPolicy.libraryFallbackID(for: track, resolvedCatalogIDs: []) {
+        if let id = track.appleMusicLibraryID {
             do {
                 var request = MusicLibraryRequest<Song>()
                 request.limit = 1
@@ -1219,11 +1195,7 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
             let reachedFinalEntryBoundary = self.hasReachedFinalEntryBoundary()
             if reachedFinalEntryBoundary {
                 self.reportEnded()
-            } else if AppleMusicPlaybackEndPolicy.shouldReportUnexpectedPause(
-                wasPlaying: self.wasPlaying,
-                isEndSuppressed: false,
-                reachedFinalEntryBoundary: reachedFinalEntryBoundary
-            ) {
+            } else if self.wasPlaying {
                 self.wasPlaying = false
                 self.onPaused?(queueGeneration)
             }

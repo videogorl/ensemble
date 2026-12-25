@@ -1,3 +1,4 @@
+import CryptoKit
 import EnsembleCore
 import Foundation
 import OSLog
@@ -38,9 +39,23 @@ final class TVTopShelfPublisher {
                 for await snapshot in playback.snapshots() { self?.noteAlbum(of: snapshot.currentTrack) }
             },
             Task { [weak self] in
-                guard let pinned = self?.pinned else { return }
+                guard let pinned = self?.pinned, let container = self?.container else { return }
                 await pinned.loadPinnedItemsIfNeeded()   // publishing before the pins resolve would write an empty shelf
-                for await _ in Observations({ pinned.resolvedPins }) { self?.schedulePublish() }
+                for await _ in Observations({
+                    (
+                        pinned.resolvedPins,
+                        container.accountManager.sourceConfigurationSnapshot,
+                        container.libraryVisibilityStore.snapshot,
+                        container.hiddenMediaStore.snapshot
+                    )
+                }) { self?.schedulePublish() }
+            },
+            Task { [weak self] in
+                guard let pinned = self?.pinned, let changes = self?.container.libraryChanges else { return }
+                for await _ in changes.events([.catalogChanged, .metadataChanged, .libraryDataCleared]) {
+                    await pinned.loadPinnedItems()
+                    self?.schedulePublish()
+                }
             }
         ]
     }
@@ -62,7 +77,10 @@ final class TVTopShelfPublisher {
     private func publish() async {
         var snapshot = TVTopShelfSnapshot()
         let hidden = container.hiddenMediaStore.snapshot
-        for ref in recents {
+        let sourceIsVisible = container.libraryVisibilityStore.playlistSourceVisibility(
+            in: container.accountManager.sourceConfigurationSnapshot
+        )
+        for ref in recents where sourceIsVisible(ref.sourceKey) {
             guard let record = try? await container.libraryRepository.fetchAlbum(ratingKey: ref.id, sourceCompositeKey: ref.sourceKey)
             else { continue }
             let album = Album(from: record)
@@ -70,11 +88,21 @@ final class TVTopShelfPublisher {
         }
         for pin in pinned.resolvedPins where snapshot.pinned.count < TVTopShelfSnapshot.sectionLimit {
             switch pin {
-            case .album(let album, _): snapshot.pinned.append(await item(for: album))
-            case .mergedAlbum(let display, _): snapshot.pinned.append(await item(for: display.primaryAlbum))
-            case .playlist(let playlist, _) where playlist.cloudPlaylistID == nil: snapshot.pinned.append(await item(for: playlist))
-            case .mergedPlaylist(let display, _): snapshot.pinned.append(await item(for: display.primaryPlaylist))
-            case .playlist, .artist, .mergedArtist: break   // Top Shelf plays and opens albums and source playlists only; a Shared Playlist has no source.
+            case .album(let album, _) where sourceIsVisible(album.sourceCompositeKey) && !hidden.isHidden(album):
+                snapshot.pinned.append(await item(for: album))
+            case .mergedAlbum(let display, _)
+            where sourceIsVisible(display.primaryAlbum.sourceCompositeKey) && !hidden.isHidden(display.primaryAlbum):
+                snapshot.pinned.append(await item(for: display.primaryAlbum))
+            case .playlist(let playlist, _)
+            where playlist.cloudPlaylistID == nil
+                && sourceIsVisible(playlist.sourceCompositeKey) && !hidden.isHidden(playlist):
+                snapshot.pinned.append(await item(for: playlist))
+            case .mergedPlaylist(let display, _)
+            where sourceIsVisible(display.primaryPlaylist.sourceCompositeKey)
+                && !hidden.isHidden(display.primaryPlaylist):
+                snapshot.pinned.append(await item(for: display.primaryPlaylist))
+            default:
+                break
             }
         }
         guard !Task.isCancelled, snapshot != TVTopShelfSnapshot.load() else { return }
@@ -95,8 +123,8 @@ final class TVTopShelfPublisher {
             identity: ArtworkRequest.Identity(album: album), fallbackIdentity: nil, tier: .standard, priority: .low
         )
         return TVTopShelfSnapshot.Item(
-            kind: .album, id: album.id, sourceKey: sourceKey, title: album.title, subtitle: album.artistName,
-            artworkFile: await cacheArtwork(request, name: "album-\(sourceKey)-\(album.id)")
+            kind: .album, id: album.id, sourceKey: sourceKey, title: album.title,
+            artworkFile: await cacheArtwork(request, kind: .album)
         )
     }
 
@@ -114,20 +142,29 @@ final class TVTopShelfPublisher {
             tier: .standard, priority: .low
         )
         return TVTopShelfSnapshot.Item(
-            kind: .playlist, id: playlist.id, sourceKey: sourceKey, title: playlist.title, subtitle: "Playlist",
-            artworkFile: await cacheArtwork(request, name: "playlist-\(sourceKey)-\(playlist.id)")
+            kind: .playlist, id: playlist.id, sourceKey: sourceKey, title: playlist.title,
+            artworkFile: await cacheArtwork(request, kind: .playlist)
         )
     }
 
     /// Copies the artwork into the group container as a JPEG. The extension reads that file, so no Plex URL
     /// or token leaves the app. Returns nil when the item has no artwork.
-    private func cacheArtwork(_ request: ArtworkRequest, name: String) async -> String? {
-        guard request.hasArtwork, let directory = TVTopShelfSnapshot.artworkDirectory else { return nil }
-        let file = name.map { $0.isLetter || $0.isNumber ? $0 : "_" }.reduce(into: "") { $0.append($1) } + ".jpg"
+    private func cacheArtwork(_ request: ArtworkRequest, kind: TVTopShelfSnapshot.Item.Kind) async -> String? {
+        let identity = [
+            kind.rawValue, request.sourceKey, request.ratingKey, request.path,
+            request.identity?.dateModifiedSeconds.map(String.init),
+            request.fallbackSourceKey, request.fallbackRatingKey, request.fallbackPath,
+            request.fallbackIdentity?.dateModifiedSeconds.map(String.init),
+        ]
+        guard request.hasArtwork, !Task.isCancelled, let directory = TVTopShelfSnapshot.artworkDirectory,
+            let key = try? JSONEncoder().encode(identity)
+        else { return nil }
+        let file = SHA256.hash(data: key).map { String(format: "%02x", $0) }.joined() + ".jpg"
         let url = directory.appendingPathComponent(file)
         if FileManager.default.fileExists(atPath: url.path) { return file }
         guard let image = await container.artworkLoader.resolvedImage(for: request)?.image,
-              let data = image.jpegData(compressionQuality: 0.85) else { return nil }
+            !Task.isCancelled, let data = image.jpegData(compressionQuality: 0.85)
+        else { return nil }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)

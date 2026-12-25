@@ -1,10 +1,7 @@
 import EnsembleAPI
 import EnsemblePersistence
-import CoreGraphics
 import Foundation
-import ImageIO
 import Nuke
-import UniformTypeIdentifiers
 import XCTest
 @testable import EnsembleCore
 
@@ -61,51 +58,6 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
             self.stalePath = stalePath
         }
 
-        func getLocalArtworkPath(for album: CDAlbum) async throws -> String? {
-            try await getLocalArtworkPath(
-                ratingKey: album.ratingKey,
-                type: .album,
-                sourceCompositeKey: album.sourceCompositeKey,
-                sourcePath: album.thumbPath,
-                dateModifiedSeconds: nil
-            )
-        }
-
-        func getLocalArtworkPath(for artist: CDArtist) async throws -> String? {
-            try await getLocalArtworkPath(
-                ratingKey: artist.ratingKey,
-                type: .artist,
-                sourceCompositeKey: artist.sourceCompositeKey,
-                sourcePath: artist.thumbPath,
-                dateModifiedSeconds: nil
-            )
-        }
-
-        func getLocalArtworkPath(for playlist: CDPlaylist) async throws -> String? {
-            try await getLocalArtworkPath(
-                ratingKey: playlist.ratingKey,
-                type: .playlist,
-                sourceCompositeKey: playlist.sourceCompositeKey,
-                sourcePath: playlist.compositePath,
-                dateModifiedSeconds: nil
-            )
-        }
-
-        func getLocalArtworkPath(
-            ratingKey: String,
-            type: ArtworkType,
-            sourcePath _: String?,
-            dateModifiedSeconds _: Int?
-        ) async throws -> String? {
-            try await getLocalArtworkPath(
-                ratingKey: ratingKey,
-                type: type,
-                sourceCompositeKey: nil,
-                sourcePath: nil,
-                dateModifiedSeconds: nil
-            )
-        }
-
         func getLocalArtworkPath(
             ratingKey: String,
             type: ArtworkType,
@@ -121,14 +73,6 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
                 ))
             }
             return type == .album ? strictPath : nil
-        }
-
-        func getStaleLocalArtworkPath(ratingKey: String, type: ArtworkType) async throws -> String? {
-            try await getStaleLocalArtworkPath(
-                ratingKey: ratingKey,
-                type: type,
-                sourceCompositeKey: nil
-            )
         }
 
         func getStaleLocalArtworkPath(
@@ -169,7 +113,6 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
             )
         }
 
-        func downloadAndCacheArtwork(from _: URL, ratingKey _: String, type _: ArtworkType) async throws {}
         func downloadAndCacheArtwork(from _: URL, identity: ArtworkIdentity) async throws {
             withLock {
                 _downloadedIdentities.append(identity)
@@ -263,29 +206,10 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
             self.writeStarted = writeStarted
         }
 
-        func getLocalArtworkPath(for album: CDAlbum) async throws -> String? { nil }
-        func getLocalArtworkPath(for artist: CDArtist) async throws -> String? { nil }
-        func getLocalArtworkPath(for playlist: CDPlaylist) async throws -> String? { nil }
-        func getLocalArtworkPath(
-            ratingKey _: String,
-            type _: ArtworkType,
-            sourcePath _: String?,
-            dateModifiedSeconds _: Int?
-        ) async throws -> String? { nil }
-        func getLocalArtworkPath(
-            ratingKey _: String,
-            type _: ArtworkType,
-            sourceCompositeKey _: String?,
-            sourcePath _: String?,
-            dateModifiedSeconds _: Int?
-        ) async throws -> String? { nil }
-        func downloadAndCacheArtwork(from _: URL, ratingKey _: String, type _: ArtworkType) async throws {}
         func downloadAndCacheArtwork(from _: URL, identity _: ArtworkIdentity) async throws {
             writeStarted.fulfill()
             await gate.performWrite()
         }
-        func deleteArtwork(ratingKey _: String, type _: ArtworkType) {}
-        func deleteArtwork(forRatingKeys _: Set<String>) {}
         func clearArtworkCache() async throws {}
         func getArtworkCacheSize() async throws -> Int64 { 0 }
     }
@@ -1010,19 +934,15 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
         )
 
         let resolvedA = await artworkLoader.artworkURLAsync(
-            for: nil,
+            for: sourcePath,
             sourceKey: sourceA,
-            ratingKey: "track-a",
-            fallbackPath: sourcePath,
-            fallbackRatingKey: ratingKey,
+            ratingKey: ratingKey,
             size: 100
         )
         let resolvedB = await artworkLoader.artworkURLAsync(
-            for: nil,
+            for: sourcePath,
             sourceKey: sourceB,
-            ratingKey: "track-b",
-            fallbackPath: sourcePath,
-            fallbackRatingKey: ratingKey,
+            ratingKey: ratingKey,
             size: 100
         )
 
@@ -1060,32 +980,20 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
             sourceCompositeKey: sourceKey
         )).write(to: identityURL)
 
-        let syncCoordinator = await makeOfflineSyncCoordinator(artworkManager: artworkManager)
-        let artworkLoader = ArtworkLoader(
-            syncCoordinator: syncCoordinator,
-            artworkDownloadManager: artworkManager
-        )
-        let bestAvailable = await artworkLoader.localArtworkURLAsync(
-            for: sourcePath,
-            sourceKey: sourceKey,
+        let request = ArtworkIdentity(
             ratingKey: ratingKey,
-            fallbackPath: nil,
-            fallbackRatingKey: nil,
-            minimumPixelDimension: 1_000,
-            allowStaleIdentity: false
+            type: .album,
+            sourcePath: sourcePath,
+            dateModifiedSeconds: nil,
+            requestedPixelDimension: 1_000,
+            sourceCompositeKey: sourceKey
         )
-        XCTAssertEqual(bestAvailable, cachedURL)
+        let bestAvailable = await artworkManager.localArtwork(for: request, allowStale: false)
+        XCTAssertEqual(bestAvailable?.url, cachedURL)
+        XCTAssertTrue(bestAvailable?.satisfiesRequest == true)
 
         try Data("not-an-image".utf8).write(to: cachedURL)
-        let corrupt = await artworkLoader.localArtworkURLAsync(
-            for: sourcePath,
-            sourceKey: sourceKey,
-            ratingKey: ratingKey,
-            fallbackPath: nil,
-            fallbackRatingKey: nil,
-            minimumPixelDimension: 1_000,
-            allowStaleIdentity: false
-        )
+        let corrupt = await artworkManager.localArtwork(for: request, allowStale: false)
         XCTAssertNil(corrupt)
         XCTAssertFalse(FileManager.default.fileExists(atPath: cachedURL.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: identityURL.path))
@@ -1117,12 +1025,7 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
             )
         }
 
-        let networkMonitor = NetworkMonitor(
-            defaults: .isolated(),
-            debounceNanoseconds: 1_000,
-            monitorQueue: DispatchQueue(label: "test.artwork.network-monitor"),
-            monitorFactory: { SystemNetworkPathMonitor() }
-        )
+        let networkMonitor = NetworkMonitor(defaults: .isolated())
         networkMonitor.injectNetworkStateForTesting(.offline, debounced: false)
 
         let stack = CoreDataStack.inMemory()
@@ -1154,46 +1057,5 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
         #else
         image.cgImage(forProposedRect: nil, context: nil, hints: nil)?.width
         #endif
-    }
-
-    private func makeTemporaryJPEG(width: Int, height: Int, red: CGFloat = 0.2) throws -> URL {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString)
-            .appendingPathExtension("jpg")
-        guard let context = CGContext(
-            data: nil,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else {
-            throw TestImageError.context
-        }
-        context.setFillColor(CGColor(red: red, green: 0.4, blue: 0.8, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        guard let image = context.makeImage() else {
-            throw TestImageError.image
-        }
-        guard let destination = CGImageDestinationCreateWithURL(
-            url as CFURL,
-            UTType.jpeg.identifier as CFString,
-            1,
-            nil
-        ) else {
-            throw TestImageError.destination
-        }
-        CGImageDestinationAddImage(destination, image, nil)
-        guard CGImageDestinationFinalize(destination) else {
-            throw TestImageError.destination
-        }
-        return url
-    }
-
-    private enum TestImageError: Error {
-        case context
-        case image
-        case destination
     }
 }

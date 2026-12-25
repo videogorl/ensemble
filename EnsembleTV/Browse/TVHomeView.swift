@@ -25,8 +25,6 @@ struct TVHomeView: View {
                 .scrollClipDisabled()
             } else if viewModel.isLoading {
                 EnsembleStateScaffold(kind: .loading, title: "Loading…")
-            } else if let message = viewModel.error {
-                EnsembleStateScaffold(kind: .error, title: "Unable to load content", message: message)
             } else if container.syncCoordinator.isSyncing {
                 EnsembleStateScaffold(kind: .loading, title: "Syncing your library…")
             } else {

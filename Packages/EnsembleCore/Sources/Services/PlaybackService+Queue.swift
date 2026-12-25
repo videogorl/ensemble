@@ -1,21 +1,8 @@
-import AVFoundation
-import Combine
 import EnsembleAPI
 import EnsemblePersistence
 import EnsembleSiriShared
 import Foundation
 import EnsembleDomain
-import MediaPlayer
-import Nuke
-#if canImport(QuartzCore)
-    import QuartzCore
-#endif
-#if canImport(UIKit)
-    import UIKit
-#endif
-#if os(macOS)
-    import AppKit
-#endif
 
 // What plays next, queue navigation and edits, shuffle and repeat, and autoplay.
 extension PlaybackService {
@@ -223,7 +210,6 @@ extension PlaybackService {
         )
     }
 
-    /// Records the currently playing item to history before advancing
     func recordToHistory(_ item: QueueItem) {
         queueController.recordToHistory(item, playbackHistory: &playbackHistory)
     }
@@ -465,11 +451,6 @@ extension PlaybackService {
                     let generation = self.sessionGeneration
                     do {
                         try await self.appleMusicPlaybackController?.skipToNextEntry()
-                        guard generation == self.sessionGeneration,
-                              self.currentTrack?.isAppleMusic == true,
-                              self.appleMusicPlaybackController?.isStationActive == true,
-                              self.appleMusicPlaybackController?.activeQueueGeneration != nil
-                        else { return }
                     } catch {
                         guard generation == self.sessionGeneration,
                               self.currentTrack?.isAppleMusic == true else { return }
@@ -487,19 +468,10 @@ extension PlaybackService {
             return
         }
 
-        // Cancel any in-progress skip transition
-        skipTransitionTask?.cancel()
-        skipTransitionTask = nil
-
-        // Stop old audio immediately and clear scheduled gapless files
-        beginSession()
-        audioEngine?.pause(forReplacement: true)
-        audioEngine?.clearScheduledFiles()
-        playbackState = .loading
+        stopOutgoingAudioForSkip()
 
         EnsembleLogger.playback("SKIP: next() — idx=\(currentQueueIndex)/\(queue.count), track='\(currentTrack?.title ?? "nil")'")
 
-        // Record current track to history before advancing
         if currentQueueIndex >= 0, currentQueueIndex < queue.count {
             recordToHistory(queue[currentQueueIndex])
         }
@@ -568,7 +540,7 @@ extension PlaybackService {
         if !queue.isEmpty { beginPlaybackRequest() }
         cancelStreamRecovery()
         applyPendingShuffleReorder()
-        let target = queueController.previousNavigationTarget(
+        let target = EnsembleQueuePolicy.previousNavigationTarget(
             currentTime: currentTime,
             currentQueueIndex: currentQueueIndex,
             playbackHistoryCount: playbackHistory.count,
@@ -592,20 +564,21 @@ extension PlaybackService {
         }
     }
 
+    private func stopOutgoingAudioForSkip() {
+        skipTransitionTask?.cancel()
+        skipTransitionTask = nil
+        beginSession()
+        audioEngine?.pause(forReplacement: true)
+        audioEngine?.clearScheduledFiles()
+        playbackState = .loading
+    }
+
     @MainActor
     func navigateToPreviousQueueItemWhilePlaying(at index: Int) {
         guard queue.indices.contains(index), index < currentQueueIndex else { return }
         resetHandoffForUserPlaybackIntent()
 
-        // Cancel any in-progress skip transition
-        skipTransitionTask?.cancel()
-        skipTransitionTask = nil
-
-        // Stop old audio immediately and clear scheduled gapless files
-        beginSession()
-        audioEngine?.pause(forReplacement: true)
-        audioEngine?.clearScheduledFiles()
-        playbackState = .loading
+        stopOutgoingAudioForSkip()
 
         EnsembleLogger.playback("SKIP: previous() — idx=\(currentQueueIndex)/\(queue.count), track='\(currentTrack?.title ?? "nil")'")
 
@@ -641,13 +614,7 @@ extension PlaybackService {
         }
         resetHandoffForUserPlaybackIntent()
 
-        skipTransitionTask?.cancel()
-        skipTransitionTask = nil
-
-        beginSession()
-        audioEngine?.pause(forReplacement: true)
-        audioEngine?.clearScheduledFiles()
-        playbackState = .loading
+        stopOutgoingAudioForSkip()
 
         guard let targetIndex = queueController.restorePreviousHistoryItem(
             at: historyIndex,
@@ -684,7 +651,7 @@ extension PlaybackService {
     }
 
     @MainActor
-    func navigateToPreviousItemWhilePaused(_ target: PlaybackPreviousNavigationTarget) {
+    func navigateToPreviousItemWhilePaused(_ target: EnsembleQueuePreviousNavigationTarget) {
         switch target {
         case .seekToZero:
             seek(to: 0)
@@ -759,16 +726,6 @@ extension PlaybackService {
 
         EnsembleLogger.playback("QUEUE_NAVIGATE_PAUSED: \(caller) - idx=\(currentQueueIndex)/\(queue.count), track='\(currentTrack?.title ?? "nil")'")
         Task { await checkAndRefreshAutoplayQueue() }
-    }
-
-    /// Add a track to end of queue (before autoplay). Alias for playLast.
-    public func addToQueue(_ track: Track) {
-        playLast(track)
-    }
-
-    /// Add tracks to end of queue (before autoplay). Alias for playLast.
-    public func addToQueue(_ tracks: [Track]) {
-        playLast(tracks)
     }
 
     /// Add a track after the existing Up Next items, ahead of the original queue.
@@ -1099,8 +1056,6 @@ extension PlaybackService {
             currentQueueIndex = remaining.currentQueueIndex
             originalQueue.removeAll { $0.source == .autoplay && $0.id != currentItemID }
             autoplayTracks = []
-            queueController.clearAutoGeneratedTrackIds()
-            radioMode = .off
             commitQueueMutation(refreshAutoplay: false)
         }
     }
@@ -1151,9 +1106,6 @@ extension PlaybackService {
 
         if queuePruneResult.removedItemCount > 0 {
             queue = queuePruneResult.queue
-            for trackId in queuePruneResult.removedTrackIds {
-                queueController.removeAutoGeneratedTrack(id: trackId)
-            }
             EnsembleLogger.debug(
                 "🧹 Removed \(queuePruneResult.removedItemCount) duplicate future autoplay track(s)"
             )
@@ -1208,10 +1160,6 @@ extension PlaybackService {
         EnsembleLogger.debug("🔪 Trimming \(indicesToRemove.count) excess autoplay tracks from queue")
 
         for index in indicesToRemove.reversed() {
-            let removedTrack = queue[index].track
-            if queueController.removeAutoGeneratedTrack(id: removedTrack.playbackIdentity) {
-                EnsembleLogger.debug("   Removing: \(removedTrack.title)")
-            }
             queue.remove(at: index)
         }
 
@@ -1257,7 +1205,6 @@ extension PlaybackService {
         let quality = QueueQuality()
         for track in newTracks {
             queue.append(makeQueueItem(track: track, source: .autoplay, quality: quality))
-            queueController.markAutoGeneratedTrack(id: track.playbackIdentity)
         }
     }
 
@@ -1266,8 +1213,6 @@ extension PlaybackService {
     }
 
     public func enableRadio(tracks: [Track], context: PlaybackStartContext) async {
-        EnsembleLogger.debug("🎙️ PlaybackService.enableRadio() called")
-        EnsembleLogger.debug("  - Input tracks: \(tracks.count)")
 
         guard !tracks.isEmpty else {
             EnsembleLogger.debug("❌ No tracks to queue for radio")
@@ -1277,13 +1222,9 @@ extension PlaybackService {
         endScanning()
         if context.request == nil { beginPlaybackRequest() }
 
-        // Create queue items as continuePlaying and shuffle
-        EnsembleLogger.debug("🔄 Creating and shuffling queue...")
         var items = makeQueueItems(tracks: tracks, source: .continuePlaying)
         shuffle(&items)
-        EnsembleLogger.debug("✅ Queue shuffled")
 
-        // Set queue and start from beginning
         queue = items
         originalQueue = items
         hasPendingShuffleReorder = false
@@ -1291,32 +1232,21 @@ extension PlaybackService {
         setQueueProtection(false, reason: "radio")
         refineSmartShuffle()
 
-        // Track all manually-queued tracks so auto-generation doesn't suggest them
-        queueController.replaceAutoGeneratedTrackIds(with: Set(items.map(\.track.playbackIdentity)))
         playbackHistory.removeAll()
         let newTrackIds = Set(items.map(\.track.playbackIdentity))
         await MainActor.run { evictPlayerItemsNotIn(newTrackIds) }
 
         // Enable radio mode for continuous playback
-        EnsembleLogger.debug("🔄 Enabling radio mode (autoplay with sonically similar)")
         isAutoplayEnabled = true
-        radioMode = .trackRadio // Will use sonically similar tracks
         UserDefaults.standard.set(true, forKey: PlaybackPreferenceKey.autoplayEnabled)
 
-        // Start playing first track
-        EnsembleLogger.debug("🔄 Starting playback...")
         await playCurrentQueueItem(caller: "beginRadio")
         savePlaybackState()
 
         // Populate autoplay queue with sonically similar tracks
-        EnsembleLogger.debug("🔄 Refreshing autoplay queue for continuous playback...")
         await refreshAutoplayQueue()
 
         EnsembleLogger.debug("✅ Radio enabled: \(tracks.count) tracks shuffled, autoplay starting")
-    }
-
-    public func isTrackAutoGenerated(trackId: String) -> Bool {
-        queueController.isTrackAutoGenerated(id: trackId, queue: queue)
     }
 
     /// Returns an appropriate error message when no tracks are playable.
@@ -1399,7 +1329,6 @@ extension PlaybackService {
         originalQueue = pruneResult.originalQueue
         playbackHistory = pruneResult.playbackHistory
         currentQueueIndex = pruneResult.nextCurrentQueueIndex
-        queueController.syncAutoGeneratedTrackIds(from: queue)
 
         guard currentQueueIndex >= 0, currentQueueIndex < queue.count else {
             clearPlaybackAfterSourcePrune()
@@ -1443,7 +1372,7 @@ extension PlaybackService {
         audioEngine?.pause()
         audioEngine?.stop()
         clearFileURLCache()
-        cancelNowPlayingArtworkLoad(clearArtwork: true)
+        nowPlayingBridge.cancelArtworkLoad(clearArtwork: true)
 
         queue = []
         originalQueue = []
@@ -1454,7 +1383,6 @@ extension PlaybackService {
         updatePlaybackTimes(rawTime: 0)
         bufferedProgress = 0
         reportingController.resetForTrack()
-        queueController.clearAutoGeneratedTrackIds()
 
         nowPlayingBridge.clearNowPlayingInfo()
         savePlaybackState()

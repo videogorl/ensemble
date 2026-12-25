@@ -77,7 +77,6 @@ public final class KVSSyncService {
 
     // MARK: - Push (Local → iCloud)
 
-    /// Push a string value to KVS
     public func pushString(_ value: String, forKey key: String) {
         guard isAvailable else { return }
         if store.string(forKey: key) == value {
@@ -89,7 +88,6 @@ public final class KVSSyncService {
         scheduleSuppressionClear(forKey: key)
     }
 
-    /// Push raw Data to KVS
     public func pushData(_ data: Data, forKey key: String) {
         guard isAvailable else { return }
         if store.data(forKey: key) == data {
@@ -103,12 +101,10 @@ public final class KVSSyncService {
 
     // MARK: - Pull (iCloud → Local)
 
-    /// Pull a string value from KVS (returns nil if not set)
     public func pullString(forKey key: String) -> String? {
         store.string(forKey: key)
     }
 
-    /// Pull raw Data from KVS (returns nil if not set)
     public func pullData(forKey key: String) -> Data? {
         store.data(forKey: key)
     }
@@ -145,7 +141,6 @@ public final class KVSSyncService {
 
     // MARK: - Remote Change Observation
 
-    /// Observe NSUbiquitousKeyValueStoreDidChangeExternallyNotification
     private func observeRemoteChanges() {
         NotificationCenter.default.publisher(
             for: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
@@ -158,11 +153,9 @@ public final class KVSSyncService {
         .store(in: &cancellables)
     }
 
-    /// Process a remote change notification and route to the appropriate callback
     private func handleRemoteChange(_ notification: Notification) {
         guard let userInfo = notification.userInfo else { return }
 
-        // Check the change reason
         let reason = userInfo[NSUbiquitousKeyValueStoreChangeReasonKey] as? Int ?? -1
         guard reason == NSUbiquitousKeyValueStoreServerChange
            || reason == NSUbiquitousKeyValueStoreInitialSyncChange else {
@@ -178,7 +171,6 @@ public final class KVSSyncService {
         markInitialSyncCompleted()
         guard deliversRemoteChanges else { return }
 
-        // Get the changed keys
         guard let changedKeys = userInfo[NSUbiquitousKeyValueStoreChangedKeysKey] as? [String] else {
             return
         }

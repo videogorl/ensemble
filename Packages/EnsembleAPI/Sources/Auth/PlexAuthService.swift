@@ -3,10 +3,8 @@ import Foundation
 public enum PlexAuthError: Error, LocalizedError {
     case pinRequestFailed
     case pinExpired
-    case pinNotAuthorized
     case invalidResponse
     case networkError(Error)
-    case tokenNotFound
 
     public var errorDescription: String? {
         switch self {
@@ -14,14 +12,10 @@ public enum PlexAuthError: Error, LocalizedError {
             return "Failed to request PIN from Plex"
         case .pinExpired:
             return "PIN has expired. Please try again."
-        case .pinNotAuthorized:
-            return "PIN was not authorized"
         case .invalidResponse:
             return "Invalid response from Plex"
         case .networkError(let error):
             return "Network error: \(error.localizedDescription)"
-        case .tokenNotFound:
-            return "No authentication token found"
         }
     }
 }
@@ -156,8 +150,25 @@ public actor PlexAuthService {
         let startTime = Date()
 
         while Date().timeIntervalSince(startTime) < timeout {
-            if let token = try await checkPIN(pin) {
-                return token
+            try Task.checkCancellation()
+            do {
+                if let token = try await checkPIN(pin) {
+                    try Task.checkCancellation()
+                    return token
+                }
+            } catch {
+                try Task.checkCancellation()
+                switch error {
+                case PlexAuthError.networkError(let underlying):
+                    let transportError = underlying as NSError
+                    guard transportError.domain == NSURLErrorDomain,
+                        transportError.code != NSURLErrorCancelled
+                    else { throw error }
+                case PlexAuthError.invalidResponse:
+                    break
+                default:
+                    throw error
+                }
             }
 
             try await Task.sleep(nanoseconds: UInt64(pollInterval * 1_000_000_000))

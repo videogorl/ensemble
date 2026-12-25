@@ -161,7 +161,7 @@ public final class StatsViewModel {
 
     public func canStep(_ direction: Int) -> Bool {
         guard period.range.isSteppable else { return false }
-        return direction < 0 ? snapshot?.previousSeconds != nil : period.offset < 0
+        return direction < 0 ? snapshot?.previousInterval != nil : period.offset < 0
     }
 
     /// The top entries of one kind, ranked and capped; sorted once per snapshot and metric.

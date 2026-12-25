@@ -24,14 +24,16 @@ public struct OfflineIndicatorOverlay: View {
 
     public var body: some View {
         #if os(iOS)
-        if shouldShow {
-            indicatorView
-                .allowsHitTesting(false)
-                .ignoresSafeArea(.all, edges: .top)
-                .transition(.opacity)
-                .animation(.easeInOut(duration: 0.3), value: shouldShow)
-                .animation(.easeInOut(duration: 0.3), value: indicatorColor)
+        Group {
+            if shouldShow {
+                indicatorView
+                    .allowsHitTesting(false)
+                    .ignoresSafeArea(.all, edges: .top)
+                    .transition(.opacity)
+                    .animation(.easeInOut(duration: 0.3), value: indicatorColor)
+            }
         }
+        .animation(.easeInOut(duration: 0.3), value: shouldShow)
         #endif
     }
 

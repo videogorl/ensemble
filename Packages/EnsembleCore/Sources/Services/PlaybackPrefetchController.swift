@@ -161,18 +161,11 @@ final class PlaybackPrefetchController {
         }
     }
 
-    func cachedFileURL(
-        for trackId: String,
-        cache: PlaybackResolvedFileCache
-    ) -> URL? {
-        cache.cachedFileURL(for: trackId)
-    }
-
     func clearFileURLCache(
         cache: PlaybackResolvedFileCache,
         clearTransport: () -> Void
     ) {
-        _ = cache.clear()
+        cache.clear()
         clearTransport()
     }
 

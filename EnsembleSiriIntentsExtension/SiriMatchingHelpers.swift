@@ -4,7 +4,6 @@ import Intents
 import OSLog
 
 typealias RankedItem = SiriMediaIndexResolver.RankedItem
-typealias SiriPayloadIdentifier = SiriPlaybackRequestPayload
 
 struct SiriPendingPlayMediaContext: Codable {
     let shuffle: Bool
@@ -15,14 +14,8 @@ struct SiriPendingPlayMediaContext: Codable {
 // MARK: - Shared helpers
 
 enum SiriMatchingHelpers {
-    static let appGroupIdentifier = SiriSharedConstants.appGroupIdentifier
-    static let indexFilename = SiriSharedConstants.indexFilename
-
     static func loadIndex() -> SiriMediaIndex? {
-        SiriMediaIndexResolver.loadIndex(
-            appGroupIdentifier: appGroupIdentifier,
-            filename: indexFilename
-        )
+        SiriMediaIndexResolver.loadIndex()
     }
 
     static func currentTrackMediaItem() -> INMediaItem {
@@ -34,15 +27,9 @@ enum SiriMatchingHelpers {
         )
     }
 
-    /// Within this score gap, a playlist competes with the best candidate.
-    static let playlistTieMargin = 0.1
-
-    /// Playlists as the app's playlist screen shows them (merge setting, hidden sources); see
-    /// `SiriPlaylistRows.presented(_:index:presentation:tieMargin:)`. Nil means the app has not published a
-    /// presentation for this index and a playlist is among the best candidates: the caller defers to the app by name.
     static func presented(_ ranked: [RankedItem], index: SiriMediaIndex) -> [RankedItem]? {
         SiriPlaylistRows.presented(
-            ranked, index: index, presentation: SiriPlaylistPresentation.load(), tieMargin: playlistTieMargin
+            ranked, index: index, presentation: SiriPlaylistPresentation.load()
         )
     }
 
@@ -124,7 +111,7 @@ enum SiriPendingPlayMediaContextStore {
 
     private static func contextURL() -> URL? {
         FileManager.default
-            .containerURL(forSecurityApplicationGroupIdentifier: SiriMatchingHelpers.appGroupIdentifier)?
+            .containerURL(forSecurityApplicationGroupIdentifier: SiriSharedConstants.appGroupIdentifier)?
             .appendingPathComponent(filename)
     }
 
@@ -148,7 +135,7 @@ enum SiriPendingIntentBridge {
         context: String
     ) -> Bool {
         guard let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: SiriMatchingHelpers.appGroupIdentifier
+                forSecurityApplicationGroupIdentifier: SiriSharedConstants.appGroupIdentifier
         ) else {
             logger.error("\(context, privacy: .public): App Group container unavailable")
             return false

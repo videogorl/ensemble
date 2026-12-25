@@ -2,17 +2,9 @@ import AVFoundation
 import Combine
 import EnsembleAPI
 import EnsemblePersistence
-import EnsembleSiriShared
 import Foundation
 import EnsembleDomain
-import MediaPlayer
-import Nuke
-#if canImport(QuartzCore)
-    import QuartzCore
-#endif
-#if canImport(UIKit)
-    import UIKit
-#endif
+import QuartzCore
 #if os(macOS)
     import AppKit
 #endif
@@ -139,7 +131,6 @@ extension PlaybackService {
         return networkMonitor.networkState != .offline && networkMonitor.networkState != .limited
     }
 
-    /// Whether the audio session category has been configured.
     func setupAudioSession() {
         #if !os(macOS)
             audioSessionCoordinator.startObserving(
@@ -154,8 +145,6 @@ extension PlaybackService {
     }
 
     /// Configure the audio session category. Called lazily before first playback.
-    /// AVPlayer activates the session automatically when playback starts, so
-    /// we only need to set the category/mode/options here.
     /// Safe to call multiple times — reconfigures only when the mixing mode changes.
     ///
     /// Returns `true` if the category was successfully configured (or was already
@@ -496,19 +485,12 @@ extension PlaybackService {
         #endif
     }
 
-    /// Nudges the player to commit its audio to the current audio session route.
-    /// Used by the Siri HomePod path when an AirPlay route appears after playback
-    /// has already started on the local device. Unlike `resume()`, this works even
-    /// when `playbackState == .playing` — it resets the pause loop counters and
-    /// re-invokes `player.play()` so AVQueuePlayer re-negotiates its output to the
-    /// new route without interrupting the user-visible state.
     @MainActor
     public func nudgeForAirPlayRoute() {
         guard currentTrack != nil, audioEngine?.currentTrackId != nil else {
             EnsembleLogger.debug("🎧 nudgeForAirPlayRoute: no active track, skipping")
             return
         }
-        // Reset pause loop counters for the new route
         EnsembleLogger.debug("🎧 nudgeForAirPlayRoute: state=\(playbackState) — re-asserting playback on new route")
         // AudioPlaybackEngine handles route changes via AVAudioEngineConfigurationChange
         // notification internally. For paused state, resume normally.
@@ -566,24 +548,10 @@ extension PlaybackService {
             await rebuildUpcomingQueueForNetworkTransition()
         }
 
-        if decision.shouldHandleReconnect {
-            EnsembleLogger.debug("✅ Network reconnected")
-
-            if case .failed = playbackState {
-                EnsembleLogger.debug("ℹ️ Skipping reconnect retry — audio engine is already playing from local files")
-                return
-            } else if playbackState == .buffering {
-                EnsembleLogger.debug("🔄 Network back - attempting to resume buffering")
-                audioEngine?.adoptPlaybackGeneration(sessionGeneration)
-                try? audioEngine?.resume()
-            }
-        } else if decision.shouldHandleDisconnect {
-            EnsembleLogger.debug("⚠️ Network disconnected during playback")
-            if currentTrack != nil,
-               playbackState == .playing || playbackState == .buffering
-            {
-                EnsembleLogger.debug("ℹ️ No failure transition needed — audio engine continues from local files")
-            }
+        if decision.shouldHandleReconnect, playbackState == .buffering {
+            EnsembleLogger.debug("🔄 Network back - attempting to resume buffering")
+            audioEngine?.adoptPlaybackGeneration(sessionGeneration)
+            try? audioEngine?.resume()
         }
     }
 

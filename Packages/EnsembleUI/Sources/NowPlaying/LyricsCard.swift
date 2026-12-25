@@ -19,6 +19,7 @@ struct LyricsCard: View {
     @State private var isUserDrivenLyricsScrollActive = false
     @State private var isLyricsScrollInProgress = false
     @State private var lyricsRecenterRequestToken = 0
+    @State private var chordColumns = 36
 
     init(viewModel: NowPlayingViewModel, isLowPowerMode: Bool = false) {
         self.viewModel = viewModel
@@ -158,7 +159,6 @@ struct LyricsCard: View {
                     }
 
                     ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { index, line in
-                        // Each lyric line as its own item in the LazyVStack
                         lyricsLineView(
                             line: line,
                             index: index,
@@ -185,7 +185,7 @@ struct LyricsCard: View {
                            viewModel.instrumentalGapAfterIndices.contains(index) {
                             let isActiveGap = instrumentalProgress != nil
                                 && currentLyricsLineIndex == nil
-                                && isCurrentGap(afterIndex: index)
+                                && lyricsScrollTargetIndex == index
                             let progress = isActiveGap ? (instrumentalProgress ?? 0) : (isPastLine(index: index) ? 1.0 : 0.0)
                             let gapBlur = lineBlurRadius(index: index, isTimed: true)
                             instrumentalIndicator(progress: progress)
@@ -223,6 +223,11 @@ struct LyricsCard: View {
                     // Bottom spacer so last line can scroll to center
                     Spacer()
                         .frame(height: EnsembleScaffold.NowPlaying.lyricBottomSpacerHeight)
+                }
+                .onGeometryChange(for: Int.self) { geometry in
+                    max(8, Int(geometry.size.width / 8.3))
+                } action: { columns in
+                    chordColumns = columns
                 }
             }
             // Restore scroll position when the scroll view is recreated after
@@ -324,6 +329,7 @@ struct LyricsCard: View {
         if viewModel.isDisplayingChordLyrics {
             ChordLyricsLineView(
                 line: line,
+                maxColumns: chordColumns,
                 isActive: isActive,
                 isNextActive: isNextActive,
                 opacity: opacity
@@ -403,7 +409,6 @@ struct LyricsCard: View {
         }
     }
 
-    /// Determine opacity for a lyrics line
     private func lineOpacity(isTimed: Bool, isActive: Bool, isNextActive: Bool = false, isPast: Bool) -> Double {
         guard isTimed else { return EnsembleScaffold.NowPlaying.lyricPlainOpacity }
         if isActive { return 1.0 }
@@ -449,7 +454,6 @@ struct LyricsCard: View {
         return false
     }
 
-    /// Whether a line is in the past (before the current active line)
     private func isPastLine(index: Int) -> Bool {
         guard let activeIndex = currentLyricsLineIndex else {
             // During instrumental gaps, currentLyricsLineIndex is nil.
@@ -459,17 +463,7 @@ struct LyricsCard: View {
         }
         return index < activeIndex
     }
-
-    /// Whether a gap after the given index is the currently active instrumental gap.
-    /// During gaps, currentLyricsLineIndex is nil but the scroll target tracks the
-    /// underlying active line index from the binary search.
-    private func isCurrentGap(afterIndex index: Int) -> Bool {
-        guard let scrollTarget = lyricsScrollTargetIndex else { return false }
-        return scrollTarget == index
-    }
 }
-
-// MARK: - Equatable Lyrics Line
 
 private struct LyricsRetryButton: View {
     let action: () -> Void
@@ -486,48 +480,45 @@ private struct LyricsRetryButton: View {
 
 private struct ChordLyricsLineView: View {
     let line: LyricsLine
+    let maxColumns: Int
     let isActive: Bool
     let isNextActive: Bool
     let opacity: Double
 
     @Environment(\.nowPlayingAccentColor) private var accent
 
-    private let characterWidth: CGFloat = 8.3
     private let chordFontSize: CGFloat = 13
     private let lyricFontSize: CGFloat = 13
     private let chordOnlyPlaceholder = "🎵🎵🎵"
 
     var body: some View {
-        GeometryReader { geometry in
-            let maxColumns = max(8, Int(geometry.size.width / characterWidth))
-            let rows = ChordLineSegments.rows(for: line, maxColumns: maxColumns)
-            VStack(alignment: .leading, spacing: 1) {
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    if row.hasVisibleChords {
-                        Text(row.chords)
-                            .font(.system(size: chordFontSize, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(accent)
-                            .lineLimit(1)
-                    }
-                    if row.hasVisibleLyric {
-                        Text(row.lyric)
-                            .font(.system(size: lyricFontSize, weight: .medium, design: .monospaced))
-                            .lineLimit(1)
-                    } else if row.hasVisibleChords {
-                        Text(chordOnlyPlaceholder)
-                            .font(.system(size: lyricFontSize, weight: .medium, design: .default))
-                            .lineLimit(1)
-                    }
+        let rows = ChordLineSegments.rows(for: line, maxColumns: maxColumns)
+        VStack(alignment: .leading, spacing: 1) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                if row.hasVisibleChords {
+                    Text(row.chords)
+                        .font(.system(size: chordFontSize, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(accent)
+                        .lineLimit(1)
+                }
+                if row.hasVisibleLyric {
+                    Text(row.lyric)
+                        .font(.system(size: lyricFontSize, weight: .medium, design: .monospaced))
+                        .lineLimit(1)
+                } else if row.hasVisibleChords {
+                    Text(chordOnlyPlaceholder)
+                        .font(.system(size: lyricFontSize, weight: .medium, design: .default))
+                        .lineLimit(1)
                 }
             }
-            .foregroundColor(EnsembleDesign.Color.primaryText)
-            .opacity(opacity)
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .animation(.easeInOut(duration: EnsembleDesign.Animation.quickDuration), value: isActive)
-            .animation(.easeInOut(duration: EnsembleDesign.Animation.quickDuration), value: isNextActive)
         }
-        .frame(minHeight: ChordLineSegments.estimatedHeight(for: line))
+        .foregroundColor(EnsembleDesign.Color.primaryText)
+        .opacity(opacity)
+        .multilineTextAlignment(.leading)
+        .frame(maxWidth: .infinity, minHeight: 16, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .animation(.easeInOut(duration: EnsembleDesign.Animation.quickDuration), value: isActive)
+        .animation(.easeInOut(duration: EnsembleDesign.Animation.quickDuration), value: isNextActive)
     }
 }
 
@@ -557,18 +548,6 @@ enum ChordLineSegments {
             ))
         }
         return resultRows
-    }
-
-    static func estimatedHeight(for line: LyricsLine) -> CGFloat {
-        let chordLength = line.chords.map { max(0, $0.offsetFromLyricStart) + $0.symbol.count }.max() ?? 0
-        let lyricLines = line.text.components(separatedBy: "\n")
-        let estimatedRows = lyricLines.enumerated().reduce(0) { partialResult, element in
-            let (index, lyric) = element
-            let maxLength = index == 0 ? max(chordLength, lyric.count) : lyric.count
-            return partialResult + max(1, Int(ceil(Double(maxLength) / 36.0)))
-        }
-        let rowHeight: CGFloat = line.text.isEmpty && line.chords.isEmpty ? 16 : 34
-        return CGFloat(max(1, estimatedRows)) * rowHeight
     }
 
     private static func rows(chordLine: String, lyric: String, maxColumns: Int) -> [Row] {
@@ -604,7 +583,8 @@ enum ChordLineSegments {
         }
 
         if let chordBreak = lastWhitespaceBreak(in: chordLine, start: start, maxColumns: maxColumns),
-           isLyricSafeBoundary(in: lyric, boundary: chordBreak) {
+            isWordBoundary(in: lyric, boundary: chordBreak)
+        {
             return max(1, chordBreak - start)
         }
 
@@ -637,7 +617,8 @@ enum ChordLineSegments {
         for index in stride(from: end - 1, through: start, by: -1) {
             guard index >= minimumBreak,
                   characters[index].isWhitespace,
-                  isChordSafeBoundary(in: chordLine, boundary: index + 1) else {
+                isWordBoundary(in: chordLine, boundary: index + 1)
+            else {
                 continue
             }
             return index + 1
@@ -647,7 +628,8 @@ enum ChordLineSegments {
         guard extendedEnd > end else { return nil }
         for index in end..<extendedEnd {
             guard characters[index].isWhitespace,
-                  isChordSafeBoundary(in: chordLine, boundary: index + 1) else {
+                isWordBoundary(in: chordLine, boundary: index + 1)
+            else {
                 continue
             }
             return index + 1
@@ -655,13 +637,7 @@ enum ChordLineSegments {
         return nil
     }
 
-    private static func isChordSafeBoundary(in value: String, boundary: Int) -> Bool {
-        guard boundary > 0, boundary < value.count else { return true }
-        let characters = Array(value)
-        return characters[boundary - 1].isWhitespace || characters[boundary].isWhitespace
-    }
-
-    private static func isLyricSafeBoundary(in value: String, boundary: Int) -> Bool {
+    private static func isWordBoundary(in value: String, boundary: Int) -> Bool {
         guard boundary > 0, boundary < value.count else { return true }
         let characters = Array(value)
         return characters[boundary - 1].isWhitespace || characters[boundary].isWhitespace
@@ -714,6 +690,8 @@ private extension String {
         return String(self[...lastNonWhitespace])
     }
 }
+
+// MARK: - Equatable Lyrics Line
 
 private struct LyricsLineView: View, Equatable {
     let text: String

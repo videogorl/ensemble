@@ -21,13 +21,10 @@ final class DownloadsViewModelTests: XCTestCase {
         func handleBackgroundURLSessionEvents(identifier: String, completionHandler: @escaping () -> Void) {
             onBackgroundURLSessionEvents?(identifier, completionHandler)
         }
-        func completeBackgroundURLSessionEvents(identifier: String) {}
-        func handleSystemWillSleep() { onSystemWillSleep?() }
-        func handleSystemDidWake() { onSystemDidWake?() }
     }
 
     func testArtistDownloadItemsIncludeSourceDisplayText() {
-        let accountManager = makeAccountManager()
+        let accountManager = makeTwoPlexAccountManager()
         let subscriberSource = "plex:subscriber:server:3"
         let freeSharedSource = "plex:free:server:3"
         let freeTestSource = "plex:free:server:1"
@@ -52,56 +49,8 @@ final class DownloadsViewModelTests: XCTestCase {
     }
 
     func testLibrarySummariesSeedFromEnabledLibrariesOnInit() async {
-        let stack = CoreDataStack.inMemory()
-        let libraryRepository = LibraryRepository(coreDataStack: stack)
-        let playlistRepository = PlaylistRepository(coreDataStack: stack)
-        let downloadManager = DownloadManager(coreDataStack: stack)
-        let targetRepository = OfflineDownloadTargetRepository(coreDataStack: stack)
-        let accountManager = makeAccountManager()
-        let networkMonitor = NetworkMonitor(
-            defaults: .isolated(),
-            debounceNanoseconds: 1_000,
-            monitorQueue: DispatchQueue(label: "downloads.view.model.test.network"),
-            monitorFactory: { SystemNetworkPathMonitor() }
-        )
-        networkMonitor.injectNetworkStateForTesting(.online(.wifi), debounced: false)
-        let serverHealthChecker = ServerHealthChecker(accountManager: accountManager, networkMonitor: networkMonitor)
-        let syncCoordinator = SyncCoordinator(
-            accountManager: accountManager,
-            libraryRepository: libraryRepository,
-            playlistRepository: playlistRepository,
-            artworkDownloadManager: ArtworkDownloadManager(),
-            networkMonitor: networkMonitor,
-            serverHealthChecker: serverHealthChecker
-        )
-        let offlineDownloadService = OfflineDownloadService(
-            downloadManager: downloadManager,
-            targetRepository: targetRepository,
-            libraryRepository: libraryRepository,
-            playlistRepository: playlistRepository,
-            syncCoordinator: syncCoordinator,
-            networkMonitor: networkMonitor,
-            backgroundExecutionCoordinator: NoopBackgroundExecutionCoordinator(),
-            artworkDownloadManager: ArtworkDownloadManager(),
-            toastCenter: ToastCenter(),
-            lyricsService: LyricsService(syncCoordinator: syncCoordinator),
-            backgroundDownloads: BackgroundDownload(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), configuration: .ephemeral)
-        )
-
-        let viewModel = DownloadsViewModel(
-            offlineDownloadService: offlineDownloadService,
-            libraryRepository: libraryRepository,
-            playlistRepository: playlistRepository,
-            mutationCoordinator: MutationCoordinator(
-                repository: PendingMutationRepository(coreDataStack: stack),
-                coreDataStack: .inMemory(),
-                toastCenter: ToastCenter(),
-                networkMonitor: networkMonitor,
-                syncCoordinator: syncCoordinator
-            ),
-            accountManager: accountManager,
-            downloadManager: downloadManager
-        )
+        let accountManager = makeTwoPlexAccountManager()
+        let viewModel = makeViewModel(stack: .inMemory(), accountManager: accountManager)
         viewModel.start()
 
         XCTAssertEqual(viewModel.librarySummaries.map { $0.sourceCompositeKey }, [
@@ -169,6 +118,97 @@ final class DownloadsViewModelTests: XCTestCase {
         XCTAssertTrue(repeatedAccountLabels.allSatisfy { $0.hasPrefix("felicity+test@nysics.com ") })
     }
 
+    func testLibraryCountsRebuildOnlyWhileAScreenIsVisible() async throws {
+        let stack = CoreDataStack.inMemory()
+        let accountManager = makeTwoPlexAccountManager()
+        let viewModel = makeViewModel(stack: stack, accountManager: accountManager)
+        let source = "plex:subscriber:server:3"
+        let phone = UUID()
+        let window = UUID()
+        func addTrackAndChangeAccounts(_ change: String) async throws {
+            try await stack.performViewContext { context in
+                let track = CDTrack(context: context)
+                track.ratingKey = change
+                track.key = "/library/metadata/\(change)"
+                track.title = change
+                track.sourceCompositeKey = source
+                try context.save()
+            }
+            accountManager.addPlexAccount(PlexAccountConfig(id: change, authToken: "token", servers: []))
+        }
+        func trackCount() -> Int? {
+            viewModel.librarySummaries.first { $0.id == source }?.totalTrackCount
+        }
+
+        viewModel.setVisible(true, screenID: phone)
+        viewModel.setVisible(true, screenID: window)
+        viewModel.start()
+        viewModel.setVisible(false, screenID: phone)
+        try await addTrackAndChangeAccounts("1")
+        await waitUntil(timeout: 5) { trackCount() == 1 }
+
+        viewModel.setVisible(false, screenID: window)
+        try await addTrackAndChangeAccounts("2")
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(trackCount(), 1, "a closed Downloads screen must not recount the library")
+
+        viewModel.setVisible(true, screenID: phone)
+        await waitUntil(timeout: 5) { trackCount() == 2 }
+    }
+
+    private func makeViewModel(stack: CoreDataStack, accountManager: AccountManager) -> DownloadsViewModel {
+        let libraryRepository = LibraryRepository(coreDataStack: stack)
+        let playlistRepository = PlaylistRepository(coreDataStack: stack)
+        let downloadManager = DownloadManager(coreDataStack: stack)
+        let targetRepository = OfflineDownloadTargetRepository(coreDataStack: stack)
+        let networkMonitor = NetworkMonitor(
+            defaults: .isolated(),
+            debounceNanoseconds: 1_000,
+            monitorQueue: DispatchQueue(label: "downloads.view.model.test.network"),
+            monitorFactory: { SystemNetworkPathMonitor() }
+        )
+        networkMonitor.injectNetworkStateForTesting(.online(.wifi), debounced: false)
+        let serverHealthChecker = ServerHealthChecker(accountManager: accountManager, networkMonitor: networkMonitor)
+        let syncCoordinator = SyncCoordinator(
+            accountManager: accountManager,
+            libraryRepository: libraryRepository,
+            playlistRepository: playlistRepository,
+            artworkDownloadManager: ArtworkDownloadManager(),
+            networkMonitor: networkMonitor,
+            serverHealthChecker: serverHealthChecker
+        )
+        let offlineDownloadService = OfflineDownloadService(
+            downloadManager: downloadManager,
+            targetRepository: targetRepository,
+            libraryRepository: libraryRepository,
+            playlistRepository: playlistRepository,
+            syncCoordinator: syncCoordinator,
+            networkMonitor: networkMonitor,
+            backgroundExecutionCoordinator: NoopBackgroundExecutionCoordinator(),
+            artworkDownloadManager: ArtworkDownloadManager(),
+            toastCenter: ToastCenter(),
+            lyricsService: LyricsService(syncCoordinator: syncCoordinator),
+            backgroundDownloads: BackgroundDownload(
+                directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
+                configuration: .ephemeral)
+        )
+
+        return DownloadsViewModel(
+            offlineDownloadService: offlineDownloadService,
+            libraryRepository: libraryRepository,
+            playlistRepository: playlistRepository,
+            mutationCoordinator: MutationCoordinator(
+                repository: PendingMutationRepository(coreDataStack: stack),
+                coreDataStack: .inMemory(),
+                toastCenter: ToastCenter(),
+                networkMonitor: networkMonitor,
+                syncCoordinator: syncCoordinator
+            ),
+            accountManager: accountManager,
+            downloadManager: downloadManager
+        )
+    }
+
     private func makeSnapshot(
         key: String,
         kind: CDOfflineDownloadTarget.Kind,
@@ -190,43 +230,5 @@ final class DownloadsViewModelTests: XCTestCase {
             progress: 1,
             failedTrackCount: 0
         )
-    }
-
-    private func makeAccountManager() -> AccountManager {
-        let manager = AccountManager(keychain: TestKeychain())
-        manager.addPlexAccount(PlexAccountConfig(
-            id: "subscriber",
-            email: "felicity@nysics.com",
-            authToken: "subscriber-token",
-            servers: [
-                PlexServerConfig(
-                    id: "server",
-                    name: "Subscriber Server",
-                    url: "http://127.0.0.1:32400",
-                    token: "server-token",
-                    libraries: [
-                        PlexLibraryConfig(id: "3", key: "3", title: "Music", isEnabled: true, allowSync: true)
-                    ]
-                )
-            ]
-        ))
-        manager.addPlexAccount(PlexAccountConfig(
-            id: "free",
-            email: "felicity+test@nysics.com",
-            authToken: "free-token",
-            servers: [
-                PlexServerConfig(
-                    id: "server",
-                    name: "Free Server",
-                    url: "http://127.0.0.1:32400",
-                    token: "server-token",
-                    libraries: [
-                        PlexLibraryConfig(id: "3", key: "3", title: "Music", isEnabled: true, allowSync: true),
-                        PlexLibraryConfig(id: "1", key: "1", title: "Music+Test", isEnabled: true, allowSync: true)
-                    ]
-                )
-            ]
-        ))
-        return manager
     }
 }

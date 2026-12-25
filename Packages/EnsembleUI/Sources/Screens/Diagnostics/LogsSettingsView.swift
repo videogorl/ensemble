@@ -33,12 +33,10 @@ public struct LogsSettingsView: View {
 
     private var compactList: some View {
         List {
-            // Toggle section
             Section {
                 persistentLoggingToggle
             }
 
-            // Sessions list
             Section {
                 if logService.sessions.isEmpty {
                     Text("No log sessions yet.")
@@ -63,19 +61,9 @@ public struct LogsSettingsView: View {
                 EnsembleUtilitySectionHeader("Sessions")
             }
 
-            // Delete All button (only when sessions exist)
             if !logService.sessions.isEmpty {
                 Section {
-                    Button(role: .destructive) {
-                        showingDeleteAllSessionsAlert = true
-                    } label: {
-                        HStack {
-                            Image(systemName: EnsembleDesign.Icon.delete)
-                                .frame(width: EnsembleScaffold.UtilityRow.iconLaneWidth)
-                            Text("Delete All Sessions")
-                                .foregroundColor(EnsembleDesign.Color.destructive)
-                        }
-                    }
+                    deleteAllButton
                 }
             }
         }

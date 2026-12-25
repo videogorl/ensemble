@@ -4,9 +4,6 @@ import EnsembleDesignTokens
 import EnsembleCore
 import EnsembleDomain
 import SwiftUI
-#if os(macOS)
-import AppKit
-#endif
 
 /// Stable sidebar-only playlist row model so SwiftUI diffing does not depend on
 /// the broader Playlist Hashable/Equatable semantics.
@@ -67,10 +64,20 @@ struct SidebarPlaylistDragDropHost<Content: View>: View {
                     ? "That item can't be added to this playlist."
                     : "Drop songs, albums, or playlists here to add them."
             )
-            #endif
-            .task(id: playlist.dropTargets.map(dropTargetIdentity).joined(separator: ";")) {
-                await loadCachedTrackIDs()
+        .task(id: playlist.dropTargets.map(dropTargetIdentity).joined(separator: ";")) {
+            let events = deps.syncCoordinator.events()
+            let serverKeys = Set(
+                playlist.dropTargets.compactMap {
+                    MediaSourceIdentity.serverSourceKey(from: $0.sourceKey)
+                })
+            await loadCachedTrackIDs()
+            for await event in events {
+                if case .playlistsRefreshed(let serverKey) = event, serverKeys.contains(serverKey) {
+                    await loadCachedTrackIDs()
+                }
             }
+        }
+            #endif
     }
 
     private var dropTargetBackground: some View {
@@ -190,7 +197,7 @@ struct SidebarPlaylistDragDropHost<Content: View>: View {
                 continue
             }
         }
-        cachedTrackIDsByTarget = loadedTrackIDs
+        if !Task.isCancelled { cachedTrackIDsByTarget = loadedTrackIDs }
     }
 
     private func dropTargetIdentity(_ target: PlaylistDropTargetReference) -> String {
@@ -198,7 +205,7 @@ struct SidebarPlaylistDragDropHost<Content: View>: View {
     }
 
     private func dropTargetIdentity(id: String, sourceKey: String?) -> String {
-        "\(MediaTrackResolver.normalizedSourceKey(sourceKey) ?? "")|\(id)"
+        "\(PinnedItem.normalizedSourceKey(sourceKey) ?? "")|\(id)"
     }
 
     private func handleSidebarDropResolutionError(
@@ -247,7 +254,7 @@ struct SidebarPlaylistDragDropHost<Content: View>: View {
         case .crossSource(let itemTitle, let playlistTitle):
             showCrossSourceDropToast(itemTitle: itemTitle, playlistTitle: playlistTitle)
 
-        case .alreadyContainsSelection(let playlistTitle):
+        case .alreadyContainsSelection:
             showSidebarDropToast(
                 style: .warning,
                 title: "Already in playlist",

@@ -208,7 +208,6 @@ public final class ShareService {
             }
         }
 
-        // Download to temp directory for non-downloaded tracks
         do {
             let downloadedURL: URL
             let responseByteCount: Int?
@@ -222,6 +221,10 @@ public final class ShareService {
                     throw PlexAPIError.invalidURL
                 }
                 let (url, response) = try await URLSession.shared.download(from: streamURL)
+                if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                    try? FileManager.default.removeItem(at: url)
+                    throw PlexAPIError.httpError(statusCode: http.statusCode)
+                }
                 downloadedURL = url
                 responseByteCount = response.expectedContentLength > 0
                     ? Int(response.expectedContentLength)
@@ -236,7 +239,6 @@ public final class ShareService {
             let tempFileURL = Self.tempShareDirectory
                 .appendingPathComponent(exportMetadata.fileName)
 
-            // Clean up any previous temp file at this path
             try? FileManager.default.removeItem(at: tempFileURL)
 
             let actualByteCount = try downloadedURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0

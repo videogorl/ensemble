@@ -4,6 +4,7 @@ import XCTest
 @testable import EnsembleCore
 import EnsembleAPI
 import EnsemblePersistence
+import EnsembleSupport
 
 @MainActor
 final class OfflineDownloadServicePolicyTests: XCTestCase {
@@ -181,13 +182,6 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
         func finishCurrentTask(success: Bool) { finishCount += 1 }
         func handleBackgroundURLSessionEvents(identifier: String, completionHandler: @escaping () -> Void) {
             onBackgroundURLSessionEvents?(identifier, completionHandler)
-        }
-        func completeBackgroundURLSessionEvents(identifier: String) {}
-        func handleSystemWillSleep() {
-            onSystemWillSleep?()
-        }
-        func handleSystemDidWake() {
-            onSystemDidWake?()
         }
     }
 
@@ -541,9 +535,8 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
         targetRepository.membershipCounts[orphaned] = 1
         targetRepository.membershipCounts[shared] = 2
 
-        let cacheDirectory = try XCTUnwrap(
-            FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-        ).appendingPathComponent("Ensemble/LyricsCache", isDirectory: true)
+        let cacheDirectory = EnsembleDirectories.applicationSupport.appendingPathComponent(
+            "Ensemble/LyricsCache", isDirectory: true)
         try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
         let orphanedCacheURL = cacheDirectory.appendingPathComponent(
             lyricsCacheFilenamePrefix(for: orphaned) + "lyrics_test.json"
@@ -602,9 +595,8 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
             trackRatingKey: "retained-\(UUID().uuidString)",
             trackSourceCompositeKey: source.compositeKey
         )
-        let cacheDirectory = try XCTUnwrap(
-            FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-        ).appendingPathComponent("Ensemble/LyricsCache", isDirectory: true)
+        let cacheDirectory = EnsembleDirectories.applicationSupport.appendingPathComponent(
+            "Ensemble/LyricsCache", isDirectory: true)
         try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
         let removedCacheURL = cacheDirectory.appendingPathComponent(
             lyricsCacheFilenamePrefix(for: removedReference) + "lyrics_test.json"
@@ -794,7 +786,7 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
         let artwork = ArtworkDownloadManager.artworkDirectory.appendingPathComponent(
             ArtworkDownloadManager.cacheFilename(ratingKey: id, type: .track, sourceCompositeKey: source)
         )
-        let lyrics = URL.applicationSupportDirectory.appendingPathComponent("Ensemble/LyricsCache")
+        let lyrics = EnsembleDirectories.applicationSupport.appendingPathComponent("Ensemble/LyricsCache")
             .appendingPathComponent(lyricsCacheFilenamePrefix(for: reference) + "artifact-state.json")
         try FileManager.default.createDirectory(
             at: lyrics.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -913,8 +905,9 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
         var executionCount = 0
 
         await queue.suspend()
-        await queue.enqueue(key: "track") {
+        await queue.enqueueMeasured(key: "track") {
             executionCount += 1
+            return DownloadArtifactWorkMetrics()
         }
         try? await Task.sleep(nanoseconds: 20_000_000)
         XCTAssertEqual(executionCount, 0)

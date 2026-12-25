@@ -37,7 +37,6 @@ public final class Broadcast<Value: Sendable> {
 }
 
 /// Keeps an `observe` loop running; releasing it cancels the loop.
-/// Owners store these the way they stored `AnyCancellable`.
 public final class StreamSubscription: Sendable {
     private let task: Task<Void, Never>
 
