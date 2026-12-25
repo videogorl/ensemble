@@ -289,7 +289,7 @@ extension PlaybackService {
                    FileManager.default.fileExists(atPath: cachedURL.path)
                 {
                     PlaybackJourneyLogger.mark("sourceDecisionStarted", trackId: trackIdentity, detail: "cachedFile")
-                    source = .cachedFile(cachedURL, origin: .streamCache)
+                    source = .cachedFile(cachedURL)
                     PlaybackJourneyLogger.mark("sourceDecisionCompleted", trackId: trackIdentity, detail: source.journeyDescription)
                 } else {
                     PlaybackJourneyLogger.mark("sourceDecisionStarted", trackId: trackIdentity, detail: "transport")

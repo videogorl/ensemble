@@ -309,14 +309,6 @@ final class PlaybackQueueController {
         queue: [QueueItem],
         currentQueueIndex: Int
     ) -> PlaybackFutureAutoplayPruneResult {
-        guard !queue.isEmpty else {
-            return PlaybackFutureAutoplayPruneResult(
-                queue: [],
-                removedTrackIds: [],
-                removedItemCount: 0
-            )
-        }
-
         let clampedCurrentIndex = min(max(currentQueueIndex, -1), queue.count - 1)
         let futureStartIndex = max(0, clampedCurrentIndex + 1)
         guard EnsembleQueuePolicy.firstFutureAutoplayIndex(
@@ -343,27 +335,23 @@ final class PlaybackQueueController {
             }
         }
 
-        if futureStartIndex > 0 {
-            for item in queue[..<futureStartIndex] {
-                prunedQueue.append(item)
-                remember(item)
-            }
+        for item in queue[..<futureStartIndex] {
+            prunedQueue.append(item)
+            remember(item)
         }
 
-        if futureStartIndex < queue.count {
-            for item in queue[futureStartIndex...] {
-                let isDuplicateAutoplay = item.source == .autoplay && (
-                    seenTrackIdentities.contains(item.track.playbackIdentity)
-                        || autoplayVisibleTrackIdentity(for: item.track).map(seenVisibleIdentities.contains) == true
-                )
+        for item in queue[futureStartIndex...] {
+            let isDuplicateAutoplay =
+                item.source == .autoplay
+                && (seenTrackIdentities.contains(item.track.playbackIdentity)
+                    || autoplayVisibleTrackIdentity(for: item.track).map(seenVisibleIdentities.contains) == true)
 
-                if isDuplicateAutoplay {
-                    removedTrackIds.insert(item.track.playbackIdentity)
-                    removedItemCount += 1
-                } else {
-                    prunedQueue.append(item)
-                    remember(item)
-                }
+            if isDuplicateAutoplay {
+                removedTrackIds.insert(item.track.playbackIdentity)
+                removedItemCount += 1
+            } else {
+                prunedQueue.append(item)
+                remember(item)
             }
         }
 
@@ -379,7 +367,6 @@ final class PlaybackQueueController {
         currentQueueIndex: Int,
         maximumCount: Int
     ) -> [Int] {
-        guard !queue.isEmpty else { return [] }
 
         let clampedCurrentIndex = min(max(currentQueueIndex, -1), queue.count - 1)
         let futureStartIndex = max(0, clampedCurrentIndex + 1)

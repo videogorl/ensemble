@@ -58,8 +58,6 @@ final class AudioPlaybackEngineStreamingTests: XCTestCase {
             URLRequest(url: URL(string: "https://audio.test/start.mp3")!),
             metadata: PlaybackSourceMetadata(
                 trackId: "offset-source",
-                ratingKey: "1",
-                estimatedContentLength: nil,
                 duration: 10,
                 startTime: 4,
                 isSeekable: false,
@@ -83,8 +81,6 @@ final class AudioPlaybackEngineStreamingTests: XCTestCase {
             URLRequest(url: fixtureURL),
             metadata: PlaybackSourceMetadata(
                 trackId: trackId,
-                ratingKey: "1",
-                estimatedContentLength: nil,
                 duration: 1,
                 isSeekable: true,
                 cacheFileExtension: "m4a"
@@ -116,8 +112,6 @@ final class AudioPlaybackEngineStreamingTests: XCTestCase {
             URLRequest(url: fixtureURL),
             metadata: PlaybackSourceMetadata(
                 trackId: "streaming-resume-test",
-                ratingKey: "1",
-                estimatedContentLength: nil,
                 duration: 5,
                 isSeekable: true,
                 cacheFileExtension: "m4a"
@@ -161,7 +155,7 @@ final class AudioPlaybackEngineStreamingTests: XCTestCase {
             let source = PlaybackSource.directHTTP(
                 URLRequest(url: url),
                 metadata: PlaybackSourceMetadata(
-                    trackId: id, ratingKey: id, estimatedContentLength: nil,
+                    trackId: id,
                     duration: 1, isSeekable: true, cacheFileExtension: "wav"
                 )
             )
@@ -268,8 +262,6 @@ final class AudioPlaybackEngineStreamingTests: XCTestCase {
             URLRequest(url: fixtureURL),
             metadata: PlaybackSourceMetadata(
                 trackId: trackId,
-                ratingKey: "1",
-                estimatedContentLength: nil,
                 duration: 0.2,
                 isSeekable: true,
                 cacheFileExtension: "m4a"
@@ -299,8 +291,6 @@ final class AudioPlaybackEngineStreamingTests: XCTestCase {
             URLRequest(url: fixtureURL),
             metadata: PlaybackSourceMetadata(
                 trackId: trackId,
-                ratingKey: "1",
-                estimatedContentLength: nil,
                 duration: 5,
                 isSeekable: true,
                 cacheFileExtension: "m4a"
@@ -328,8 +318,6 @@ final class AudioPlaybackEngineStreamingTests: XCTestCase {
             URLRequest(url: fixtureURL),
             metadata: PlaybackSourceMetadata(
                 trackId: trackId,
-                ratingKey: "1",
-                estimatedContentLength: nil,
                 duration: 10,
                 startTime: 4,
                 isSeekable: true,

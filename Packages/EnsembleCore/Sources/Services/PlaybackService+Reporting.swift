@@ -140,18 +140,15 @@ extension PlaybackService {
         if let currentTrack, currentTrack.sourceScopedID == identity {
             self.currentTrack = currentTrack.withRating(rating)
         }
-        queue = queue.map { item in
-            guard item.track.sourceScopedID == identity else { return item }
-            return item.withTrack(item.track.withRating(rating), streamingQuality: item.streamingQuality)
+        func rerated(_ items: [QueueItem]) -> [QueueItem] {
+            items.map { item in
+                guard item.track.sourceScopedID == identity else { return item }
+                return item.withTrack(item.track.withRating(rating), streamingQuality: item.streamingQuality)
+            }
         }
-        originalQueue = originalQueue.map { item in
-            guard item.track.sourceScopedID == identity else { return item }
-            return item.withTrack(item.track.withRating(rating), streamingQuality: item.streamingQuality)
-        }
-        playbackHistory = playbackHistory.map { item in
-            guard item.track.sourceScopedID == identity else { return item }
-            return item.withTrack(item.track.withRating(rating), streamingQuality: item.streamingQuality)
-        }
+        queue = rerated(queue)
+        originalQueue = rerated(originalQueue)
+        playbackHistory = rerated(playbackHistory)
         autoplayTracks = autoplayTracks.map { track in
             guard track.sourceScopedID == identity else { return track }
             return track.withRating(rating)

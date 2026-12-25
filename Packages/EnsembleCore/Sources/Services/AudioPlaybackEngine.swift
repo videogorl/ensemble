@@ -1115,7 +1115,7 @@ public final class AudioPlaybackEngine {
         preparedPipeline: StreamingAudioPipeline? = nil
     ) async throws {
         switch source {
-        case let .localFile(url), let .cachedFile(url, _):
+        case let .localFile(url), let .cachedFile(url):
             try load(
                 fileURL: url, validatedFile: validatedFile, startTime: fileStartTime,
                 trackId: trackId, playbackGeneration: playbackGeneration)

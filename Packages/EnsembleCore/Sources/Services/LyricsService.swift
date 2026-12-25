@@ -534,10 +534,10 @@ public final class LyricsService {
         loadTask = Task { [weak self] in
             guard let self else { return }
             if clearingCache {
-                await self.clearCache(
-                    forTrackRatingKey: track.id,
-                    sourceCompositeKey: track.sourceCompositeKey ?? "local"
-                )
+                await self.clearCaches(for: [
+                    OfflineTrackReference(
+                        trackRatingKey: track.id, trackSourceCompositeKey: track.sourceCompositeKey ?? "local")
+                ])
                 guard !Task.isCancelled else { return }
             }
 
@@ -630,32 +630,27 @@ public final class LyricsService {
             }
 
             EnsembleLogger.debug("Lyrics: offline, no cached lyrics for track \(track.id)")
-            return LyricsBundle(
-                normalState: .notAvailable,
-                normalSource: .noApiClient,
-                chordState: .notAvailable,
-                chordSource: .noApiClient
-            )
+            return Self.unavailableLyrics(from: .noApiClient)
         }
 
         guard let sourceKey = track.sourceCompositeKey,
               let persistenceWork = syncCoordinator.beginCurrentSourcePersistenceWork(sourceKey: sourceKey) else {
             EnsembleLogger.debug("Lyrics: source has no lyrics provider \(track.sourceCompositeKey ?? "nil")")
-            return LyricsBundle(normalState: .notAvailable, normalSource: .noApiClient, chordState: .notAvailable, chordSource: .noApiClient)
+            return Self.unavailableLyrics(from: .noApiClient)
         }
         defer { syncCoordinator.finishSourcePersistenceWork(persistenceWork) }
         guard let provider = syncCoordinator.lyricsProvider(for: sourceKey) else {
-            return LyricsBundle(normalState: .notAvailable, normalSource: .noApiClient, chordState: .notAvailable, chordSource: .noApiClient)
+            return Self.unavailableLyrics(from: .noApiClient)
         }
 
         do {
             return try await resolveLyrics(track: track, provider: provider)
         } catch {
             if Task.isCancelled {
-                return LyricsBundle(normalState: .notAvailable, normalSource: .cancelled, chordState: .notAvailable, chordSource: .cancelled)
+                return Self.unavailableLyrics(from: .cancelled)
             }
             EnsembleLogger.debug("Lyrics: fetch failed for track \(track.id): \(error.localizedDescription)")
-            return LyricsBundle(normalState: .notAvailable, normalSource: .trackMetadataFailed, chordState: .notAvailable, chordSource: .trackMetadataFailed)
+            return Self.unavailableLyrics(from: .trackMetadataFailed)
         }
     }
 
@@ -666,18 +661,13 @@ public final class LyricsService {
     ) async throws -> LyricsBundle {
         if await hasDurableNoAssetsOutcome(for: track) {
             await saveResolvedArtifactState(for: track)
-            return Self.noLyricsBundle
+            return Self.unavailableLyrics(from: .noLyricsStream)
         }
 
         providerCalls?.metadata += 1
         guard let metadata = try await provider.getLyricsMetadata(trackID: track.id) else {
             EnsembleLogger.debug("Lyrics: metadata fetch returned nil for \(track.id)")
-            return LyricsBundle(
-                normalState: .notAvailable,
-                normalSource: .trackMetadataFailed,
-                chordState: .notAvailable,
-                chordSource: .trackMetadataFailed
-            )
+            return Self.unavailableLyrics(from: .trackMetadataFailed)
         }
         let signatureTrack = Track(
             id: track.id,
@@ -697,7 +687,7 @@ public final class LyricsService {
         guard !allAssets.isEmpty else {
             await saveNoAssetsOutcome(for: signatureTrack)
             await saveResolvedArtifactState(for: track)
-            return Self.noLyricsBundle
+            return Self.unavailableLyrics(from: .noLyricsStream)
         }
 
         if metadata.normalAssets.isEmpty {
@@ -730,13 +720,8 @@ public final class LyricsService {
         )
     }
 
-    private static var noLyricsBundle: LyricsBundle {
-        LyricsBundle(
-            normalState: .notAvailable,
-            normalSource: .noLyricsStream,
-            chordState: .notAvailable,
-            chordSource: .noLyricsStream
-        )
+    private static func unavailableLyrics(from source: LyricsSource) -> LyricsBundle {
+        LyricsBundle(normalState: .notAvailable, normalSource: source, chordState: .notAvailable, chordSource: source)
     }
 
     private func hasDurableNoAssetsOutcome(for track: Track) async -> Bool {
@@ -1091,27 +1076,6 @@ public final class LyricsService {
             return removedCount
         }.value
         return removedInMemoryCount + removedFileCount
-    }
-
-    /// Remove cached lyrics for a single track/source pair.
-    public func clearCache(
-        forTrackRatingKey ratingKey: String,
-        sourceCompositeKey sourceKey: String
-    ) async {
-        cache = cache.filter { !$0.key.hasPrefix("\(ratingKey):\(sourceKey):") }
-        let safePrefix = Self.safeFilename("\(ratingKey):\(sourceKey):")
-        await Task.detached(priority: .utility) {
-            guard let files = try? FileManager.default.contentsOfDirectory(
-                atPath: Self.lyricsCacheDir.path
-            ) else {
-                return
-            }
-            for file in files where file.hasPrefix(safePrefix) {
-                try? FileManager.default.removeItem(
-                    at: Self.lyricsCacheDir.appendingPathComponent(file)
-                )
-            }
-        }.value
     }
 
     /// Remove caches for multiple source-scoped tracks with one directory scan.

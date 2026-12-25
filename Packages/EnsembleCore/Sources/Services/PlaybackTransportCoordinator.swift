@@ -282,7 +282,7 @@ final class PlaybackTransportCoordinator {
         if normalizedStartTime > 0, quality == .original,
            let download = inFlightDirectDownload(trackID: track.playbackIdentity),
            let file = try await finishedFile(of: download, within: seekWaitLimit) {
-            return .cachedFile(file, origin: .streamCache)
+            return .cachedFile(file)
         }
         // A transcode's cached file starts at 0, so an offset transcode is requested instead.
         if normalizedStartTime == 0 || quality == .original, !forcesNetworkStream,
@@ -292,7 +292,7 @@ final class PlaybackTransportCoordinator {
                requestedQuality: PlaybackArtifactKey.requestedQuality(quality, forcedTranscode: forcesTranscode),
                requireDirect: quality == .original
            ) {
-            return .cachedFile(cachedURL, origin: .streamCache)
+            return .cachedFile(cachedURL)
         }
 
         if localSource == nil, isDefinitelyOffline {
@@ -412,7 +412,7 @@ final class PlaybackTransportCoordinator {
         let sourceFingerprint = PlaybackArtifactKey.sourceFingerprint(for: track)
         switch resolution {
         case let .downloadedFile(url):
-            return .cachedFile(url, origin: .streamCache)
+            return .cachedFile(url)
         case let .directStream(url):
             if url.isFileURL { return .localFile(url) }
             var request = URLRequest(url: url)
@@ -420,8 +420,6 @@ final class PlaybackTransportCoordinator {
             let fileExtension = url.pathExtension.isEmpty ? "mp3" : url.pathExtension
             return .directHTTP(request, metadata: PlaybackSourceMetadata(
                 trackId: track.playbackIdentity,
-                ratingKey: track.id,
-                estimatedContentLength: nil,
                 duration: track.duration,
                 startTime: 0,
                 isSeekable: true,
@@ -439,8 +437,6 @@ final class PlaybackTransportCoordinator {
         case let .progressiveTranscode(config):
             return .transcodedHTTP(config.streamRequest, metadata: PlaybackSourceMetadata(
                 trackId: track.playbackIdentity,
-                ratingKey: config.ratingKey,
-                estimatedContentLength: config.estimatedContentLength,
                 duration: config.metadataDuration,
                 startTime: config.startTime > 0 ? config.startTime : startTime,
                 isSeekable: false,
@@ -573,7 +569,7 @@ final class PlaybackTransportCoordinator {
 
     private func materializeSourceToFile(_ source: PlaybackSource, for track: Track) async throws -> URL {
         switch source {
-        case let .localFile(url), let .cachedFile(url, _):
+        case let .localFile(url), let .cachedFile(url):
             return url
         case let .directHTTP(request, metadata), let .transcodedHTTP(request, metadata):
             guard let key = metadata.artifactKey else { throw PlaybackError.streamURLUnavailable }

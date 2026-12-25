@@ -48,6 +48,13 @@ public enum ReelClipPlanner {
             } ?? []
             return songs + [own].compactMap { $0 }
         }
+        func tracks(for entry: StatsEntry, kind: StatsEntry.Kind) -> [Track] {
+            switch kind {
+            case .song: return [track(entry)].compactMap { $0 }
+            case .artist: return fromArtist(entry)
+            case .album: return fromAlbum(entry)
+            }
+        }
         func preferred(_ page: HighlightReel.Page) -> [Track] {
             switch page {
             case .song: return [track(reel.topSong)].compactMap { $0 }
@@ -55,20 +62,10 @@ public enum ReelClipPlanner {
             case .album: return fromAlbum(reel.topAlbum)
             case .insight(let card):
                 guard let entry = card.featuredEntry else { return [] }
-                switch entry.kind {
-                case .song: return [track(entry)].compactMap { $0 }
-                case .artist: return fromArtist(entry)
-                case .album: return fromAlbum(entry)
-                }
+                return tracks(for: entry, kind: entry.kind)
             case .byPart(let kind):
                 let leaders = (reel.partTiles[kind] ?? []).sorted { $0.part.seconds > $1.part.seconds }.compactMap(\.entry)
-                return leaders.flatMap { entry -> [Track] in
-                    switch kind {
-                    case .song: return [track(entry)].compactMap { $0 }
-                    case .artist: return fromArtist(entry)
-                    case .album: return fromAlbum(entry)
-                    }
-                }
+                return leaders.flatMap { tracks(for: $0, kind: kind) }
             case .busiestParts:
                 return reel.busiestParts.compactMap { track(reel.items.visible($0.songs).first) }
             case .total, .summary: return []
