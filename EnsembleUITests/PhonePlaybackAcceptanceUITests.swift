@@ -1141,32 +1141,27 @@ final class PhonePlaybackAcceptanceUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
     }
 
-    /// Takes the network down (Airplane Mode, then Wi-Fi if iOS keeps Wi-Fi on in Airplane Mode) or restores it,
-    /// verified by the app's own network state. Returns whether the app's state reached the wanted value.
     @discardableResult
-    func setNetworkOffline(_ offline: Bool) -> Bool {
-        let wanted: (Probe) -> Bool = { offline ? !$0.net.hasPrefix("online") : $0.net.hasPrefix("online") }
+    func takeNetworkOffline() -> Bool {
+        let wanted: (Probe) -> Bool = { !$0.net.hasPrefix("online") }
         openControlCenter()
         tapControlCenter(CC.airplane)
         closeControlCenter()
         airplaneToggles += 1
-        if wait(25, "network \(offline ? "offline" : "online") after Airplane Mode", until: wanted) != nil {
-            airplaneIsOn = offline
+        if wait(25, "network offline after Airplane Mode", until: wanted) != nil {
+            airplaneIsOn = true
             return true
         }
-        if offline {
-            // iOS can keep Wi-Fi up in Airplane Mode; turn Wi-Fi off too.
-            openControlCenter()
-            tapControlCenter(CC.wifi)
-            closeControlCenter()
-            wifiToggles += 1
-            if wait(25, "network offline after Wi-Fi off", until: wanted) != nil { airplaneIsOn = true; return true }
-        }
-        airplaneIsOn = offline
+        // iOS can keep Wi-Fi up in Airplane Mode; turn Wi-Fi off too.
+        openControlCenter()
+        tapControlCenter(CC.wifi)
+        closeControlCenter()
+        wifiToggles += 1
+        if wait(25, "network offline after Wi-Fi off", until: wanted) != nil { airplaneIsOn = true; return true }
+        airplaneIsOn = true
         return false
     }
 
-    /// Restores whatever setNetworkOffline(true) changed: Wi-Fi first, then Airplane Mode.
     func restoreNetwork() {
         if wifiToggles % 2 == 1 { openControlCenter(); tapControlCenter(CC.wifi); closeControlCenter(); wifiToggles += 1 }
         if airplaneToggles % 2 == 1 { openControlCenter(); tapControlCenter(CC.airplane); closeControlCenter(); airplaneToggles += 1 }
@@ -1183,7 +1178,7 @@ final class PhonePlaybackAcceptanceUITests: XCTestCase {
         ])
         play([Key.wav])
         let p = try XCTUnwrap(wait(60, "streaming") { $0.id == Key.wav && $0.state == "playing" && $0.pos >= 2 })
-        XCTAssertTrue(setNetworkOffline(true), "The app never saw the network go offline")
+        XCTAssertTrue(takeNetworkOffline(), "The app never saw the network go offline")
         Thread.sleep(forTimeInterval: 6)
         log("while offline: \(read()?.text ?? "nil")")
         restoreNetwork()
@@ -1203,7 +1198,7 @@ final class PhonePlaybackAcceptanceUITests: XCTestCase {
         _ = try XCTUnwrap(wait(60, "streaming") { $0.id == Key.wav && $0.state == "playing" && $0.pos >= 4 })
         transport("pause")
         let paused = try XCTUnwrap(wait(10, "paused") { $0.state == "paused" })
-        XCTAssertTrue(setNetworkOffline(true), "The app never saw the network go offline")
+        XCTAssertTrue(takeNetworkOffline(), "The app never saw the network go offline")
         Thread.sleep(forTimeInterval: 6)
         restoreNetwork()
         Thread.sleep(forTimeInterval: 10)
@@ -1219,7 +1214,7 @@ final class PhonePlaybackAcceptanceUITests: XCTestCase {
     /// reports an error instead of spinning.
     func testG5c_OfflineDownloadedTrackPlaysAndBlockedTrackErrors() throws {
         launch()
-        XCTAssertTrue(setNetworkOffline(true), "The app never saw the network go offline")
+        XCTAssertTrue(takeNetworkOffline(), "The app never saw the network go offline")
         play([Key.local[2]])
         let local = wait(60, "downloaded track plays offline") { $0.state == "playing" && $0.pos >= 5 }
         XCTAssertNotNil(local, "Downloaded track did not play with the network down")
@@ -1240,7 +1235,7 @@ final class PhonePlaybackAcceptanceUITests: XCTestCase {
         launch(ignoreDownloads: true)
         play([Key.flac])
         XCTAssertNotNil(wait(120, "streams") { $0.id == Key.flac && $0.state == "playing" && $0.pos >= 30 })
-        XCTAssertTrue(setNetworkOffline(true), "The app never saw the network go offline")
+        XCTAssertTrue(takeNetworkOffline(), "The app never saw the network go offline")
         play([Key.flac])
         let offline = wait(30, "plays from the stream cache offline") { $0.id == Key.flac && $0.state == "playing" && $0.pos >= 3 && $0.pos < 25 }
         XCTAssertNotNil(offline, "A fully streamed track did not play with the network down")

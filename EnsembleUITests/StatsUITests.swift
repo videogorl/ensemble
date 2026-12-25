@@ -77,13 +77,15 @@ final class StatsUITests: XCTestCase {
 
     private func item2HomeCard() throws {
         popToRoot("Feed")
-        let card = el("home.yourStats.week")
+        let card = app.statsElement("home.yourStats.week")
         check(card.waitForExistence(timeout: 60), "Home shows the Your Stats card")
         log("Your Stats card: \(card.label)")
         guard card.exists else { return }
         card.tap()
-        check(el("stats.screen").waitForExistence(timeout: 20), "tapping the card opens Stats")
-        check(heroNumber() != nil || el("stats.hero.title").waitForExistence(timeout: 20), "Stats from the card shows its hero")
+        check(app.statsElement("stats.screen").waitForExistence(timeout: 20), "tapping the card opens Stats")
+        check(
+            heroNumber() != nil || app.statsElement("stats.hero.title").waitForExistence(timeout: 20),
+            "Stats from the card shows its hero")
         popToRoot("Feed")
     }
 
@@ -99,12 +101,17 @@ final class StatsUITests: XCTestCase {
             let title = label("stats.period.title")
             titles.append(title)
             numbers[name] = heroNumber()
-            log("range \(name): period=\"\(title)\" minutes=\(numbers[name].map(String.init) ?? "none") hero=\"\(label("stats.hero.title"))\" prevExists=\(el("stats.period.previous").exists) nextEnabled=\(el("stats.period.next").exists && el("stats.period.next").isEnabled)")
+            log(
+                "range \(name): period=\"\(title)\" minutes=\(numbers[name].map(String.init) ?? "none") hero=\"\(label("stats.hero.title"))\" prevExists=\(app.statsElement("stats.period.previous").exists) nextEnabled=\(app.statsElement("stats.period.next").exists && app.statsElement("stats.period.next").isEnabled)"
+            )
             if name == "All" {
                 // All time has no earlier period, so the pinned period bar is not shown.
-                check(!el("stats.period.previous").exists && !el("stats.period.next").exists, "All has no period bar")
+                check(
+                    !app.statsElement("stats.period.previous").exists && !app.statsElement("stats.period.next").exists,
+                    "All has no period bar")
             } else {
-                check(!el("stats.period.next").isEnabled, "\(name): the current period's Next is disabled")
+                check(
+                    !app.statsElement("stats.period.next").isEnabled, "\(name): the current period's Next is disabled")
                 check(!title.hasPrefix("Past 7 days"), "\(name): the period label shows only dates (\(title))")
             }
         }
@@ -116,17 +123,17 @@ final class StatsUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 2)
         let current = label("stats.period.title")
         let currentMinutes = heroNumber()
-        check(el("stats.period.previous").isEnabled, "Month: Previous is enabled")
-        el("stats.period.previous").tap()
+        check(app.statsElement("stats.period.previous").isEnabled, "Month: Previous is enabled")
+        app.statsElement("stats.period.previous").tap()
         check(waitUntil(15) { self.label("stats.period.title") != current }, "Previous moves to an earlier month")
         Thread.sleep(forTimeInterval: 2)
         log("previous month: period=\"\(label("stats.period.title"))\" minutes=\(heroNumber().map(String.init) ?? "none")")
-        check(el("stats.period.next").isEnabled, "after stepping back, Next is enabled")
-        el("stats.period.next").tap()
+        check(app.statsElement("stats.period.next").isEnabled, "after stepping back, Next is enabled")
+        app.statsElement("stats.period.next").tap()
         check(waitUntil(15) { self.label("stats.period.title") == current }, "Next returns to the current month")
         Thread.sleep(forTimeInterval: 2)
         check(heroNumber() == currentMinutes, "the current month's minutes are unchanged after stepping (\(currentMinutes.map(String.init) ?? "none"))")
-        check(!el("stats.period.next").isEnabled, "Next is disabled again on the current month")
+        check(!app.statsElement("stats.period.next").isEnabled, "Next is disabled again on the current month")
     }
 
     private func item4TopSections() throws {
@@ -138,7 +145,9 @@ final class StatsUITests: XCTestCase {
             let first = "stats.\(kind).row.1"
             check(scrollTo(first), "Top \(kind) shows ranked entries")
             var names: [String] = []
-            for rank in 1...3 where el("stats.\(kind).row.\(rank)").exists { names.append(label("stats.\(kind).row.\(rank)")) }
+            for rank in 1...3 where app.statsElement("stats.\(kind).row.\(rank)").exists {
+                names.append(label("stats.\(kind).row.\(rank)"))
+            }
             log("top \(kind) (Year): \(names)")
             check(names.count == 3, "top \(kind): three ranked entries found (\(names.count))")
         }
@@ -149,7 +158,7 @@ final class StatsUITests: XCTestCase {
         try tapRange(3)
         Thread.sleep(forTimeInterval: 3)
         guard scrollTo("stats.songs.seeAll") else { throw StepFailure("Top Songs See All not found") }
-        el("stats.songs.seeAll").tap()
+        app.statsElement("stats.songs.seeAll").tap()
         check(app.cells.firstMatch.waitForExistence(timeout: 30), "the Top Songs page lists rows")
         Thread.sleep(forTimeInterval: 2)
         // Cell 0 is the page header (title, count, Play, Shuffle); ranked rows follow it.
@@ -166,7 +175,7 @@ final class StatsUITests: XCTestCase {
         log("Top Songs header count: \(count.map(String.init) ?? "not found")")
         check((count ?? 101) <= 100, "at most 100 songs are ranked (\(count.map(String.init) ?? "header not found"))")
 
-        let metric = el("stats.ranking.metric")
+        let metric = app.statsElement("stats.ranking.metric")
         if metric.exists {
             metric.buttons.element(boundBy: 1).tap()
             check(app.cells.element(boundBy: 1).exists, "the list still shows its first row right after the Plays switch")
@@ -203,16 +212,18 @@ final class StatsUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 3)
         for kind in ["artists", "albums"] {
             guard scrollTo("stats.\(kind).seeAll") else { throw StepFailure("Top \(kind) See All not found") }
-            el("stats.\(kind).seeAll").tap()
+            app.statsElement("stats.\(kind).seeAll").tap()
             let first = "stats.\(kind).row.1"
             check(waitFor(first, 30), "the \(kind) page lists ranked rows")
             Thread.sleep(forTimeInterval: 1)
-            let rows = (1...3).filter { el("stats.\(kind).row.\($0)").exists }.map { label("stats.\(kind).row.\($0)") }
+            let rows = (1...3).filter { app.statsElement("stats.\(kind).row.\($0)").exists }.map {
+                label("stats.\(kind).row.\($0)")
+            }
             log("\(kind) page rows (Minutes): \(rows)")
             let firstLabel = label(first)
             check(firstLabel.range(of: #"\d+ min"#, options: .regularExpression) != nil && !firstLabel.contains("song play"), "\(kind) row 1 carries a minutes figure under Minutes: \(firstLabel)")
             check(firstLabel.hasPrefix("1"), "\(kind) row 1 shows its rank: \(firstLabel)")
-            let metric = el("stats.ranking.metric")
+            let metric = app.statsElement("stats.ranking.metric")
             if metric.exists {
                 metric.buttons.element(boundBy: 1).tap()
                 check(waitUntil(15) { self.label(first) != firstLabel }, "\(kind): the Plays switch changes the measure")
@@ -221,7 +232,7 @@ final class StatsUITests: XCTestCase {
                 check(playsLabel.range(of: #"\d+ song plays?"#, options: .regularExpression) != nil && !playsLabel.contains(" min"), "\(kind) row 1 carries a song-plays figure under Plays: \(playsLabel)")
             }
             app.navigationBars.buttons.element(boundBy: 0).tap()
-            check(el("stats.screen").waitForExistence(timeout: 15), "back on Stats from the \(kind) page")
+            check(app.statsElement("stats.screen").waitForExistence(timeout: 15), "back on Stats from the \(kind) page")
         }
     }
 
@@ -230,7 +241,7 @@ final class StatsUITests: XCTestCase {
         try tapRange(3)
         Thread.sleep(forTimeInterval: 3)
         // Insight cards load after the top lists; give them time before scrolling for the section.
-        let insightsLoaded = waitUntil(90) { self.el("stats.insights.seeAll").exists }
+        let insightsLoaded = waitUntil(90) { self.app.statsElement("stats.insights.seeAll").exists }
         log("insights section present after wait: \(insightsLoaded); insight ids: \(insightIdentifiers())")
         let statsIDs = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'stats.'"))
             .allElementsBoundByIndex.map(\.identifier)
@@ -256,17 +267,17 @@ final class StatsUITests: XCTestCase {
         check(!ordered.isEmpty, "Insights lists cards (\(ordered.count))")
         guard let first = insightIdentifiers().first ?? ordered.first else { return }
 
-        el(first).tap()
+        app.statsElement(first).tap()
         check(waitFor("insights.detail", 20), "a card's detail page opens (\(first))")
         check(waitFor("insights.detail.number", 10), "the detail has its large number: \(label("insights.detail.number"))")
-        check(el("insights.detail.chart").exists, "the detail has its chart")
+        check(app.statsElement("insights.detail.chart").exists, "the detail has its chart")
         log("detail \(first): number=\(label("insights.detail.number"))")
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
         // Hide the card, and expect it to stay hidden after a relaunch.
         let kind = first.replacingOccurrences(of: "insights.card.", with: "")
         try setInsightVisible(kind, visible: false)
-        check(!el(first).waitForExistence(timeout: 5), "\(kind) is hidden on Insights")
+        check(!app.statsElement(first).waitForExistence(timeout: 5), "\(kind) is hidden on Insights")
         app.terminate()
         launchApp()
         try openStats()
@@ -283,7 +294,7 @@ final class StatsUITests: XCTestCase {
         check(!after.contains(first), "\(kind) stays hidden after relaunching the app")
         for _ in 0..<6 { app.swipeDown() }
         try setInsightVisible(kind, visible: true)
-        check(el(first).waitForExistence(timeout: 10), "\(kind) is shown again after restoring it")
+        check(app.statsElement(first).waitForExistence(timeout: 10), "\(kind) is shown again after restoring it")
     }
 
     private func item8Empty() throws {
@@ -299,7 +310,7 @@ final class StatsUITests: XCTestCase {
         launchApp(historyOff: true)
         Thread.sleep(forTimeInterval: 8)
         popToRoot("Feed")
-        check(!el("home.yourStats.week").waitForExistence(timeout: 10), "the Home card is gone")
+        check(!app.statsElement("home.yourStats.week").waitForExistence(timeout: 10), "the Home card is gone")
         try openStats()
         check(app.staticTexts["Nothing to Show Yet"].waitForExistence(timeout: 20), "Stats shows its empty state")
     }
@@ -325,7 +336,7 @@ final class StatsUITests: XCTestCase {
 
     private func extra1YourStatsOrdering() throws {
         popToRoot("Feed")
-        let card = el("home.yourStats.week")
+        let card = app.statsElement("home.yourStats.week")
         guard card.waitForExistence(timeout: 60) else { throw StepFailure("home.yourStats.week not found on the Feed") }
         Thread.sleep(forTimeInterval: 3)
         check(isYourStatsFirstOnFeed(), "the Your Stats heading and card are the first Feed section (card minY \(Int(card.frame.minY)), heading above it: \(yourStatsHeading(above: card) != nil))")
@@ -349,7 +360,9 @@ final class StatsUITests: XCTestCase {
         shot("03-ordering-sheet-your-week-second")
         closeOrderingSheet()
         Thread.sleep(forTimeInterval: 2)
-        check(el("home.yourStats.week").waitForExistence(timeout: 20) && !isYourStatsFirstOnFeed(), "on the Feed the card is no longer first")
+        check(
+            app.statsElement("home.yourStats.week").waitForExistence(timeout: 20) && !isYourStatsFirstOnFeed(),
+            "on the Feed the card is no longer first")
         shot("04-feed-your-week-second")
 
         app.buttons["Edit"].tap()
@@ -359,7 +372,9 @@ final class StatsUITests: XCTestCase {
         check(orderingRowIsYourStats(0), "dragging moved Your Stats back to the first row")
         closeOrderingSheet()
         Thread.sleep(forTimeInterval: 2)
-        check(el("home.yourStats.week").waitForExistence(timeout: 20) && isYourStatsFirstOnFeed(), "on the Feed the card is first again")
+        check(
+            app.statsElement("home.yourStats.week").waitForExistence(timeout: 20) && isYourStatsFirstOnFeed(),
+            "on the Feed the card is first again")
         shot("05-feed-your-week-restored")
     }
 
@@ -380,13 +395,13 @@ final class StatsUITests: XCTestCase {
         try tapRange(3)
         Thread.sleep(forTimeInterval: 3)
         guard scrollTo("stats.highlights.open") else { throw StepFailure("Play Highlights button not found") }
-        el("stats.highlights.open").tap()
+        app.statsElement("stats.highlights.open").tap()
         check(waitFor("stats.highlights.reel", 30), "the highlights reel opens")
         var seen: [String] = []
         var current = ""
         for _ in 0..<24 {
-            guard waitUntil(15, { !self.currentReelPage().isEmpty }) else { break }
-            let page = currentReelPage()
+            guard waitUntil(15, { !self.app.statsReelPage().isEmpty }) else { break }
+            let page = app.statsReelPage()
             if page != current {
                 current = page
                 seen.append(page)
@@ -397,8 +412,9 @@ final class StatsUITests: XCTestCase {
                 shot("07-reel-\(String(format: "%02d", seen.count))-\(name)")
                 // The page, and the buttons on it, lie inside the window, with no side margin lost.
                 let window = app.windows.firstMatch.frame
-                for id in [page, "stats.highlights.close", "stats.highlights.sound", "stats.highlights.share"] where el(id).exists {
-                    let frame = el(id).frame
+                for id in [page, "stats.highlights.close", "stats.highlights.sound", "stats.highlights.share"]
+                where app.statsElement(id).exists {
+                    let frame = app.statsElement(id).frame
                     check(frame.minX >= window.minX - 1 && frame.maxX <= window.maxX + 1,
                           "reel \(name): \(id) lies within the window (\(frame.minX) to \(frame.maxX) of \(window.width))")
                 }
@@ -406,26 +422,34 @@ final class StatsUITests: XCTestCase {
             if page == "stats.highlights.page.summary" { break }
             let before = current
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap()
-            _ = waitUntil(4) { self.currentReelPage() != before && !self.currentReelPage().isEmpty }
+            _ = waitUntil(4) { self.app.statsReelPage() != before && !self.app.statsReelPage().isEmpty }
         }
         check(seen.count >= 3, "the reel showed at least three pages (\(seen.count))")
         check(seen.last == "stats.highlights.page.summary", "the reel reached the summary page (\(seen.last ?? "none"))")
         if seen.last == "stats.highlights.page.summary" {
             Thread.sleep(forTimeInterval: Self.reelPageSeconds + 2)
-            check(currentReelPage() == "stats.highlights.page.summary", "the reel stays on summary and does not loop (\(currentReelPage()))")
+            check(
+                app.statsReelPage() == "stats.highlights.page.summary",
+                "the reel stays on summary and does not loop (\(app.statsReelPage()))")
         }
-        check(el("stats.highlights.share").exists, "the reel has its share button")
-        check(el("stats.highlights.sound").exists, "the reel has its speaker button (\(label("stats.highlights.sound")))")
-        guard el("stats.highlights.close").exists else { throw StepFailure("the reel's close button not found") }
-        el("stats.highlights.close").tap()
-        check(waitFor("stats.screen", 20) && !el("stats.highlights.reel").exists, "closing the reel returns to Stats")
+        check(app.statsElement("stats.highlights.share").exists, "the reel has its share button")
+        check(
+            app.statsElement("stats.highlights.sound").exists,
+            "the reel has its speaker button (\(label("stats.highlights.sound")))")
+        guard app.statsElement("stats.highlights.close").exists else {
+            throw StepFailure("the reel's close button not found")
+        }
+        app.statsElement("stats.highlights.close").tap()
+        check(
+            waitFor("stats.screen", 20) && !app.statsElement("stats.highlights.reel").exists,
+            "closing the reel returns to Stats")
     }
 
     private func extra4Insights() throws {
         try openStats()
         try tapRange(3)
         Thread.sleep(forTimeInterval: 3)
-        _ = waitUntil(90) { self.el("stats.insights.seeAll").exists }
+        _ = waitUntil(90) { self.app.statsElement("stats.insights.seeAll").exists }
         guard scrollTo("stats.insights.seeAll") else { throw StepFailure("Insights See All not found") }
         tapInsightsSeeAll()
         check(waitFor("insights.screen", 30), "Insights opens")
@@ -449,24 +473,27 @@ final class StatsUITests: XCTestCase {
             let prefix = "08-insight-\(String(format: "%02d", number + 1))-\(kind)"
             shot("\(prefix)-card")
             log("\(id) label: \(label(id))")
-            el(id).tap()
+            app.statsElement(id).tap()
             check(waitFor("insights.detail", 20), "\(kind) detail opens")
             Thread.sleep(forTimeInterval: 2)
             shot("\(prefix)-detail")
             if kind == "artistOrbit" {
                 // Tap a ring artist: it moves to the middle, the stats follow, and the button restores the top artist.
-                for _ in 0..<4 where !el("insights.orbit.node.2").isHittable { app.swipeDown() }
-                el("insights.orbit.node.2").tap()
+                for _ in 0..<4 where !app.statsElement("insights.orbit.node.2").isHittable { app.swipeDown() }
+                app.statsElement("insights.orbit.node.2").tap()
                 check(waitFor("insights.detail.orbitReset", 10), "tapping an orbit artist recentres it: \(label("insights.detail.number"))")
                 Thread.sleep(forTimeInterval: 1.5)
                 shot("\(prefix)-recentred")
-                check(el("insights.detail.orbitReset").exists, "a way back to the top artist is offered")
+                check(app.statsElement("insights.detail.orbitReset").exists, "a way back to the top artist is offered")
             }
             // On to what made the number up.
             // The breakdown's top edge under the pinned bar. If that did not move the page, swipe.
-            let breakdown = el("insights.detail.breakdown")
+            let breakdown = app.statsElement("insights.detail.breakdown")
             let startY = breakdown.exists ? breakdown.frame.minY : 0
-            let barBottom = (el("stats.period.title").exists ? el("stats.period.title").frame.maxY + 8 : app.navigationBars.firstMatch.frame.maxY) + 8
+            let barBottom =
+                (app.statsElement("stats.period.title").exists
+                    ? app.statsElement("stats.period.title").frame.maxY + 8 : app.navigationBars.firstMatch.frame.maxY)
+                + 8
             _ = scrollTo("insights.detail.breakdown")
             for _ in 0..<6 where breakdown.exists && abs(breakdown.frame.minY - barBottom) > 30 { scrollContent(by: breakdown.frame.minY - barBottom) }
             if breakdown.exists, abs(breakdown.frame.minY - startY) < 5 { app.swipeUp() }
@@ -493,10 +520,12 @@ final class StatsUITests: XCTestCase {
                 }
             }
             if kind == "artistOrbit" {
-                for _ in 0..<12 where !el("insights.detail.orbitReset").isHittable { app.swipeDown() }
+                for _ in 0..<12 where !app.statsElement("insights.detail.orbitReset").isHittable { app.swipeDown() }
                 liftClearOfMiniPlayer("insights.detail.orbitReset")
-                el("insights.detail.orbitReset").tap()
-                check(waitUntil(5) { !self.el("insights.detail.orbitReset").exists }, "Back to the top artist restores the orbit")
+                app.statsElement("insights.detail.orbitReset").tap()
+                check(
+                    waitUntil(5) { !self.app.statsElement("insights.detail.orbitReset").exists },
+                    "Back to the top artist restores the orbit")
             }
             app.navigationBars.buttons.element(boundBy: 0).tap()
             check(waitFor("insights.screen", 15), "back on Insights from \(kind)")
@@ -508,10 +537,10 @@ final class StatsUITests: XCTestCase {
         try openStats()
         try tapRange(3)
         Thread.sleep(forTimeInterval: 5)
-        var appeared = el("stats.replay").exists
+        var appeared = app.statsElement("stats.replay").exists
         for _ in 0..<8 {
             app.swipeUp()
-            appeared = appeared || el("stats.replay").exists
+            appeared = appeared || app.statsElement("stats.replay").exists
         }
         check(!appeared, "stats.replay is absent (no Apple Music source), so the shelf hides itself")
     }
@@ -520,7 +549,7 @@ final class StatsUITests: XCTestCase {
         try openStats()
         try tapRange(3)
         Thread.sleep(forTimeInterval: 3)
-        _ = waitUntil(90) { self.el("stats.insights.seeAll").exists }
+        _ = waitUntil(90) { self.app.statsElement("stats.insights.seeAll").exists }
         // Scroll to the true end of the page: two screenshots in a row are identical.
         var previous: Data?
         for _ in 0..<24 {
@@ -531,12 +560,15 @@ final class StatsUITests: XCTestCase {
             previous = png
         }
         // The bar's container is not always an element of its own; its date label always is.
-        let pinned = el("stats.period.title")
+        let pinned = app.statsElement("stats.period.title")
         let navBottom = app.navigationBars.firstMatch.frame.maxY
         let pinnedTop = pinned.exists ? pinned.frame.minY : -1
         check(pinned.exists && pinnedTop >= navBottom - 4 && pinnedTop < navBottom + 40, "the period bar stays pinned under the navigation bar while the page is scrolled (label minY \(Int(pinnedTop)), nav bottom \(Int(navBottom)))")
         if let last = insightIdentifiers().last {
-            check(el(last).frame.maxY <= visibleBottom + 1, "the Insights teaser's last card ends above the mini player (\(Int(el(last).frame.maxY)) vs \(Int(visibleBottom)))")
+            check(
+                app.statsElement(last).frame.maxY <= visibleBottom + 1,
+                "the Insights teaser's last card ends above the mini player (\(Int(app.statsElement(last).frame.maxY)) vs \(Int(visibleBottom)))"
+            )
         }
         shot("09-stats-year-end")
     }
@@ -551,7 +583,10 @@ final class StatsUITests: XCTestCase {
             guard scrollTo(id) else { log("FAIL could not scroll \(id) into view"); XCTFail("could not scroll \(id) into view"); continue }
             // The section's heading just under the pinned bar, so the whole section is above the mini player.
             let title = app.staticTexts[heading].firstMatch
-            let top = (el("stats.period.title").exists ? el("stats.period.title").frame.maxY + 8 : app.navigationBars.firstMatch.frame.maxY) + 8
+            let top =
+                (app.statsElement("stats.period.title").exists
+                    ? app.statsElement("stats.period.title").frame.maxY + 8 : app.navigationBars.firstMatch.frame.maxY)
+                + 8
             for _ in 0..<6 where title.exists && abs(title.frame.minY - top) > 24 { scrollContent(by: title.frame.minY - top) }
             Thread.sleep(forTimeInterval: 1)
             shot("10-stats-month-top-\(name)")
@@ -559,11 +594,11 @@ final class StatsUITests: XCTestCase {
         for name in ["artists", "songs"] {
             for _ in 0..<12 { app.swipeDown() }
             guard scrollTo("stats.\(name).seeAll") else { throw StepFailure("stats.\(name).seeAll not found") }
-            el("stats.\(name).seeAll").tap()
+            app.statsElement("stats.\(name).seeAll").tap()
             check(app.cells.firstMatch.waitForExistence(timeout: 30), "the \(name) ranking lists rows")
             Thread.sleep(forTimeInterval: 4)
             shot("11-ranking-\(name)-minutes")
-            let metric = el("stats.ranking.metric")
+            let metric = app.statsElement("stats.ranking.metric")
             if metric.exists {
                 metric.buttons.element(boundBy: 1).tap()
                 check(app.cells.element(boundBy: 1).exists, "the \(name) list still shows rows right after the Plays switch")
@@ -583,7 +618,7 @@ final class StatsUITests: XCTestCase {
     /// The lowest screen point content can be seen at: above the mini player and the tab bar.
     private var visibleBottom: CGFloat {
         var bottom = app.windows.firstMatch.frame.maxY
-        let miniPlayer = el("miniPlayer.open")
+        let miniPlayer = app.statsElement("miniPlayer.open")
         if miniPlayer.exists { bottom = min(bottom, miniPlayer.frame.minY) }
         let tabBar = app.tabBars.firstMatch
         if tabBar.exists { bottom = min(bottom, tabBar.frame.minY) }
@@ -604,14 +639,16 @@ final class StatsUITests: XCTestCase {
     private func scrollFullyVisible(_ identifier: String) -> Bool {
         guard scrollTo(identifier) else { return false }
         var top = app.navigationBars.firstMatch.exists ? app.navigationBars.firstMatch.frame.maxY : 0
-        if el("stats.period.title").exists { top = max(top, el("stats.period.title").frame.maxY + 8) }
+        if app.statsElement("stats.period.title").exists {
+            top = max(top, app.statsElement("stats.period.title").frame.maxY + 8)
+        }
         top += 8
         let bottom = visibleBottom
         func isPlaced(_ frame: CGRect) -> Bool {
             frame.minY >= top - 2 && (frame.maxY <= bottom || frame.height > bottom - top)
         }
         for _ in 0..<8 {
-            let frame = el(identifier).frame
+            let frame = app.statsElement(identifier).frame
             if isPlaced(frame) { return true }
             if frame.minY < top {
                 scrollContent(by: -min(top - frame.minY, 300))
@@ -621,7 +658,7 @@ final class StatsUITests: XCTestCase {
                 scrollContent(by: min(needed, 300))
             }
         }
-        return isPlaced(el(identifier).frame)
+        return isPlaced(app.statsElement(identifier).frame)
     }
 
     private func shot(_ name: String) {
@@ -629,11 +666,6 @@ final class StatsUITests: XCTestCase {
         let url = shotsDirectory.appendingPathComponent("\(name).png")
         do { try png.write(to: url) } catch { log("FAIL could not save \(url.path): \(error)") }
         log("screenshot \(name).png")
-    }
-
-    private func currentReelPage() -> String {
-        app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'stats.highlights.page.'"))
-            .firstMatch.identifier
     }
 
     /// The "Your Stats" section heading just above the card.
@@ -647,7 +679,7 @@ final class StatsUITests: XCTestCase {
     /// True when the Your Stats heading and card come before every other Feed section: no text sits
     /// between the navigation bar and the heading (the next section's heading is below the card).
     private func isYourStatsFirstOnFeed() -> Bool {
-        let card = el("home.yourStats.week")
+        let card = app.statsElement("home.yourStats.week")
         guard card.exists, let heading = yourStatsHeading(above: card) else { return false }
         let navBottom = app.navigationBars.firstMatch.exists ? app.navigationBars.firstMatch.frame.maxY : 0
         let headingFrame = heading.frame
@@ -765,12 +797,14 @@ final class StatsUITests: XCTestCase {
             }
             row.tap()
         }
-        guard el("stats.screen").waitForExistence(timeout: 30) else { throw StepFailure("Stats did not open") }
+        guard app.statsElement("stats.screen").waitForExistence(timeout: 30) else {
+            throw StepFailure("Stats did not open")
+        }
         check(true, "Stats opened")
     }
 
     private func tapRange(_ index: Int) throws {
-        let control = el("stats.range")
+        let control = app.statsElement("stats.range")
         guard control.waitForExistence(timeout: 20) else { throw StepFailure("Range control not found") }
         control.buttons.element(boundBy: index).tap()
     }
@@ -782,7 +816,7 @@ final class StatsUITests: XCTestCase {
         for _ in 0..<3 {
             guard scrollTo("stats.insights.seeAll") else { return }
             liftClearOfMiniPlayer("stats.insights.seeAll")
-            el("stats.insights.seeAll").tap()
+            app.statsElement("stats.insights.seeAll").tap()
             if waitFor("insights.screen", 8) { return }
             log("See All did not open Insights; trying again")
         }
@@ -790,14 +824,14 @@ final class StatsUITests: XCTestCase {
 
     /// The mini player floats over the bottom of the screen and takes a tap aimed under it.
     private func liftClearOfMiniPlayer(_ identifier: String) {
-        guard el(identifier).frame.maxY > app.windows.firstMatch.frame.maxY - 220 else { return }
+        guard app.statsElement(identifier).frame.maxY > app.windows.firstMatch.frame.maxY - 220 else { return }
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
             .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)))
     }
 
     private func setInsightVisible(_ kind: String, visible: Bool) throws {
         guard waitFor("insights.edit", 15) else { throw StepFailure("Edit Cards button not found") }
-        el("insights.edit").tap()
+        app.statsElement("insights.edit").tap()
         let toggle = app.switches["insights.edit.visible.\(kind)"]
         guard toggle.waitForExistence(timeout: 15) else { throw StepFailure("No visibility switch for \(kind)") }
         if (toggle.value as? String == "1") != visible {
@@ -812,7 +846,7 @@ final class StatsUITests: XCTestCase {
     }
 
     private func tapProfile(_ identifier: String) {
-        let element = el(identifier)
+        let element = app.statsElement(identifier)
         if !element.waitForExistence(timeout: 15) || !element.isHittable {
             for _ in 0..<6 where !(element.exists && element.isHittable) { app.swipeUp() }
         }
@@ -822,23 +856,19 @@ final class StatsUITests: XCTestCase {
 
     // MARK: - Reading the app
 
-    private func el(_ identifier: String) -> XCUIElement {
-        app.descendants(matching: .any).matching(identifier: identifier).firstMatch
-    }
-
     private func label(_ identifier: String) -> String {
-        let element = el(identifier)
+        let element = app.statsElement(identifier)
         return element.exists ? element.label : ""
     }
 
     private func require(_ identifier: String, timeout: TimeInterval) throws -> XCUIElement {
-        let element = el(identifier)
+        let element = app.statsElement(identifier)
         guard element.waitForExistence(timeout: timeout) else { throw StepFailure("\(identifier) not found") }
         return element
     }
 
     private func waitFor(_ identifier: String, _ timeout: TimeInterval) -> Bool {
-        el(identifier).waitForExistence(timeout: timeout)
+        app.statsElement(identifier).waitForExistence(timeout: timeout)
     }
 
     @discardableResult
@@ -854,16 +884,14 @@ final class StatsUITests: XCTestCase {
     /// Swipes up until the element is on screen.
     private func scrollTo(_ identifier: String) -> Bool {
         for _ in 0..<10 {
-            if el(identifier).exists, el(identifier).isHittable { return true }
+            if app.statsElement(identifier).exists, app.statsElement(identifier).isHittable { return true }
             app.swipeUp()
         }
-        return el(identifier).exists
+        return app.statsElement(identifier).exists
     }
 
     private func heroNumber() -> Int? {
-        let text = label("stats.hero.title")
-        guard let range = text.range(of: #"[0-9][0-9,]*(?= minutes)"#, options: .regularExpression) else { return nil }
-        return Int(text[range].replacingOccurrences(of: ",", with: ""))
+        statsHeroMinutes(in: label("stats.hero.title"))
     }
 
     private func insightIdentifiers() -> [String] {
@@ -872,7 +900,7 @@ final class StatsUITests: XCTestCase {
     }
 
     private func probeFields(_ identifier: String, requiring key: String) -> [String: String] {
-        guard let value = el(identifier).value as? String, value.contains("\(key)=") else { return [:] }
+        guard let value = app.statsElement(identifier).value as? String, value.contains("\(key)=") else { return [:] }
         return Dictionary(value.split(separator: "|").compactMap { part in
             let pair = part.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
             return pair.count == 2 ? (String(pair[0]), String(pair[1])) : nil
@@ -921,4 +949,20 @@ final class StatsUITests: XCTestCase {
             try? handle.close()
         }
     }
+}
+
+extension XCUIApplication {
+    func statsElement(_ identifier: String) -> XCUIElement {
+        descendants(matching: .any).matching(identifier: identifier).firstMatch
+    }
+
+    func statsReelPage() -> String {
+        descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'stats.highlights.page.'"))
+            .firstMatch.identifier
+    }
+}
+
+func statsHeroMinutes(in text: String) -> Int? {
+    guard let range = text.range(of: #"[0-9][0-9,]*(?= minutes)"#, options: .regularExpression) else { return nil }
+    return Int(text[range].replacingOccurrences(of: ",", with: ""))
 }
