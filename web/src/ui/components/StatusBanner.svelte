@@ -1,5 +1,6 @@
 <script lang="ts">
   import CircleAlert from 'lucide-svelte/icons/circle-alert'
+  import CloudOff from 'lucide-svelte/icons/cloud-off'
   import WifiOff from 'lucide-svelte/icons/wifi-off'
   import { online } from 'svelte/reactivity/window'
   import { useApp } from '../state/app.svelte'
@@ -12,6 +13,14 @@
 
 {#if online.current === false}
   <div class="banner" role="status"><WifiOff size={16} /><span>You’re offline. Some songs may not play.</span></div>
+{:else if app.cloud.phase === 'signedOut'}
+  <div class="banner" role="status">
+    <CloudOff size={16} />
+    <span>{app.cloud.problem ?? 'iCloud isn’t connected.'}</span>
+    <button class="pill" onclick={() => app.attempt(app.services.cloud.signIn(), 'Couldn’t sign in to iCloud. Try again.')}>
+      Sign In
+    </button>
+  </div>
 {:else if library.phase === 'loading'}
   <div class="banner">
     <span id="loading-label">Getting your music…</span>

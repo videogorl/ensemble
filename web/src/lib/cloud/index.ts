@@ -10,6 +10,7 @@ import type { Container, User } from './transport'
 
 const browserAccentKey = 'ensemble.accent'
 const restoredAccentKey = 'ensemble.icloud.accent'
+const sessionEnded = 'Your iCloud session ended. Sign in again.'
 
 interface Account {
   owner: string
@@ -31,6 +32,7 @@ export function createCloud(library: BrowserLibrary): Cloud {
   let browserAccent = accentColor(readLocal(browserAccentKey)) ?? 'blue'
   let state: CloudState = {
     phase: !config ? 'unavailable' : restoring ? 'opening' : 'signedOut',
+    signInRequired: !!config && !restoring,
     accent: restoring ? accentColor(readLocal(restoredAccentKey)) ?? browserAccent : browserAccent,
   }
   const subscribers = new Set<(value: CloudState) => void>()
@@ -43,8 +45,10 @@ export function createCloud(library: BrowserLibrary): Cloud {
   let adoption: { owner: string; task: Promise<void> } | undefined
   let epoch = 0
 
-  function publish(patch: Partial<CloudState>) {
+  function publish(patch: Partial<Omit<CloudState, 'signInRequired'>>) {
     state = { ...state, ...patch }
+    const sessionPaused = state.phase === 'signedOut' && !!account
+    state.signInRequired = !!config && state.phase !== 'signedIn' && !sessionPaused && !canRestore()
     for (const subscriber of subscribers) subscriber(state)
   }
 
@@ -118,7 +122,7 @@ export function createCloud(library: BrowserLibrary): Cloud {
     if (settings.status === 'rejected' || playlists.status === 'rejected' || !playlists.value.complete) {
       throw new Error('Some iCloud content couldn’t refresh.')
     }
-    publish({ problem: undefined })
+    publish({ phase: 'signedIn', problem: undefined })
   }
 
   function leaveAccount() {
@@ -136,7 +140,14 @@ export function createCloud(library: BrowserLibrary): Cloud {
       return Promise.resolve()
     }
     if (adoption?.owner === user.userRecordName) return adoption.task
-    if (account?.owner === user.userRecordName) return Promise.resolve()
+    if (account?.owner === user.userRecordName) {
+      if (state.phase === 'signedOut') {
+        publish({ phase: 'signedIn', problem: undefined })
+        finishAuth()
+        resume()
+      }
+      return Promise.resolve()
+    }
     const initialAccent = state.accent
     const hasPreviousAccount = !!account || !!adoption
     leaveAccount()
@@ -193,11 +204,13 @@ export function createCloud(library: BrowserLibrary): Cloud {
   }
 
   function sessionExpired() {
-    endSession('Your iCloud session ended. Sign in again.')
+    initialization = undefined
+    publish({ phase: 'signedOut', problem: sessionEnded })
+    finishAuth(new Error(sessionEnded))
   }
 
   function syncFailed(active: Account) {
-    if (active === account) publish({ problem: 'Some iCloud content is waiting to sync.' })
+    if (active === account && state.phase === 'signedIn') publish({ problem: 'Some iCloud content is waiting to sync.' })
   }
 
   function watchSignIn(sdk: Container) {
@@ -246,11 +259,13 @@ export function createCloud(library: BrowserLibrary): Cloud {
       const user = await container.setUpAuth()
       if (ticket !== epoch) return
       if (user) await useIdentity(user)
-      else if (!account && !adoption) {
+      else if (!adoption) {
+        controls!.ready()
+        if (account) return
+        const problem = canRestore() ? sessionEnded : undefined
         if (restoreKey) saveLocal(restoreKey)
         saveLocal(restoredAccentKey)
-        controls!.ready()
-        publish({ phase: 'signedOut', accent: browserAccent, problem: undefined })
+        publish({ phase: 'signedOut', accent: browserAccent, problem })
       }
     })().catch(() => {
       if (initialization === task) initialization = undefined
@@ -268,7 +283,7 @@ export function createCloud(library: BrowserLibrary): Cloud {
         await active.settings.fetch()
         await active.settings.flush()
         current(active)
-        publish({ problem: undefined })
+        publish({ phase: 'signedIn', problem: undefined })
       } finally {
         await showAccount(active, editVersion, accentVersion)
       }
@@ -299,7 +314,7 @@ export function createCloud(library: BrowserLibrary): Cloud {
     window.addEventListener('focus', resume)
     window.addEventListener('online', resume)
     document.addEventListener('visibilitychange', () => { if (!document.hidden) resume() })
-    if (restoring) void initialize()
+    void initialize()
   }
 
   return {
@@ -311,7 +326,7 @@ export function createCloud(library: BrowserLibrary): Cloud {
     },
     signIn() {
       if (!config) return Promise.reject(new Error('iCloud is unavailable here.'))
-      if (account) return Promise.resolve()
+      if (account && state.phase === 'signedIn') return Promise.resolve()
       if (authAttempt) return authAttempt.promise
       let finish!: (error?: Error) => void
       const promise = new Promise<void>((resolve, reject) => { finish = error => error ? reject(error) : resolve() })

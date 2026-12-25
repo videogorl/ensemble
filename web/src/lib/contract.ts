@@ -206,6 +206,7 @@ export type AccentColor = 'purple' | 'blue' | 'pink' | 'red' | 'orange' | 'yello
 
 export interface CloudState {
   phase: 'unavailable' | 'signedOut' | 'opening' | 'signedIn'
+  signInRequired: boolean
   accent: AccentColor
   problem?: string
 }

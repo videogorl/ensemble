@@ -22,7 +22,7 @@
       plexWindow?.location.replace(started.link)
       await started.finished
     } catch {
-      if (!cancelled) problem = 'Signing in to Plex didn’t work. Try again.'
+      if (!cancelled) problem = 'Connecting to Plex didn’t work. Try again.'
     } finally {
       plexWindow?.close()
       signIn = undefined
@@ -37,40 +37,25 @@
   <div class="column">
     <img src="/icon.svg" alt="" width="72" height="72" />
     <h1>Your music, in this browser</h1>
-    <p class="lead dim">Sign in to Plex and start playing. Ensemble has no account of its own.</p>
-
-    <section>
-      <Disc size={24} strokeWidth={1.6} />
-      <div class="text">
-        <h2>Plex</h2>
-        <p class="dim" role="status">
-          {#if signIn}
-            Finish signing in on the Plex page.
-            <a href={signIn.link} target="_blank" rel="noopener">Open it again</a>
-          {:else}Your music library{/if}
-        </p>
-        {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
-      </div>
-      {#if signIn}
-        <button class="pill" onclick={signIn.cancel}>Cancel</button>
-      {:else}
-        <button class="pill primary" disabled={starting} onclick={startPlex}>{starting ? 'Opening…' : 'Sign In'}</button>
-      {/if}
-    </section>
+    <p class="lead dim">
+      {app.cloud.phase === 'unavailable'
+        ? 'Connect Plex and start playing.'
+        : 'Sign in with iCloud, then connect Plex once in this browser.'}
+    </p>
 
     {#if app.cloud.phase !== 'unavailable'}
       <section>
         <CloudIcon size={24} strokeWidth={1.6} />
         <div class="text">
-          <h2>iCloud <span class="dim">Optional</span></h2>
+          <h2>iCloud</h2>
           <p class="dim">Your settings and Shared Playlists</p>
-          {#if app.cloud.problem}<p class="problem">{app.cloud.problem}</p>{/if}
+          {#if app.cloud.problem}<p class="problem" role="alert">{app.cloud.problem}</p>{/if}
         </div>
         {#if app.cloud.phase === 'signedIn'}
           <span class="done"><Check size={18} />Signed In</span>
         {:else}
           <button
-            class="pill"
+            class="pill primary"
             disabled={app.cloud.phase === 'opening'}
             onclick={() => app.attempt(cloud.signIn(), 'Couldn’t sign in to iCloud. Try again.')}
           >
@@ -79,6 +64,29 @@
         {/if}
       </section>
     {/if}
+
+    <section class={{ waiting: app.cloud.signInRequired }}>
+      <Disc size={24} strokeWidth={1.6} />
+      <div class="text">
+        <h2>Plex</h2>
+        <p class="dim" role="status">
+          {#if signIn}
+            Finish connecting on the Plex page.
+            <a href={signIn.link} target="_blank" rel="noopener">Open it again</a>
+          {:else}Where your music plays from{/if}
+        </p>
+        {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
+      </div>
+      {#if app.library.phase !== 'signedOut'}
+        <span class="done"><Check size={18} />Connected</span>
+      {:else if signIn}
+        <button class="pill" onclick={signIn.cancel}>Cancel</button>
+      {:else}
+        <button class="pill primary" disabled={starting || app.cloud.signInRequired} onclick={startPlex}>
+          {starting ? 'Opening…' : 'Connect'}
+        </button>
+      {/if}
+    </section>
   </div>
 </main>
 
@@ -135,8 +143,9 @@
     font-size: 0.9375rem;
   }
 
-  h2 span {
-    font-weight: 400;
+  .waiting > :global(.lucide),
+  .waiting .text {
+    opacity: 0.55;
   }
 
   a {

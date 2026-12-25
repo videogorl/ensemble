@@ -99,9 +99,14 @@ class AppModel {
     }
   }
 
+  async disconnectPlex() {
+    const disconnected = await this.attempt(this.services.library.signOut(), 'Couldn’t disconnect Plex. Try again.')
+    if (disconnected && this.library.phase === 'signedOut' && this.player.queue.length) this.services.player.play([])
+    return disconnected
+  }
+
   async signOut() {
-    const signedOut = await this.attempt(this.services.library.signOut(), 'Couldn’t sign out. Try again.')
-    if (signedOut && this.library.phase === 'signedOut' && this.player.queue.length) this.services.player.play([])
+    if (await this.disconnectPlex()) await this.attempt(this.services.cloud.signOut(), 'Couldn’t sign out of iCloud. Try again.')
   }
 
   play(tracks: TrackRow[], startAt = 0) {

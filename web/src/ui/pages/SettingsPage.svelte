@@ -9,7 +9,7 @@
 
   const app = useApp()
   const { library, cloud } = app.services
-  let confirmingSignOut = $state(false)
+  let confirming = $state<'signOut' | 'disconnect'>()
   const servers = $derived([...Map.groupBy(app.library.sources, (source) => source.server)])
   const refreshing = $derived(app.library.sources.some((source) => source.status === 'loading'))
 
@@ -19,9 +19,9 @@
     return { waiting: 'Waiting', loading: 'Updating…', ready: 'Up to date' }[source.status]
   }
 
-  function signOut() {
-    confirmingSignOut = false
-    void app.signOut()
+  function confirm() {
+    void (confirming === 'signOut' ? app.signOut() : app.disconnectPlex())
+    confirming = undefined
   }
 
   $effect(() => void app.router.contentReady())
@@ -31,33 +31,25 @@
 <div class="settings">
   <section aria-labelledby="account">
     <h2 id="account">Account</h2>
-    <div class="row">
-      <div class="text"><b>Plex</b><span class="dim">{app.library.accountName ?? 'Signed in'}</span></div>
-      <button class="pill" onclick={() => (confirmingSignOut = true)}>Sign Out</button>
-    </div>
-    <div class="row">
-      <div class="text">
-        <b>iCloud</b>
-        <span class="dim">
-          {app.cloud.phase === 'unavailable'
-            ? 'Not available in this browser'
-            : 'Keeps your settings the same everywhere and brings in Shared Playlists'}
-        </span>
-        {#if app.cloud.problem}<span class="problem">{app.cloud.problem}</span>{/if}
+    {#if app.cloud.phase !== 'unavailable'}
+      <div class="row">
+        <div class="text">
+          <b>iCloud</b>
+          <span class="dim">Keeps your settings the same everywhere and brings in Shared Playlists</span>
+          {#if app.cloud.problem}<span class="problem">{app.cloud.problem}</span>{/if}
+        </div>
+        {#if app.cloud.phase === 'signedOut'}
+          <button
+            class="pill primary"
+            onclick={() => app.attempt(cloud.signIn(), 'Couldn’t sign in to iCloud. Try again.')}
+          >Sign In</button>
+        {/if}
+        <button class="pill" onclick={() => (confirming = 'signOut')}>Sign Out</button>
       </div>
-      {#if app.cloud.phase === 'signedIn'}
-        <button class="pill" onclick={() => app.attempt(cloud.signOut(), 'Couldn’t sign out of iCloud. Try again.')}>
-          Sign Out
-        </button>
-      {:else if app.cloud.phase !== 'unavailable'}
-        <button
-          class="pill primary"
-          disabled={app.cloud.phase === 'opening'}
-          onclick={() => app.attempt(cloud.signIn(), 'Couldn’t sign in to iCloud. Try again.')}
-        >
-          {app.cloud.phase === 'opening' ? 'Signing In…' : 'Sign In'}
-        </button>
-      {/if}
+    {/if}
+    <div class="row">
+      <div class="text"><b>Plex</b><span class="dim">{app.library.accountName ?? 'Connected'}</span></div>
+      <button class="pill" onclick={() => (confirming = 'disconnect')}>Disconnect</button>
     </div>
   </section>
 
@@ -113,12 +105,16 @@
   </section>
 </div>
 
-{#if confirmingSignOut}
-  <Dialog title="Sign out of Plex?" onclose={() => (confirmingSignOut = false)}>
-    <p>Your music goes away from this browser. Nothing is deleted from Plex.</p>
+{#if confirming}
+  <Dialog title={confirming === 'signOut' ? 'Sign out of Ensemble?' : 'Disconnect Plex?'} onclose={() => (confirming = undefined)}>
+    <p>
+      {confirming === 'signOut'
+        ? 'Your music and settings go away from this browser. Nothing is deleted from iCloud or Plex.'
+        : 'Your music goes away from this browser. Nothing is deleted from Plex.'}
+    </p>
     <div class="buttons">
-      <button class="pill" onclick={() => (confirmingSignOut = false)}>Cancel</button>
-      <button class="pill primary" onclick={signOut}>Sign Out</button>
+      <button class="pill" onclick={() => (confirming = undefined)}>Cancel</button>
+      <button class="pill primary" onclick={confirm}>{confirming === 'signOut' ? 'Sign Out' : 'Disconnect'}</button>
     </div>
   </Dialog>
 {/if}

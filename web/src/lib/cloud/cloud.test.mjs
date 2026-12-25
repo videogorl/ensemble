@@ -389,13 +389,19 @@ test('failed account checks keep unsent edits and signing out discards them', as
   checking.reject({ serverErrorCode: 'AUTHENTICATION_REQUIRED' })
   await saving
   assert.equal(expiring.state.phase, 'signedOut')
+  assert.equal(expiring.state.signInRequired, false)
+  assert.equal(expiring.state.accent, 'green')
   const payloads = Object.values(await stored()).map(({ value }) => value.payload)
   assert.deepEqual(payloads.sort(), ['green', 'pink'])
 
   identify = signedIn
+  await expiring.signIn()
+  assert.equal(expiring.state.phase, 'signedIn')
+
   const cloud = createCloud(library)
   await cloud.signIn()
   await cloud.signOut()
+  assert.equal(cloud.state.signInRequired, true)
   await new Promise(resolve => setTimeout(resolve, 10))
   assert.deepEqual(await stored(), {})
 })

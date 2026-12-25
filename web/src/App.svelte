@@ -33,7 +33,7 @@
 <svelte:document onclick={router.followLink} />
 
 <Shortcuts />
-{#if app.library.phase === 'signedOut'}
+{#if app.cloud.signInRequired || app.library.phase === 'signedOut'}
   <FirstVisit />
 {:else}
   <Shell><Page /></Shell>

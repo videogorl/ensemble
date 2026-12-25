@@ -317,7 +317,7 @@ transcoder to produce MP3 or AAC.
 
 - `ensemble` is public, so the web source is too. No keys or tokens in the folder.
 - A Cloudflare Worker with static assets, `ensemble-web`, serves `web/dist` at **`ensemble.videogorl.app`**. It went
-  live on 2026-12-25 with Plex only. `web/wrangler.jsonc` holds its address and `web/public/_headers` its content
+  live on 2026-12-25, with iCloud from version 2. `web/wrangler.jsonc` holds its address and `web/public/_headers` its content
   security policy.
 - On the public address, Chrome asks before the page may reach a Plex server on the home network. If that is refused,
   the app uses the server's internet address.
@@ -359,9 +359,9 @@ library switches, accent color, Shared Playlists, light and dark, phone width.
 **Not in:** Apple Music playback (songs that exist only there show dimmed with the reason), Feed, Stats, offline, creating
 or inviting people to Shared Playlists, live updates between devices, Visualizer, and editing Plex playlists.
 
-**Sign-in:** Plex is required to play. iCloud is optional: without it the web keeps its choices in that browser only and
-hides Shared Playlists. Section 3.4 is not needed for this release, because Plex lists the servers after sign-in and
-`libraryFlags` already carries the switches by source key.
+**Sign-in:** iCloud is the only sign-in (Felicity, 2026-12-25). Plex is then connected once per browser, because its
+servers need a Plex token and tokens never go in CloudKit. If the iCloud session ends while someone is listening, the
+music and settings stay, changes wait, and a banner offers Sign In. Signing out clears both from the browser.
 
 | Slice | Contents | Proves it works |
 |---|---|---|
@@ -387,6 +387,7 @@ separate visual identity.
 | Sync accounts, servers and libraries without tokens | Yes, 2026-11-10; not built |
 | Same repository, `web/` folder | Yes, 2026-11-10; reviewed 2026-12-24 |
 | Web UI framework | Svelte, 2026-11-10; reviewed 2026-12-24 |
+| Web sign-in | iCloud only, with Plex connected after it, 2026-12-25 |
 | Address | `ensemble.videogorl.app`, 2026-11-17; reviewed 2026-12-24 |
 | Rules written once in Swift and shared as WebAssembly | Yes, 2026-12-24 |
 | Build the web app after the browser test | Go, 2026-12-24 |

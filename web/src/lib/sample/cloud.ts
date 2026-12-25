@@ -11,6 +11,7 @@ export class SampleCloud extends Store<CloudState> implements Cloud {
   constructor(library: SampleLibrary, scenario: Scenario) {
     super({
       phase: scenario === 'signedOut' ? 'signedOut' : 'signedIn',
+      signInRequired: scenario === 'signedOut',
       accent: (localStorage.getItem(accentKey) as AccentColor | null) ?? 'blue',
     })
     this.#library = library
@@ -19,11 +20,11 @@ export class SampleCloud extends Store<CloudState> implements Cloud {
   async signIn() {
     this.set({ ...this.state, phase: 'opening' })
     await wait(900)
-    this.set({ ...this.state, phase: 'signedIn' })
+    this.set({ ...this.state, phase: 'signedIn', signInRequired: false })
   }
 
   async signOut() {
-    this.set({ ...this.state, phase: 'signedOut' })
+    this.set({ ...this.state, phase: 'signedOut', signInRequired: true })
   }
 
   async setAccent(accent: AccentColor) {
