@@ -18,7 +18,6 @@ final class EnsembleFoldingTests: XCTestCase {
             for (input, expected) in cases {
                 XCTAssertEqual(Array(EnsembleText.folded(input).utf8), Array(expected.utf8), input)
             }
-            XCTAssertEqual(EnsembleText.folded("ÉＰ", widthInsensitive: false), "eｐ")
             XCTAssertEqual(EnsembleText.folded("I İ I\u{307}"), "i i i")
         }
     }

@@ -199,7 +199,7 @@ public struct Track: Identifiable, Hashable, Sendable, Codable {
         }
         components.scheme = "file"
         components.host = ""
-        components.path = EnsembleText.decomposedFilePath(absolutePath)
+        components.path = absolutePath
         return components.url?.deletingPathExtension().lastPathComponent.nonEmpty
     }
 }
@@ -213,7 +213,7 @@ public enum AlbumReleaseFormat: String, Sendable, Codable {
 
     public init?(plexTag: String?) {
         guard let plexTag else { return nil }
-        let normalized = EnsembleText.folded(EnsembleText.trimmed(plexTag), widthInsensitive: false).lowercased()
+        let normalized = EnsembleText.folded(EnsembleText.trimmed(plexTag)).lowercased()
 
         switch normalized {
         case "album":

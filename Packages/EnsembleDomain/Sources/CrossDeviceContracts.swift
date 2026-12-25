@@ -128,7 +128,7 @@ public enum EnsembleMergeIdentity {
     private static func normalizedUnicode(_ value: String) -> String? {
         let normalized =
             EnsembleText.fold(
-                value, widthInsensitive: true, turkic: EnsembleText.usesTurkicCasing, straightenQuotes: true
+                value, turkic: EnsembleText.usesTurkicCasing, straightenQuotes: true
             )
             .split(whereSeparator: \.isWhitespace)
             .joined(separator: " ")
