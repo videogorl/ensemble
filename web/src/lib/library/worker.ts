@@ -21,8 +21,8 @@ export interface Bootstrap {
 }
 
 export type WorkerEvent =
-  | { state: LibraryState; artwork: [string, string][] }
-  | { session: Session | null }
+  | { state: LibraryState; artwork: [string, string][]; sessionVersion: number }
+  | { session: Session | null; sessionVersion: number }
   | { preferences: LibraryPreferences; browser?: boolean }
   | { cloudEdit: LibraryPreferences; scope: string; editVersion: number }
   | { signIn: number; error?: string }
@@ -34,6 +34,8 @@ class LibraryWorker {
   private session?: Session
   private lifetime = new AbortController()
   private generation = 0
+  private sessionVersion = 0
+  private resetTask: Promise<void> = Promise.resolve()
   private refreshTask?: Promise<void>
   private ratingTask?: Promise<void>
   private pin?: { id: number; controller: AbortController }
@@ -95,7 +97,7 @@ class LibraryWorker {
 
   private publish(patch: Partial<LibraryState> = {}) {
     this.state = { ...this.state, ...patch, sources: [...this.sources.values()] }
-    this.emit({ state: this.state, artwork: [...this.art] })
+    this.emit({ state: this.state, artwork: [...this.art], sessionVersion: this.sessionVersion })
   }
 
   private rebuild() {
@@ -139,13 +141,13 @@ class LibraryWorker {
       const token = await this.client!.finishPin(pin, active.controller.signal)
       const account = await this.client!.identify(token, active.controller.signal)
       if (this.pin !== active || active.controller.signal.aborted) return
-      const reset = this.reset()
+      const reset = this.reset(account.id)
       const generation = this.generation
       await reset
       if (generation !== this.generation) throw new LibraryError('Plex sign-in was canceled.')
       this.pin = undefined
       this.session = { token, account }
-      this.emit({ session: this.session })
+      this.emit({ session: this.session, sessionVersion: this.sessionVersion })
       this.publish({ phase: 'opening', accountName: account.name })
       this.emit({ signIn: id })
       void this.refresh().catch(() => {})
@@ -164,7 +166,7 @@ class LibraryWorker {
     this.emit({ signIn: id, error: 'Plex sign-in was canceled.' })
   }
 
-  private async reset() {
+  private reset(nextAccount?: string) {
     const account = this.session?.account.id
     this.session = undefined
     this.generation++
@@ -184,17 +186,31 @@ class LibraryWorker {
     this.biographies.clear()
     this.publish({ phase: 'signedOut', accountName: undefined, progress: undefined, revision: this.state.revision + 1 })
     if (this.sharedPlaylists.length) this.rebuild()
-    if (account) {
+    this.resetTask = this.resetTask.catch(() => {}).then(async () => {
       await Promise.allSettled([refresh, rating])
-      await cache.clear(account)
-    }
+      if (account && account !== nextAccount) await cache.clear(account)
+    })
+    return this.resetTask
   }
 
   async signOut() {
     await this.ready.catch(() => {})
     if (this.pin) this.cancelSignIn(this.pin.id)
-    this.emit({ session: null })
+    this.emit({ session: null, sessionVersion: this.sessionVersion })
     await this.reset()
+  }
+
+  async followSession(version: number, session?: Session) {
+    await this.ready.catch(() => {})
+    this.sessionVersion = version
+    if (this.pin) this.cancelSignIn(this.pin.id)
+    const reset = this.reset(session?.account.id)
+    const generation = this.generation
+    await reset
+    if (generation !== this.generation || !session) return
+    this.session = session
+    this.publish({ phase: 'opening', accountName: session.account.name })
+    void this.refresh().catch(() => {})
   }
 
   async refresh() {
@@ -496,6 +512,7 @@ class LibraryWorker {
       generation, serverID: media.serverID, ratingKey: media.item.ratingKey!,
       key: '/library/metadata/' + encodeURIComponent(media.item.ratingKey!), duration: track.durationSeconds,
     })))
+    if (generation !== this.generation) throw new LibraryError('The Plex session changed.')
     const copiesBestFirst = copies.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
     if (!copiesBestFirst.length) throw new LibraryError('Connect to this track’s Plex server to play it.')
     return { track, copiesBestFirst }
@@ -531,6 +548,7 @@ const operations = {
   signIn: library.signIn.bind(library),
   cancelSignIn: library.cancelSignIn.bind(library),
   signOut: library.signOut.bind(library),
+  followSession: library.followSession.bind(library),
   refresh: library.refresh.bind(library),
   networkChanged: library.networkChanged.bind(library),
   setSourceEnabled: library.setSourceEnabled.bind(library),

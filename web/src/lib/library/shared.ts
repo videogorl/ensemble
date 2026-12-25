@@ -34,6 +34,12 @@ export interface SharedResolution {
   chosen?: string
 }
 
+export const sharedPlaylistPrefix = 'shared:'
+
+export function isSharedPlaylistTrack(track: TrackRow) {
+  return track.id.startsWith('["' + sharedPlaylistPrefix)
+}
+
 export function sharedPage(
   list: SharedPlaylist,
   ordered: SharedResolution[],

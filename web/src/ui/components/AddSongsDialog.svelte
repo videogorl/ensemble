@@ -22,9 +22,9 @@
     try {
       await app.services.cloud.addToSharedPlaylist(playlist.id, [track.id])
       status = `Added “${track.title}”`
-    } catch {
+    } catch (error) {
       added.delete(track.id)
-      status = `Couldn’t add “${track.title}”. Try again.`
+      status = error instanceof Error ? error.message : `Couldn’t add “${track.title}”. Try again.`
     }
   }
 </script>

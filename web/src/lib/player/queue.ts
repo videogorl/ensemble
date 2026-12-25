@@ -229,6 +229,13 @@ export function removeEntry(
   }
 }
 
+export function filterQueue(state: QueueState, keep: (entry: QueueEntry) => boolean): QueueState {
+  const entries = state.entries.filter(keep)
+  if (entries.length === state.entries.length) return state
+  const index = clampIndex(state.entries.slice(0, state.index).filter(keep).length, entries.length)
+  return { ...state, entries, index, originalOrder: state.originalOrder.filter(keep) }
+}
+
 export function clearUpcomingEntries(state: QueueState): QueueState {
   if (state.entries.length === 0 || state.index < 0 || state.index >= state.entries.length - 1) {
     return state

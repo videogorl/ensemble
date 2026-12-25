@@ -1,5 +1,6 @@
+import { sharedPlaylistPrefix } from '../library/shared'
 import type { SharedItem, SharedPlaylist, SharedSong } from '../library/shared'
-import { checked, field, incomplete, lookup, opaqueKey, zoneRecords } from './transport'
+import { AccountCheckError, accountRead, checked, field, incomplete, lookup, opaqueKey, zoneRecords } from './transport'
 import type { CloudRecord, Container, Database, ShareResult, Zone, ZoneID } from './transport'
 
 const itemID = /^[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}$/
@@ -18,9 +19,13 @@ const playlistZone = (zone: ZoneID) => zone.zoneName.startsWith(zonePrefix)
   && itemID.test(zone.zoneName.slice(zonePrefix.length))
 const sameZone = (a: ZoneID, b: ZoneID) => a.zoneName === b.zoneName && a.ownerRecordName === b.ownerRecordName
 
+function shareTargetZone(result?: ShareResult) {
+  return result?.zoneID ?? result?.share?.zoneID ?? result?.rootRecord?.zoneID ?? result?.record?.zoneID
+}
+
 function shareZoneID(result?: ShareResult) {
   if (result?.serverErrorCode) return
-  const zone = result?.zoneID ?? result?.share?.zoneID ?? result?.rootRecord?.zoneID ?? result?.record?.zoneID
+  const zone = shareTargetZone(result)
   const ownerRecordName = result?.ownerIdentity?.userRecordName ?? zone?.ownerRecordName
   if (zone && ownerRecordName) return { zoneName: zone.zoneName, ownerRecordName }
 }
@@ -90,22 +95,31 @@ function permission(record: Pick<CloudRecord, 'currentUserParticipant' | 'partic
   return participant?.permission ?? participant?.participantPermission
 }
 
+export interface PendingAdd {
+  records: CloudRecord[]
+  saved: string[]
+  uncertain: string[]
+}
+
 export class PlaylistSync {
   private readonly container: Container
   private readonly owner: string
   readonly cache: Record<string, CachedPlaylist>
   private readonly confirm: () => Promise<void>
-  private readonly changed: () => void
+  private readonly changed: () => void | Promise<void>
+  private readonly additions: Record<string, PendingAdd>
 
   constructor(
     container: Container, owner: string, cache: Record<string, CachedPlaylist>,
-    confirm: () => Promise<void>, changed: () => void,
+    confirm: () => Promise<void>, changed: () => void | Promise<void>,
+    additions: Record<string, PendingAdd> = {},
   ) {
     this.container = container
     this.owner = owner
     this.cache = cache
     this.confirm = confirm
     this.changed = changed
+    this.additions = additions
   }
 
   private database(shared: boolean) {
@@ -115,7 +129,7 @@ export class PlaylistSync {
   private async load(zone: Zone, shared: boolean): Promise<CachedPlaylist> {
     const { zoneID } = zone
     const database = this.database(shared)
-    const { records } = await zoneRecords(database, zoneID)
+    const { records } = await zoneRecords(this.confirm, database, zoneID)
     const root = records.get(rootName)
     if (!root || root.deleted || !supported(root, rootName, rootType)) throw incomplete()
     const title = text(root, 'title')
@@ -128,13 +142,15 @@ export class PlaylistSync {
       let access = permission(zone, this.owner) ?? permission(records.get(shareName), this.owner)
       if (!access) {
         try {
-          const share = await lookup(database, zoneID, shareName)
+          const share = await lookup(this.confirm, database, zoneID, shareName)
           if (share && ['cloudkit.share', 'cloudkit.zoneshare'].includes(share.recordType)) access = permission(share, this.owner)
-        } catch {}
+        } catch (error) {
+          if (error instanceof AccountCheckError) throw error
+        }
       }
       canEdit = access === 'READ_WRITE'
     }
-    const id = 'shared:' + await opaqueKey(zoneID.zoneName, shared ? zoneID.ownerRecordName! : '')
+    const id = sharedPlaylistPrefix + await opaqueKey(zoneID.zoneName, shared ? zoneID.ownerRecordName! : '')
     return { id, zoneID, title, canEdit, items, shared }
   }
 
@@ -142,7 +158,7 @@ export class PlaylistSync {
     const scopes = sharedOnly ? [true] : [false, true]
     const reports = await Promise.all(scopes.map(async shared => {
       try {
-        const response = checked(await this.database(shared).fetchAllRecordZones())
+        const response = checked(await accountRead(this.confirm, () => this.database(shared).fetchAllRecordZones()))
         if (!Array.isArray(response.zones) || response.moreComing
           || response.zones.some(zone => !zone.zoneID?.zoneName || zone.serverErrorCode)) throw incomplete()
         const zones = response.zones.filter(({ zoneID }) => playlistZone(zoneID))
@@ -154,15 +170,18 @@ export class PlaylistSync {
         for (const zone of zones) {
           try {
             entries.push(await this.load(zone, shared))
-          } catch {
+          } catch (error) {
+            if (error instanceof AccountCheckError) throw error
             complete = false
           }
         }
         return { shared, entries, complete }
-      } catch {
+      } catch (error) {
+        if (error instanceof AccountCheckError) throw error
         return { shared, entries: [] as CachedPlaylist[], complete: false }
       }
     }))
+    await this.confirm()
     const complete = reports.every(report => report.complete)
     const loaded = reports.flatMap(report => report.entries)
     if (complete) {
@@ -183,33 +202,71 @@ export class PlaylistSync {
     if (url.protocol !== 'https:' || url.hostname !== 'www.icloud.com' || !guid) {
       throw new Error('Paste a valid iCloud share link.')
     }
-    const target = await this.shareZone(guid)
-    try { await this.confirm() } catch { throw new Error('Sign in to iCloud again to join this Shared Playlist.') }
+    const target = await this.shareInfo(guid)
+    const targetZone = shareTargetZone(target)
+    const root = target?.rootRecord ?? target?.record
+    const rootIsShare = root && ['cloudkit.share', 'cloudkit.zoneshare'].includes(root.recordType)
+    if ((targetZone?.zoneName && !playlistZone(targetZone))
+      || (root?.recordType && !rootIsShare && root.recordType !== rootType)) {
+      throw new Error('This iCloud link doesn’t open a Shared Playlist.')
+    }
+    await this.confirm()
     let accepted: ZoneID | undefined
     try {
-      const response = checked(await this.container.acceptShares(guid))
+      const response = checked(await accountRead(this.confirm, () => this.container.acceptShares(guid)))
       accepted = shareZoneID(response.results?.[0])
-    } catch {}
+    } catch (error) {
+      if (error instanceof AccountCheckError) throw error
+    }
     const { loaded } = await this.refresh(true)
-    const zone = accepted ?? target ?? await this.shareZone(guid)
+    const zone = accepted ?? shareZoneID(target) ?? shareZoneID(await this.shareInfo(guid))
     const joined = zone && loaded.find(playlist => sameZone(playlist.zoneID, zone))
     if (!joined) throw new Error('iCloud could not confirm that you joined this Shared Playlist.')
     return joined.id
   }
 
-  private async shareZone(guid: string) {
+  private async shareInfo(guid: string) {
     try {
-      const response = checked(await this.container.fetchRecordInfos(guid))
-      return shareZoneID(response.results?.[0])
-    } catch {
-      return undefined
+      const response = checked(await accountRead(this.confirm, () => this.container.fetchRecordInfos(guid)))
+      const result = response.results?.[0]
+      if (!result?.serverErrorCode) return result
+    } catch (error) {
+      if (error instanceof AccountCheckError) throw error
     }
   }
 
-  async add(id: string, songs: SharedSong[]) {
-    if (!songs.length) return
-    const date = Date.now()
-    await this.modify(id, 'create', songs.map((song, index) => encodeItem(song, date + index)))
+  async add(id: string, tracks: string[], resolve: () => Promise<SharedSong[]>) {
+    if (!tracks.length) return
+    if (!this.cache[id]?.canEdit) throw new Error('You don’t have permission to edit this Shared Playlist.')
+    const key = JSON.stringify([id, tracks])
+    let pending = this.additions[key]
+    if (!pending) {
+      const songs = await resolve()
+      const date = Date.now()
+      pending = { records: songs.map((song, index) => encodeItem(song, date + index)), saved: [], uncertain: [] }
+      this.additions[key] = pending
+    }
+    try {
+      await this.modify(id, 'create', pending.records, pending)
+      delete this.additions[key]
+      await this.changed()
+    } catch (error) {
+      if (error instanceof AccountCheckError) throw error
+      const saved = pending.saved.length
+      const uncertain = pending.uncertain.length
+      if (!saved && !uncertain) {
+        delete this.additions[key]
+        await this.changed()
+        throw error instanceof Error ? error : new Error('iCloud couldn’t add the selected songs. Try again.')
+      }
+      const remaining = pending.records.length - saved - uncertain
+      const progress = [
+        saved ? `${saved} added.` : '',
+        uncertain ? `iCloud hasn’t confirmed ${uncertain}.` : '',
+        remaining ? `${remaining} still to add.` : '',
+      ].filter(Boolean).join(' ')
+      throw new Error(`${progress} Retry the same selection to finish adding it.`)
+    }
   }
 
   async remove(id: string, ids: string[]) {
@@ -221,56 +278,75 @@ export class PlaylistSync {
     await this.modify(id, 'delete', [...new Set(ids)])
   }
 
-  private async modify(id: string, action: 'create' | 'delete', requested: CloudRecord[] | string[]) {
+  private async modify(id: string, action: 'create' | 'delete', requested: CloudRecord[] | string[], pending?: PendingAdd) {
     const cached = this.cache[id]
     if (!cached?.canEdit) throw new Error('You don’t have permission to edit this Shared Playlist.')
     const database = this.database(cached.shared)
     const requestedIDs = requested.map(request => typeof request === 'string' ? request : request.recordName)
+    const markSaved = (ids: string[]) => {
+      if (!pending || !ids.length) return
+      const saved = new Set([...pending.saved, ...ids])
+      pending.saved = [...saved]
+      pending.uncertain = pending.uncertain.filter(id => !saved.has(id))
+      this.changed()
+    }
     let failure: { error: unknown } | undefined
     try {
       await this.confirm()
       const zone = cached.shared
-        ? checked(await database.fetchAllRecordZones()).zones?.find(zone => sameZone(zone.zoneID, cached.zoneID))
+        ? checked(await accountRead(this.confirm, () => database.fetchAllRecordZones())).zones?.find(zone => sameZone(zone.zoneID, cached.zoneID))
         : { zoneID: cached.zoneID }
       if (!zone) throw incomplete()
       const list = await this.load(zone, cached.shared)
+      await this.confirm()
       if (!list.canEdit) throw new Error('You don’t have permission to edit this Shared Playlist.')
       this.cache[id] = list
       this.changed()
+      const present = new Set(list.items.map(item => item.id))
+      markSaved(requestedIDs.filter(name => present.has(name)))
+      const saved = new Set(pending?.saved)
       const records: CloudRecord[] = []
       for (const request of requested) {
         if (typeof request !== 'string') {
-          records.push(request)
+          if (!saved.has(request.recordName)) records.push(request)
           continue
         }
-        const record = await lookup(database, list.zoneID, request)
+        const record = await lookup(this.confirm, database, list.zoneID, request)
         if (!record) continue
         if (!supported(record, request, itemType) || !record.recordChangeTag) throw incomplete()
         records.push({ recordName: request, recordType: itemType, recordChangeTag: record.recordChangeTag, fields: {} })
       }
       for (let start = 0; start < records.length; start += 100) {
+        const chunk = records.slice(start, start + 100)
+        if (pending) {
+          pending.uncertain = [...new Set([...pending.uncertain, ...chunk.map(record => record.recordName)])]
+          await this.changed()
+        }
         await this.confirm()
         const batch = database.newRecordsBatch({ zoneID: list.zoneID, atomic: true })
-        const chunk = records.slice(start, start + 100)
         for (const record of chunk) batch[action](record)
-        const response = checked(await batch.commit())
+        const response = checked(await accountRead(this.confirm, () => batch.commit()))
         if (chunk.some(record => !response.records?.some(saved =>
           saved.recordName === record.recordName && !saved.serverErrorCode))) throw incomplete()
-        if (action === 'create') list.items.push(...chunk.map(decodeItem))
-        else {
+        if (action === 'create') {
+          list.items.push(...chunk.map(decodeItem))
+          markSaved(chunk.map(record => record.recordName))
+        } else {
           const deleted = new Set(chunk.map(record => record.recordName))
           list.items = list.items.filter(item => !deleted.has(item.id))
         }
         this.changed()
       }
     } catch (error) {
+      if (error instanceof AccountCheckError) throw error
       failure = { error }
     }
     const { loaded } = await this.refresh()
     if (!failure) return
     const readback = loaded.find(list => list.id === id)
     const present = new Set(readback?.items.map(item => item.id))
-    if (!readback || !requestedIDs.every(recordName => present.has(recordName) === (action === 'create'))) {
+    markSaved(requestedIDs.filter(name => present.has(name)))
+    if (pending ? pending.saved.length !== requestedIDs.length : !readback || requestedIDs.some(name => present.has(name))) {
       throw failure.error
     }
   }

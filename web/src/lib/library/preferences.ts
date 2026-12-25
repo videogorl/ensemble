@@ -38,7 +38,14 @@ export interface LibraryPreferenceSync {
   subscribe(listener: (value: LibraryPreferences) => void): Unsubscribe
 }
 
+export interface PlexSessionScope {
+  readonly account: string | undefined
+  readonly current: boolean
+  subscribe(listener: () => void): () => void
+}
+
 export interface BrowserLibrary extends Library {
+  plexSession: PlexSessionScope
   readonly preferences: LibraryPreferenceSync
   readonly cloud: {
     activate(scope?: string): Promise<void>

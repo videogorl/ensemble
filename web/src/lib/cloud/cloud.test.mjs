@@ -1,13 +1,19 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
+import '../player/ts-resolve.mjs'
 
 registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (context.parentURL?.includes('/lib/cloud/') && specifier === './transport') {
-      return nextResolve('./transport.ts', context)
+  load(url, context, nextLoad) {
+    if (url.endsWith('/lib/cloud/index.ts')) {
+      const source = readFileSync(new URL(url), 'utf8').replace('import.meta.env', JSON.stringify({
+        VITE_CLOUDKIT_API_TOKEN: 'test',
+        VITE_CLOUDKIT_CONTAINER: 'iCloud.test',
+      }))
+      return { ...nextLoad(url, context), source }
     }
-    return nextResolve(specifier, context)
+    return nextLoad(url, context)
   },
 })
 
@@ -115,7 +121,7 @@ test('an in-flight edit cannot write after account confirmation changes', async 
     if (active !== 'first') throw new Error('Account changed')
   }, noop)
   cached.pending[names.accent] = { payload: 'blue', modifiedAt: 100 }
-  await assert.rejects(client.flush(), /waiting to sync/)
+  await assert.rejects(client.flush(), /Account changed|waiting to sync/)
   assert.equal(cached.pending[names.accent].payload, 'blue')
   assert.deepEqual(otherAccount, settingsCache())
 })
@@ -146,4 +152,130 @@ test('incomplete zone records keep all shown playlists; a complete listing can r
   mode = 'complete'
   assert.equal((await client.refresh()).complete, true)
   assert.equal(Object.keys(cached).length, 1)
+})
+
+const zoneID = { zoneName: 'CloudPlaylist-00000000-0000-0000-0000-000000000001' }
+const root = { recordName: 'playlist', recordType: 'CloudPlaylist',
+  fields: { title: { value: 'Playlist' }, schemaVersion: { value: 1 }, createdAt: { value: 1 } } }
+const noZones = { async fetchAllRecordZones() { return { zones: [] } } }
+
+test('an account switch during a CloudKit read leaves settings and playlists untouched', async () => {
+  let owner = 'first'
+  const confirmOwner = async () => {
+    if (owner !== 'first') throw new Error('Account changed')
+  }
+  const cachedSettings = settingsCache()
+  const cachedPlaylists = {}
+  let changes = 0
+  const changed = () => { changes++ }
+  const database = {
+    async fetchAllRecordZones() { return { zones: [{ zoneID }] } },
+    async fetchRecordZoneChanges({ zoneID: requestedZone }) {
+      owner = 'second'
+      const records = requestedZone.zoneName === 'EnsembleSettings' ? [record(names.accent, 'purple', 'tag')] : [root]
+      return page(requestedZone, records, 'other-account-token')
+    },
+  }
+  const settings = new SettingsSync(database, cachedSettings, async edits =>
+    edits.map(({ server }) => ({ value: server })), confirmOwner, changed)
+  const playlists = new PlaylistSync({ privateCloudDatabase: database, sharedCloudDatabase: noZones },
+    owner, cachedPlaylists, confirmOwner, changed)
+  await assert.rejects(settings.fetch(), /Account changed/)
+  owner = 'first'
+  await assert.rejects(playlists.refresh(), /Account changed/)
+  assert.deepEqual(cachedSettings, settingsCache())
+  assert.deepEqual(cachedPlaylists, {})
+  assert.equal(changes, 0)
+})
+
+test('failure of a superseded iCloud sign-in leaves the newer account active', async t => {
+  const { createCloud } = await import('./index.ts')
+  const first = Promise.withResolvers()
+  const projecting = Promise.withResolvers()
+  let signing = Promise.withResolvers()
+  const never = new Promise(() => {})
+  let owner = 'first'
+  const node = () => ({ setAttribute() {}, append() {}, addEventListener() {}, showModal() {}, querySelector() {} })
+  const container = {
+    async setUpAuth() { return { userRecordName: 'first' } },
+    async fetchCurrentUserIdentity() { return { userRecordName: owner } },
+    whenUserSignsIn() { return signing.promise },
+    whenUserSignsOut() { return never },
+    privateCloudDatabase: noZones,
+    sharedCloudDatabase: noZones,
+  }
+  const globals = {
+    window: { addEventListener() {}, CloudKit: { configure() {}, getDefaultContainer: () => container } },
+    document: { createElement: node, body: node() },
+  }
+  for (const [key, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, key, { value, configurable: true })
+    t.after(() => { delete globalThis[key] })
+  }
+  let projections = 0
+  const cloud = createCloud({ cloud: {
+    subscribeEdits() {},
+    async activate() {},
+    async apply() {},
+    async settings() {
+      if (++projections === 1) {
+        projecting.resolve()
+        return first.promise
+      }
+      return []
+    },
+  } })
+  const signedIn = cloud.signIn()
+  await projecting.promise
+  const event = signing
+  signing = Promise.withResolvers()
+  owner = 'second'
+  event.resolve({ userRecordName: owner })
+  await signedIn
+  first.reject(new Error('A late failure'))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(cloud.state.phase, 'signedIn')
+})
+
+test('retrying a partially saved add reuses the IDs from the batch with a lost reply', async () => {
+  const stored = new Map()
+  const batches = []
+  let failed = false
+  let offline = false
+  const database = {
+    async fetchAllRecordZones() { return { zones: [{ zoneID }] } },
+    async fetchRecordZoneChanges() {
+      if (offline) throw new Error('Offline')
+      return page(zoneID, [root, ...stored.values()], 'cursor')
+    },
+    newRecordsBatch() {
+      const records = []
+      return {
+        create(record) { records.push(record) },
+        async commit() {
+          batches.push(records.map(record => record.recordName))
+          for (const record of records) stored.set(record.recordName, record)
+          if (!failed && batches.length === 2) {
+            failed = offline = true
+            throw new Error('Reply lost')
+          }
+          return { records }
+        },
+      }
+    },
+  }
+  const container = { privateCloudDatabase: database, sharedCloudDatabase: noZones }
+  const playlists = {}
+  const additions = {}
+  const client = new PlaylistSync(container, 'owner', playlists, confirm, noop, additions)
+  const { loaded: [playlist] } = await client.refresh()
+  const tracks = Array.from({ length: 202 }, (_, index) => 'Song ' + index)
+  await assert.rejects(client.add(playlist.id, tracks, async () => tracks.map(title => ({ title }))),
+    /100 added.*hasn’t confirmed 100.*2 still to add/)
+  assert.equal(stored.size, 200)
+  offline = false
+  const reopened = new PlaylistSync(container, 'owner', structuredClone(playlists), confirm, noop, structuredClone(additions))
+  await reopened.add(playlist.id, tracks, () => assert.fail('Retry should use the saved operation'))
+  assert.equal(stored.size, 202)
+  assert.deepEqual(batches.map(batch => batch.length), [100, 100, 2])
 })

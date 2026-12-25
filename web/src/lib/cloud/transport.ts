@@ -114,10 +114,23 @@ export function field(record: CloudRecord, name: string): unknown {
   return record.fields?.[name]?.value
 }
 
-export async function lookup(database: Database, zoneID: ZoneID, name: string) {
+export class AccountCheckError extends Error {}
+
+export async function accountRead<T>(confirm: () => Promise<void>, read: () => Promise<T>): Promise<T> {
+  try {
+    return await read()
+  } finally {
+    try { await confirm() } catch (error) {
+      if (error instanceof AccountCheckError) throw error
+      throw new AccountCheckError(error instanceof Error ? error.message : 'iCloud could not confirm the account.')
+    }
+  }
+}
+
+export async function lookup(confirm: () => Promise<void>, database: Database, zoneID: ZoneID, name: string) {
   let response: Response
   try {
-    response = await database.fetchRecords(name, { zoneID })
+    response = await accountRead(confirm, () => database.fetchRecords(name, { zoneID }))
   } catch (error) {
     if (code(error) === 'NOT_FOUND') return null
     throw error
@@ -131,12 +144,12 @@ export async function lookup(database: Database, zoneID: ZoneID, name: string) {
   return record
 }
 
-export async function zoneRecords(database: Database, zoneID: ZoneID, start?: string, desiredRecordTypes?: string[]) {
+export async function zoneRecords(confirm: () => Promise<void>, database: Database, zoneID: ZoneID, start?: string, desiredRecordTypes?: string[]) {
   const records = new Map<string, CloudRecord>()
   const cursors = new Set([start])
   let syncToken = start
   for (;;) {
-    const response = checked(await database.fetchRecordZoneChanges({ zoneID, syncToken, desiredRecordTypes }))
+    const response = checked(await accountRead(confirm, () => database.fetchRecordZoneChanges({ zoneID, syncToken, desiredRecordTypes })))
     const page = response.zones?.[0]
     if (response.zones?.length !== 1 || page?.zoneID?.zoneName !== zoneID.zoneName
       || (zoneID.ownerRecordName && page.zoneID.ownerRecordName !== zoneID.ownerRecordName)) throw incomplete()

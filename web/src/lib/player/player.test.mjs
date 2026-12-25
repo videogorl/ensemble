@@ -486,3 +486,34 @@ describe('player coordination', () => {
     engine.stop()
   })
 })
+
+it('scopes saved queues to Plex accounts and clears Shared Playlist entries on iCloud sign-out', () => {
+  const storage = memoryStorage()
+  const library = { artworkURL: () => undefined, playable: () => new Promise(() => {}) }
+  let account = 'first'
+  const accountListeners = new Set()
+  const cloudListeners = new Set()
+  const plexSession = {
+    current: true,
+    get account() { return account },
+    subscribe(listener) { accountListeners.add(listener) },
+  }
+  const cloud = { state: { phase: 'signedIn' }, subscribe(listener) { cloudListeners.add(listener) } }
+  const options = { engine: createFakeEngine(), storage, plexSession, cloud }
+  const player = createPlayer(library, options)
+  const local = makeTrack('plex')
+  const shared = makeTrack(JSON.stringify(['shared:private-playlist', 'item']))
+  player.play([shared, local])
+  player.setRepeat('all')
+
+  cloud.state = { phase: 'signedOut' }
+  for (const listener of cloudListeners) listener(cloud.state)
+  assert.deepEqual(player.state.queue.map(entry => entry.track.id), [local.id])
+  assert.equal(player.state.status, 'idle')
+  assert.equal(createPlayer(library, options).state.queue[0].track.id, local.id)
+
+  account = 'second'
+  for (const listener of accountListeners) listener()
+  assert.equal(player.state.queue.length, 0)
+  assert.equal(createPlayer(library, options).state.queue.length, 0)
+})
