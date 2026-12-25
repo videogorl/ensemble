@@ -1,6 +1,7 @@
 import XCTest
 
 @testable import EnsembleCloud
+@testable import EnsembleRules
 
 final class SettingsCloudProfileTests: XCTestCase {
     func testClearingAnAlreadyMissingImageStillQueuesTheProfile() async {
