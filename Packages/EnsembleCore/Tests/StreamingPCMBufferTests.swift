@@ -7,12 +7,13 @@ final class StreamingPCMBufferTests: XCTestCase {
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2))
         let ring = try StreamingPCMBuffer(format: format, capacityFrames: 5)
 
-        _ = try ring.write(makeBuffer(format: format, left: [1, 2, 3], right: [11, 12, 13]))
-        _ = try ring.read(into: emptyBuffer(format: format, capacity: 2), frameCount: 2)
-        _ = try ring.write(makeBuffer(format: format, left: [4, 5, 6, 7], right: [14, 15, 16, 17]))
+        try ring.writeBlocking(makeBuffer(format: format, left: [1, 2, 3], right: [11, 12, 13])) { true }
+        let prefix = try emptyBuffer(format: format, capacity: 2)
+        _ = ring.read(into: prefix.mutableAudioBufferList, frameCount: 2)
+        try ring.writeBlocking(makeBuffer(format: format, left: [4, 5, 6, 7], right: [14, 15, 16, 17])) { true }
 
         let output = try emptyBuffer(format: format, capacity: 5)
-        let read = try ring.read(into: output, frameCount: 5)
+        let read = ring.read(into: output.mutableAudioBufferList, frameCount: 5).frameCount
 
         XCTAssertEqual(read, 5)
         XCTAssertEqual(samples(output, channel: 0), [3, 4, 5, 6, 7])
@@ -24,24 +25,13 @@ final class StreamingPCMBufferTests: XCTestCase {
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2))
         let ring = try StreamingPCMBuffer(format: format, capacityFrames: 4)
 
-        _ = try ring.write(makeBuffer(format: format, left: [1, 2], right: [3, 4]))
+        try ring.writeBlocking(makeBuffer(format: format, left: [1, 2], right: [3, 4])) { true }
         let output = try emptyBuffer(format: format, capacity: 4)
-        let read = try ring.read(into: output, frameCount: 4)
+        let read = ring.read(into: output.mutableAudioBufferList, frameCount: 4).frameCount
 
         XCTAssertEqual(read, 2)
         XCTAssertEqual(samples(output, channel: 0), [1, 2, 0, 0])
         XCTAssertEqual(samples(output, channel: 1), [3, 4, 0, 0])
-    }
-
-    func testWriteAppliesBackpressureAtCapacity() throws {
-        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2))
-        let ring = try StreamingPCMBuffer(format: format, capacityFrames: 3)
-
-        let written = try ring.write(makeBuffer(format: format, left: [1, 2, 3, 4], right: [5, 6, 7, 8]))
-
-        XCTAssertEqual(written, 3)
-        XCTAssertEqual(ring.availableFrames, 3)
-        XCTAssertEqual(ring.remainingCapacity, 0)
     }
 
     func testBlockingWriteWaitsForReaderAndPreservesOverflowFrames() throws {
@@ -70,12 +60,12 @@ final class StreamingPCMBufferTests: XCTestCase {
         }
         let first = try emptyBuffer(format: format, capacity: 2)
         XCTAssertEqual(ring.availableFrames, 2)
-        XCTAssertEqual(try ring.read(into: first, frameCount: 2), 2)
+        XCTAssertEqual(ring.read(into: first.mutableAudioBufferList, frameCount: 2).frameCount, 2)
         XCTAssertEqual(samples(first, channel: 0), [1, 2])
 
         wait(for: [writerFinished], timeout: 1)
         let second = try emptyBuffer(format: format, capacity: 2)
-        XCTAssertEqual(try ring.read(into: second, frameCount: 2), 2)
+        XCTAssertEqual(ring.read(into: second.mutableAudioBufferList, frameCount: 2).frameCount, 2)
         XCTAssertEqual(samples(second, channel: 0), [3, 4])
         XCTAssertEqual(samples(second, channel: 1), [7, 8])
     }
@@ -117,7 +107,7 @@ final class StreamingPCMBufferTests: XCTestCase {
         let ring = try StreamingPCMBuffer(format: format, capacityFrames: 8)
         let output = try emptyBuffer(format: format, capacity: 2)
         XCTAssertEqual(ring.read(into: output.mutableAudioBufferList, frameCount: 2, resumeFrames: 8), .frames(0))
-        _ = try ring.write(makeBuffer(format: format, left: [1, 2], right: [3, 4]))
+        try ring.writeBlocking(makeBuffer(format: format, left: [1, 2], right: [3, 4])) { true }
         XCTAssertEqual(ring.read(into: output.mutableAudioBufferList, frameCount: 2, resumeFrames: 8), .frames(2))
         XCTAssertEqual(ring.renderProgress.consumedFrames, 2)
         XCTAssertFalse(ring.renderProgress.isRebuffering)
@@ -127,20 +117,20 @@ final class StreamingPCMBufferTests: XCTestCase {
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2))
         let ring = try StreamingPCMBuffer(format: format, capacityFrames: 8)
         let output = try emptyBuffer(format: format, capacity: 4)
-        _ = try ring.write(makeBuffer(format: format, left: [1, 2], right: [1, 2]))
+        try ring.writeBlocking(makeBuffer(format: format, left: [1, 2], right: [1, 2])) { true }
         XCTAssertEqual(ring.read(into: output.mutableAudioBufferList, frameCount: 4, resumeFrames: 4), .frames(2))
         XCTAssertEqual(ring.renderProgress.consumedFrames, 2)
         XCTAssertTrue(ring.renderProgress.isRebuffering)
-        _ = try ring.write(makeBuffer(format: format, left: [3, 4], right: [3, 4]))
+        try ring.writeBlocking(makeBuffer(format: format, left: [3, 4], right: [3, 4])) { true }
         XCTAssertEqual(ring.read(into: output.mutableAudioBufferList, frameCount: 4, resumeFrames: 4), .frames(0))
         XCTAssertEqual(ring.renderProgress.consumedFrames, 2)
-        _ = try ring.write(makeBuffer(format: format, left: [5, 6], right: [5, 6]))
+        try ring.writeBlocking(makeBuffer(format: format, left: [5, 6], right: [5, 6])) { true }
         XCTAssertEqual(ring.read(into: output.mutableAudioBufferList, frameCount: 4, resumeFrames: 4), .frames(4))
         XCTAssertFalse(ring.renderProgress.isRebuffering)
         XCTAssertEqual(ring.renderProgress.consumedFrames, 6)
         XCTAssertEqual(ring.renderProgress.missingFrames, 6)
         _ = ring.read(into: output.mutableAudioBufferList, frameCount: 4, resumeFrames: 4)
-        _ = try ring.write(makeBuffer(format: format, left: [7], right: [7]))
+        try ring.writeBlocking(makeBuffer(format: format, left: [7], right: [7])) { true }
         func read(complete: Bool) -> StreamingPCMBuffer.RenderResult {
             ring.read(into: output.mutableAudioBufferList, frameCount: 4, resumeFrames: 4, isComplete: complete)
         }
@@ -172,7 +162,10 @@ final class StreamingPCMBufferTests: XCTestCase {
     }
 
     private func emptyBuffer(format: AVAudioFormat, capacity: Int) throws -> AVAudioPCMBuffer {
-        try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(capacity)))
+        let frames = AVAudioFrameCount(capacity)
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
+        buffer.frameLength = frames
+        return buffer
     }
 
     private func samples(_ buffer: AVAudioPCMBuffer, channel: Int) -> [Float] {

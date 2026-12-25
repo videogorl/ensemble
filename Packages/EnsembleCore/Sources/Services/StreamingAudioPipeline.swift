@@ -447,17 +447,6 @@ final class StreamingAudioPipeline: NSObject {
     }
 
     @discardableResult
-    func read(into buffer: AVAudioPCMBuffer, frameCount: AVAudioFrameCount) throws -> Int {
-        stateLock.lock()
-        let pcmBuffer = self.pcmBuffer
-        stateLock.unlock()
-        guard let pcmBuffer else {
-            buffer.frameLength = min(frameCount, buffer.frameCapacity)
-            return 0
-        }
-        return try pcmBuffer.read(into: buffer, frameCount: frameCount)
-    }
-
     var renderProgress: StreamingPCMBuffer.RenderProgress? {
         stateLock.lock()
         let buffer = pcmBuffer

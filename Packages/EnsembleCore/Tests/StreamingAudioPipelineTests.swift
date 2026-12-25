@@ -70,9 +70,14 @@ final class StreamingAudioPipelineTests: XCTestCase {
 
         let format = try XCTUnwrap(outputFormat)
         let output = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 512))
-        let read = try pipeline.read(into: output, frameCount: 512)
+        output.frameLength = 512
+        var rendered = pipeline.render(into: output.mutableAudioBufferList, frameCount: output.frameLength)
+        for _ in 0..<50 where rendered == .contended {
+            await Task.yield()
+            rendered = pipeline.render(into: output.mutableAudioBufferList, frameCount: output.frameLength)
+        }
 
-        XCTAssertGreaterThan(read, 0)
+        XCTAssertGreaterThan(rendered.frameCount, 0)
         XCTAssertLessThan(servedAtFirstPCM, data.count)
         XCTAssertLessThan(servedAtFirstBufferedProgress, data.count)
         XCTAssertGreaterThan(bufferedProgressValues.first ?? 0, 0)
