@@ -1,21 +1,10 @@
 import AVFoundation
-import Combine
 import EnsembleAPI
 import EnsemblePersistence
 import EnsembleSiriShared
 import Foundation
 import EnsembleDomain
-import MediaPlayer
-import Nuke
-#if canImport(QuartzCore)
-    import QuartzCore
-#endif
-#if canImport(UIKit)
-    import UIKit
-#endif
-#if os(macOS)
-    import AppKit
-#endif
+import QuartzCore
 
 // Resolving, loading, and prefetching sources, and the resolved-file cache.
 extension PlaybackService {
@@ -39,10 +28,7 @@ extension PlaybackService {
         }
     }
 
-    /// Add or update an item in the cache with LRU tracking.
-    /// Must run on MainActor to prevent data races with KVO observers and prefetch tasks.
     /// Cache a resolved file URL with LRU eviction.
-    /// Not MainActor-isolated — called from resolveAudioFile's background Task.
     @MainActor
     func cacheFileURL(_ url: URL, for trackId: String) {
         guard resolvedFileCache.cachedFileURL(for: trackId) != url else { return }
@@ -64,10 +50,7 @@ extension PlaybackService {
     /// Get a cached file URL if available, updating LRU order.
     @MainActor
     func getCachedFileURL(for trackId: String) -> URL? {
-        prefetchController.cachedFileURL(
-            for: trackId,
-            cache: resolvedFileCache
-        )
+        resolvedFileCache.cachedFileURL(for: trackId)
     }
 
     /// Clear all cached file URLs.
@@ -99,13 +82,11 @@ extension PlaybackService {
                 )
             }
         )
-        if evictedCount > 0 {
-            cleanupStreamCacheFiles()
-        }
         guard evictedCount > 0 else {
             EnsembleLogger.debug("[Cache] Fully overlaps new queue — nothing to evict")
             return
         }
+        cleanupStreamCacheFiles()
         EnsembleLogger.debug("[Cache] Evicted \(evictedCount) cached URLs + decisions, kept \(resolvedFileCache.count)")
     }
 
@@ -282,12 +263,10 @@ extension PlaybackService {
             self.updateNowPlayingInfo()
         }
 
-        // Reset cache for fresh playback attempts
         if forcingFreshItem {
             await MainActor.run { removeCachedPlayerItem(for: trackIdentity) }
         }
 
-        // Generate waveform asynchronously
         generateWaveform(for: trackIdentity)
 
         // Retry loop for network errors
@@ -310,7 +289,7 @@ extension PlaybackService {
                    FileManager.default.fileExists(atPath: cachedURL.path)
                 {
                     PlaybackJourneyLogger.mark("sourceDecisionStarted", trackId: trackIdentity, detail: "cachedFile")
-                    source = .cachedFile(cachedURL, origin: .streamCache)
+                    source = .cachedFile(cachedURL)
                     PlaybackJourneyLogger.mark("sourceDecisionCompleted", trackId: trackIdentity, detail: source.journeyDescription)
                 } else {
                     PlaybackJourneyLogger.mark("sourceDecisionStarted", trackId: trackIdentity, detail: "transport")
@@ -328,7 +307,6 @@ extension PlaybackService {
                     }
                 }
 
-                // Check if this playback request has been superseded
                 guard !PlaybackSessionStateMachine.isSuperseded(
                     requestGeneration: request.generation,
                     currentGeneration: sessionGeneration
@@ -581,7 +559,6 @@ extension PlaybackService {
         }
         guard !Task.isCancelled, generation == sessionGeneration else { return }
 
-        // Force a connection refresh to find a working endpoint
         transportCoordinator.evict(trackId: track.playbackIdentity, includeDecision: true, cancelTask: true)
         do {
             try await transportCoordinator.refreshConnection(for: track)
@@ -594,11 +571,9 @@ extension PlaybackService {
         }
         guard !Task.isCancelled, generation == sessionGeneration else { return }
 
-        // Rebuild upcoming queue items with fresh URLs
         await rebuildUpcomingQueueForNetworkTransition(shouldPrefetch: false)
         guard !Task.isCancelled, generation == sessionGeneration else { return }
 
-        // Retry the current track with fresh connection
         EnsembleLogger.debug("🔄 Retrying current track with refreshed connection")
         await playCurrentQueueItem(
             forcingFreshItem: true,
@@ -711,11 +686,8 @@ extension PlaybackService {
         let trackId = currentTrack.playbackIdentity
         let codec: String? = {
             switch fileURL.pathExtension.lowercased() {
-            case "mp3": return "mp3"
             case "m4a", "aac": return "aac"
-            case "flac": return "flac"
             case "wav": return "pcm"
-            case "alac": return "alac"
             case "": return nil
             default: return fileURL.pathExtension.lowercased()
             }
@@ -982,7 +954,6 @@ extension PlaybackService {
         EnsembleLogger.debug("[prefetch] Upcoming '\(track.title)' source=\(track.sourceCompositeKey ?? "nil")")
 
         do {
-            // Check cache first
             var fileURL: URL
             if let cachedURL = await MainActor.run(body: { getCachedFileURL(for: trackIdentity) }),
                FileManager.default.fileExists(atPath: cachedURL.path)
@@ -1270,49 +1241,10 @@ extension PlaybackService {
 
         // CRITICAL: If the audio session is currently interrupted or a route change
         // is in progress, do NOT attempt to play yet.
-        if shouldStartPlayback && handoffCoordinator.shouldSuppressAutomaticAdvance {
+        let deferPlayback = shouldStartPlayback && handoffCoordinator.shouldSuppressAutomaticAdvance
+        if deferPlayback {
             engine.pause()
             EnsembleLogger.debug("[loadAndPlaySource] deferred: \(handoffStateSnapshot())")
-            do {
-                PlaybackJourneyLogger.mark("engineLoadStarted", trackId: trackIdentity, detail: source.journeyDescription)
-                #if DEBUG
-                    try await PlaybackAutomationFailure.check(stage: "startup", trackID: trackIdentity)
-                #endif
-                try Task.checkCancellation()
-                guard generation == sessionGeneration else {
-                    endTrackTransitionBackgroundTask(for: generation)
-                    return false
-                }
-                nativeEngineAdapter?.willLoad(trackID: trackIdentity)
-                try await loadEngine(engine, prepared: prepared, trackId: trackIdentity, generation: generation)
-                guard generation == sessionGeneration else {
-                    if engine.playbackRequestGeneration == generation { engine.stop() }
-                    endTrackTransitionBackgroundTask(for: generation)
-                    return false
-                }
-                PlaybackJourneyLogger.mark("engineLoadCompleted", trackId: trackIdentity, detail: source.journeyDescription)
-            } catch {
-                guard generation == sessionGeneration else {
-                    if engine.playbackRequestGeneration == generation { engine.stop() }
-                    endTrackTransitionBackgroundTask(for: generation)
-                    return false
-                }
-                EnsembleLogger.playback("ENGINE: load failed -- \(error.localizedDescription)")
-                PlaybackJourneyLogger.mark("engineLoadFailed", trackId: trackIdentity, detail: error.localizedDescription)
-                removeCachedPlayerItem(for: trackIdentity)
-                engine.stop()
-                throw error
-            }
-            // An interruption or a lost route lets the load finish and then pauses
-            // (G14); a settling new route stays buffering until its window ends.
-            switch handoffCoordinator.state.pauseReason {
-            case .interruption, .disconnect:
-                playbackState = .paused
-                updateNowPlayingInfo()
-            case .user, .system, nil:
-                playbackState = .buffering
-            }
-            return true
         }
 
         do {
@@ -1333,6 +1265,18 @@ extension PlaybackService {
                 return false
             }
             PlaybackJourneyLogger.mark("engineLoadCompleted", trackId: trackIdentity, detail: source.journeyDescription)
+            if deferPlayback {
+                // An interruption or a lost route lets the load finish and then pauses
+                // (G14); a settling new route stays buffering until its window ends.
+                switch handoffCoordinator.state.pauseReason {
+                case .interruption, .disconnect:
+                    playbackState = .paused
+                    updateNowPlayingInfo()
+                case .user, .system, nil:
+                    playbackState = .buffering
+                }
+                return true
+            }
             // A seek reload prepares the replacement source without briefly rendering
             // audio when the user had paused it. Explicit resume uses the loaded engine.
             if !shouldStartPlayback {
@@ -1351,7 +1295,6 @@ extension PlaybackService {
             playbackState = isStreamingSource ? .buffering : .playing
             updateNowPlayingInfo()
             if !isStreamingSource {
-                // Release background task protection
                 endTrackTransitionBackgroundTask(for: generation)
             }
 
@@ -1368,7 +1311,8 @@ extension PlaybackService {
             removeCachedPlayerItem(for: trackIdentity)
 
             PlaybackJourneyLogger.mark("engineLoadFailed", trackId: trackIdentity, detail: error.localizedDescription)
-            EnsembleLogger.playback("ENGINE: load/play failed -- \(error.localizedDescription)")
+            let operation = deferPlayback ? "load" : "load/play"
+            EnsembleLogger.playback("ENGINE: \(operation) failed -- \(error.localizedDescription)")
             engine.stop()
             throw error
         }

@@ -5,16 +5,6 @@ import SwiftUI
 
 // The reel's pages, its covers, and the story-sized still a page is shared as.
 
-extension StatsRankingKind {
-    init(_ kind: StatsEntry.Kind) {
-        switch kind {
-        case .song: self = .songs
-        case .artist: self = .artists
-        case .album: self = .albums
-        }
-    }
-}
-
 /// The reel's covers, resolved ahead of its pages at two bounded sizes. Pages draw them inside a fixed frame and
 /// shape, so artwork never arrives inside an entrance and moves with it as one; a page's shared still is drawn from
 /// the same images.
@@ -53,18 +43,18 @@ struct ReelCovers {
         case .insight(let card): entries = card.featuredEntry.map { [($0, .lead)] } ?? []
         case .busiestParts, .summary: entries = []
         }
-        return entries.filter { reelHasCover(StatsRankingKind($0.entry.kind), $0.entry, in: reel) }
+        return entries.filter { reelHasCover($0.entry, in: reel) }
     }
 }
 
 /// Whether an entry has a cover to show: a library row that is not hidden.
-func reelHasCover(_ kind: StatsRankingKind, _ entry: StatsEntry, in reel: HighlightReel) -> Bool {
+func reelHasCover(_ entry: StatsEntry, in reel: HighlightReel) -> Bool {
     let items = reel.items
     guard !items.hidden.contains(entry.id) else { return false }
-    switch kind {
-    case .songs: return items.tracks[entry.id] != nil
-    case .artists: return items.artists[entry.id] != nil
-    case .albums: return items.albums[entry.id] != nil || items.tracks[entry.id] != nil
+    switch entry.kind {
+    case .song: return items.tracks[entry.id] != nil
+    case .artist: return items.artists[entry.id] != nil
+    case .album: return items.albums[entry.id] != nil || items.tracks[entry.id] != nil
     }
 }
 
@@ -181,7 +171,7 @@ struct HighlightsMosaic: View {
 
     /// The covers the mosaic draws, albums first, then artists.
     static func entries(in reel: HighlightReel) -> [StatsEntry] {
-        reel.mosaicEntries.filter { reelHasCover(StatsRankingKind($0.kind), $0, in: reel) }
+        reel.mosaicEntries.filter { reelHasCover($0, in: reel) }
     }
 
     var body: some View {
@@ -495,7 +485,7 @@ struct HighlightsPageView: View {
             // under them is the payoff: who or when.
             let line = Self.payoff(of: card)
             pageName(card.kind.label).modifier(piece(0))
-            if runners > 0, size > 0, let entry = card.featuredEntry, hasCover(entry) {
+            if runners > 0, size > 0, let entry = card.featuredEntry, reelHasCover(entry, in: reel) {
                 artwork(entry, dimension: min(size * 0.6, width)).modifier(piece(1, scales: true))
             }
             if let target = countTarget {
@@ -576,10 +566,6 @@ struct HighlightsPageView: View {
         let words = caption.lowercased().split { !$0.isLetter && !$0.isNumber }.filter { $0.count > 3 }
         let line = line.lowercased()
         return !words.isEmpty && words.allSatisfy { line.contains($0) }
-    }
-
-    private func hasCover(_ entry: StatsEntry) -> Bool {
-        reelHasCover(StatsRankingKind(entry.kind), entry, in: reel)
     }
 
     // MARK: Pieces

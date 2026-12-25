@@ -517,16 +517,7 @@ public final class SettingsManager {
 
     public var focusScrobblingOverride: Bool? { settings.focusScrobblingOverride }
 
-    public var effectiveScrobblingEnabled: Bool {
-        focusScrobblingOverride ?? scrobblingEnabled
-    }
-
     public func setMergingPreferences(_ preferences: EnsembleMergingPreferences) {
-        if preferences != settings.mergingPreferences {
-            EnsembleLogger.info(
-                "Merging prefs: set on:\(preferences.isEnabled) artists:\(preferences.mergeArtists) albums:\(preferences.mergeAlbums) tracks:\(preferences.mergeTracks) playlists:\(preferences.mergePlaylists) keys:\(preferences.preferredSourceKeys.count)"
-            )
-        }
         settings.mergingPreferences = preferences
     }
 
@@ -608,10 +599,6 @@ public final class SettingsManager {
         accentColorName = color.rawValue
     }
 
-    public func setAllowInsecureConnectionsPolicy(_ policy: AllowInsecureConnectionsPolicy) {
-        allowInsecureConnectionsPolicy = policy
-    }
-
     public func resetTrackSwipeLayoutToDefaults() {
         trackSwipeLayout = .default
     }
@@ -636,90 +623,6 @@ public final class SettingsManager {
         songsTableColumns = columns
     }
 
-    @discardableResult
-    public func setTrackSwipeAction(
-        _ action: TrackSwipeAction?,
-        edge: TrackSwipeEdge,
-        index: Int
-    ) -> Bool {
-        guard index >= 0 && index < TrackSwipeLayout.slotCountPerEdge else { return false }
-
-        var layout = trackSwipeLayout
-
-        if let action,
-           isTrackSwipeActionAssigned(action, edge: edge, excluding: index, layout: layout) {
-            return false
-        }
-
-        switch edge {
-        case .leading:
-            layout.leading[index] = action
-        case .trailing:
-            layout.trailing[index] = action
-        }
-        trackSwipeLayout = layout
-        return true
-    }
-
-    public func isTrackSwipeActionAssigned(
-        _ action: TrackSwipeAction,
-        excluding location: (edge: TrackSwipeEdge, index: Int)? = nil
-    ) -> Bool {
-        isTrackSwipeActionAssigned(action, excluding: location, layout: trackSwipeLayout)
-    }
-
-    private func isTrackSwipeActionAssigned(
-        _ action: TrackSwipeAction,
-        excluding location: (edge: TrackSwipeEdge, index: Int)? = nil,
-        layout: TrackSwipeLayout
-    ) -> Bool {
-        for (index, candidate) in layout.leading.enumerated() {
-            if let location,
-               location.edge == .leading,
-               location.index == index {
-                continue
-            }
-            if candidate == action {
-                return true
-            }
-        }
-        for (index, candidate) in layout.trailing.enumerated() {
-            if let location,
-               location.edge == .trailing,
-               location.index == index {
-                continue
-            }
-            if candidate == action {
-                return true
-            }
-        }
-        return false
-    }
-
-    private func isTrackSwipeActionAssigned(
-        _ action: TrackSwipeAction,
-        edge: TrackSwipeEdge,
-        excluding excludedIndex: Int? = nil,
-        layout: TrackSwipeLayout
-    ) -> Bool {
-        let slots: [TrackSwipeAction?]
-        switch edge {
-        case .leading:
-            slots = layout.leading
-        case .trailing:
-            slots = layout.trailing
-        }
-
-        for (index, candidate) in slots.enumerated() {
-            if excludedIndex == index {
-                continue
-            }
-            if candidate == action {
-                return true
-            }
-        }
-        return false
-    }
 }
 
 public enum AppAccentSource: String, Equatable, Sendable {

@@ -104,14 +104,11 @@ final class DownloadQueueCoordinator {
             return anyProcessed
         }
 
-        let wasCancelled = Task.isCancelled
-        if !wasCancelled && didProcessAny {
+        if !Task.isCancelled && didProcessAny {
             try? await Task.sleep(nanoseconds: 500_000_000)
             let remainingPending = await dependencies.fetchPendingCount()
 
-            EnsembleLogger.debug(
-                "📥 Queue wind-down: wasCancelled=\(wasCancelled), didProcessAny=\(didProcessAny), remainingPending=\(remainingPending)"
-            )
+            EnsembleLogger.debug("📥 Queue wind-down: remainingPending=\(remainingPending)")
 
             if remainingPending > 0 && !Task.isCancelled {
                 dependencies.setQueueRunning(true)

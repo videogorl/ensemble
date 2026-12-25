@@ -70,9 +70,14 @@ final class StreamingAudioPipelineTests: XCTestCase {
 
         let format = try XCTUnwrap(outputFormat)
         let output = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 512))
-        let read = try pipeline.read(into: output, frameCount: 512)
+        output.frameLength = 512
+        var rendered = pipeline.render(into: output.mutableAudioBufferList, frameCount: output.frameLength)
+        for _ in 0..<50 where rendered == .contended {
+            await Task.yield()
+            rendered = pipeline.render(into: output.mutableAudioBufferList, frameCount: output.frameLength)
+        }
 
-        XCTAssertGreaterThan(read, 0)
+        XCTAssertGreaterThan(rendered.frameCount, 0)
         XCTAssertLessThan(servedAtFirstPCM, data.count)
         XCTAssertLessThan(servedAtFirstBufferedProgress, data.count)
         XCTAssertGreaterThan(bufferedProgressValues.first ?? 0, 0)
@@ -235,7 +240,7 @@ final class StreamingAudioPipelineTests: XCTestCase {
 
     /// Every request is bounded by the idle timeout, not URLSession's 60 s.
     func testRequestsGiveUpOnADeadConnectionAfterFifteenSeconds() async throws {
-        let result = try await run(payload: Self.wavFixture(seconds: 1), replies: [.ranged(dropAfter: nil)], idleTimeout: nil)
+        let result = try await run(payload: Self.wavFixture(seconds: 1), replies: [.ranged(dropAfter: nil)])
         XCTAssertEqual(result.requests.first?.timeoutInterval, 15)
     }
 
@@ -497,7 +502,6 @@ final class StreamingAudioPipelineTests: XCTestCase {
         payload: Data,
         etag: String? = "\"v1\"",
         replies: [ScriptedURLProtocol.Reply],
-        idleTimeout: TimeInterval? = 15,
         retryInterval: TimeInterval = 0.01,
         healthyWindow: TimeInterval = 2,
         duration: TimeInterval? = nil,
@@ -523,7 +527,6 @@ final class StreamingAudioPipelineTests: XCTestCase {
                 sessionConfiguration: configuration,
                 artifactKey: artifactKey,
                 artifactCache: artifactCache,
-                idleTimeout: idleTimeout ?? 15,
                 resumeWindow: 30,
                 resumeRetryInterval: retryInterval,
                 healthyWindow: healthyWindow,

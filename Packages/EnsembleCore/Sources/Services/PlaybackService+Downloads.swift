@@ -1,21 +1,5 @@
-import AVFoundation
-import Combine
-import EnsembleAPI
 import EnsemblePersistence
-import EnsembleSiriShared
 import Foundation
-import EnsembleDomain
-import MediaPlayer
-import Nuke
-#if canImport(QuartzCore)
-    import QuartzCore
-#endif
-#if canImport(UIKit)
-    import UIKit
-#endif
-#if os(macOS)
-    import AppKit
-#endif
 
 // Streaming-quality changes and download-state refreshes for queued items.
 extension PlaybackService {
@@ -32,7 +16,6 @@ extension PlaybackService {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             guard !Task.isCancelled, let self else { return }
             await self.reloadCurrentTrackForQualityChange()
-            // Invalidate prefetch items so they're re-fetched at the new quality
             self.invalidatePrefetchForQualityChange()
         }
     }
@@ -87,14 +70,12 @@ extension PlaybackService {
         // Clear engine's gapless queue — those segments are at the old quality
         audioEngine?.clearScheduledFiles()
 
-        // Evict all cached items except the currently-playing track
         let idsToEvict = resolvedFileCache.trackIDs.filter { $0 != currentId }
         for id in idsToEvict {
             removeCachedPlayerItem(for: id)
         }
         cleanupStreamCacheFiles()
 
-        // Trigger prefetch refill at the new quality
         Task {
             await prefetchUpcomingItems(depth: 2)
         }

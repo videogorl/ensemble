@@ -4,6 +4,12 @@ import Foundation
 public enum SiriSharedConstants {
     public static let appGroupIdentifier = "group.com.videogorl.ensemble"
     public static let indexFilename = "siri-media-index.json"
+    public static let pendingPlaybackFilename = "siri-pending-playback.json"
+    public static let pendingAffinityFilename = "siri-pending-affinity.json"
+    public static let pendingAddToPlaylistFilename = "siri-pending-addtoplaylist.json"
+    public static let darwinNotificationName = "com.videogorl.ensemble.siri.pendingPlayback"
+    public static let darwinAffinityNotificationName = "com.videogorl.ensemble.siri.pendingAffinity"
+    public static let darwinAddToPlaylistNotificationName = "com.videogorl.ensemble.siri.pendingAddToPlaylist"
 }
 
 /// Normalizes spoken Siri phrases and indexed media titles into comparable strings.
@@ -50,7 +56,6 @@ public enum SiriPhraseNormalizer {
             .components(separatedBy: .whitespacesAndNewlines)
             .filter { !$0.isEmpty }
             .joined(separator: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
     }
 
@@ -72,12 +77,6 @@ public enum SiriPhraseNormalizer {
         candidate = strippingLeadingPlaybackCommandPrefix(from: candidate)
         candidate = strippingLeadingMediaTypePrefix(from: candidate)
         return candidate
-    }
-
-    /// Optional-friendly broad normalization for Core repository fields.
-    public static func normalized(_ raw: String?) -> String? {
-        guard let raw else { return nil }
-        return normalized(raw)
     }
 
     /// Returns all useful query forms for matching Siri requests against stored media names.

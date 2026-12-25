@@ -123,7 +123,7 @@ final class TVTopShelfPublisher {
             identity: ArtworkRequest.Identity(album: album), fallbackIdentity: nil, tier: .standard, priority: .low
         )
         return TVTopShelfSnapshot.Item(
-            kind: .album, id: album.id, sourceKey: sourceKey, title: album.title, subtitle: album.artistName,
+            kind: .album, id: album.id, sourceKey: sourceKey, title: album.title,
             artworkFile: await cacheArtwork(request, kind: .album)
         )
     }
@@ -142,7 +142,7 @@ final class TVTopShelfPublisher {
             tier: .standard, priority: .low
         )
         return TVTopShelfSnapshot.Item(
-            kind: .playlist, id: playlist.id, sourceKey: sourceKey, title: playlist.title, subtitle: "Playlist",
+            kind: .playlist, id: playlist.id, sourceKey: sourceKey, title: playlist.title,
             artworkFile: await cacheArtwork(request, kind: .playlist)
         )
     }

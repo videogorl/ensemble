@@ -96,12 +96,10 @@ private struct MutationRowView: View {
 
     var body: some View {
         HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
-            // Type icon
             Image(systemName: iconName)
                 .foregroundColor(iconColor)
                 .frame(width: EnsembleScaffold.UtilityRow.statusIconWidth)
 
-            // Description + timestamp
             VStack(alignment: .leading, spacing: EnsembleScaffold.UtilityRow.textSpacing) {
                 Text(row.description)
                     .font(EnsembleDesign.Typography.stateMessage)
@@ -129,7 +127,6 @@ private struct MutationRowView: View {
 
             Spacer()
 
-            // Retry button for failed mutations
             if row.status == .failed {
                 Button(action: onRetry) {
                     Image(systemName: EnsembleDesign.Icon.retry)
@@ -138,7 +135,6 @@ private struct MutationRowView: View {
                 }
                 .buttonStyle(.plain)
             } else {
-                // Pending indicator
                 Image(systemName: EnsembleDesign.Icon.clock)
                     .font(EnsembleDesign.Typography.rowSecondary)
                     .foregroundColor(EnsembleDesign.Color.secondaryText)

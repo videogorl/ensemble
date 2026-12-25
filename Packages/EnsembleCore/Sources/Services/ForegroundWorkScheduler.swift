@@ -8,13 +8,11 @@ public enum ForegroundWorkKind: String, CaseIterable, Sendable {
     case artworkRetry
     case visibleArtworkRetry
     case startupSync
-    case logExport
     case downloadProgressRecompute
 }
 
 public enum ForegroundInteractionState: String, CaseIterable, Hashable, Sendable {
     case launching
-    case idle
     case scrolling
     case navigating
     case shareSheetPresenting
@@ -25,9 +23,7 @@ public enum ForegroundInteractionState: String, CaseIterable, Hashable, Sendable
 
 public enum ForegroundWorkPolicy: Equatable, Sendable {
     case immediate
-    case debounce(TimeInterval)
     case idleOnly
-    case playbackSafe
 }
 
 public struct ForegroundWorkSchedulerConfiguration: Equatable, Sendable {
@@ -46,13 +42,7 @@ public struct ForegroundWorkSchedulerConfiguration: Equatable, Sendable {
     }
 
     public static var live: Self {
-        let constrainedMemory = ProcessInfo.processInfo.physicalMemory <= 2_500_000_000
-        #if os(macOS)
-        let isConstrainedLegacyDevice = constrainedMemory
-        #else
-        let isConstrainedLegacyDevice =
-            constrainedMemory || ProcessInfo.processInfo.operatingSystemVersion.majorVersion <= 15
-        #endif
+        let isConstrainedLegacyDevice = ProcessInfo.processInfo.physicalMemory <= 2_500_000_000
         return Self(
             isConstrainedLegacyDevice: isConstrainedLegacyDevice,
             idleDelay: isConstrainedLegacyDevice ? 15.0 : 1.5
@@ -117,8 +107,6 @@ public protocol ForegroundWorkScheduling: AnyObject, Sendable {
     var isIdleForNonessentialWork: Bool { get }
     func beginInteraction(_ state: ForegroundInteractionState)
     func endInteraction(_ state: ForegroundInteractionState)
-    func setStartupSyncInFlight(_ inFlight: Bool)
-    func setForegroundActive(_ active: Bool)
     func waitUntilAllowed(_ kind: ForegroundWorkKind, policy: ForegroundWorkPolicy) async -> Bool
 }
 
@@ -157,14 +145,12 @@ public final class ForegroundWorkScheduler: ForegroundWorkScheduling {
     }
 
     public func beginInteraction(_ state: ForegroundInteractionState) {
-        guard state != .idle else { return }
         if activeStates.insert(state).inserted {
             lastInteractionAt = now()
         }
     }
 
     public func endInteraction(_ state: ForegroundInteractionState) {
-        guard state != .idle else { return }
         if activeStates.remove(state) != nil {
             lastInteractionAt = now()
         }
@@ -205,18 +191,8 @@ public final class ForegroundWorkScheduler: ForegroundWorkScheduling {
                 return await waitForIdle()
             }
             return !Task.isCancelled
-        case .debounce(let interval):
-            guard await sleep(seconds: interval) else { return false }
-            if configuration.isConstrainedLegacyDevice ||
-                requiresIdle(kind: kind) ||
-                (nonessentialKinds.contains(kind) && isThermallyConstrained) {
-                return await waitForIdle()
-            }
-            return !Task.isCancelled
         case .idleOnly:
             return await waitForIdle()
-        case .playbackSafe:
-            return await waitForPlaybackSafe(kind: kind)
         }
     }
 
@@ -236,21 +212,8 @@ public final class ForegroundWorkScheduler: ForegroundWorkScheduling {
         }
     }
 
-    private var playbackBlockingStates: Set<ForegroundInteractionState> {
-        [.shareSheetPresenting, .streamingStarved, .audioCritical, .downloadTransfer]
-    }
-
     private var nonessentialKinds: Set<ForegroundWorkKind> {
-        [.offlineHealing, .systemMediaIndexing, .artworkRetry, .startupSync, .logExport, .downloadProgressRecompute]
-    }
-
-    private func requiresIdle(kind: ForegroundWorkKind) -> Bool {
-        switch kind {
-        case .offlineHealing, .systemMediaIndexing, .artworkRetry, .startupSync, .downloadProgressRecompute:
-            return true
-        case .visibleArtworkRetry, .logExport:
-            return false
-        }
+        [.offlineHealing, .systemMediaIndexing, .artworkRetry, .startupSync, .downloadProgressRecompute]
     }
 
     private func waitForIdle() async -> Bool {
@@ -262,18 +225,6 @@ public final class ForegroundWorkScheduler: ForegroundWorkScheduling {
             guard await sleep(seconds: configuration.pollingInterval) else { return false }
         }
         return false
-    }
-
-    private func waitForPlaybackSafe(kind: ForegroundWorkKind) async -> Bool {
-        while startupSyncInFlight ||
-            !playbackBlockingStates.isDisjoint(with: activeStates) ||
-            (configuration.isConstrainedLegacyDevice && requiresIdle(kind: kind) && !isIdleForNonessentialWork) ||
-            (nonessentialKinds.contains(kind) && isThermallyConstrained) {
-            guard !Task.isCancelled else { return false }
-            guard isForegroundActive else { return false }
-            guard await sleep(seconds: configuration.pollingInterval) else { return false }
-        }
-        return !Task.isCancelled
     }
 
     private func sleep(seconds: TimeInterval) async -> Bool {

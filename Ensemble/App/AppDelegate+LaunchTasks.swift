@@ -1,6 +1,7 @@
 #if os(iOS)
 import UIKit
 import EnsembleCore
+import EnsembleSiriShared
 import os.signpost
 
 extension AppDelegate {
@@ -119,7 +120,7 @@ extension AppDelegate {
 
     func startStartupSyncTaskAfterHealthChecks() {
         let appGroupIdentifier = Self.appGroupIdentifier
-        let pendingPlaybackFilename = Self.pendingPlaybackFilename
+        let pendingPlaybackFilename = SiriSharedConstants.pendingPlaybackFilename
         startupSyncTask = Task.detached(priority: .utility) {
             await self.earlyHealthCheckTask?.value
             let signpostID = OSSignpostID(log: LaunchTaskSignposts.log)

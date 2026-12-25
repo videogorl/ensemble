@@ -14,12 +14,7 @@ final class AddPlexAccountViewModelTests: XCTestCase {
 
     private func makeViewModel(accountManager: AccountManager) -> AddPlexAccountViewModel {
         let stack = CoreDataStack.inMemory()
-        let networkMonitor = NetworkMonitor(
-            defaults: .isolated(),
-            debounceNanoseconds: 1_000,
-            monitorQueue: DispatchQueue(label: "test.network.monitor"),
-            monitorFactory: { SystemNetworkPathMonitor() }
-        )
+        let networkMonitor = NetworkMonitor(defaults: .isolated())
         let syncCoordinator = SyncCoordinator(
             accountManager: accountManager,
             libraryRepository: LibraryRepository(coreDataStack: stack),
@@ -39,10 +34,7 @@ final class AddPlexAccountViewModelTests: XCTestCase {
         return viewModel
     }
 
-    func testApplyDiscoveryDefaultsToAllLibrariesSelected() {
-        let accountManager = AccountManager(keychain: TestKeychain())
-        let viewModel = makeViewModel(accountManager: accountManager)
-
+    private func applyTwoServerDiscovery(to viewModel: AddPlexAccountViewModel) {
         let identity = PlexAccountIdentity(
             id: "user-1",
             email: "user@example.com",
@@ -53,8 +45,14 @@ final class AddPlexAccountViewModelTests: XCTestCase {
             makeServer(id: "server-1", name: "Server 1", libraries: [("1", "Library One"), ("2", "Library Two")]),
             makeServer(id: "server-2", name: "Server 2", libraries: [("10", "Library Ten")])
         ]
-
         viewModel.applyDiscoveryForTesting(authToken: "auth-token", identity: identity, servers: servers)
+    }
+
+    func testApplyDiscoveryDefaultsToAllLibrariesSelected() {
+        let accountManager = AccountManager(keychain: TestKeychain())
+        let viewModel = makeViewModel(accountManager: accountManager)
+
+        applyTwoServerDiscovery(to: viewModel)
 
         XCTAssertEqual(viewModel.selectedLibraryCompositeKeys.count, 3)
         XCTAssertTrue(viewModel.selectedLibraryCompositeKeys.contains("server-1:1"))
@@ -107,17 +105,7 @@ final class AddPlexAccountViewModelTests: XCTestCase {
         let accountManager = AccountManager(keychain: TestKeychain())
         let viewModel = makeViewModel(accountManager: accountManager)
 
-        let identity = PlexAccountIdentity(
-            id: "user-1",
-            email: "user@example.com",
-            plexUsername: "felicity",
-            displayTitle: "Felicity"
-        )
-        let servers = [
-            makeServer(id: "server-1", name: "Server 1", libraries: [("1", "Library One"), ("2", "Library Two")]),
-            makeServer(id: "server-2", name: "Server 2", libraries: [("10", "Library Ten")])
-        ]
-        viewModel.applyDiscoveryForTesting(authToken: "auth-token", identity: identity, servers: servers)
+        applyTwoServerDiscovery(to: viewModel)
 
         viewModel.selectedLibraryCompositeKeys = ["server-1:2", "server-2:10"]
         viewModel.confirmLibraries()

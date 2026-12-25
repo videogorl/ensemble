@@ -66,7 +66,6 @@ struct NowPlayingMetrics: Equatable {
 
     var controlsWidth: CGFloat { column + margin * 2 }
 
-    var chipSize: CGFloat { 13 * scale }
     var chipHeight: CGFloat { 30 * scale }
     var chipRowHeight: CGFloat { max(44, chipHeight) }
     var playGlyph: CGFloat { 40 * scale }
@@ -183,15 +182,8 @@ struct NowPlayingMetrics: Equatable {
     }
 }
 
-private struct NowPlayingMetricsKey: EnvironmentKey {
-    static let defaultValue = NowPlayingMetrics.reference
-}
-
 extension EnvironmentValues {
-    var nowPlayingMetrics: NowPlayingMetrics {
-        get { self[NowPlayingMetricsKey.self] }
-        set { self[NowPlayingMetricsKey.self] = newValue }
-    }
+    @Entry var nowPlayingMetrics = NowPlayingMetrics.reference
 }
 
 extension View {

@@ -170,16 +170,6 @@ public struct PlexServerConnection: Sendable, Equatable {
     }
 }
 
-public struct PlexLibrarySelection: Sendable {
-    public let key: String
-    public let title: String
-
-    public init(key: String, title: String) {
-        self.key = key
-        self.title = title
-    }
-}
-
 public struct PlexMetadataFieldUpdate: Sendable, Equatable {
     public let fieldName: String
     public let value: String?
@@ -253,16 +243,11 @@ public actor PlexAPIClient {
     var lastPublishedConnectionSnapshot: PlexConnectionSnapshot?
 
     var serverConnection: PlexServerConnection
-    let selectedLibrary: PlexLibrarySelection?
     var currentServerURL: String  // The currently active server URL
     // ponytail: prepared jobs survive interruptions in this process; persist IDs if relaunch preparation is costly.
     var interruptedDownloadQueueItems: [String: (queueId: Int, itemId: Int)] = [:]
     var cachedDownloadQueueID: Int?
     var downloadQueueIDTask: Task<Int, Error>?
-    var downloadQueueItemCount = 0
-    var downloadQueueStatusPollCount = 0
-    var downloadQueueCacheHitCount = 0
-    var downloadQueueCacheMissCount = 0
     let isNetworkAvailable: @Sendable () async -> Bool
 
     private static let plexTVBaseURL = "https://plex.tv"
@@ -270,14 +255,12 @@ public actor PlexAPIClient {
     /// Initialize with a direct server connection
     /// - Parameters:
     ///   - connection: Server connection configuration
-    ///   - librarySelection: Optional library selection
     ///   - keychain: Keychain for token persistence
     ///   - isNetworkAvailable: Device-level network availability gate for server requests
     ///   - productName: Client product name for Plex headers
     ///   - productVersion: Client product version for Plex headers
     public init(
         connection: PlexServerConnection,
-        librarySelection: PlexLibrarySelection? = nil,
         keychain _: KeychainServiceProtocol = KeychainService.shared,
         userDefaults: UserDefaults = .standard,
         instanceID: UUID = UUID(),
@@ -289,7 +272,6 @@ public actor PlexAPIClient {
         urlSession: URLSession? = nil
     ) {
         self.serverConnection = connection
-        self.selectedLibrary = librarySelection
         self.currentServerURL = connection.url
         let probeConfiguration = URLSessionConfiguration.default
         probeConfiguration.timeoutIntervalForRequest = 5
@@ -334,7 +316,6 @@ public actor PlexAPIClient {
         return devices.filter { $0.isServer }
     }
 
-    /// Get user info
     public func getUserInfo(token: String) async throws -> PlexUser {
         let request = try PlexRequestBuilder(
             baseURL: Self.plexTVBaseURL,
@@ -472,7 +453,6 @@ public actor PlexAPIClient {
 
     /// Fetches raw lyrics content from a stream key path (e.g. `/library/streams/12345`)
     /// Returns the UTF-8 text content, or nil when PMS confirms the stream is absent.
-    /// Fetch lyrics content for a given stream key.
     /// Uses format=xml (matching Plexamp). Only a confirmed 404 is unavailable;
     /// transient and server errors remain retryable failures.
     public func getLyricsContent(streamKey: String) async throws -> String? {
@@ -543,7 +523,6 @@ public actor PlexAPIClient {
         var lrcLines: [String] = []
 
         for line in lines {
-            // Get the text from Span array
             var lineText = ""
             if let spans = line["Span"] as? [[String: Any]] {
                 lineText = spans.compactMap { $0["text"] as? String }.joined()
@@ -630,86 +609,6 @@ public actor PlexAPIClient {
         guard case PlexAPIError.httpError(statusCode: 404) = error else { return false }
         return true
     }
-
-    /// Get artist radio station as a playlist
-    /// Returns nil if artist radio not available or Plex Pass not active
-    /// - Parameter artistKey: The artist's rating key
-    public func getArtistRadioStation(artistKey: String) async throws -> PlexPlaylist? {
-        EnsembleLogger.debug("🎵 PlexAPIClient.getArtistRadioStation() called")
-        EnsembleLogger.debug("  - Artist key: \(artistKey)")
-        EnsembleLogger.debug("🔄 Fetching artist radio station from Plex...")
-
-        let path = "/library/metadata/\(artistKey)"
-        let query = ["includeStations": "1"]
-        EnsembleLogger.debug("  - Path: \(path)")
-        EnsembleLogger.debug("  - Query: \(query)")
-
-        do {
-            EnsembleLogger.debug("🔄 Making serverRequest...")
-            let data = try await serverRequest(path: path, query: query)
-            EnsembleLogger.debug("✅ Got response data (\(data.count) bytes)")
-
-            // The response includes a Stations container within the metadata
-            // We need to parse it to extract the playlist
-            EnsembleLogger.debug("🔄 Decoding response...")
-            let container = try JSONDecoder().decode(
-                PlexMediaContainer<PlexPlaylist>.self,
-                from: data
-            )
-            EnsembleLogger.debug("✅ Decoded successfully, got \(container.mediaContainer.items.count) items")
-
-            // Filter for station-type playlists
-            let station = container.mediaContainer.items.first
-            if let station = station {
-                EnsembleLogger.debug("✅ Found artist radio station: \(station.title) (key: \(station.ratingKey))")
-            } else {
-                EnsembleLogger.debug("ℹ️ No artist radio station found for \(artistKey)")
-            }
-            return station
-        } catch {
-            EnsembleLogger.debug("❌ Artist radio not available for \(artistKey): \(error.localizedDescription)")
-            return nil
-        }
-    }
-
-    /// Get album radio station as a playlist
-    /// Returns nil if album radio not available or Plex Pass not active
-    /// - Parameter albumKey: The album's rating key
-    public func getAlbumRadioStation(albumKey: String) async throws -> PlexPlaylist? {
-        EnsembleLogger.debug("🎵 PlexAPIClient.getAlbumRadioStation() called")
-        EnsembleLogger.debug("  - Album key: \(albumKey)")
-        EnsembleLogger.debug("🔄 Fetching album radio station from Plex...")
-
-        let path = "/library/metadata/\(albumKey)"
-        let query = ["includeStations": "1"]
-        EnsembleLogger.debug("  - Path: \(path)")
-        EnsembleLogger.debug("  - Query: \(query)")
-
-        do {
-            EnsembleLogger.debug("🔄 Making serverRequest...")
-            let data = try await serverRequest(path: path, query: query)
-            EnsembleLogger.debug("✅ Got response data (\(data.count) bytes)")
-
-            EnsembleLogger.debug("🔄 Decoding response...")
-            let container = try JSONDecoder().decode(
-                PlexMediaContainer<PlexPlaylist>.self,
-                from: data
-            )
-            EnsembleLogger.debug("✅ Decoded successfully, got \(container.mediaContainer.items.count) items")
-
-            let station = container.mediaContainer.items.first
-            if let station = station {
-                EnsembleLogger.debug("✅ Found album radio station: \(station.title) (key: \(station.ratingKey))")
-            } else {
-                EnsembleLogger.debug("ℹ️ No album radio station found for \(albumKey)")
-            }
-            return station
-        } catch {
-            EnsembleLogger.debug("❌ Album radio not available for \(albumKey): \(error.localizedDescription)")
-            return nil
-        }
-    }
-
 
     // MARK: - Server requests
 
@@ -838,7 +737,6 @@ public actor PlexAPIClient {
     }
 
     func performRequest(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        // Check if the task is already cancelled before making the request
         if Task.isCancelled {
             throw CancellationError()
         }

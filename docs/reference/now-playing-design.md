@@ -5,9 +5,7 @@ layout system. Every size derives from one column width, the same regions appear
 grouped by what they act on. Apple TV and Apple Watch keep their own surfaces and share only the pieces named
 here.
 
-Approved 2026-12-09 from the critique in `.impeccable/critique/` and the v3 SwiftUI mockup
-(`/private/tmp/claude-501/nowplaying-critique/mockup-v3/`). Revised 2026-12-10 for motion, drawers, depth and
-a livelier backdrop. Felicity’s iPhone feedback later that day sets the presentation, spacing, and action rules below.
+Approved 2026-12-09 and revised 2026-12-10 for motion, drawers, depth and a livelier backdrop.
 
 ## Metrics
 
@@ -136,8 +134,7 @@ Autoplay as offline when there’s no connection.
 ## State
 
 `NowPlayingViewModel` owns `drawer` (none, Queue, Lyrics or Info) for every layout, plus the drag progress of an
-interactive drawer pull while a finger is down. The external display reads the same values. `currentPage`,
-`detailCard` and `isDetailVisible` fold into `drawer`.
+interactive drawer pull while a finger is down. The external display reads the same values.
 
 ## Motion
 
@@ -217,16 +214,6 @@ and a lower scrim. The 48 s loop cross-fades at 24 s and back to the first photo
 the full loop. An artist without a usable photo gets the blurred album cover fallback. Both the square and 3:4
 variants use frame 0 as their preview.
 
-## What this replaces
-
-From the first revision: per-card title headers, per-card bottom rows, Lyrics' second transport, the page
-indicator, `NowPlayingPanelSelector`, the 700 pt `spaciousHeightThreshold`, the 920×620 single/dual switch, and the
-fixed `viewportContentMaxWidth`/`Height` caps for Mac.
-
-From this revision: the iOS sheet presentation and `NowPlayingPresentationSizing`, `NowPlayingCarousel` and its
-paging, the bar's anywhere-on-the-bar page swipe, the stats sections in ⋯ and queue menus, and the single
-`Effect.shadow*` token.
-
 ## Deferred
 
 Dynamic Type sizes beyond the current caps, scrubber growth on touch, and toolbar morphing.
@@ -235,7 +222,7 @@ Dynamic Type sizes beyond the current caps, scrubber growth on touch, and toolba
 
 - An older client that re-saves the secondary layout drops an `info` or `customize` slot it can't decode,
   clearing the pin on every device.
-- tvOS compiles some of the same card files; its branches must keep building after the carousel goes.
+- tvOS compiles some of the same card files. Check that its branches still compile after changes to shared cards.
 - A full-screen cover on iPad loses the sheet's inset look; wide layout covers that, but check iPad portrait.
 - When the mini player has no visible artwork frame, the full-screen player uses a fade.
 - Changing the shadow token touches every surface that uses it; each needs a look in light and dark mode.

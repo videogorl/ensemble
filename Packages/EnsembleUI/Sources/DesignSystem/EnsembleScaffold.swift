@@ -116,8 +116,6 @@ public enum EnsembleScaffold {
         public static let sectionSpacing = EnsembleDesign.Spacing.xxl
         public static let exploreSectionSpacing = EnsembleDesign.Spacing.xxxl
         public static let subsectionSpacing = EnsembleDesign.Spacing.md
-        public static let loadingPlaceholderHeight: CGFloat = 200
-        public static let loadingVerticalPadding = EnsembleDesign.Spacing.xl
         public static let recentSearchRowHeight = EnsembleScaffold.UtilityRow.artworkDimension
         public static let recentSearchExtraHeight = EnsembleDesign.Spacing.lg
         public static let recentSearchCornerRadius = EnsembleDesign.Radius.control
@@ -137,8 +135,6 @@ public enum EnsembleScaffold {
         public static let descriptionSpacing = EnsembleDesign.Spacing.sm
         public static let aboutSpacing = EnsembleDesign.Spacing.lg
         public static let factLabelWidth: CGFloat = 50
-        public static let darkLegibilityOverlayOpacity = EnsembleScaffold.DetailSurface.darkLegibilityOverlayOpacity
-        public static let lightLegibilityOverlayOpacity = EnsembleScaffold.DetailSurface.lightLegibilityOverlayOpacity
     }
 
     public enum RootWindow {
@@ -212,10 +208,6 @@ public enum EnsembleScaffold {
         }
     }
 
-    public enum UtilitySectionHeader {
-        public static let defaultColor = EnsembleDesign.Color.accent
-    }
-
     public enum UtilityScreen {
         public static let contentMaxWidth = EnsembleDesign.Breakpoint.auxiliaryWindowMaxWidth
         public static let outerHorizontalPadding = EnsembleDesign.Spacing.sheetOuterHorizontal
@@ -259,7 +251,6 @@ public enum EnsembleScaffold {
     public enum FilterSheet {
         public static let macMinimumWidth: CGFloat = EnsembleScaffold.AccountSetup.macMinimumWidth
         public static let macMinimumHeight: CGFloat = EnsembleScaffold.AccountSetup.macMinimumHeight
-        public static let subtleSectionBackgroundOpacity = 0.1
     }
 
     public enum DetailSurface {
@@ -348,7 +339,6 @@ public enum EnsembleScaffold {
 
     public enum ScrollIndex {
         public static let verticalPadding = EnsembleDesign.Spacing.sm
-        public static let horizontalPadding = EnsembleDesign.Spacing.xs
         public static let letterHeight: CGFloat = 13
         public static let letterSpacing = EnsembleDesign.Spacing.none
         public static let letterFont: Font = .system(size: 10, weight: .bold)
@@ -364,9 +354,6 @@ public enum EnsembleScaffold {
         public static let popoverMaterialRole = EnsembleDesign.Material.Role.popover
         public static let cornerRadius = EnsembleDesign.Radius.miniPlayer
         public static let popoverCornerRadius = EnsembleDesign.Radius.miniPlayer
-        public static let floatingHorizontalPadding = EnsembleDesign.Spacing.xl
-        public static let inlineHorizontalPadding = EnsembleDesign.Spacing.md
-        public static let inlineBottomPadding = EnsembleDesign.Spacing.xs
         public static let verticalSwipeRubberBandFactor: CGFloat = 0.5
         public static let verticalOpenThreshold: CGFloat = 50
         public static let artworkDimension: CGFloat = 32
@@ -676,16 +663,14 @@ public struct EnsembleContentSectionHeader: View {
 /// Standard section header treatment for profile, downloads, account, and settings lists.
 public struct EnsembleUtilitySectionHeader: View {
     private let title: String
-    private let color: Color
 
-    public init(_ title: String, color: Color = EnsembleScaffold.UtilitySectionHeader.defaultColor) {
+    public init(_ title: String) {
         self.title = title
-        self.color = color
     }
 
     public var body: some View {
         Text(title)
-            .foregroundColor(color)
+            .foregroundColor(EnsembleDesign.Color.accent)
             .textCase(nil)
     }
 }
@@ -752,8 +737,6 @@ public struct EnsembleUtilityInlineStatusRow: View {
     private let iconColor: Color
     private let textColor: Color
     private let iconFont: Font
-    private let textFont: Font
-    private let iconWidth: CGFloat
     private let spacing: CGFloat
     private let lineLimit: Int?
 
@@ -763,8 +746,6 @@ public struct EnsembleUtilityInlineStatusRow: View {
         iconColor: Color = EnsembleDesign.Color.secondaryText,
         textColor: Color = EnsembleDesign.Color.secondaryText,
         iconFont: Font = EnsembleDesign.Typography.rowSecondary,
-        textFont: Font = EnsembleDesign.Typography.rowSecondary,
-        iconWidth: CGFloat = EnsembleScaffold.UtilityRow.inlineIconWidth,
         spacing: CGFloat = EnsembleScaffold.UtilityRow.inlineSpacing,
         lineLimit: Int? = nil
     ) {
@@ -773,18 +754,17 @@ public struct EnsembleUtilityInlineStatusRow: View {
         self.iconColor = iconColor
         self.textColor = textColor
         self.iconFont = iconFont
-        self.textFont = textFont
-        self.iconWidth = iconWidth
         self.spacing = spacing
         self.lineLimit = lineLimit
     }
 
     public var body: some View {
         HStack(spacing: spacing) {
-            EnsembleUtilityIcon(iconSystemName, color: iconColor, font: iconFont, width: iconWidth)
+            EnsembleUtilityIcon(
+                iconSystemName, color: iconColor, font: iconFont, width: EnsembleScaffold.UtilityRow.inlineIconWidth)
 
             Text(text)
-                .font(textFont)
+                .font(EnsembleDesign.Typography.rowSecondary)
                 .foregroundColor(textColor)
                 .lineLimit(lineLimit)
         }
@@ -1134,18 +1114,18 @@ public struct EnsembleLibraryEmptyStateScaffold: View {
             VStack(spacing: EnsembleDesign.Spacing.sm) {
                 if let retryCredentials {
                     Button(action: retryCredentials) {
-                        actionLabel("Retry", systemImage: EnsembleDesign.Icon.retry)
+                        EnsembleStateActionLabel("Retry", systemImage: EnsembleDesign.Icon.retry)
                     }
                     .buttonStyle(.plain)
                 }
                 Button(action: addSource) {
-                    actionLabel("Add Source", systemImage: EnsembleDesign.Icon.addCircle)
+                    EnsembleStateActionLabel("Add Source", systemImage: EnsembleDesign.Icon.addCircle)
                 }
                 .buttonStyle(.plain)
             }
         case .noSources:
             Button(action: addSource) {
-                actionLabel("Add Source", systemImage: EnsembleDesign.Icon.addCircle)
+                EnsembleStateActionLabel("Add Source", systemImage: EnsembleDesign.Icon.addCircle)
             }
             .buttonStyle(.plain)
         case .syncing:
@@ -1157,15 +1137,11 @@ public struct EnsembleLibraryEmptyStateScaffold: View {
             }
         case .noEnabledLibraries:
             Button(action: manageSources) {
-                actionLabel("Manage Sources", systemImage: EnsembleDesign.Icon.editPlaylist)
+                EnsembleStateActionLabel("Manage Sources", systemImage: EnsembleDesign.Icon.editPlaylist)
             }
             .buttonStyle(.plain)
         case .empty:
             EmptyView()
         }
-    }
-
-    private func actionLabel(_ title: String, systemImage: String) -> some View {
-        EnsembleStateActionLabel(title, systemImage: systemImage)
     }
 }

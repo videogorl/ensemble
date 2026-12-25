@@ -16,13 +16,6 @@ public enum VisualizerStyle: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    public var subtitle: String {
-        switch self {
-        case .battery: return "Swirling color trails that pulse with the beat"
-        case .bars: return "Spectrum bars with falling peaks"
-        case .waves: return "A glowing waveform that drifts like mist"
-        }
-    }
 }
 
 public enum VisualizerPreference {

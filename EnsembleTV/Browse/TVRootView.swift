@@ -275,7 +275,6 @@ struct TVRootView: View {
         } message: {
             Text("This will replace the songs you added to the current queue.")
         }
-        // The library loads when the Library tab opens, not at launch.
         .onChange(of: container.accountManager.enabledSources().map(\.compositeKey)) { shell.resetNavigation() }
         // A different iCloud account has different Shared Playlists; the grid already shows only the current one.
         .onChange(of: container.cloudPlaylistService.generation) { shell.closeSharedPlaylists() }

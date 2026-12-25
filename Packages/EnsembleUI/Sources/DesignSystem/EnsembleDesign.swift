@@ -94,39 +94,31 @@ public extension EnsembleDesign {
             public static let fallbackMaterial = SwiftUI.Material.ultraThinMaterial
             public static let tintOpacity: Double = 0
             public static let strokeOpacity: Double = 0.10
-
-            #if canImport(UIKit) && !os(tvOS)
-            public static let chromeBlurStyle = UIBlurEffect.Style.systemUltraThinMaterial
-            public static let chromeBackgroundAlpha: CGFloat = 0.85
-            #endif
         }
 
         public enum Role {
             case miniPlayer
-            case toolbarPill
             case floatingControl
             case sheet
-            case detailSurface
-            case sidebar
             case popover
             case selection
 
             var fallbackMaterial: SwiftUI.Material {
                 switch self {
-                case .miniPlayer, .toolbarPill, .floatingControl, .popover:
+                case .miniPlayer, .floatingControl, .popover:
                     return EnsembleDesign.Material.FloatingGlass.fallbackMaterial
                 case .sheet:
                     return .regularMaterial
-                case .detailSurface, .sidebar, .selection:
+                case .selection:
                     return .thinMaterial
                 }
             }
 
             var tintOpacity: Double {
                 switch self {
-                case .miniPlayer, .toolbarPill, .floatingControl, .popover:
+                case .miniPlayer, .floatingControl, .popover:
                     return EnsembleDesign.Material.FloatingGlass.tintOpacity
-                case .sheet, .detailSurface, .sidebar:
+                case .sheet:
                     return 0.02
                 case .selection:
                     return 0.12
@@ -135,9 +127,9 @@ public extension EnsembleDesign {
 
             var strokeOpacity: Double {
                 switch self {
-                case .miniPlayer, .toolbarPill, .floatingControl, .popover:
+                case .miniPlayer, .floatingControl, .popover:
                     return EnsembleDesign.Material.FloatingGlass.strokeOpacity
-                case .sheet, .detailSurface, .sidebar:
+                case .sheet:
                     return 0.06
                 case .selection:
                     return 0
@@ -146,9 +138,9 @@ public extension EnsembleDesign {
 
             var elevation: EnsembleDesign.Elevation? {
                 switch self {
-                case .miniPlayer, .toolbarPill, .floatingControl, .popover:
+                case .miniPlayer, .floatingControl, .popover:
                     return .raised
-                case .sheet, .detailSurface, .sidebar, .selection:
+                case .sheet, .selection:
                     return nil
                 }
             }
@@ -157,40 +149,18 @@ public extension EnsembleDesign {
                 switch self {
                 case .sheet:
                     return EnsembleDesign.Color.windowSurface
-                case .detailSurface, .sidebar:
-                    return EnsembleDesign.Color.groupedSurface
                 case .selection:
                     return EnsembleDesign.Color.accentSelection
-                case .miniPlayer, .toolbarPill, .floatingControl, .popover:
+                case .miniPlayer, .floatingControl, .popover:
                     return SwiftUI.Color.clear
                 }
             }
 
-            #if canImport(UIKit) && !os(tvOS)
-            var chromeBlurStyle: UIBlurEffect.Style {
-                switch self {
-                case .miniPlayer, .toolbarPill, .floatingControl, .popover:
-                    return EnsembleDesign.Material.FloatingGlass.chromeBlurStyle
-                case .sheet, .detailSurface, .sidebar, .selection:
-                    return .systemChromeMaterial
-                }
-            }
-
-            func chromeBackgroundAlpha(auroraEnabled: Bool) -> CGFloat {
-                switch self {
-                case .sidebar:
-                    return auroraEnabled ? 0.3 : 0.85
-                case .miniPlayer, .toolbarPill, .floatingControl, .sheet, .detailSurface, .popover, .selection:
-                    return EnsembleDesign.Material.FloatingGlass.chromeBackgroundAlpha
-                }
-            }
-            #endif
-
             var prefersLiquidGlass: Bool {
                 switch self {
-                case .miniPlayer, .toolbarPill, .floatingControl, .popover:
+                case .miniPlayer, .floatingControl, .popover:
                     return true
-                case .sheet, .detailSurface, .sidebar, .selection:
+                case .sheet, .selection:
                     return false
                 }
             }

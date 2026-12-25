@@ -6,96 +6,33 @@ import XCTest
 
 @MainActor
 final class MergedArtistDetailViewModelTests: XCTestCase {
-    private enum MockError: Error {
-        case unimplemented
-    }
-
-    private final class LibraryRepositorySpy: LibraryRepositoryProtocol, @unchecked Sendable {
+    private final class LibraryRepositorySpy: EmptyLibraryRepository, @unchecked Sendable {
         var albumsByArtistSource: [String: [CDAlbum]] = [:]
         var tracksByArtistSource: [String: [CDTrack]] = [:]
         var artistsByName: [String: [CDArtist]] = [:]
         var albumFetches: [(artistRatingKey: String, sourceCompositeKey: String)] = []
         var trackFetches: [(artistRatingKey: String, sourceCompositeKey: String)] = []
 
-        func refreshContext() async {}
-        func fetchArtists() async throws -> [CDArtist] { [] }
-        func fetchArtist(ratingKey: String) async throws -> CDArtist? { nil }
-        func fetchAlbums() async throws -> [CDAlbum] { [] }
-        func fetchAlbum(ratingKey: String) async throws -> CDAlbum? { nil }
-        func fetchAlbums(forArtist artistRatingKey: String) async throws -> [CDAlbum] { [] }
-        func fetchAlbums(forArtist artistRatingKey: String, sourceCompositeKey: String) async throws -> [CDAlbum] {
+        override func fetchAlbums(forArtist artistRatingKey: String, sourceCompositeKey: String) async throws
+            -> [CDAlbum]
+        {
             albumFetches.append((artistRatingKey, sourceCompositeKey))
             return albumsByArtistSource[Self.key(artistRatingKey, sourceCompositeKey)] ?? []
         }
-        func fetchTracks() async throws -> [CDTrack] { [] }
-        func fetchTracks(forSource sourceCompositeKey: String) async throws -> [CDTrack] { [] }
-        func fetchSiriEligibleTracks() async throws -> [CDTrack] { [] }
-        func fetchTracks(forAlbum albumRatingKey: String) async throws -> [CDTrack] { [] }
-        func fetchTracks(forAlbum albumRatingKey: String, sourceCompositeKey: String) async throws -> [CDTrack] { [] }
-        func fetchTracks(forArtist artistRatingKey: String) async throws -> [CDTrack] { [] }
-        func fetchTracks(forArtist artistRatingKey: String, sourceCompositeKey: String) async throws -> [CDTrack] {
+        override func fetchTracks(forArtist artistRatingKey: String, sourceCompositeKey: String) async throws
+            -> [CDTrack]
+        {
             trackFetches.append((artistRatingKey, sourceCompositeKey))
             return tracksByArtistSource[Self.key(artistRatingKey, sourceCompositeKey)] ?? []
         }
-        func fetchFavoriteTracks() async throws -> [CDTrack] { [] }
-        func fetchTrack(ratingKey: String) async throws -> CDTrack? { nil }
-        func fetchTrack(ratingKey: String, sourceCompositeKey: String?) async throws -> CDTrack? { nil }
-        func upsertTrack(ratingKey: String, key: String, title: String, artistName: String?, albumName: String?, albumRatingKey: String?, trackNumber: Int?, discNumber: Int?, duration: Int?, thumbPath: String?, streamKey: String?, dateAdded: Date?, dateModified: Date?, lastPlayed: Date?, lastRatedAt: Date?, rating: Int?, playCount: Int?, genreNames: String?, sourceCompositeKey: String?) async throws -> CDTrack { throw MockError.unimplemented }
-        func fetchGenres() async throws -> [CDGenre] { [] }
-        func upsertGenre(ratingKey: String?, key: String, title: String, sourceCompositeKey: String?) async throws -> CDGenre { throw MockError.unimplemented }
-        func searchTracks<Value: Sendable>(query: String, map: @escaping @Sendable ([CDTrack]) -> [Value]) async throws -> [Value] { [] }
-        func searchArtists<Value: Sendable>(query: String, map: @escaping @Sendable ([CDArtist]) -> [Value]) async throws -> [Value] { [] }
-        func searchAlbums<Value: Sendable>(query: String, map: @escaping @Sendable ([CDAlbum]) -> [Value]) async throws -> [Value] { [] }
-        func findTracksByTitle(_ title: String, sourceCompositeKeys: Set<String>?) async throws -> [CDTrack] { [] }
-        func findArtistsByName(_ name: String, sourceCompositeKeys: Set<String>?) async throws -> [CDArtist] {
+        override func findArtistsByName(_ name: String, sourceCompositeKeys: Set<String>?) async throws -> [CDArtist] {
             let matches = artistsByName[name.lowercased()] ?? []
             guard let sourceCompositeKeys else { return matches }
             return matches.filter { $0.sourceCompositeKey.map(sourceCompositeKeys.contains) ?? false }
         }
-        func findAlbumsByTitle(_ title: String, sourceCompositeKeys: Set<String>?) async throws -> [CDAlbum] { [] }
-        func fetchMusicSources() async throws -> [CDMusicSource] { [] }
-        func upsertMusicSource(compositeKey: String, type: String, accountId: String, serverId: String, libraryId: String, displayName: String?, accountName: String?) async throws -> CDMusicSource { throw MockError.unimplemented }
-        func updateMusicSourceSyncTimestamp(compositeKey: String) async throws {}
-        func deleteAllData(forSourceCompositeKey: String) async throws {}
-        func deleteAllLibraryData() async throws {}
-        func removeOrphanedArtists(notIn validRatingKeys: Set<String>, forSource sourceKey: String) async throws -> Int { 0 }
-        func removeOrphanedAlbums(notIn validRatingKeys: Set<String>, forSource sourceKey: String) async throws -> Int { 0 }
-        func removeOrphanedTracks(notIn validRatingKeys: Set<String>, forSource sourceKey: String) async throws -> Int { 0 }
-        func fetchArtistTimestamps(forSource sourceKey: String) async throws -> [String: Date] { [:] }
-        func removeOrphanedGenres(notIn validRatingKeys: Set<String>, forSource sourceKey: String) async throws -> Int { 0 }
-        func batchUpsertArtists(_ inputs: [ArtistUpsertInput], sourceCompositeKey: String) async throws {}
-        func batchUpsertAlbums(_ inputs: [AlbumUpsertInput], sourceCompositeKey: String) async throws {}
-        func batchUpsertTracks(_ inputs: [TrackUpsertInput], sourceCompositeKey: String) async throws {}
-        func drainTrackReparentInfo() -> [TrackReparentInfo] { [] }
-
         static func key(_ artistRatingKey: String, _ sourceCompositeKey: String) -> String {
             "\(sourceCompositeKey)||\(artistRatingKey)"
         }
-    }
-
-    private final class PlaylistRepositoryMock: PlaylistRepositoryProtocol, @unchecked Sendable {
-        func fetchPlaylists() async throws -> [CDPlaylist] { [] }
-        func fetchPlaylists(sourceCompositeKey: String?) async throws -> [CDPlaylist] { [] }
-        func fetchPlaylist(ratingKey: String) async throws -> CDPlaylist? { nil }
-        func fetchPlaylist(ratingKey: String, sourceCompositeKey: String?) async throws -> CDPlaylist? { nil }
-        func searchPlaylists<Value: Sendable>(query: String, map: @escaping @Sendable ([CDPlaylist]) -> [Value]) async throws -> [Value] { [] }
-        func findPlaylistsByTitle(_ title: String, sourceCompositeKeys: Set<String>?) async throws -> [CDPlaylist] { [] }
-        func upsertPlaylist(ratingKey: String, key: String, title: String, summary: String?, compositePath: String?, isSmart: Bool, duration: Int?, trackCount: Int?, dateAdded: Date?, dateModified: Date?, lastPlayed: Date?, sourceCompositeKey: String?) async throws -> CDPlaylist { throw MockError.unimplemented }
-        func setPlaylistTracks(_ trackRatingKeys: [String], forPlaylist playlistRatingKey: String, sourceCompositeKey: String?) async throws {}
-        func deletePlaylists(sourceCompositeKey: String) async throws {}
-        func deletePlaylist(ratingKey: String, sourceCompositeKey: String) async throws -> Bool { false }
-        func removeOrphanedPlaylists(notIn validRatingKeys: Set<String>, forSource sourceKey: String) async throws -> Int { 0 }
-    }
-
-    private final class ArtworkDownloadManagerMock: ArtworkDownloadManagerProtocol, @unchecked Sendable {
-        func getLocalArtworkPath(for album: CDAlbum) async throws -> String? { nil }
-        func getLocalArtworkPath(for artist: CDArtist) async throws -> String? { nil }
-        func getLocalArtworkPath(for playlist: CDPlaylist) async throws -> String? { nil }
-        func downloadAndCacheArtwork(from url: URL, ratingKey: String, type: ArtworkType) async throws {}
-        func deleteArtwork(ratingKey: String, type: ArtworkType) {}
-        func deleteArtwork(forRatingKeys ratingKeys: Set<String>) {}
-        func clearArtworkCache() async throws {}
-        func getArtworkCacheSize() async throws -> Int64 { 0 }
     }
 
     private actor ArtistDetailProvider: MusicSourceConnector, MusicSourceDetailProviding {
@@ -181,7 +118,7 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
             makeTrack(ratingKey: "147", title: "Maybe Man", sourceCompositeKey: testLibrarySource)
         ]
 
-        let accountManager = makeAccountManager()
+        let accountManager = makeTwoPlexAccountManager()
         let viewModel = MergedArtistDetailViewModel(
             displayArtist: displayArtist,
             libraryRepository: repository,
@@ -247,7 +184,7 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
             makeTrack(ratingKey: "7551", title: "Maybe Man", sourceCompositeKey: sharedFreeSource, rating: 8)
         ]
 
-        let accountManager = makeAccountManager()
+        let accountManager = makeTwoPlexAccountManager()
         let viewModel = MergedArtistDetailViewModel(
             displayArtist: displayArtist,
             libraryRepository: repository,
@@ -258,10 +195,6 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
 
         await viewModel.load()
 
-        XCTAssertEqual(viewModel.favoritedTracks.map(\.sourceScopedID), [
-            "\(sharedSubscriberSource)||7551",
-            "\(sharedFreeSource)||7551"
-        ])
         XCTAssertEqual(viewModel.displaySnapshot.favoritedTracks.map(\.sourceScopedID), [
             "\(sharedSubscriberSource)||7551",
             "\(sharedFreeSource)||7551"
@@ -295,7 +228,7 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
         repository.tracksByArtistSource[LibraryRepositorySpy.key(artists[1].id, otherSource)] = [
             makeTrack(ratingKey: "301", title: "Make Me Feel", sourceCompositeKey: otherSource)
         ]
-        let accountManager = makeAccountManager()
+        let accountManager = makeTwoPlexAccountManager()
         let suiteName = "MergedArtistDetailViewModelTests.hidden.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -316,8 +249,8 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
             true,
             identity: HiddenMediaIdentity(kind: .album, itemID: "200", sourceCompositeKey: source)
         )
-        await withCheckedContinuation { continuation in
-            DispatchQueue.main.async { continuation.resume() }
+        await waitUntil(timeout: 2) {
+            viewModel.filteredAlbums.map(\.sourceScopedID) == ["\(otherSource)||300"]
         }
 
         XCTAssertEqual(viewModel.filteredAlbums.map(\.sourceScopedID), ["\(otherSource)||300"])
@@ -362,7 +295,7 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
         repository.tracksByArtistSource[LibraryRepositorySpy.key(artist.id, source)] = [
             makeTrack(ratingKey: "apple-song", title: "Maybe Man", sourceCompositeKey: source)
         ]
-        let accountManager = makeAccountManager()
+        let accountManager = makeTwoPlexAccountManager()
         let viewModel = MergedArtistDetailViewModel(
             displayArtist: DisplayArtist.group([artist]).first!,
             libraryRepository: repository,
@@ -392,7 +325,7 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
         repository.tracksByArtistSource[LibraryRepositorySpy.key(artist.id, source.compositeKey)] = [
             makeTrack(ratingKey: "library-song", title: "Maybe Man", sourceCompositeKey: source.compositeKey)
         ]
-        let accountManager = makeAccountManager()
+        let accountManager = makeTwoPlexAccountManager()
         let coordinator = makeSyncCoordinator(accountManager: accountManager, libraryRepository: repository)
         let provider = ArtistDetailProvider(
             sourceIdentifier: source,
@@ -424,11 +357,13 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
     func testAlbumDetailFooterRevisionTracksMetadataEditsWithUnchangedShelfIDs() async {
         let source = MusicSourceIdentifier(type: .plex, accountId: "subscriber", serverId: "server", libraryId: "3")
         let repository = LibraryRepositorySpy()
-        let coordinator = makeSyncCoordinator(accountManager: makeAccountManager(), libraryRepository: repository)
+        let coordinator = makeSyncCoordinator(
+            accountManager: makeTwoPlexAccountManager(), libraryRepository: repository)
         let model = AlbumDetailViewModel(
-            album: Album(
+            displayAlbum: .single(
+                Album(
                 id: "1", key: "/1", title: "Current", artistRatingKey: "artist", sourceCompositeKey: source.compositeKey
-            ),
+                )),
             libraryRepository: repository,
             syncCoordinator: coordinator
         )
@@ -482,7 +417,7 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
         repository.tracksByArtistSource[LibraryRepositorySpy.key(artist.id, source.compositeKey)] = [
             makeTrack(ratingKey: "library-song", title: "Maybe Man", sourceCompositeKey: source.compositeKey)
         ]
-        let accountManager = makeAccountManager()
+        let accountManager = makeTwoPlexAccountManager()
         let coordinator = makeSyncCoordinator(accountManager: accountManager, libraryRepository: repository)
         let supplementStarted = expectation(description: "Artist album supplement started")
         let (release, continuation) = AsyncStream<Void>.makeStream()
@@ -521,20 +456,23 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
         let loading = Task { await viewModel.load() }
         await fulfillment(of: [supplementStarted], timeout: 2)
         XCTAssertFalse(viewModel.isLoading)
-        XCTAssertEqual(viewModel.albums.map(\.id), ["library-album"])
-        XCTAssertEqual(viewModel.tracks.map(\.id), ["library-song"])
+        XCTAssertEqual(viewModel.visibleSourceSections.flatMap(\.albums).map(\.id), ["library-album"])
+        XCTAssertEqual(viewModel.visibleSourceSections.flatMap(\.tracks).map(\.id), ["library-song"])
         continuation.finish()
         await loading.value
 
-        XCTAssertEqual(Set(viewModel.albums.map(\.id)), ["library-album", "remote-album"])
+        XCTAssertEqual(
+            Set(viewModel.visibleSourceSections.flatMap(\.albums).map(\.id)), ["library-album", "remote-album"])
 
         let reloading = Task { await viewModel.load() }
         await fulfillment(of: [reloadStarted], timeout: 2)
         XCTAssertFalse(viewModel.isLoading)
-        XCTAssertEqual(Set(viewModel.albums.map(\.id)), ["library-album", "remote-album"])
+        XCTAssertEqual(
+            Set(viewModel.visibleSourceSections.flatMap(\.albums).map(\.id)), ["library-album", "remote-album"])
         reloadContinuation.finish()
         await reloading.value
-        XCTAssertEqual(Set(viewModel.albums.map(\.id)), ["library-album", "remote-album"])
+        XCTAssertEqual(
+            Set(viewModel.visibleSourceSections.flatMap(\.albums).map(\.id)), ["library-album", "remote-album"])
         XCTAssertNil(viewModel.error)
     }
 
@@ -660,7 +598,7 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
             identity: HiddenMediaIdentity(
                 kind: .artist, itemID: "sim-vis", sourceCompositeKey: visibleSource.compositeKey)
         )
-        await waitUntil { viewModel.resolvedSimilarArtists.map(\.id) == ["sim-vis-2"] }
+        await waitUntil(timeout: 2) { viewModel.resolvedSimilarArtists.map(\.id) == ["sim-vis-2"] }
         XCTAssertEqual(viewModel.resolvedSimilarArtists.map(\.id), ["sim-vis-2"])
 
         hiddenMediaStore.setHidden(
@@ -668,7 +606,7 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
             identity: HiddenMediaIdentity(
                 kind: .artist, itemID: "sim-vis-2", sourceCompositeKey: visibleSource2.compositeKey)
         )
-        await waitUntil { viewModel.resolvedSimilarArtists.isEmpty }
+        await waitUntil(timeout: 2) { viewModel.resolvedSimilarArtists.isEmpty }
         XCTAssertTrue(viewModel.resolvedSimilarArtists.isEmpty)
     }
 
@@ -726,15 +664,8 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.tracks.map(\.id), ["t-a", "t-b"])
 
         visibilityStore.setFocusVisibleSourceCompositeKeys([sourceA.compositeKey])
-        await waitUntil { viewModel.tracks.map(\.id) == ["t-a"] }
+        await waitUntil(timeout: 2) { viewModel.tracks.map(\.id) == ["t-a"] }
         XCTAssertEqual(viewModel.tracks.map(\.id), ["t-a"])
-    }
-
-    private func waitUntil(timeout: TimeInterval = 2, _ condition: () -> Bool) async {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition(), Date() < deadline {
-            try? await Task.sleep(nanoseconds: 10_000_000)
-        }
     }
 
     func testAlbumDetailRelatedAndSimilarAlbumsExcludeHiddenMedia() async throws {
@@ -756,7 +687,7 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
             makeAlbum(ratingKey: "hidden-album", title: "Hidden", sourceCompositeKey: source.compositeKey),
         ]
 
-        let accountManager = makeAccountManager()
+        let accountManager = makeTwoPlexAccountManager()
         let coordinator = makeSyncCoordinator(accountManager: accountManager, libraryRepository: repository)
         coordinator.setSyncProvidersForTesting([
             source.compositeKey: ArtistDetailProvider(
@@ -815,61 +746,18 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
         return track
     }
 
-    private func makeAccountManager() -> AccountManager {
-        let manager = AccountManager(keychain: TestKeychain())
-        manager.addPlexAccount(PlexAccountConfig(
-            id: "subscriber",
-            email: "felicity@nysics.com",
-            authToken: "subscriber-token",
-            servers: [
-                PlexServerConfig(
-                    id: "server",
-                    name: "Subscriber Server",
-                    url: "http://127.0.0.1:32400",
-                    token: "server-token",
-                    libraries: [
-                        PlexLibraryConfig(id: "3", key: "3", title: "Music", isEnabled: true, allowSync: true)
-                    ]
-                )
-            ]
-        ))
-        manager.addPlexAccount(PlexAccountConfig(
-            id: "free",
-            email: "felicity+test@nysics.com",
-            authToken: "free-token",
-            servers: [
-                PlexServerConfig(
-                    id: "server",
-                    name: "Free Server",
-                    url: "http://127.0.0.1:32400",
-                    token: "server-token",
-                    libraries: [
-                        PlexLibraryConfig(id: "3", key: "3", title: "Music", isEnabled: true, allowSync: true),
-                        PlexLibraryConfig(id: "1", key: "1", title: "Music+Test", isEnabled: true, allowSync: true)
-                    ]
-                )
-            ]
-        ))
-        return manager
-    }
-
     private func makeSyncCoordinator(
         accountManager: AccountManager,
         libraryRepository: LibraryRepositoryProtocol
     ) -> SyncCoordinator {
-        let networkMonitor = NetworkMonitor(
-            defaults: .isolated(),
-            debounceNanoseconds: 1_000,
-            monitorQueue: DispatchQueue(label: "test.merged-artist.network"),
-            monitorFactory: { SystemNetworkPathMonitor() }
-        )
+        let networkMonitor = NetworkMonitor(defaults: .isolated())
         networkMonitor.injectNetworkStateForTesting(.online(.wifi), debounced: false)
         let serverHealthChecker = ServerHealthChecker(accountManager: accountManager, networkMonitor: networkMonitor)
         return SyncCoordinator(
             accountManager: accountManager,
             libraryRepository: libraryRepository,
-            playlistRepository: PlaylistRepositoryMock(),
-            artworkDownloadManager: ArtworkDownloadManagerMock(),
+            playlistRepository: EmptyPlaylistRepository(),
+            artworkDownloadManager: EmptyArtworkDownloadManager(),
             networkMonitor: networkMonitor,
             serverHealthChecker: serverHealthChecker
         )

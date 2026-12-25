@@ -12,7 +12,6 @@ public enum TrackListLayoutMetrics {
     public static let rowInterItemSpacing: CGFloat = EnsembleDesign.Spacing.rowItemGap
     public static let rowVerticalPadding: CGFloat = EnsembleDesign.Spacing.rowVertical
     public static let detailHorizontalPadding: CGFloat = EnsembleDesign.Spacing.detailGutter
-    public static let utilitySectionOuterPadding: CGFloat = detailHorizontalPadding - rowHorizontalPadding
 
     public static let defaultRowHeight: CGFloat = 68
     /// Rows for tracks that cannot play right now.
@@ -23,11 +22,8 @@ public enum TrackListLayoutMetrics {
     public static let compactArtworkDimension: CGFloat = 40
     public static let trackNumberWidth: CGFloat = 30
     public static let overflowControlDimension: CGFloat = 25
-    public static let queueHorizontalGutter: CGFloat = 20
-    public static let queueOuterContentPadding = detailHorizontalPadding - queueHorizontalGutter
     public static let queueDragHandleDimension: CGFloat = 20
     public static let queueGeneratedBadgeDimension: CGFloat = 14
-    public static let nativeSectionIconDimension: CGFloat = 14
     public static let nativePrimaryFontSize: CGFloat = 16
     public static let nativeSecondaryFontSize: CGFloat = 14
     public static let nativeCompactPrimaryFontSize: CGFloat = 15
@@ -37,7 +33,6 @@ public enum TrackListLayoutMetrics {
     public static let nativeMacSecondaryFontSize: CGFloat = NSFont.smallSystemFontSize
     public static let nativeMacSectionHeaderFontSize: CGFloat = NSFont.systemFontSize
     #endif
-    public static let durationMinimumWidth: CGFloat = 40
     public static let durationColumnWidth: CGFloat = 52
     public static let favoriteIndicatorDimension: CGFloat = 14
     public static let favoriteIndicatorCenterX: CGFloat = 8
@@ -45,7 +40,6 @@ public enum TrackListLayoutMetrics {
     public static let playingIndicatorDimension: CGFloat = 18
     public static let rowAccessoryGap: CGFloat = 8
     public static let rowTightAccessoryGap: CGFloat = 6
-    public static let dividerColor = EnsembleDesign.Color.divider
     public static let nativeDividerAlpha: CGFloat = 0.18
     public static let primarySecondaryTextSpacing: CGFloat = EnsembleDesign.Spacing.xxs
     public static let defaultTitleTopPadding: CGFloat = 14
@@ -96,15 +90,6 @@ public enum TrackListLayoutMetrics {
         }
 
         return plainLeadingInset
-    }
-
-    public static func rowInsets() -> EdgeInsets {
-        EdgeInsets(
-            top: rowVerticalPadding,
-            leading: rowHorizontalPadding,
-            bottom: rowVerticalPadding,
-            trailing: rowHorizontalPadding
-        )
     }
 
     #if os(iOS)

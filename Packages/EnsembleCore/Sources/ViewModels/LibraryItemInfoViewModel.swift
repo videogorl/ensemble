@@ -59,15 +59,7 @@ public final class LibraryItemInfoViewModel {
         async let aggregate = loadAggregateMetadata()
 
         let resolvedFileInfo = await fileInfo
-        let resolvedFolderPath: String?
-        switch request {
-        case .track:
-            resolvedFolderPath = nil
-        case .album:
-            resolvedFolderPath = await loadAlbumOriginalFolderPath()
-        case .playlist:
-            resolvedFolderPath = nil
-        }
+        let resolvedFolderPath = await loadAlbumOriginalFolderPath()
         let resolvedAggregate = await aggregate
 
         if originalFileInfo != resolvedFileInfo {

@@ -180,7 +180,7 @@ struct TVPlaylistCard: View {
 
 private struct TVGenreCard: View {
     let genre: DisplayGenre
-    var width = TVMetrics.gridCard
+    private let width = TVMetrics.gridCard
 
     var body: some View {
         NavigationLink(value: TVDestination.displayGenre(id: genre.id)) {

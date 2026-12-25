@@ -1,10 +1,6 @@
 import EnsembleDomain
 import Foundation
 
-public typealias MusicItemAction = EnsembleDomain.MusicItemAction
-public typealias MusicItemActionAvailability = EnsembleDomain.MusicItemActionAvailability
-public typealias MusicItemActionCapabilities = EnsembleDomain.MusicItemActionCapabilities
-
 private struct MusicItemActionCapabilitiesPersistencePayload: Codable {
     struct Entry: Codable {
         let action: MusicItemAction

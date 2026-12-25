@@ -191,23 +191,13 @@ enum AppleMusicCatalogSearch {
                     sourceCompositeKey: sourceKey
                 )
             }
-        let albums: [Album] = response.albums.map { album in
-                Album(
-                    id: String(describing: album.id),
-                    key: "apple-catalog",
-                    title: album.title,
-                    artistName: album.artistName,
-                    albumArtist: album.artistName,
-                    artistRatingKey: album.artistURL?.lastPathComponent
-                        ?? artistIDsByName[DisplayPlaylist.normalizedTitle(album.artistName)],
-                    year: album.releaseDate.map { Calendar.current.component(.year, from: $0) },
-                    trackCount: album.trackCount,
-                    thumbPath: album.artwork?.ensembleResolvableURL(),
-                    genres: album.genreNames,
-                    sourceCompositeKey: sourceKey,
-                    releaseFormat: album.isSingle == true ? .single : .album
-                )
-            }
+        let albums = response.albums.map { album in
+            AppleMusicConnector.domainAlbum(
+                album,
+                artistID: album.artistURL?.lastPathComponent
+                    ?? artistIDsByName[DisplayPlaylist.normalizedTitle(album.artistName)]
+            )
+        }
         let playlists: [Playlist] = response.playlists.map { playlist in
                 Playlist(
                     id: String(describing: playlist.id),

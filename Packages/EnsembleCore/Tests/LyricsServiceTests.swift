@@ -156,7 +156,6 @@ final class LRCParserTests: XCTestCase {
         let result = LRCParser.parseChordLRC(lrc)
 
         XCTAssertEqual(result.lines.count, 1)
-        XCTAssertEqual(result.lines[0].chords.first?.column, 10)
         XCTAssertEqual(result.lines[0].chords.first?.offsetFromLyricStart, 0)
     }
 

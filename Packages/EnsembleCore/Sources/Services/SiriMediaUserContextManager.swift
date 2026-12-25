@@ -9,7 +9,6 @@ public final class SiriMediaUserContextManager {
     private let libraryRepository: LibraryRepositoryProtocol
     private let playlistRepository: PlaylistRepositoryProtocol
     private let enabledSourceKeysProvider: SystemMediaEnabledSourceKeysProvider?
-    // Track last published count to skip duplicate updates
     private var lastPublishedItemCount: Int?
 
     public init(
@@ -41,18 +40,15 @@ public final class SiriMediaUserContextManager {
             let playlistCount = counts.3
             let totalItems = trackCount + albumCount + artistCount + playlistCount
 
-            // Skip if the count hasn't changed since last publish
             guard totalItems != lastPublishedItemCount else {
                 EnsembleLogger.debug("🎯 INMediaUserContext unchanged (\(totalItems) items) — skipping")
                 return
             }
 
-            // Create and configure media user context
             let context = INMediaUserContext()
             context.numberOfLibraryItems = totalItems
             context.subscriptionStatus = .unknown
 
-            // Share context with Siri
             context.becomeCurrent()
             lastPublishedItemCount = totalItems
 
@@ -75,7 +71,6 @@ public final class SiriMediaUserContextManager {
     ) {}
     
     public func updateMediaUserContext() async {
-        // No-op on macOS and tvOS
     }
 }
 

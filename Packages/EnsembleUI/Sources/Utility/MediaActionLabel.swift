@@ -26,7 +26,7 @@ struct MediaActionLabel: View {
         case rename
         case editPlaylist
         case download(isDownloaded: Bool)
-        case favorite(isFavorited: Bool, usesFilledIcon: Bool)
+        case favorite(isFavorited: Bool)
         case pin(isPinned: Bool)
         case unpinAll
         case toggleHidden(isHidden: Bool, requiresSourceSelection: Bool = false)
@@ -105,7 +105,7 @@ struct MediaActionLabel: View {
             return "Edit Playlist…"
         case .download(let isDownloaded):
             return isDownloaded ? "Remove Download" : "Download"
-        case .favorite(let isFavorited, _):
+        case .favorite(let isFavorited):
             return isFavorited ? "Unfavorite" : "Favorite"
         case .pin(let isPinned):
             return isPinned ? "Unpin" : "Pin"
@@ -174,10 +174,7 @@ struct MediaActionLabel: View {
             return EnsembleDesign.Icon.editPlaylist
         case .download(let isDownloaded):
             return isDownloaded ? EnsembleDesign.Icon.removeDownload : EnsembleDesign.Icon.download
-        case .favorite(let isFavorited, let usesFilledIcon):
-            if usesFilledIcon {
-                return isFavorited ? EnsembleDesign.Icon.favoriteRemoveFilled : EnsembleDesign.Icon.favoriteFilled
-            }
+        case .favorite(let isFavorited):
             return isFavorited ? EnsembleDesign.Icon.favoriteRemove : EnsembleDesign.Icon.favorite
         case .pin(let isPinned):
             return isPinned ? EnsembleDesign.Icon.unpin : EnsembleDesign.Icon.pin

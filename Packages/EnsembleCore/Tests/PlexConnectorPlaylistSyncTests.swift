@@ -27,7 +27,6 @@ final class PlexConnectorPlaylistSyncTests: XCTestCase {
     private struct Server {
         var playlists: [Playlist]
         var listSize = ListSize.matchingRows
-        var bodyRequests = LockedCounter()
         var requestedBodies = LockedList()
     }
 

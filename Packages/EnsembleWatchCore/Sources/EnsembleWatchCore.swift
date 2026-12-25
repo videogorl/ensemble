@@ -23,11 +23,9 @@ public enum WatchBootstrapState: Equatable, Sendable {
 
 public struct WatchLinkState: Equatable, Sendable {
     public let code: String
-    public let url: URL
 
-    public init(code: String, url: URL) {
+    public init(code: String) {
         self.code = code
-        self.url = url
     }
 }
 
@@ -57,17 +55,11 @@ public struct WatchSourceServerSection: Identifiable, Equatable, Sendable {
 
 public struct WatchSourceLibraryRow: Identifiable, Equatable, Sendable {
     public let id: String
-    public let accountId: String
-    public let serverId: String
-    public let libraryKey: String
     public let title: String
     public let isEnabled: Bool
 
     public init(accountId: String, serverId: String, libraryKey: String, title: String, isEnabled: Bool) {
         self.id = Self.flagKey(accountId: accountId, serverId: serverId, libraryKey: libraryKey)
-        self.accountId = accountId
-        self.serverId = serverId
-        self.libraryKey = libraryKey
         self.title = title
         self.isEnabled = isEnabled
     }
@@ -148,7 +140,6 @@ public struct WatchMediaGroup: Identifiable, Equatable, Sendable {
     }
     public var primaryItem: EnsembleMediaSummary { items[0] }
     public var isMerged: Bool { items.count > 1 }
-    public var title: String { primaryItem.title }
 
     private init(items: [EnsembleMediaSummary]) {
         self.items = items
@@ -623,20 +614,6 @@ struct WatchPlaybackQueue {
 
     mutating func setCurrentTime(_ time: TimeInterval) {
         currentTime = max(0, time)
-    }
-
-    func snapshot() -> WatchPlaybackQueueSnapshot {
-        WatchPlaybackQueueSnapshot(
-            queue: items,
-            originalQueue: originalItems,
-            history: history,
-            currentIndex: currentIndex,
-            currentTime: currentTime,
-            isShuffleEnabled: isShuffleEnabled,
-            repeatMode: repeatMode,
-            isAutoplayEnabled: isAutoplayEnabled,
-            hasUserQueueEdits: hasUserQueueEdits
-        )
     }
 
     func snapshotForPersistence() -> WatchPlaybackQueueSnapshot {
@@ -1511,8 +1488,6 @@ public final class WatchExperienceModel: ObservableObject {
         return Array(playbackQueue.items.dropFirst(currentIndex + 1))
     }
 
-    public var queueCount: Int { playbackQueue.items.count }
-    public var queueIndex: Int? { playbackQueue.currentIndex }
     public var isShuffleEnabled: Bool { playbackQueue.isShuffleEnabled }
     public var repeatMode: WatchQueueRepeatMode { playbackQueue.repeatMode }
     public var isAutoplayEnabled: Bool { playbackQueue.isAutoplayEnabled }
@@ -1932,11 +1907,6 @@ public final class WatchExperienceModel: ObservableObject {
                 detailStatusMessage = error.localizedDescription
             }
         }
-    }
-
-    public func play(_ track: EnsembleTrack) {
-        let queue = detailTracks.contains(where: { Self.sameTrack($0, track) }) ? detailTracks : [track]
-        play(track, in: queue)
     }
 
     public func play(_ track: EnsembleTrack, in queue: [EnsembleTrack]) {
@@ -2597,10 +2567,6 @@ public final class WatchExperienceModel: ObservableObject {
         return failureCount > 0 ? "Could not load tracks." : "No tracks found."
     }
 
-    private static func sameTrack(_ lhs: EnsembleTrack, _ rhs: EnsembleTrack) -> Bool {
-        lhs.id == rhs.id && lhs.playlistItemID == rhs.playlistItemID && lhs.sourceKey == rhs.sourceKey
-    }
-
     private func startBootstrapTask(forceRefresh: Bool) {
         let taskID = UUID()
         let previousTask = bootstrapTask
@@ -2656,13 +2622,6 @@ public final class WatchExperienceModel: ObservableObject {
         guard !Task.isCancelled else { return }
         bootstrapState = catalogSnapshot == nil ? .loading : .ready
         Self.logger.info("WATCH_STARTUP cachedAlbums=\(self.catalogSnapshot?.albums.count ?? 0) cachedTracks=\(self.catalogSnapshot?.tracks.count ?? 0) elapsedMs=\(Int((ProcessInfo.processInfo.systemUptime - startTime) * 1000))")
-        #if DEBUG
-        if UserDefaults.standard.bool(forKey: "EnsembleAutomationDisableNetwork") {
-            isCatalogRefreshing = false
-            statusMessage = "Using cached library (offline simulation)"
-            return
-        }
-        #endif
         isCatalogRefreshing = true
         defer { if !Task.isCancelled { isCatalogRefreshing = false } }
         refreshHiddenMedia()
@@ -2725,7 +2684,7 @@ public final class WatchExperienceModel: ObservableObject {
         do {
             let state = try await authService.requestPIN()
             try Task.checkCancellation()
-            linkState = WatchLinkState(code: state.pin.code, url: state.linkURL)
+            linkState = WatchLinkState(code: state.pin.code)
             if catalogSnapshot == nil { bootstrapState = .needsLink }
             statusMessage = "Enter the code at plex.tv/link"
 
@@ -2854,24 +2813,6 @@ public final class WatchExperienceModel: ObservableObject {
         now: Date = Date()
     ) -> Bool {
         now.timeIntervalSince(snapshot.fetchedAt) >= 10 * 60
-    }
-
-    nonisolated static func snapshotDuringRefresh(
-        previous: EnsemblePlexCatalogSnapshot?,
-        selected: EnsemblePlexCatalogSnapshot
-    ) -> EnsemblePlexCatalogSnapshot {
-        guard !hasBrowseContent(selected), let previous, hasBrowseContent(previous) else { return selected }
-        return previous
-    }
-
-    nonisolated static func hasBrowseContent(_ snapshot: EnsemblePlexCatalogSnapshot) -> Bool {
-        !snapshot.pins.isEmpty
-            || !snapshot.albums.isEmpty
-            || !snapshot.artists.isEmpty
-            || !snapshot.playlists.isEmpty
-            || !snapshot.recentlyAdded.isEmpty
-            || !snapshot.tracks.isEmpty
-            || !snapshot.genres.isEmpty
     }
 
     nonisolated static func containsPinnedItem(
@@ -3028,72 +2969,6 @@ public final class WatchExperienceModel: ObservableObject {
             tracks: snapshot.tracks.filter { enabledKeys.contains($0.sourceKey) },
             genres: snapshot.genres.filter { enabledKeys.contains($0.sourceKey) }
         )
-    }
-
-    nonisolated static func filteredSnapshot(
-        _ snapshot: EnsemblePlexCatalogSnapshot,
-        for libraries: [EnsemblePlexLibrary]
-    ) -> EnsemblePlexCatalogSnapshot {
-        let selectedSourceKeys = Set(libraries.flatMap { [$0.sourceKey, $0.server.sourceKey] })
-        let libraryRefs = libraries.map {
-            EnsembleLibraryReference(id: $0.id, key: $0.key, title: $0.title, isEnabled: true)
-        }
-
-        guard !selectedSourceKeys.isEmpty else {
-            return EnsemblePlexCatalogSnapshot(
-                fetchedAt: snapshot.fetchedAt,
-                libraries: [],
-                pins: [],
-                albums: [],
-                artists: [],
-                playlists: [],
-                recentlyAdded: [],
-                tracks: [],
-                genres: []
-            )
-        }
-
-        var playlistServerKeys: [String: String] = [:]
-        for library in libraries {
-            playlistServerKeys[library.sourceKey] = library.server.sourceKey
-            playlistServerKeys[library.server.sourceKey] = library.server.sourceKey
-        }
-        var seenPlaylists = Set<String>()
-        let playlists = snapshot.playlists.compactMap { playlist -> EnsembleMediaSummary? in
-            guard let serverKey = playlistServerKeys[playlist.sourceKey],
-                  seenPlaylists.insert("\(serverKey)||\(playlist.id)").inserted else {
-                return nil
-            }
-            guard playlist.sourceKey != serverKey else { return playlist }
-            return EnsembleMediaSummary(
-                id: playlist.id,
-                kind: playlist.kind,
-                title: playlist.title,
-                subtitle: playlist.subtitle,
-                artworkPath: playlist.artworkPath,
-                sourceKey: serverKey,
-                isSmart: playlist.isSmart
-            )
-        }
-
-        return EnsemblePlexCatalogSnapshot(
-            fetchedAt: snapshot.fetchedAt,
-            libraries: libraryRefs,
-            pins: snapshot.pins.filter { selectedSourceKeys.contains($0.sourceKey) },
-            albums: snapshot.albums.filter { selectedSourceKeys.contains($0.sourceKey) },
-            artists: snapshot.artists.filter { selectedSourceKeys.contains($0.sourceKey) },
-            playlists: playlists,
-            recentlyAdded: snapshot.recentlyAdded.filter { selectedSourceKeys.contains($0.sourceKey) },
-            tracks: snapshot.tracks.filter { selectedSourceKeys.contains($0.sourceKey) },
-            genres: snapshot.genres.filter { selectedSourceKeys.contains($0.sourceKey) }
-        )
-    }
-}
-
-public extension TimeInterval {
-    var ensembleWatchClockText: String {
-        let totalSeconds = max(0, Int(self))
-        return String(format: "%d:%02d", totalSeconds / 60, totalSeconds % 60)
     }
 }
 

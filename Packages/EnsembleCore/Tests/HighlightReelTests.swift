@@ -8,7 +8,7 @@ final class HighlightReelTests: XCTestCase {
 
     private func snapshot(seconds: TimeInterval = 3_600) -> StatsSnapshot {
         StatsSnapshot(
-            period: StatsPeriod(range: .week), interval: nil, totalSeconds: seconds, previousSeconds: nil,
+            period: StatsPeriod(range: .week), interval: nil, totalSeconds: seconds,
             songCount: 0, artistCount: 0, buckets: [], songs: [], artists: [], albums: [],
             sources: nil, previousInterval: nil, artistNames: ArtistNameResolver(names: [String?]())
         )
@@ -44,7 +44,7 @@ final class HighlightReelTests: XCTestCase {
     ) -> StatsPeriodPart {
         let start = Date(timeIntervalSince1970: Double(month) * 2_600_000)
         return StatsPeriodPart(
-            interval: DateInterval(start: start, duration: 2_600_000), seconds: seconds, plays: 10,
+            interval: DateInterval(start: start, duration: 2_600_000), seconds: seconds,
             artists: artists.map { entry(.artist, $0) }, songs: songs.map { entry(.song, $0) }, albums: albums.map { entry(.album, $0) }
         )
     }

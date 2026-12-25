@@ -522,8 +522,6 @@ private struct EnabledLibraryStatusView: View {
                 return EnsembleDesign.Color.secondaryText
             }
             return EnsembleDesign.Color.destructive
-        case .gray:
-            return EnsembleDesign.Color.neutralStatus
         }
     }
 

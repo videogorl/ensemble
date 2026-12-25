@@ -264,7 +264,7 @@ final class ListeningSyncServiceTests: XCTestCase {
         XCTAssertEqual(Set(store.markedDays), ["1970-01-01", "1970-01-02"])
     }
 
-    // MARK: - Review fixes
+    // MARK: - Listening intervals and merges
 
     private final class FakeAuthorStore: ListeningAuthorIDStoring {
         var stored: String?
@@ -358,8 +358,7 @@ final class ListeningSyncServiceTests: XCTestCase {
 
     func testAnOlderCopyOfARowNeverOverwritesALaterOneInEitherOrder() async throws {
         func final(_ id: String) -> ListenRecord { listen(id, at: 100) }
-        var partial = final("other:1")
-        partial = ListenRecord(
+        let partial = ListenRecord(
             id: "other:1", sourceCompositeKey: source, trackKey: "t1", title: "Song t1", duration: 200,
             startedAt: Date(timeIntervalSince1970: 100), secondsListened: 90, completed: false, skipped: true, origin: .ensemble
         )
@@ -398,12 +397,7 @@ final class ListeningSyncServiceTests: XCTestCase {
     func testDaysAreUTCWhateverTheDeviceTimeZone() {
         // 23:30 UTC on 1 Dec is already 2 Dec in Auckland and still 1 Dec in Los Angeles.
         let instant = Date(timeIntervalSince1970: 1_796_167_800) // 2026-12-01T23:30:00Z
-        for zone in ["Pacific/Auckland", "America/Los_Angeles", "UTC"] {
-            var calendar = Calendar(identifier: .gregorian)
-            calendar.timeZone = TimeZone(identifier: zone)!
-            XCTAssertEqual(ListeningDay.key(for: instant), "2026-12-01")
-            _ = calendar
-        }
+        XCTAssertEqual(ListeningDay.key(for: instant), "2026-12-01")
         let span = ListeningDay.interval(forKey: "2026-12-01")
         XCTAssertEqual(span?.end.timeIntervalSince(span!.start), 86_400)
     }

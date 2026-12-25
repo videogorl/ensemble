@@ -9,7 +9,6 @@ public struct GenresView: View {
     }
 
     let libraryVM: LibraryViewModel
-    let nowPlayingVM: NowPlayingViewModel
     private let presentationMode: PresentationMode
     private let externalSelectedGenre: Binding<DisplayGenre?>?
     private let genreSnapshotCache: BrowseSnapshotCache<GenreBrowseSnapshot>
@@ -17,19 +16,13 @@ public struct GenresView: View {
 
     public init(
         libraryVM: LibraryViewModel,
-        nowPlayingVM: NowPlayingViewModel,
         presentationMode: PresentationMode = .compactRoot,
         selectedGenre: Binding<DisplayGenre?>? = nil
     ) {
         self.libraryVM = libraryVM
-        self.nowPlayingVM = nowPlayingVM
         self.genreSnapshotCache = libraryVM.genreBrowse
         self.presentationMode = presentationMode
         self.externalSelectedGenre = selectedGenre
-    }
-
-    private var filteredGenres: [DisplayGenre] {
-        genreSnapshot.displayGenres
     }
 
     private var genreFilterOptions: Binding<FilterOptions> {
@@ -82,7 +75,7 @@ public struct GenresView: View {
             genreListView
         case .selectionColumn:
             NativeBrowseScrollView {
-                ForEach(filteredGenres) { genre in
+                ForEach(genreSnapshot.displayGenres) { genre in
                     Button { setSelectedGenre(genre) } label: {
                         genreRow(genre)
                             .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
@@ -109,7 +102,7 @@ public struct GenresView: View {
 
     private var genreListView: some View {
         List {
-            ForEach(filteredGenres) { genre in
+            ForEach(genreSnapshot.displayGenres) { genre in
                 Button {
                     openGenrePage(genre)
                 } label: {
@@ -248,7 +241,6 @@ struct GenreDetailContentView: View {
                     if isSortIndexed && !sections.isEmpty && ScrollIndex.isVisible(forContainerWidth: geometry.size.width) {
                         ScrollIndex(
                             letters: sections.map { $0.letter },
-                            currentLetter: .constant(nil),
                             onLetterTap: { letter in
                                 proxy.scrollTo(letter, anchor: .top)
                             }

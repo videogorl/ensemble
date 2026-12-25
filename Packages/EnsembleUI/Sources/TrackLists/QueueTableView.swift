@@ -564,7 +564,6 @@ public struct QueueTableView: UIViewRepresentable {
                     ))
                 }
             } else {
-                // Split queue by source
                 let upNext = queueItems.filter { $0.source == .upNext }
                 let continuePlaying = queueItems.filter { $0.source == .continuePlaying }
                 let autoplay = queueItems.filter { $0.source == .autoplay }
@@ -766,7 +765,7 @@ public struct QueueTableView: UIViewRepresentable {
             guard let section = section(at: indexPath.section), !section.type.isNonTrack else { return nil }
 
             guard let item = item(at: indexPath) else { return nil }
-            if !isHistorySection(section), absoluteQueueIndex(for: indexPath) == nil {
+            if section.type != .history, absoluteQueueIndex(for: indexPath) == nil {
                 return nil
             }
             
@@ -868,13 +867,6 @@ public struct QueueTableView: UIViewRepresentable {
             )
         }
 
-        private func isHistorySection(_ section: QueueSection) -> Bool {
-            if case .history = section.type {
-                return true
-            }
-            return false
-        }
-        
         // MARK: - Drag & Drop
         
         public func tableView(_ tableView: UITableView, canMoveRowAt indexPath: IndexPath) -> Bool {
@@ -932,16 +924,15 @@ public struct QueueTableView: UIViewRepresentable {
         }
         
         public func tableView(_ tableView: UITableView, dropSessionDidUpdate session: UIDropSession, withDestinationIndexPath destinationIndexPath: IndexPath?) -> UITableViewDropProposal {
-            guard destinationIndexPath != nil, !showHistory else {
+            guard let destinationIndexPath, !showHistory else {
                 return UITableViewDropProposal(operation: .cancel)
             }
-            if let destinationIndexPath {
-                if sections.indices.contains(destinationIndexPath.section),
-                   case .autoplay = sections[destinationIndexPath.section].type {
-                    return UITableViewDropProposal(operation: .cancel)
-                }
-                triggerQueueMoveFeedbackIfNeeded(for: destinationIndexPath)
+            if sections.indices.contains(destinationIndexPath.section),
+                case .autoplay = sections[destinationIndexPath.section].type
+            {
+                return UITableViewDropProposal(operation: .cancel)
             }
+            triggerQueueMoveFeedbackIfNeeded(for: destinationIndexPath)
             return UITableViewDropProposal(operation: .move, intent: .insertAtDestinationIndexPath)
         }
 
@@ -953,12 +944,9 @@ public struct QueueTableView: UIViewRepresentable {
             guard let destinationIndexPath = coordinator.destinationIndexPath,
                   !showHistory else { return }
             
-            // Extract source item from the drag item's localObject
             guard let dragItem = coordinator.items.first?.dragItem,
                   let sourceItem = dragItem.localObject as? QueueItem else { return }
             
-            // Calculate absolute indices
-            // Source absolute index: position of the item in the full queue
             let sourceAbsoluteIndex: Int
             if let index = queueItems.firstIndex(where: { $0.id == sourceItem.id }) {
                 sourceAbsoluteIndex = index
@@ -966,7 +954,6 @@ public struct QueueTableView: UIViewRepresentable {
                 return  // Source item not found
             }
             
-            // Destination absolute index: position in the full queue
             let sections = self.sections
             let sectionIndex = destinationIndexPath.section
             let rowIndex = destinationIndexPath.row
@@ -985,8 +972,6 @@ public struct QueueTableView: UIViewRepresentable {
                     }
                 } else {
                     // Dropping at the end of the section
-                    // Find largest index of any item in this section?
-                    // Actually, if we drop after the last item of this section, we want to be *after* it in the flat list.
                     if let lastItem = sectionItems.last,
                        let lastIndex = queueItems.firstIndex(where: { $0.id == lastItem.id }) {
                         destinationAbsoluteIndex = lastIndex + 1

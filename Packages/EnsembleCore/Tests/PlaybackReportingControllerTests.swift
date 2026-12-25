@@ -3,7 +3,7 @@ import XCTest
 
 final class PlaybackReportingControllerTests: XCTestCase {
     func testFocusScrobblingOverrideIsTemporary() {
-        let defaults = makeDefaults()
+        let defaults = UserDefaults.isolated()
         defaults.set(false, forKey: SettingsManager.scrobblingEnabledKey)
 
         defaults.set(1, forKey: "focusScrobblingOverride")
@@ -21,7 +21,7 @@ final class PlaybackReportingControllerTests: XCTestCase {
         let timelineExpectation = expectation(description: "timeline reported")
         let track = makeTrack()
         let controller = PlaybackReportingController(
-            defaults: makeDefaults(),
+            defaults: UserDefaults.isolated(),
             reportTimelineThrowing: { reportedTrack, state, time in
                 XCTAssertEqual(reportedTrack.id, track.id)
                 XCTAssertEqual(state, "playing")
@@ -48,7 +48,7 @@ final class PlaybackReportingControllerTests: XCTestCase {
     }
 
     func testScrobbleRunsOnceAtNinetyPercentUntilReset() async {
-        let defaults = makeDefaults()
+        let defaults = UserDefaults.isolated()
         defaults.set(true, forKey: "scrobblingEnabled")
         let track = makeTrack(id: "track-1")
         let recorder = ScrobbleRecorder()
@@ -104,13 +104,6 @@ final class PlaybackReportingControllerTests: XCTestCase {
         await fulfillment(of: [secondScrobble], timeout: 1.0)
         let countAfterSecondScrobble = await recorder.count()
         XCTAssertEqual(countAfterSecondScrobble, 2)
-    }
-
-    private func makeDefaults() -> UserDefaults {
-        let suiteName = "PlaybackReportingControllerTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defaults.removePersistentDomain(forName: suiteName)
-        return defaults
     }
 
     private func makeTrack(id: String = "track-1") -> Track {

@@ -55,7 +55,6 @@ final class WatchCompanionBridge: NSObject, WCSessionDelegate {
     }
 
     func refresh() {
-        guard WCSession.isSupported() else { return }
         publishSnapshot()
     }
 
@@ -164,7 +163,7 @@ final class WatchCompanionBridge: NSObject, WCSessionDelegate {
             isShuffleEnabled: playbackService.isShuffleEnabled,
             repeatMode: WatchCompanionRepeatMode(rawValue: playbackService.repeatMode.rawValue) ?? .off,
             updatedAt: updatedAt,
-            queueRevision: currentQueueRevision(for: playbackService),
+            queueRevision: playbackService.queueStateRevision,
             isAutoplayEnabled: playbackService.isAutoplayEnabled,
             enabledSourceKeys: deps?.accountManager.sourceConfigurationSnapshot.enabledSourceKeys.sorted(),
             isQueueProtected: playbackService.shouldConfirmQueueReplacement(),
@@ -172,16 +171,12 @@ final class WatchCompanionBridge: NSObject, WCSessionDelegate {
         )
     }
 
-    private func currentQueueRevision(for playbackService: PlaybackService) -> Int {
-        playbackService.queueStateRevision
-    }
-
     private func makeQueueSnapshot(
         for playbackService: PlaybackService,
         includeArtwork: Bool = false
     ) async -> WatchCompanionQueueSnapshot {
         let currentIndex = playbackService.currentQueueIndex
-        let revision = currentQueueRevision(for: playbackService)
+        let revision = playbackService.queueStateRevision
         let upcomingStart = max(0, currentIndex + 1)
         let totalUpcomingCount = max(0, playbackService.queue.count - upcomingStart)
         let snapshotStart = currentIndex >= 0 ? currentIndex : upcomingStart
@@ -266,11 +261,10 @@ final class WatchCompanionBridge: NSObject, WCSessionDelegate {
         guard let image = artwork.image(at: size) else { return nil }
 
         artworkEncoding?.task.cancel()
-        let sendableImage = SendableWatchArtworkImage(image)
         let task = Task { [weak self] in
             let data = await Task.detached(priority: .utility) {
                 guard !Task.isCancelled,
-                      let data = sendableImage.value.jpegData(compressionQuality: 0.3),
+                    let data = image.jpegData(compressionQuality: 0.3),
                       data.count <= 40_000 else { return nil as Data? }
                 return data
             }.value
@@ -332,7 +326,7 @@ final class WatchCompanionBridge: NSObject, WCSessionDelegate {
                 return rejected(command, message: "This source is not enabled on iPhone.")
             }
             if command.kind == .play || command.kind == .shuffle || command.kind == .radio {
-                let revision = currentQueueRevision(for: playbackService)
+                let revision = playbackService.queueStateRevision
                 if !EnsembleCompanionQueuePolicy.acceptsReplacement(
                     commandRevision: command.queueRevision,
                     currentRevision: revision,
@@ -455,7 +449,7 @@ final class WatchCompanionBridge: NSObject, WCSessionDelegate {
             }
             let tracks: [Track]
             if command.collection != nil {
-                guard let resolved = await requestedTracks(for: command) else { return needsTracks(command) }
+                guard let resolved = await requestedPlayback(for: command)?.tracks else { return needsTracks(command) }
                 tracks = resolved
             } else {
                 tracks = selectedTracks(for: command, in: playbackService)
@@ -581,12 +575,6 @@ final class WatchCompanionBridge: NSObject, WCSessionDelegate {
             return payloads.map(Self.track(from:))
         }
         return currentTrack(matching: command, in: playbackService).map { [$0] } ?? []
-    }
-
-    /// The command's tracks: its collection read from this library, else the tracks it carries. Nil when the
-    /// collection is not in this library.
-    private func requestedTracks(for command: WatchCompanionCommand) async -> [Track]? {
-        await requestedPlayback(for: command)?.tracks
     }
 
     /// The command's tracks with the playlists they came from, when the Watch sent a playlist; the Watch
@@ -722,14 +710,6 @@ final class WatchCompanionBridge: NSObject, WCSessionDelegate {
                 replyHandler(responseData.map { [WatchCompanionPayloadKey.response: $0] } ?? [:])
             }
         }
-    }
-}
-
-private struct SendableWatchArtworkImage: @unchecked Sendable {
-    let value: UIImage
-
-    init(_ value: UIImage) {
-        self.value = value
     }
 }
 #endif

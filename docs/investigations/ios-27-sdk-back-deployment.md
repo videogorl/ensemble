@@ -2,6 +2,8 @@
 
 Checked with Xcode 27 on 2026-09-15. Ensemble still targets iOS 15 and macOS 12.
 
+The deployment targets in this note were superseded by `f78c7b13c`.
+
 ## What back-deploys
 
 - `ContentBuilder` supports any SwiftUI deployment target. The SDK's builder implementation adapts the generated code to the deployment target; it does not require iOS 27. Existing `ViewBuilder` code already benefits from the updated compiler. A repository-wide annotation rename would not remove compatibility branches.

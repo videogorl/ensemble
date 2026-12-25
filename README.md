@@ -54,6 +54,7 @@ A beautiful, universal Plex Music Player for iOS, iPadOS, macOS, and watchOS. St
 - **Account-Centric Music Sources** — Manage Plex accounts as sources, with account identifier subtitles, server-grouped library checklists, per-library sync/connection status, and an explicit “Force Full Sync” action in one detail screen
 - **Resilient Mixed-Library Playlists** — Songs from disabled libraries remain visible and editable in playlists while playback and downloads stay disabled only for those songs
 - **Library Visibility Foundation** — Source-level visibility profiles are supported in core data flow (selector UI planned)
+- **Focus** — Profile Focus menu and iOS Focus Filters for temporary library visibility and scrobbling overrides without changing saved settings or sync configuration
 - **Swipe Action Customization** — Configure leading/trailing swipe slots and reset defaults from Settings → Playback
 - **Large-Screen Library Polish** — Regular-width iPad and macOS browse Artists, Playlists, and Genres with adaptive selection/detail panes; Songs gains a dense customizable metadata table while compact iPhone navigation stays unchanged
 - **Cache Management** — View storage usage by type (metadata, artwork, downloads) and clear selectively
@@ -62,10 +63,9 @@ A beautiful, universal Plex Music Player for iOS, iPadOS, macOS, and watchOS. St
 
 ### Planned Features
 - **Library Visibility Profile Selector** — Add UI to switch and edit visibility presets without changing sync enablement
-- **Advanced Queue Management** — Reordering, playback history, queue persistence
 - **CarPlay Support** — Native CarPlay interface for safe driving
 - **Audio Enhancements** — Equalizer and advanced mix controls
-- **Smart Features** — Smart playlists, listening statistics, recommendations
+- **Smart Features** — Smart playlists, recommendations
 
 ## Requirements
 
@@ -184,12 +184,6 @@ Passing tests are only part of verification: check user-visible changes in the r
 - Favor simplicity over premature optimization
 - App is in active beta testing — handle edge cases defensively, especially in CoreData model
 
-### Adding New Features
-See `CLAUDE.md` for detailed development guidelines, including:
-- How to add ViewModels, Views, and CoreData entities
-- Multi-source architecture patterns
-- Memory optimization tips
-
 ## External Dependencies
 
 | Library | Version | Purpose |
@@ -201,98 +195,11 @@ See `CLAUDE.md` for detailed development guidelines, including:
 
 - **watchOS:** Downloads are intentionally deferred from standalone watch V1. The watch app builds through the `EnsembleWatch` scheme as an independent target; phone remote control still works when the iPhone app is also installed.
 - **Background continued processing limits (iOS 26+):** `BGContinuedProcessingTask` is best-effort; queued requests can be rejected or canceled by the system, and the app falls back to the persistent in-app queue.
-- **Artwork Pre-Caching:** Methods exist but not automatically called during sync
-
-## Development Status
-
-**Current Phase:** Feature-rich MVP with advanced functionality and Plex ecosystem integration
-
-**Completed:**
-- Multi-library Plex support with network resilience
-- Profile Focus menu and iOS Focus Filters for temporary library visibility and scrobbling overrides without changing saved settings or sync configuration
-- Hub-based home screen with offline-first loading and DetailLoader pattern
-- Customizable hub section ordering with drag-to-reorder interface
-- StageFlow immersive carousel for albums, songs, and playlists in iPhone landscape
-- Smart navigation with tab fallback logic from Now Playing
-- Advanced filtering and customization
-- Persistent artwork caching system with hub support
-- Network monitoring and server health checks
-- Playback tracking (timeline reporting every 10s and scrobbling at 90%)
-- Waveform visualization with Plex sonic analysis integration and deterministic fallback
-- StageFlow chrome suppression for iPhone landscape carousel experiences
-- Account-centric Music Sources flow with grouped server/library selection and integrated sync status/actions
-- Library visibility profile groundwork with source-level filtering seams in Library/Search/Home (no selector UI yet)
-- Siri media intents (track/album/artist/playlist) with thin extension resolution and in-app playback execution coordinator
-- App Intents album/playlist fallback shortcuts wired to the same Siri playback coordinator and shared Siri index vocabulary
-- Target-based offline download manager with server/library bulk toggles and reference-counted membership reconciliation
-- Optional iOS 26 `BGContinuedProcessingTask` acceleration path for user-initiated bulk offline downloads
-
-**Next Steps:**
-- Add manual watchOS downloads with watch-specific storage and background-transfer policy
-- Add automatic artwork pre-caching during sync
-- Implement queue reordering and waveform seeking
-
-## Roadmap
-
-### Phase 1: Foundation ✅
-- [x] Plex OAuth (PIN-based)
-- [x] Multi-account/server/library support
-- [x] Keychain token storage
-
-### Phase 2: Core Playback ✅
-- [x] Library browsing (Songs, Artists, Albums, Genres, Playlists)
-- [x] CoreData caching with multi-source tracking
-- [x] AVPlayer streaming
-- [x] Now Playing screen with mini player
-- [x] Background audio & remote controls
-
-### Phase 3: Enhanced Experience ✅
-- [x] Queue management with shuffle/repeat
-- [x] Search functionality
-- [x] iPad sidebar navigation
-- [x] Account-centric Music Sources settings and detail flow
-- [x] watchOS iPhone Now Playing remote controls
-- [x] watchOS standalone authentication, browsing, and independent playback
-- [ ] watchOS manual downloads
-- [x] **Hub-Based Home Screen** — Personalized content discovery (Recently Added, Recently Played, etc.)
-- [x] **Customizable Hub Order** — Drag-to-reorder the combined Feed with reset-to—default
-- [x] **StageFlow** — Immersive landscape browsing with centered snapping, inward-facing side cards, and a slide-out track panel
-- [x] **Favorites System** — Quick access to highly-rated tracks
-- [x] **Advanced Filtering** — Multi-select genres/artists, year ranges, sort persistence
-- [x] **Customizable UI** — Accent colors and customizable tabs
-
-### Phase 4: Offline & Advanced (In Progress)
-- [x] Download manager infrastructure
-- [x] Downloads view
-- [x] **Persistent Artwork Caching** — Artwork persists across app launches with local-first loading
-- [x] **Cache Management** — View storage usage and clear caches by type
-- [x] **Network Resilience** — Multi-layered connectivity monitoring with automatic failover
-- [x] **Server Health Monitoring** — Concurrent health checks with connection priority (Local → Direct → Relay)
-- [x] **Network State UI** — Connectivity banner and status indicators
-- [x] **Playback Tracking** — Timeline reporting (every 10s) and scrobbling (at 90% completion) for accurate play counts
-- [x] **Waveform Visualization** — Real-time audio waveforms using Plex sonic analysis data with intelligent fallback
-- [x] **Target-Based Offline Manager** — Settings-managed targets (`Servers`, albums, artists, playlists), source-safe queueing, and reference-counted cleanup
-- [x] **Complete Offline Support** — Downloaded tracks are persisted locally and playback/offline row behavior now respects download availability
-- [ ] **Artwork Pre-Caching During Sync** — Automatically download artwork during library sync
-- [x] **Background Sync** — iOS BGAppRefreshTask refreshes hubs every ~15 minutes (system-controlled)
-- [x] **Optional BG Continued Processing** — iOS 26+ best-effort `BGContinuedProcessingTask` accelerator for large offline jobs
-- [x] **Library Visibility Profile Groundwork** — Core profile/store + visibility filtering seams (selector UI still pending)
-- [ ] Queue reordering and persistence
-- [ ] Waveform seeking (jump to specific parts of track)
-
-### Phase 5: Ecosystem Integration
-- [x] Apple Music support on iOS/iPadOS 18+
-- [ ] CarPlay
-- [ ] Lyrics
-- [x] SmartMix silence-aware overlap
-- [x] Tempo-matched SmartMix with subtle outgoing high-pass
-- [ ] Advanced crossfade controls
-- [ ] macOS menu bar controls
 
 ## Contributing
 
 This is a personal project, but contributions are welcome! Please:
-1. Read `CLAUDE.md` for architecture details
+1. Read `CLAUDE.md` for build, lint, and test guidance
 2. Follow existing code patterns
 3. Test on a physical iOS 17+ device when possible
 4. Focus on memory efficiency
@@ -304,5 +211,3 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 See [ACKNOWLEDGMENTS.md](ACKNOWLEDGMENTS.md) for third-party licenses and attributions.
 
 ---
-
-**Note:** This is an active development project. Features and architecture may change frequently. Always refer to `CLAUDE.md` for the most up-to-date technical documentation.

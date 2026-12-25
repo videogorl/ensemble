@@ -1,4 +1,3 @@
-import Combine
 import EnsemblePersistence
 import EnsembleSupport
 import Foundation
@@ -41,7 +40,6 @@ public final class MergedPlaylistDetailViewModel: MediaDetailViewModelProtocol {
     private let visibilityStore: LibraryVisibilityStore?
     private let hiddenMediaStore: HiddenMediaStore
     private let includesHidden: Bool
-    private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
     @ObservationIgnored private var isStarted = false
     private var shouldSkipNextLoadAfterLocalEdit = false

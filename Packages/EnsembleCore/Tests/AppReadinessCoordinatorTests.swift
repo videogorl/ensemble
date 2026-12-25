@@ -8,7 +8,8 @@ final class AppReadinessCoordinatorTests: XCTestCase {
 
         XCTAssertTrue(coordinator.snapshot.isBootstrapSettled)
         XCTAssertTrue(coordinator.snapshot.canShowAddSources)
-        XCTAssertFalse(coordinator.snapshot.canShowCachedLibrary)
+        XCTAssertFalse(coordinator.snapshot.hasCachedLibrary)
+        XCTAssertFalse(coordinator.snapshot.hasCachedFeed)
     }
 
     func testCachedFeedReadinessIsExposedBeforeNetworkRefreshSettles() {
@@ -17,7 +18,6 @@ final class AppReadinessCoordinatorTests: XCTestCase {
         coordinator.updateCachedFeedReadiness(hasContent: true)
 
         XCTAssertTrue(coordinator.snapshot.hasCachedFeed)
-        XCTAssertTrue(coordinator.snapshot.canShowCachedLibrary)
     }
 
     func testMarkBootstrapSettledKeepsSnapshotStableWhenNoSourcesConfigured() {

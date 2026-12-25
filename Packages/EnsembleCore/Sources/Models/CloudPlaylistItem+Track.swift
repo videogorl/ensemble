@@ -36,10 +36,6 @@ extension CloudPlaylistItem {
         return false
     }
 
-    public static func itemsToAdd(from tracks: [Track], existing: [CloudPlaylistItem]) -> [CloudPlaylistItem] {
-        itemsToAdd(tracks.map { CloudPlaylistItem(track: $0) }, existing: existing)
-    }
-
     /// Whether every one of `items` is already among `existing`, by the rule `itemsToAdd` skips with.
     /// Stops at the first song that isn't, so a picker can ask it of every playlist.
     public static func allAlreadyAdded(_ items: [CloudPlaylistItem], to existing: [CloudPlaylistItem]) -> Bool {

@@ -10,7 +10,6 @@ import Foundation
 public final class DependencyContainer: @unchecked Sendable {
     // MARK: - Core Services
 
-    public let keychain: KeychainServiceProtocol
     public let coreDataStack: CoreDataStack
 
     // MARK: - Multi-Source
@@ -23,7 +22,6 @@ public final class DependencyContainer: @unchecked Sendable {
 
     public let libraryRepository: LibraryRepositoryProtocol
     public let playlistRepository: PlaylistRepositoryProtocol
-    public let syncCursorRepository: SyncCursorRepositoryProtocol
     public let listeningHistoryRepository: ListeningHistoryRepositoryProtocol
     public let statsService: StatsService
     /// Apple's yearly top songs for the Stats shelf; loads once per session.
@@ -60,12 +58,9 @@ public final class DependencyContainer: @unchecked Sendable {
     public let libraryChanges: LibraryChanges
     public let libraryVisibilityStore: LibraryVisibilityStore
     public let siriMediaIndexStore: SiriMediaIndexStore
-    /// Held for its observers; see the type.
-    let siriPlaylistPresentationPublisher: SiriPlaylistPresentationPublisher
     public let siriPlaybackCoordinator: SiriPlaybackCoordinator
     public let siriAffinityCoordinator: SiriAffinityCoordinator
     public let siriAddToPlaylistCoordinator: SiriAddToPlaylistCoordinator
-    public let siriMediaUserContextManager: SiriMediaUserContextManager
     public let systemMediaIntegrationService: SystemMediaIntegrationService
     public let offlineBackgroundExecutionCoordinator: OfflineDownloadBackgroundCoordinating
     public let offlineDownloadService: OfflineDownloadService
@@ -74,7 +69,6 @@ public final class DependencyContainer: @unchecked Sendable {
     public let mergedAssetResolver: MergedAssetResolver
     public let mutationCoordinator: MutationCoordinator
     public let metadataMutationService: MetadataMutationService
-    public let songLinkService: SongLinkService
     public let shareService: ShareService
     public let powerStateMonitor: PowerStateMonitor
     public let persistentLogService: PersistentLogService
@@ -117,15 +111,15 @@ public final class DependencyContainer: @unchecked Sendable {
         let keychain: KeychainServiceProtocol
         let coreDataStack: CoreDataStack
         let authService: PlexAuthService
-        let libraryRepository: LibraryRepositoryProtocol
+        let libraryRepository: LibraryRepository
         let playlistRepository: PlaylistRepositoryProtocol
         let syncCursorRepository: SyncCursorRepositoryProtocol
         let listeningHistoryRepository: ListeningHistoryRepositoryProtocol
         let hubRepository: HubRepositoryProtocol
         let moodRepository: MoodRepository
         let downloadManager: DownloadManagerProtocol
-        let offlineDownloadTargetRepository: OfflineDownloadTargetRepositoryProtocol
-        let artworkDownloadManager: ArtworkDownloadManagerProtocol
+        let offlineDownloadTargetRepository: OfflineDownloadTargetRepository
+        let artworkDownloadManager: ArtworkDownloadManager
         let pendingMutationRepository: PendingMutationRepository
         let settingsManager: SettingsManager
         let navigationCoordinator: NavigationCoordinator
@@ -152,18 +146,12 @@ public final class DependencyContainer: @unchecked Sendable {
         let trackAvailabilityResolver: TrackAvailabilityResolver
     }
 
-    private struct SyncBootstrap {
-        let syncCoordinator: SyncCoordinator
-    }
-
     private struct PlaybackBootstrap {
         let lyricsService: LyricsService
-        let artworkLoader: ArtworkLoaderProtocol
+        let artworkLoader: ArtworkLoader
         let visibleCatalogPool: VisibleCatalogPool
         let mergedAssetResolver: MergedAssetResolver
         let playbackService: PlaybackService
-        let cacheManager: CacheManager
-        let songLinkService: SongLinkService
         let shareService: ShareService
     }
 
@@ -175,7 +163,6 @@ public final class DependencyContainer: @unchecked Sendable {
     }
 
     private struct SiriBootstrap {
-        let siriPlaylistPresentationPublisher: SiriPlaylistPresentationPublisher
         let siriMediaIndexStore: SiriMediaIndexStore
         let siriPlaybackCoordinator: SiriPlaybackCoordinator
         let siriAffinityCoordinator: SiriAffinityCoordinator
@@ -195,7 +182,7 @@ public final class DependencyContainer: @unchecked Sendable {
         let builtAppReadinessCoordinator = MainActor.assumeIsolated {
             AppReadinessCoordinator(
                 accountManager: network.accountManager,
-                syncCoordinator: sync.syncCoordinator
+                syncCoordinator: sync
             )
         }
         let playback = Self.buildPlaybackBootstrap(
@@ -219,12 +206,10 @@ public final class DependencyContainer: @unchecked Sendable {
             foregroundWorkScheduler: builtForegroundWorkScheduler
         )
 
-        keychain = core.keychain
         coreDataStack = core.coreDataStack
         authService = core.authService
         libraryRepository = core.libraryRepository
         playlistRepository = core.playlistRepository
-        syncCursorRepository = core.syncCursorRepository
         listeningHistoryRepository = core.listeningHistoryRepository
         statsService = StatsService(reader: ListeningHistoryRepository(coreDataStack: core.coreDataStack))
         hubRepository = core.hubRepository
@@ -281,15 +266,13 @@ public final class DependencyContainer: @unchecked Sendable {
             )
         }
 
-        syncCoordinator = sync.syncCoordinator
+        syncCoordinator = sync
 
         lyricsService = playback.lyricsService
         artworkLoader = playback.artworkLoader
         visibleCatalogPool = playback.visibleCatalogPool
         mergedAssetResolver = playback.mergedAssetResolver
         playbackService = playback.playbackService
-        cacheManager = playback.cacheManager
-        songLinkService = playback.songLinkService
         shareService = playback.shareService
         let builtSourceCacheCleanupService = SourceCacheCleanupService(
             libraryRepository: libraryRepository,
@@ -299,28 +282,22 @@ public final class DependencyContainer: @unchecked Sendable {
             pendingMutationRepository: core.pendingMutationRepository,
             artworkDownloadManager: artworkDownloadManager,
             fetchArtworkRatingKeys: { [libraryRepository = core.libraryRepository] sourceKey in
-                guard let repository = libraryRepository as? LibraryRepository else { return [] }
-                return try await repository.fetchArtworkRatingKeys(forSourceCompositeKey: sourceKey)
+                try await libraryRepository.fetchArtworkRatingKeys(forSourceCompositeKey: sourceKey)
             },
             countLibraryItemsForSource: { [libraryRepository = core.libraryRepository] sourceKey in
-                guard let repository = libraryRepository as? LibraryRepository else { return 0 }
-                return try await repository.countLibraryItems(forSourceCompositeKey: sourceKey)
+                try await libraryRepository.countLibraryItems(forSourceCompositeKey: sourceKey)
             },
             countAllLibraryItems: { [libraryRepository = core.libraryRepository] in
-                guard let repository = libraryRepository as? LibraryRepository else { return 0 }
-                return try await repository.countAllLibraryItems()
+                try await libraryRepository.countAllLibraryItems()
             },
             countTargetsForSource: { [targetRepository = core.offlineDownloadTargetRepository] sourceKey in
-                guard let repository = targetRepository as? OfflineDownloadTargetRepository else { return 0 }
-                return try await repository.countTargets(forSourceCompositeKey: sourceKey)
+                try await targetRepository.countTargets(forSourceCompositeKey: sourceKey)
             },
             countAllTargets: { [targetRepository = core.offlineDownloadTargetRepository] in
-                guard let repository = targetRepository as? OfflineDownloadTargetRepository else { return 0 }
-                return try await repository.countAllTargets()
+                try await targetRepository.countAllTargets()
             },
             countArtworkItems: { [artworkDownloadManager = core.artworkDownloadManager] in
-                guard let manager = artworkDownloadManager as? ArtworkDownloadManager else { return 0 }
-                return try await manager.getArtworkCacheFileCount()
+                try await artworkDownloadManager.getArtworkCacheFileCount()
             },
             clearLyricsCache: { [lyricsService = playback.lyricsService] sourceKey in
                 await lyricsService.clearCache(forSourceCompositeKey: sourceKey)
@@ -328,12 +305,11 @@ public final class DependencyContainer: @unchecked Sendable {
             clearAllLyricsCaches: { [lyricsService = playback.lyricsService] in
                 await lyricsService.clearAllCaches()
             },
-            clearSharedArtworkCaches: { [weak artworkLoader = playback.artworkLoader as? ArtworkLoader] in
+            clearSharedArtworkCaches: { [weak artworkLoader = playback.artworkLoader] in
                 try await artworkLoader?.resetTransientCaches()
             },
             hasLibraryData: { [libraryRepository = core.libraryRepository] sourceKey in
-                guard let repository = libraryRepository as? LibraryRepository else { return true }
-                return try await repository.hasStoredData(forSourceCompositeKey: sourceKey)
+                try await libraryRepository.hasStoredData(forSourceCompositeKey: sourceKey)
             },
             hasLyricsCache: { [lyricsService = playback.lyricsService] sourceKey in
                 await lyricsService.hasCache(forSourceCompositeKey: sourceKey)
@@ -346,8 +322,17 @@ public final class DependencyContainer: @unchecked Sendable {
             }
         )
         sourceCacheCleanupService = builtSourceCacheCleanupService
-        MainActor.assumeIsolated {
-            playback.cacheManager.sourceCacheCleanupService = builtSourceCacheCleanupService
+        cacheManager = MainActor.assumeIsolated {
+            CacheManager(
+                libraryRepository: core.libraryRepository,
+                artworkDownloadManager: core.artworkDownloadManager,
+                downloadManager: core.downloadManager,
+                sourceCacheCleanupService: builtSourceCacheCleanupService,
+                artworkCacheClear: {
+                    try await playback.artworkLoader.clearCaches()
+                },
+                libraryChanges: core.libraryChanges
+            )
         }
         let builtHomeHubLoader = HomeHubLoader(
             accountManager: accountManager,
@@ -359,20 +344,13 @@ public final class DependencyContainer: @unchecked Sendable {
 
         offlineBackgroundExecutionCoordinator = mutation.offlineBackgroundExecutionCoordinator
         offlineDownloadService = mutation.offlineDownloadService
-        MainActor.assumeIsolated {
-            playback.cacheManager.onDownloadsRemoved = { [weak service = mutation.offlineDownloadService] in
-                await service?.reconcileNativeTransfers()
-            }
-        }
         mutationCoordinator = mutation.mutationCoordinator
         metadataMutationService = mutation.metadataMutationService
 
         siriMediaIndexStore = siri.siriMediaIndexStore
-        siriPlaylistPresentationPublisher = siri.siriPlaylistPresentationPublisher
         siriPlaybackCoordinator = siri.siriPlaybackCoordinator
         siriAffinityCoordinator = siri.siriAffinityCoordinator
         siriAddToPlaylistCoordinator = siri.siriAddToPlaylistCoordinator
-        siriMediaUserContextManager = siri.siriMediaUserContextManager
         systemMediaIntegrationService = siri.systemMediaIntegrationService
         let builtPlaybackService = playbackService
         let builtSystemMediaIntegrationService = siri.systemMediaIntegrationService
@@ -387,9 +365,8 @@ public final class DependencyContainer: @unchecked Sendable {
             }
         }
         backgroundRefreshCoordinator = BackgroundRefreshCoordinator(
-            syncCoordinator: sync.syncCoordinator,
+            syncCoordinator: sync,
             homeHubLoader: builtHomeHubLoader,
-            siriMediaIndexStore: siri.siriMediaIndexStore,
             siriMediaUserContextManager: siri.siriMediaUserContextManager,
             systemMediaIntegrationService: siri.systemMediaIntegrationService
         )
@@ -411,7 +388,7 @@ public final class DependencyContainer: @unchecked Sendable {
                 hiddenMediaStore: core.hiddenMediaStore,
                 accountManager: network.accountManager,
                 accountDiscoveryService: network.accountDiscoveryService,
-                syncCoordinator: sync.syncCoordinator
+                syncCoordinator: sync
             )
         }
 
@@ -528,7 +505,7 @@ public final class DependencyContainer: @unchecked Sendable {
     private static func buildSyncBootstrap(
         core: CoreBootstrap,
         network: NetworkBootstrap
-    ) -> SyncBootstrap {
+    ) -> SyncCoordinator {
         let syncCoordinator = MainActor.assumeIsolated {
             SyncCoordinator(
                 accountManager: network.accountManager,
@@ -552,20 +529,20 @@ public final class DependencyContainer: @unchecked Sendable {
             )
         }
 
-        return SyncBootstrap(syncCoordinator: syncCoordinator)
+        return syncCoordinator
     }
 
     private static func buildPlaybackBootstrap(
         core: CoreBootstrap,
         network: NetworkBootstrap,
-        sync: SyncBootstrap,
+        sync: SyncCoordinator,
         foregroundWorkScheduler: ForegroundWorkScheduler
     ) -> PlaybackBootstrap {
         let lyricsService = MainActor.assumeIsolated {
-            LyricsService(syncCoordinator: sync.syncCoordinator)
+            LyricsService(syncCoordinator: sync)
         }
         let artworkLoader = ArtworkLoader(
-            syncCoordinator: sync.syncCoordinator,
+            syncCoordinator: sync,
             artworkDownloadManager: core.artworkDownloadManager,
             libraryChanges: core.libraryChanges
         )
@@ -580,10 +557,8 @@ public final class DependencyContainer: @unchecked Sendable {
         let mergedAssetResolver = MainActor.assumeIsolated {
             MergedAssetResolver(
                 libraryRepository: core.libraryRepository,
-                syncCoordinator: sync.syncCoordinator,
+                syncCoordinator: sync,
                 visibleCatalogPool: visibleCatalogPool,
-                accountManager: network.accountManager,
-                visibilityStore: core.libraryVisibilityStore,
                 hiddenMediaStore: core.hiddenMediaStore,
                 settingsManager: core.settingsManager
             )
@@ -591,7 +566,7 @@ public final class DependencyContainer: @unchecked Sendable {
         let trackRatingLocalStore = TrackRatingLocalStore(coreDataStack: core.coreDataStack)
         let playbackService = MainActor.assumeIsolated {
             PlaybackService(
-                syncCoordinator: sync.syncCoordinator,
+                syncCoordinator: sync,
                 networkMonitor: network.networkMonitor,
                 artworkLoader: artworkLoader,
                 downloadManager: core.downloadManager,
@@ -605,19 +580,6 @@ public final class DependencyContainer: @unchecked Sendable {
                 mergedAssetResolver: mergedAssetResolver
             )
         }
-        let cacheManager = MainActor.assumeIsolated {
-            CacheManager(
-                libraryRepository: core.libraryRepository,
-                artworkDownloadManager: core.artworkDownloadManager,
-                downloadManager: core.downloadManager,
-                lyricsService: lyricsService,
-                artworkCacheClear: {
-                    try await artworkLoader.clearCaches()
-                },
-                libraryChanges: core.libraryChanges
-            )
-        }
-
         #if canImport(MusicKit)
         let songLinkService = SongLinkService(searcher: MusicKitCatalogSearcher())
         #else
@@ -627,7 +589,7 @@ public final class DependencyContainer: @unchecked Sendable {
         let shareService = MainActor.assumeIsolated {
             ShareService(
                 songLinkService: songLinkService,
-                syncCoordinator: sync.syncCoordinator
+                syncCoordinator: sync
             )
         }
 
@@ -637,8 +599,6 @@ public final class DependencyContainer: @unchecked Sendable {
             visibleCatalogPool: visibleCatalogPool,
             mergedAssetResolver: mergedAssetResolver,
             playbackService: playbackService,
-            cacheManager: cacheManager,
-            songLinkService: songLinkService,
             shareService: shareService
         )
     }
@@ -646,7 +606,7 @@ public final class DependencyContainer: @unchecked Sendable {
     private static func buildMutationBootstrap(
         core: CoreBootstrap,
         network: NetworkBootstrap,
-        sync: SyncBootstrap,
+        sync: SyncCoordinator,
         playback: PlaybackBootstrap,
         foregroundWorkScheduler: ForegroundWorkScheduler
     ) -> MutationBootstrap {
@@ -659,7 +619,7 @@ public final class DependencyContainer: @unchecked Sendable {
                 targetRepository: core.offlineDownloadTargetRepository,
                 libraryRepository: core.libraryRepository,
                 playlistRepository: core.playlistRepository,
-                syncCoordinator: sync.syncCoordinator,
+                syncCoordinator: sync,
                 networkMonitor: network.networkMonitor,
                 backgroundExecutionCoordinator: offlineBackgroundExecutionCoordinator,
                 artworkDownloadManager: core.artworkDownloadManager,
@@ -676,7 +636,7 @@ public final class DependencyContainer: @unchecked Sendable {
                 coreDataStack: core.coreDataStack,
                 toastCenter: core.toastCenter,
                 networkMonitor: network.networkMonitor,
-                syncCoordinator: sync.syncCoordinator,
+                syncCoordinator: sync,
                 playlistRepository: core.playlistRepository,
                 libraryChanges: core.libraryChanges
             )
@@ -687,7 +647,7 @@ public final class DependencyContainer: @unchecked Sendable {
                 downloadManager: core.downloadManager,
                 targetRepository: core.offlineDownloadTargetRepository,
                 artworkDownloadManager: core.artworkDownloadManager,
-                isOffline: { sync.syncCoordinator.isOffline },
+                isOffline: { sync.isOffline },
                 canManageServer: { accountId, serverId in
                     network.accountManager.plexAccounts
                         .first(where: { $0.id == accountId })?
@@ -699,10 +659,9 @@ public final class DependencyContainer: @unchecked Sendable {
                     network.accountManager.makeAPIClient(accountId: accountId, serverId: serverId)
                 },
                 clearLyricsCache: { ratingKey, sourceCompositeKey in
-                    await playback.lyricsService.clearCache(
-                        forTrackRatingKey: ratingKey,
-                        sourceCompositeKey: sourceCompositeKey
-                    )
+                    await playback.lyricsService.clearCaches(for: [
+                        OfflineTrackReference(trackRatingKey: ratingKey, trackSourceCompositeKey: sourceCompositeKey)
+                    ])
                 },
                 removeDeletedTracksFromPlayback: { trackIDs in
                     playback.playbackService.removeDeletedTracks(trackIDs)
@@ -805,7 +764,6 @@ public final class DependencyContainer: @unchecked Sendable {
         }
 
         return SiriBootstrap(
-            siriPlaylistPresentationPublisher: siriPlaylistPresentationPublisher,
             siriMediaIndexStore: siriMediaIndexStore,
             siriPlaybackCoordinator: siriPlaybackCoordinator,
             siriAffinityCoordinator: siriAffinityCoordinator,
@@ -817,7 +775,7 @@ public final class DependencyContainer: @unchecked Sendable {
 
     private static func buildAppBootstrapDiagnostics(
         network: NetworkBootstrap,
-        sync: SyncBootstrap,
+        sync: SyncCoordinator,
         playback: PlaybackBootstrap,
         mutation: MutationBootstrap
     ) -> AppBootstrapDiagnostics {
@@ -855,11 +813,11 @@ public final class DependencyContainer: @unchecked Sendable {
                 },
                 syncSummaryProvider: { @MainActor in
                     let readiness: String
-                    if sync.syncCoordinator.isOffline {
+                    if sync.isOffline {
                         readiness = "offline"
-                    } else if sync.syncCoordinator.isSyncing {
+                    } else if sync.isSyncing {
                         readiness = "syncing"
-                    } else if sync.syncCoordinator.lastStartupSyncCompletion != nil {
+                    } else if sync.lastStartupSyncCompletion != nil {
                         readiness = "ready"
                     } else {
                         readiness = "pending-startup-sync"
@@ -867,8 +825,8 @@ public final class DependencyContainer: @unchecked Sendable {
 
                     return AppBootstrapSyncSummary(
                         readiness: readiness,
-                        sourceStatusCount: sync.syncCoordinator.sourceStatuses.count,
-                        lastStartupSyncCompletion: sync.syncCoordinator.lastStartupSyncCompletion
+                        sourceStatusCount: sync.sourceStatuses.count,
+                        lastStartupSyncCompletion: sync.lastStartupSyncCompletion
                     )
                 },
                 playbackSummaryProvider: { @MainActor playbackRestoreWasSuppressedForSiri in
@@ -1007,12 +965,7 @@ public final class DependencyContainer: @unchecked Sendable {
             await offlineDownloadService?.handleDownloadQueueCompleted()
         }
         webSocketCoordinator.onArtworkInvalidation = { [weak self] ratingKey, typeString in
-            let type: ArtworkType
-            switch typeString {
-            case "album": type = .album
-            case "artist": type = .artist
-            default: type = .album
-            }
+            let type: ArtworkType = typeString == "artist" ? .artist : .album
             guard let artworkLoader = self?.artworkLoader as? ArtworkLoader else { return }
             await artworkLoader.invalidateArtwork(ratingKey: ratingKey, type: type)
         }

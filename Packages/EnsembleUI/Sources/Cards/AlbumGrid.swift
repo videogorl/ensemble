@@ -12,15 +12,8 @@ struct AlbumGridBoundsKey: PreferenceKey {
     }
 }
 
-private struct TracksAlbumGridPositionKey: EnvironmentKey {
-    static let defaultValue = false
-}
-
 extension EnvironmentValues {
-    var tracksAlbumGridPosition: Bool {
-        get { self[TracksAlbumGridPositionKey.self] }
-        set { self[TracksAlbumGridPositionKey.self] = newValue }
-    }
+    @Entry var tracksAlbumGridPosition = false
 }
 
 public struct AlbumGrid: View {

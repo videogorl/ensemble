@@ -1,5 +1,4 @@
 import AsyncAlgorithms
-import Combine
 import EnsembleAPI
 import EnsemblePersistence
 import EnsembleSupport
@@ -20,13 +19,10 @@ public final class HomeViewModel {
     /// Shared with You links whose items pass the same visibility rules as the rest of the Feed.
     public private(set) var sharedWithYouEntries: [SharedWithYouStore.Entry] = []
     public private(set) var isLoading = true
-    public private(set) var error: String?
     public private(set) var hasConfiguredAccounts = false
     public private(set) var hasEnabledLibraries = false
-    public private(set) var isRestoringCloudSources = false
     public private(set) var readinessSnapshot = AppReadinessSnapshot()
     public private(set) var isFeedCacheStale = false
-    public private(set) var lastFeedCacheRefreshDate: Date?
     
     public private(set) var currentSourceName: String = ""
     
@@ -40,7 +36,6 @@ public final class HomeViewModel {
     private let playlistRepository: PlaylistRepositoryProtocol
     private let appReadinessCoordinator: AppReadinessCoordinator?
     @ObservationIgnored private let sharedWithYou: SharedWithYouStore?
-    private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored private var isStarted = false
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
     @ObservationIgnored private var refreshTriggerSubscription: StreamSubscription?
@@ -124,7 +119,6 @@ public final class HomeViewModel {
             self.hasConfiguredAccounts = snapshot.hasConfiguredAccounts
             self.hasEnabledLibraries = snapshot.hasEnabledLibraries
         }
-        self.isRestoringCloudSources = accountManager.isAwaitingCloudSources
     }
 
     /// Starts readiness, source, offline, and visibility observation, restores
@@ -142,13 +136,9 @@ public final class HomeViewModel {
                 model.readinessSnapshot = snapshot
                 model.hasConfiguredAccounts = snapshot.hasConfiguredAccounts
                 model.hasEnabledLibraries = snapshot.hasEnabledLibraries
-                model.isRestoringCloudSources = snapshot.isRestoringCloudSources
             })
         }
 
-        subscriptions.append(accountManager.snapshots().map(\.isAwaitingCloudSources).removeDuplicates().dropFirst().observe(self) { model, awaiting in
-            model.isRestoringCloudSources = awaiting
-        })
         subscriptions.append(accountManager.sourceConfigurations().dropFirst().observe(self) { model, configuration in
             model.handleSourceConfigurationChange(configuration)
         })
@@ -282,7 +272,6 @@ public final class HomeViewModel {
         await waitForStartupHealthChecksIfNeeded()
         guard !Task.isCancelled else { return }
 
-        // Check if we should debounce
         if let lastLoad = lastLoadTime,
            Date().timeIntervalSince(lastLoad) < debounceInterval {
             return
@@ -294,7 +283,6 @@ public final class HomeViewModel {
         let generation = contentGeneration
         loadTask?.cancel()
         
-        // Record load time for debouncing
         lastLoadTime = Date()
 
         if let loadHubsRunnerForTesting {
@@ -304,7 +292,6 @@ public final class HomeViewModel {
 
         let task = Task { @MainActor in
             isLoading = true
-            error = nil
 
             let startedEmpty = hubs.isEmpty
             let snapshot = await hubLoader.loadSnapshot(
@@ -370,8 +357,6 @@ public final class HomeViewModel {
             if let fetchedAt = snapshot.metadata.networkFetchCompletedAt {
                 lastNetworkHubFetchTime = fetchedAt
             }
-            lastFeedCacheRefreshDate = snapshot.metadata.networkFetchCompletedAt
-                ?? snapshot.metadata.cacheFetchedAt ?? lastFeedCacheRefreshDate
             isFeedCacheStale = snapshot.metadata.freshnessState == .stale
             loadTask = nil
             markInitialLoadCompleted()
@@ -401,7 +386,6 @@ public final class HomeViewModel {
             let cachedSnapshot = try await hubLoader.loadCachedSnapshot()
             guard generation == contentGeneration, !Task.isCancelled else { return }
             currentSourceName = cachedSnapshot.metadata.currentSourceName
-            lastFeedCacheRefreshDate = cachedSnapshot.metadata.cacheFetchedAt
             let cacheIsStale = isCachedFeedStale(cachedSnapshot.metadata)
             isFeedCacheStale = cacheIsStale
             lastNetworkHubFetchTime = cacheIsStale ? nil : cachedSnapshot.metadata.cacheFetchedAt
@@ -422,7 +406,6 @@ public final class HomeViewModel {
                     preservesAuthoritativeEmptySourceSnapshot: preservesAuthoritativeEmptySourceSnapshot,
                     hiddenMedia: hiddenMediaStore.snapshot
                 )))
-                EnsembleStartupTiming.logTTFMP(milestone: "Cached hubs visible (\(hubs.count) hubs)")
             } else {
                 appReadinessCoordinator?.updateCachedFeedReadiness(hasContent: false)
                 clearHubContentIfUnavailableSourcesAreSettled()
@@ -439,7 +422,6 @@ public final class HomeViewModel {
     public func refresh() async {
         lastLoadTime = nil
         refreshCount += 1
-        hubLoader.clearFailedHubKeys()
         await loadHubs()
     }
 
@@ -554,19 +536,8 @@ public final class HomeViewModel {
             generation == contentGeneration, !Task.isCancelled
         else { return }
         unfilteredHubs = availableSnapshot
-        let sourceConfiguration = accountManager.sourceConfigurationSnapshot
-        let visibleSnapshot = Self.filterHubsForVisibility(
-            availableSnapshot,
-            hiddenSourceCompositeKeys: visibilityStore.effectiveHiddenSourceCompositeKeys(
-                enabledSourceCompositeKeys: sourceConfiguration.enabledSourceKeys
-            ),
-            sourceConfiguration: sourceConfiguration,
-            preservesAuthoritativeEmptySourceSnapshot: preservesAuthoritativeEmptySourceSnapshot,
-            hiddenMedia: hiddenMediaStore.snapshot
-        )
-
-        EnsembleLogger.debug("🏠 Applying hub snapshot source=\(source) count=\(visibleSnapshot.count)")
-        hubs = withSharedWithYou(withLocalSections(visibleSnapshot))
+        applyVisibilityToPublishedHubs()
+        EnsembleLogger.debug("🏠 Applying hub snapshot source=\(source) count=\(hubs.count)")
     }
 
     private func applyVisibilityToPublishedHubs() {
@@ -695,15 +666,6 @@ public final class HomeViewModel {
                 item.track.map { !hiddenMedia.isHidden($0) } ?? true &&
                 item.artist.map { !hiddenMedia.isHidden($0) } ?? true &&
                 item.playlist.map { !hiddenMedia.isHidden($0) } ?? true
-        }
-    }
-
-    internal static func filterHubsForLocalAvailability(
-        _ hubs: [Hub],
-        itemExists: @escaping @Sendable (HubItem) async throws -> Bool
-    ) async rethrows -> [Hub] {
-        try await filterHubsForLocalAvailability(hubs) { item in
-            try await itemExists(item) ? item : nil
         }
     }
 
@@ -940,7 +902,6 @@ public final class HomeViewModel {
             EnsembleLogger.debug("🏠 Home source refresh deferred detail=configurationUnresolved")
             return
         }
-        hubLoader.clearFailedHubKeys()
         lastLoadTime = nil
         lastNetworkHubFetchTime = nil
         lastAutomaticHubRefreshAttemptTime = nil
@@ -961,9 +922,7 @@ public final class HomeViewModel {
         loadTask?.cancel()
         loadTask = nil
         isLoading = false
-        error = nil
         isFeedCacheStale = false
-        lastFeedCacheRefreshDate = nil
         lastNetworkHubFetchTime = nil
         lastAutomaticHubRefreshAttemptTime = nil
         unfilteredHubs = []
@@ -975,7 +934,6 @@ public final class HomeViewModel {
         cachedSnapshotRestoreTask = nil
         appReadinessCoordinator?.updateCachedFeedReadiness(hasContent: false)
         currentSourceName = ""
-        hubLoader.clearFailedHubKeys()
         clearHubContentForUnavailableSources()
         markInitialLoadCompleted()
     }

@@ -59,8 +59,6 @@ public enum ProcessLaunchKind: String, Equatable {
 
 // MARK: - PersistentLogService
 
-#if !os(watchOS)
-
 /// Manages persistent session logging by writing log entries to disk in real-time.
 /// Each app session gets its own log file; the service keeps the last 15 sessions
 /// and provides UI access for viewing, sharing, and deleting log files.
@@ -155,7 +153,6 @@ public final class PersistentLogService {
         }
         currentSessionURL = fileURL
 
-        // Build session header
         let header = buildSessionHeader(startDate: now, launch: launch)
 
         writer.open(fileURL: fileURL, header: header)
@@ -227,12 +224,10 @@ public final class PersistentLogService {
         }
     }
 
-    /// Delete a specific session file.
     public func deleteSession(_ session: LogSession) {
         deleteSessions(at: [session.fileURL])
     }
 
-    /// Delete all session files.
     public func deleteAllSessions() {
         var urls = Set(sessions.map(\.fileURL))
         if let currentSessionURL { urls.insert(currentSessionURL) }
@@ -261,13 +256,10 @@ public final class PersistentLogService {
     public func installHandlers() {
         let handler = writer.makeHandler()
 
-        // EnsembleCore's own logger
         EnsembleLogger.fileLogHandler = handler
 
-        // EnsembleAPI logger (imported at top of file)
         EnsembleAPI.EnsembleLogger.fileLogHandler = handler
 
-        // EnsemblePersistence logger (imported at top of file)
         EnsemblePersistence.EnsembleLogger.fileLogHandler = handler
 
         EnsembleCloudLogger.fileLogHandler = handler
@@ -377,7 +369,6 @@ private final class LogFileWriter: @unchecked Sendable {
     /// Open a new log file and write the session header.
     func open(fileURL: URL, header: String) {
         queue.sync {
-            // Close any existing handle first
             fileHandle?.synchronizeFile()
             fileHandle?.closeFile()
 
@@ -442,28 +433,3 @@ private final class LogFileWriter: @unchecked Sendable {
         }
     }
 }
-
-#else
-
-// MARK: - watchOS Stub
-
-/// No-op stub for watchOS where persistent logging is not supported.
-@MainActor
-@Observable
-public final class PersistentLogService {
-    public private(set) var sessions: [LogSession] = []
-    public var isEnabled: Bool {
-        get { false }
-        set { }
-    }
-    public init() {}
-    public func startSession(launch: ProcessLaunchKind? = nil) {}
-    public func endSession() {}
-    public func loadSessions() {}
-    public func deleteSession(_ session: LogSession) {}
-    public func deleteAllSessions() {}
-    public func installHandlers() {}
-    public var logHandler: (String, String, String) -> Void { { _, _, _ in } }
-}
-
-#endif

@@ -3,7 +3,6 @@ import EnsembleCloud
 import EnsembleDesignTokens
 import EnsembleCore
 import EnsembleDomain
-import Combine
 import SwiftUI
 #if os(macOS)
 import AppKit
@@ -36,7 +35,6 @@ public struct SidebarView: View {
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
     private let rootSidebarChromeRegistrationHandler: ((RootSidebarChromeRegistration) -> Void)?
     @Environment(DependencyContainer.self) private var deps
-    private var settingsManager: SettingsManager { deps.settingsManager }
     @Environment(\.isViewportNowPlayingPresented) private var isViewportNowPlayingPresented
     @Environment(\.isSoftwareKeyboardVisible) private var isSoftwareKeyboardVisible
     #if os(macOS)
@@ -70,8 +68,6 @@ public struct SidebarView: View {
     @Environment(\.appAccentColor) private var appAccentColor
     #endif
 
-    // Cached sidebar playlist items driven by .onReceive — avoids computed property
-    // re-evaluation issues on macOS where NavigationSplitView can swallow updates.
     @State private var cachedSmartPlaylists: [SidebarPlaylistItem] = []
     @State private var cachedRegularPlaylists: [SidebarPlaylistItem] = []
     @State private var isApplyingAuthoritativePlaylistClear = false
@@ -103,10 +99,6 @@ public struct SidebarView: View {
 
     private var playlistsVM: PlaylistViewModel {
         viewModels.playlists
-    }
-
-    private var isShowingNowPlaying: Bool {
-        isViewportNowPlayingPresented
     }
 
     private var isShowingCompactSidebarRoot: Bool {
@@ -627,7 +619,7 @@ public struct SidebarView: View {
         .safeAreaInset(edge: .bottom) {
             Color.clear
                 .frame(
-                    height: isShowingNowPlaying || isSoftwareKeyboardVisible
+                    height: isViewportNowPlayingPresented || isSoftwareKeyboardVisible
                         ? 0
                         : TrackListLayoutMetrics.miniPlayerContainerInset
                 )
@@ -648,9 +640,6 @@ public struct SidebarView: View {
             ToolbarItemGroup(placement: .primaryActionIfAvailable) { sidebarToolbarControls }
             #endif
         }
-        // Sync cached sidebar playlists from VM publisher. Using @State + .onReceive
-        // instead of computed properties ensures updates survive NavigationSplitView
-        // re-layouts on macOS that can swallow computed property changes.
         .onAppear {
             rebuildCachedSidebarPlaylists()
         }
@@ -719,12 +708,12 @@ public struct SidebarView: View {
     @ViewBuilder
     private var detailView: some View {
         NavigationStack(path: activeDetailPathBinding) {
-            detailChromeRegistrationHost {
+            detailPageHost {
                 detailRootContentView
                     .id(detailRootIdentity)
             }
             .navigationDestination(for: NavigationCoordinator.Destination.self) { destination in
-                detailChromeRegistrationHost {
+                detailPageHost {
                     destinationView(for: destination)
                 }
             }
@@ -823,7 +812,7 @@ public struct SidebarView: View {
         if let resolvedPin = resolvedPin(id: id, sourceKey: sourceKey, type: type) {
             switch resolvedPin {
             case .album(let album, _):
-                AlbumDetailView(album: album, nowPlayingVM: nowPlayingVM, dependencies: deps)
+                AlbumDetailView(displayAlbum: .single(album), nowPlayingVM: nowPlayingVM, dependencies: deps)
             case .mergedAlbum(let displayAlbum, _):
                 AlbumDetailView(displayAlbum: displayAlbum, nowPlayingVM: nowPlayingVM, dependencies: deps)
             case .artist(let artist, _):
@@ -880,10 +869,8 @@ public struct SidebarView: View {
         }
     }
 
-    /// Keep pushed detail content from registering transient navigation-transition frames.
-    /// The stable detail-column host owns root chrome registration.
     @ViewBuilder
-    private func detailChromeRegistrationHost<Content: View>(
+    private func detailPageHost<Content: View>(
         @ViewBuilder content: () -> Content
     ) -> some View {
         content()
@@ -899,13 +886,13 @@ public struct SidebarView: View {
                 if showsPhoneTabs {
                     MainTabView(nowPlayingVM: nowPlayingVM, viewModels: viewModels, isAdaptivePhoneRoot: true)
                 } else {
-                    splitNavigationView
+                    nativeExplorerNavigationView
                         // Mirrored iPhone scenes can remain compact even at desktop widths.
                         .environment(\.horizontalSizeClass, .regular)
                 }
             }
         } else {
-            splitNavigationView
+            nativeExplorerNavigationView
         }
     }
 
@@ -973,11 +960,6 @@ public struct SidebarView: View {
         default: return
         }
         navigationCoordinator.setPath(Array(navigationCoordinator.pathSnapshot(for: tab).dropFirst()), for: tab)
-    }
-
-    @ViewBuilder
-    private var splitNavigationView: some View {
-        nativeExplorerNavigationView
     }
 
     private var nativeExplorerNavigationView: some View {
@@ -1068,7 +1050,7 @@ public struct SidebarView: View {
                     bottomPadding: TrackListLayoutMetrics.detailMiniPlayerBottomLift(
                         safeAreaBottom: proxy.safeAreaInsets.bottom
                     ),
-                    showsMiniPlayer: !isShowingNowPlaying && !isSoftwareKeyboardVisible,
+                    showsMiniPlayer: !isViewportNowPlayingPresented && !isSoftwareKeyboardVisible,
                     priority: 20_000
                 )
                 .allowsHitTesting(false)
@@ -1111,8 +1093,7 @@ public struct SidebarView: View {
                 NavigationDestinationFactory.tabContent(
                     for: tab,
                     nowPlayingVM: nowPlayingVM,
-                    viewModels: viewModels,
-                    mediaNavigationNamespace: mediaNavigationNamespace
+                    viewModels: viewModels
                 )
             }
         }

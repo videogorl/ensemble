@@ -23,7 +23,6 @@ extension StatsIdentifiers {
 /// Every insight card for the range and source chosen on Stats, arranged by the user's layout.
 struct InsightsView: View {
     let viewModel: StatsViewModel
-    let nowPlayingVM: NowPlayingViewModel
     @Environment(DependencyContainer.self) private var deps
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
     @State private var isEditing = false
@@ -56,7 +55,7 @@ struct InsightsView: View {
                 }
                 ForEach(cards) { card in
                     navigationCoordinator.routeLink(to: .stats(.insight(card.kind))) {
-                        InsightCardView(card: card, isCompact: true, orbitArtwork: card.kind == .artistOrbit ? orbitArtwork : nil)
+                        InsightCardView(card: card, orbitArtwork: card.kind == .artistOrbit ? orbitArtwork : nil)
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier(StatsIdentifiers.insightCard(card.kind))
@@ -97,7 +96,6 @@ struct InsightsView: View {
 /// The two-card preview at the bottom of Stats.
 struct InsightsTeaser: View {
     let viewModel: StatsViewModel
-    let nowPlayingVM: NowPlayingViewModel
     @Environment(DependencyContainer.self) private var deps
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
     @State private var orbitArtwork: OrbitArtwork?
@@ -121,7 +119,7 @@ struct InsightsTeaser: View {
                 }
                 ForEach(cards) { card in
                     navigationCoordinator.routeLink(to: .stats(.insight(card.kind))) {
-                        InsightCardView(card: card, isCompact: true, orbitArtwork: card.kind == .artistOrbit ? orbitArtwork : nil)
+                        InsightCardView(card: card, orbitArtwork: card.kind == .artistOrbit ? orbitArtwork : nil)
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier(StatsIdentifiers.insightCard(card.kind))
@@ -169,7 +167,6 @@ private struct InsightHeadline: View {
 /// A rounded card: a small accent label, one sentence saying what was found, then a small chart.
 struct InsightCardView: View {
     let card: InsightCard
-    let isCompact: Bool
     /// The artists' library rows, so a compact Artist Orbit can draw artwork.
     var orbitArtwork: OrbitArtwork?
 
@@ -180,11 +177,11 @@ struct InsightCardView: View {
                 .foregroundColor(EnsembleDesign.Color.accent)
             InsightHeadline(card: card, font: EnsembleDesign.Typography.rowPrimary.weight(.semibold))
                 .foregroundColor(EnsembleDesign.Color.primaryText)
-            if isCompact, card.compactRowCount > 0 {
+            if card.compactRowCount > 0 {
                 InsightRowsList(rows: Array(card.rows.prefix(card.compactRowCount)), openPlaylists: false)
             } else {
-                InsightChart(data: card.chart, isCompact: isCompact, orbitArtwork: orbitArtwork)
-                    .modifier(CompactChartSize(chart: card.chart, isCompact: isCompact))
+                InsightChart(data: card.chart, isCompact: true, orbitArtwork: orbitArtwork)
+                    .modifier(CompactChartSize(chart: card.chart))
                     .allowsHitTesting(false)
                 if case .trend = card.chart { InsightTrendLegend() }
             }
@@ -505,7 +502,9 @@ struct InsightRowsList: View {
         if let id = row.entryID {
             Group {
                 if let entry = artwork?.entries[id], let items = artwork?.items {
-                    StatsEntryArtwork(kind: entry.kind.rankingKind, entry: entry, items: items, size: .tiny, dimension: Self.artworkSize)
+                    StatsEntryArtwork(
+                        kind: StatsRankingKind(entry.kind), entry: entry, items: items, size: .tiny,
+                        dimension: Self.artworkSize)
                 } else {
                     RoundedRectangle(cornerRadius: 6, style: .continuous).fill(EnsembleDesign.Color.placeholderArtwork)
                 }
@@ -543,16 +542,6 @@ struct InsightRowsList: View {
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-    }
-}
-
-private extension StatsEntry.Kind {
-    var rankingKind: StatsRankingKind {
-        switch self {
-        case .song: return .songs
-        case .artist: return .artists
-        case .album: return .albums
-        }
     }
 }
 
@@ -689,15 +678,14 @@ struct InsightCalendarView: View {
 /// Share rows size themselves; an orbit is a square as wide as the card (up to 300 pt); the rest take a set height.
 private struct CompactChartSize: ViewModifier {
     let chart: InsightChartData
-    let isCompact: Bool
 
     func body(content: Content) -> some View {
         if chart.isShares {
             content
-        } else if isCompact, case .orbit = chart {
+        } else if case .orbit = chart {
             content.aspectRatio(1, contentMode: .fit).frame(maxWidth: .infinity, maxHeight: 300)
         } else {
-            content.frame(height: isCompact ? chart.compactHeight : 240)
+            content.frame(height: chart.compactHeight)
         }
     }
 }

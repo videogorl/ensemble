@@ -69,8 +69,9 @@ final class AppleMusicLibraryFetcherTests: XCTestCase {
 
     private func native(_ ids: [String], playCount: Int? = nil) -> NativeLibraryMetadataSnapshot {
         NativeLibraryMetadataSnapshot(
-            songs: ids.map { NativeLibrarySongMetadata(itemID: $0, dateAdded: nil, lastPlayed: nil, playCount: playCount) },
-            albums: [], artists: [], elapsedMilliseconds: 0
+            songs: ids.map {
+                NativeLibrarySongMetadata(itemID: $0, dateAdded: nil, lastPlayed: nil, playCount: playCount)
+            }
         )
     }
 
@@ -321,20 +322,7 @@ final class AppleMusicLibraryFetcherTests: XCTestCase {
                 )
             ], sourceCompositeKey: apple.compositeKey)
 
-        func compilationSong(_ id: String, artistID: String, artistName: String, trackNumber: Int) throws -> LibrarySong
-        {
-            let json = #"""
-                {"id": "\#(id)", "attributes": {"name": "Song \#(id)", "artistName": "\#(artistName)", "albumName": "O Brother", "discNumber": 1, "trackNumber": \#(trackNumber)},
-                 "relationships": {"albums": {"data": [{"id": "ost-1"}]}, "artists": {"data": [{"id": "\#(artistID)"}]}}}
-                """#
-            return try JSONDecoder().decode(LibrarySong.self, from: Data(json.utf8))
-        }
-
-        let songs = try [
-            compilationSong("t1", artistID: "duet", artistName: "Alison Krauss & Gillian Welch", trackNumber: 1),
-            compilationSong("t2", artistID: "main", artistName: "Alison Krauss", trackNumber: 2),
-            compilationSong("t3", artistID: "main", artistName: "Alison Krauss", trackNumber: 3),
-        ]
+        let songs = try makeCompilationSongs()
         let fake = FakeSource(
             songs: .success(AppleMusicSongList(songs: songs, reportedTotal: 3)),
             native: .success(native(["t1", "t2", "t3"]))
@@ -350,8 +338,7 @@ final class AppleMusicLibraryFetcherTests: XCTestCase {
         XCTAssertEqual(storedAlbums["apple-album:ost-1"]?.artistRatingKey, "apple-artist:main")
     }
 
-    func testPartialAppleMusicReadPreservesExistingAlbumOwner() async throws {
-        let f = try makeFixture()
+    private func makeCompilationSongs() throws -> [LibrarySong] {
         func compilationSong(_ id: String, artistID: String, artistName: String, trackNumber: Int) throws -> LibrarySong
         {
             let json = #"""
@@ -361,11 +348,16 @@ final class AppleMusicLibraryFetcherTests: XCTestCase {
             return try JSONDecoder().decode(LibrarySong.self, from: Data(json.utf8))
         }
 
-        let fullSongs = try [
+        return try [
             compilationSong("t1", artistID: "duet", artistName: "Alison Krauss & Gillian Welch", trackNumber: 1),
             compilationSong("t2", artistID: "main", artistName: "Alison Krauss", trackNumber: 2),
             compilationSong("t3", artistID: "main", artistName: "Alison Krauss", trackNumber: 3),
         ]
+    }
+
+    func testPartialAppleMusicReadPreservesExistingAlbumOwner() async throws {
+        let f = try makeFixture()
+        let fullSongs = try makeCompilationSongs()
         try await pass(
             f,
             FakeSource(

@@ -23,10 +23,6 @@ public enum ArtistPhotoFocus {
         return cache
     }()
 
-    static func cachedPoint(forKey key: String) -> CGPoint? {
-        cache.object(forKey: key as NSString)?.faces.first?.center
-    }
-
     static func hasCachedEntry(forKey key: String) -> Bool {
         cache.object(forKey: key as NSString) != nil
     }
@@ -43,10 +39,6 @@ public enum ArtistPhotoFocus {
             totalDifference += abs(Int(a) - Int(b))
         }
         return Double(totalDifference) / Double(lhs.count) < 8
-    }
-
-    static func resolve(_ image: PlatformImage, key: String) async -> CGPoint? {
-        await resolveAnalysis(image, key: key, includeFingerprint: false).faces.first?.center
     }
 
     public static func resolveAnalysis(

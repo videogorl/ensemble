@@ -20,7 +20,7 @@ final class SharedPlaylistPlaybackUITests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
-        if app.state == .runningForeground { link("debug/transport?action=pause") }
+        if app.state == .runningForeground { app.openEnsembleLink("debug/transport?action=pause") }
         app.terminate()
         try? FileManager.default.removeItem(atPath: cacheFolder)
     }
@@ -41,20 +41,23 @@ final class SharedPlaylistPlaybackUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Playlists"].waitForExistence(timeout: 60))
 
         // The library may still be syncing: the seed finds no songs yet and adds nothing, so ask again.
-        filterList("Zz")
+        app.filterPlaylistList("Zz")
         let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'cloudPlaylist.row.'"))
         var seeded = false
         for _ in 0 ..< 6 where !seeded {
-            link("debug/cloud-playlists?action=memoryseedlibrary&user=user-a&title=\(Self.title.replacingOccurrences(of: " ", with: "%20"))&count=\(Self.realSongs)")
-            seeded = waitFor(timeout: 15) { rows.count > 0 }
+            app.openEnsembleLink(
+                "debug/cloud-playlists?action=memoryseedlibrary&user=user-a&title=\(Self.title.replacingOccurrences(of: " ", with: "%20"))&count=\(Self.realSongs)"
+            )
+            seeded = app.waitForPlaylistCondition(timeout: 15) { rows.count > 0 }
         }
         XCTAssertTrue(seeded, "No Shared Playlist appeared: the Plex library has no songs yet")
-        let seed = try XCTUnwrap(waitForProbe(timeout: 15) { $0.sharedPlaylistSeed.count == Self.realSongs + 1 })
+        let seed = try XCTUnwrap(
+            app.waitForPlaylistProbe(timeout: 15) { $0.sharedPlaylistSeed.count == Self.realSongs + 1 })
         let expectedIDs = seed.sharedPlaylistSeed
         XCTAssertEqual(Set(expectedIDs.dropLast()).count, Self.realSongs)
         XCTAssertEqual(expectedIDs.last, expectedIDs.first)
         let row = rows.firstMatch
-        XCTAssertTrue(waitFor { row.exists && row.isHittable })
+        XCTAssertTrue(app.waitForPlaylistCondition { row.exists && row.isHittable })
         row.tap()
         XCTAssertTrue(app.descendants(matching: .any)["cloudPlaylist.detail.title"].waitForExistence(timeout: 20))
 
@@ -65,7 +68,8 @@ final class SharedPlaylistPlaybackUITests: XCTestCase {
         XCTAssertTrue(missing.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Not in your libraries'")).count > 0,
                       "The row does not say why")
         let play = app.buttons.matching(NSPredicate(format: "label == 'Play' AND identifier != 'play.fill'")).firstMatch
-        XCTAssertTrue(waitFor { play.exists && play.isEnabled }, "The library songs did not resolve")
+        XCTAssertTrue(
+            app.waitForPlaylistCondition { play.exists && play.isEnabled }, "The library songs did not resolve")
         missing.tap()
         XCTAssertTrue(app.staticTexts["Not in your libraries"].waitForExistence(timeout: 5), "Tapping the missing song did not say why")
         XCTAssertFalse(app.staticTexts["Library not synced"].exists)
@@ -74,60 +78,32 @@ final class SharedPlaylistPlaybackUITests: XCTestCase {
         // must each advance playback from the exact copy in the seed.
         play.tap()
         for (index, expectedID) in expectedIDs.enumerated() {
-            if index > 0 { link("debug/transport?action=next") }
+            if index > 0 { app.openEnsembleLink("debug/transport?action=next") }
             var firstPosition: Double?
-            let probe = waitForProbe(timeout: index == 0 ? 90 : 60) {
+            let probe = app.waitForPlaylistProbe(timeout: index == 0 ? 90 : 60) {
                 guard $0.idx == index, $0.count == expectedIDs.count,
                       $0.state == "playing", $0.sourceScopedID == expectedID, !$0.skip else { return false }
                 if let firstPosition { return $0.pos > firstPosition }
                 firstPosition = $0.pos
                 return false
             }
-            XCTAssertNotNil(probe, "Expected \(expectedID) to play and advance at index \(index): \(probeText())")
+            XCTAssertNotNil(
+                probe, "Expected \(expectedID) to play and advance at index \(index): \(app.playlistProbeText())")
         }
     }
+}
 
-    // MARK: - Helpers
-
-    private func probeText() -> String {
-        app.descendants(matching: .any).matching(identifier: "automation.playback.probe").firstMatch.value as? String ?? "no probe"
-    }
-
+extension XCUIApplication {
     /// Sets the playlist search text; a synced library makes a long list and the seeded row would sit far down it.
-    private func filterList(_ text: String) {
-        let field = app.searchFields.firstMatch
-        for _ in 0..<3 where !field.exists { app.swipeDown() }
+    func filterPlaylistList(_ text: String) {
+        let field = searchFields.firstMatch
+        for _ in 0..<3 where !field.exists { swipeDown() }
         XCTAssertTrue(field.waitForExistence(timeout: 10), "No playlist search field")
         // A previous run's text persists.
         if field.value as? String == text { return }
         field.tap()
-        let clear = app.buttons["Clear text"].firstMatch
+        let clear = buttons["Clear text"].firstMatch
         if clear.exists { clear.tap() }
         field.typeText(text + "\n")
-    }
-
-    private func link(_ route: String) {
-        XCUIDevice.shared.system.open(URL(string: "ensemble://\(route)")!)
-        let confirm = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Open"]
-        if confirm.waitForExistence(timeout: 2) { confirm.tap() }
-    }
-
-    private func waitFor(timeout: TimeInterval = 30, _ condition: () -> Bool) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition() {
-            if Date() > deadline { return false }
-            Thread.sleep(forTimeInterval: 0.3)
-        }
-        return true
-    }
-
-    private func waitForProbe(timeout: TimeInterval, _ condition: (PhonePlaybackAcceptanceUITests.Probe) -> Bool) -> PhonePlaybackAcceptanceUITests.Probe? {
-        let probe = app.descendants(matching: .any).matching(identifier: "automation.playback.probe").firstMatch
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            if probe.exists, let value = PhonePlaybackAcceptanceUITests.Probe(probe.value as? String), condition(value) { return value }
-            Thread.sleep(forTimeInterval: 0.5)
-        }
-        return nil
     }
 }

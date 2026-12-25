@@ -1,7 +1,6 @@
 import EnsembleCore
 import SwiftUI
 
-#if canImport(MetalKit)
 import Metal
 import MetalKit
 import QuartzCore
@@ -446,4 +445,3 @@ final class VisualizerMetalRenderer: NSObject, MTKViewDelegate {
         #endif
     }
 }
-#endif

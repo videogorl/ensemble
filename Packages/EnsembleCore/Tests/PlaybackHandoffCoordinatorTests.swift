@@ -314,19 +314,6 @@ final class PlaybackHandoffCoordinatorTests: XCTestCase {
         )
     }
 
-    func testSystemManagedPauseSuppressesAutomaticAdvance() {
-        var coordinator = PlaybackHandoffCoordinator()
-
-        _ = coordinator.handle(
-            .routeChanged(reason: .oldDeviceUnavailable, now: Date(), settleUntil: nil),
-            playbackState: .playing
-        )
-
-        XCTAssertTrue(
-            coordinator.shouldSuppressAutomaticAdvance
-        )
-    }
-
     func testRemoteSkipCommandsDisabledDuringInterruptionSignal() {
         var coordinator = PlaybackHandoffCoordinator()
 

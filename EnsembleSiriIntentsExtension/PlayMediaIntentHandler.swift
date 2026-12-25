@@ -4,8 +4,6 @@ import Intents
 import OSLog
 
 public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
-    private static let pendingFilename = "siri-pending-playback.json"
-    private static let darwinNotificationName = "com.videogorl.ensemble.siri.pendingPlayback"
     private static let disambiguationThreshold = 0.1
     private static let payloadResolutionThreshold = 0.66
     private let logger = Logger(
@@ -13,16 +11,10 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
         category: "PlayMediaIntentHandler"
     )
 
-    public override init() {
-        super.init()
-        SiriExtensionLogger.info("SIRI_EXT: PlayMediaIntentHandler.init() called")
-    }
-
     public func resolveMediaItems(
         for intent: INPlayMediaIntent,
         with completion: @escaping ([INPlayMediaMediaItemResolutionResult]) -> Void
     ) {
-        SiriExtensionLogger.info("SIRI_EXT: resolveMediaItems ENTRY")
         logger.info("resolveMediaItems: ENTRY - received intent")
 
         // Siri may re-enter resolution after the user taps a disambiguation option.
@@ -54,7 +46,7 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
             completion([.needsValue()])
             return
         }
-        let normalizedQuery = bestQueryVariant(from: query) ?? query
+        let normalizedQuery = SiriPhraseNormalizer.bestQueryVariant(for: query) ?? query
 
         let requestedMediaType = resolvedMediaType(from: intent, query: query)
         let requestedShuffle = effectivePlayShuffled(from: intent, mediaType: requestedMediaType)
@@ -64,7 +56,7 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
 
         let artistHint = fields.artistHint
 
-        guard let index = loadIndex(), !index.items.isEmpty else {
+        guard let index = SiriMatchingHelpers.loadIndex(), !index.items.isEmpty else {
             logger.debug("resolveMediaItems: index unavailable or empty; returning fallback media item")
             let fallback = makeFallbackMediaItem(
                 query: normalizedQuery,
@@ -168,7 +160,6 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
 
         guard let payload = payloadIdentifier(from: intent, mediaType: requestedMediaType) else {
             logger.error("handle: missing identifier and query; returning failureUnknownMediaType")
-            SiriExtensionLogger.info("SIRI_EXT: handle returning failureUnknownMediaType")
             completion(INPlayMediaIntentResponse(code: .failureUnknownMediaType, userActivity: nil))
             return
         }
@@ -189,22 +180,19 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
 
         guard let activity = playbackUserActivity(for: playbackPayload) else {
             logger.error("handle: failed to construct playback user activity")
-            SiriExtensionLogger.info("SIRI_EXT: handle returning failure (no activity)")
             completion(INPlayMediaIntentResponse(code: .failure, userActivity: nil))
             return
         }
 
         // Write payload to App Group as fallback in case user activity delivery fails.
-        // The app's Darwin notification handler will pick this up if onContinueUserActivity
-        // doesn't fire within a few seconds.
         _ = SiriPendingIntentBridge.writePayload(
             playbackPayload,
-            filename: Self.pendingFilename,
+            filename: SiriSharedConstants.pendingPlaybackFilename,
             logger: logger,
             context: "playback"
         )
         SiriPendingIntentBridge.postDarwinNotification(
-            named: Self.darwinNotificationName,
+            named: SiriSharedConstants.darwinNotificationName,
             logger: logger,
             context: "playback"
         )
@@ -219,7 +207,7 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
     private func payloadIdentifier(
         from intent: INPlayMediaIntent,
         mediaType: INMediaItemType
-    ) -> SiriPayloadIdentifier? {
+    ) -> SiriPlaybackRequestPayload? {
         let fields = intent.ensembleSiriPlaybackFields
         let rawIdentifier = fields.normalizedIdentifier
 
@@ -233,10 +221,10 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
         let requestedShuffle = effectivePlayShuffled(from: intent, mediaType: mediaType)
 
         if let query = fields.queryText {
-            let fallbackQuery = bestQueryVariant(from: query) ?? query
+            let fallbackQuery = SiriPhraseNormalizer.bestQueryVariant(for: query) ?? query
 
             let artistHintForPayload = fields.artistHint
-            if let index = loadIndex(),
+            if let index = SiriMatchingHelpers.loadIndex(),
                let top = rankCandidates(
                     for: fallbackQuery,
                     mediaType: mediaType,
@@ -245,7 +233,7 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
                )?.first,
                top.score >= Self.payloadResolutionThreshold {
                 logger.debug("payloadIdentifier: resolved fallback payload from index top candidate")
-                return SiriPayloadIdentifier(
+                return SiriPlaybackRequestPayload(
                     kind: top.item.kind,
                     entityID: top.item.id,
                     sourceCompositeKey: top.item.sourceCompositeKey,
@@ -256,7 +244,7 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
             }
 
             logger.debug("payloadIdentifier: building fallback payload from queryLength=\(fallbackQuery.count, privacy: .public)")
-            return SiriPayloadIdentifier(
+            return SiriPlaybackRequestPayload(
                 kind: primaryKindFor(mediaType: mediaType, query: fallbackQuery),
                 entityID: fallbackQuery,
                 sourceCompositeKey: nil,
@@ -273,7 +261,7 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
             let fallbackDisplayName = intent.mediaItems?.first?.title
                 ?? intent.mediaContainer?.title
                 ?? rawIdentifier
-            return SiriPayloadIdentifier(
+            return SiriPlaybackRequestPayload(
                 kind: fallbackKind,
                 entityID: rawIdentifier,
                 sourceCompositeKey: nil,
@@ -286,7 +274,7 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
         return nil
     }
 
-    private func playbackUserActivity(for payload: SiriPayloadIdentifier) -> NSUserActivity? {
+    private func playbackUserActivity(for payload: SiriPlaybackRequestPayload) -> NSUserActivity? {
         guard let userInfo = try? SiriPlaybackActivityCodec.makeUserInfo(payload) else {
             return nil
         }
@@ -309,7 +297,7 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
     ) -> [RankedItem]? {
         let ranked = SiriMediaIndexResolver.rankCandidates(
             for: query,
-            requestedKinds: mediaType == .unknown ? nil : kindsFor(mediaType: mediaType),
+            requestedKinds: mediaType.ensembleSiriKindHint.mediaKind.map { [$0] },
             index: index,
             artistHint: artistHint
         )
@@ -317,27 +305,12 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
         return SiriMatchingHelpers.presented(ranked, index: index)
     }
 
-    private func kindsFor(mediaType: INMediaItemType) -> Set<SiriMediaKind> {
-        switch mediaType {
-        case .song:
-            return [.track]
-        case .album:
-            return [.album]
-        case .artist:
-            return [.artist]
-        case .playlist:
-            return [.playlist]
-        default:
-            return [.track, .album, .artist, .playlist]
-        }
-    }
-
     private func makeMediaItem(
         from ranked: RankedItem,
         artistHint: String? = nil,
         shuffle: Bool? = nil
     ) -> INMediaItem {
-        let payload = SiriPayloadIdentifier(
+        let payload = SiriPlaybackRequestPayload(
             kind: ranked.item.kind,
             entityID: ranked.item.id,
             sourceCompositeKey: ranked.item.sourceCompositeKey,
@@ -363,7 +336,7 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
         )
     }
 
-    private func makeMediaItem(from payload: SiriPayloadIdentifier, fallback: INMediaItem) -> INMediaItem {
+    private func makeMediaItem(from payload: SiriPlaybackRequestPayload, fallback: INMediaItem) -> INMediaItem {
         let identifier: String
         if let data = try? SiriPlaybackActivityCodec.encode(payload) {
             identifier = data.base64EncodedString()
@@ -387,7 +360,7 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
         shuffle: Bool? = nil
     ) -> INMediaItem {
         let fallbackKind = primaryKindFor(mediaType: mediaType, query: query)
-        let payload = SiriPayloadIdentifier(
+        let payload = SiriPlaybackRequestPayload(
             kind: fallbackKind,
             entityID: query,
             sourceCompositeKey: nil,
@@ -412,7 +385,7 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
         )
     }
 
-    private func decodePayloadIdentifier(_ identifier: String) -> SiriPayloadIdentifier? {
+    private func decodePayloadIdentifier(_ identifier: String) -> SiriPlaybackRequestPayload? {
         guard let data = Data(base64Encoded: identifier) else { return nil }
         return try? SiriPlaybackActivityCodec.decode(from: data)
     }
@@ -436,21 +409,7 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
     }
 
     private func primaryKindFor(mediaType: INMediaItemType, query: String? = nil) -> SiriMediaKind {
-        switch mediaType {
-        case .song:
-            return .track
-        case .album:
-            return .album
-        case .artist:
-            return .artist
-        case .playlist:
-            return .playlist
-        default:
-            if let query, let inferred = SiriMediaIndexResolver.kindInferred(from: query) {
-                return inferred
-            }
-            return .track
-        }
+        mediaType.ensembleSiriKindHint.mediaKind ?? query.flatMap(SiriMediaIndexResolver.kindInferred(from:)) ?? .track
     }
 
     private func effectivePlayShuffled(
@@ -515,27 +474,6 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
     }
 
     private func inferMediaType(from query: String) -> INMediaItemType {
-        switch SiriMediaIndexResolver.kindInferred(from: query) {
-        case .playlist:
-            return .playlist
-        case .album:
-            return .album
-        case .artist:
-            return .artist
-        case .track:
-            return .song
-        case nil:
-            return .unknown
-        }
-    }
-
-    private func loadIndex() -> SiriMediaIndex? {
-        SiriMatchingHelpers.loadIndex()
-    }
-
-    private func bestQueryVariant(from raw: String) -> String? {
-        SiriPhraseNormalizer.bestQueryVariant(for: raw)
+        SiriMediaIndexResolver.kindInferred(from: query).map(mediaTypeFor(kind:)) ?? .unknown
     }
 }
-
-// Shared helper types are defined in SiriMatchingHelpers.swift.

@@ -527,7 +527,7 @@ final class SearchViewModelResponseTests: XCTestCase {
             sourceConfiguration: sourceConfiguration
         ).first)
         XCTAssertEqual(
-            SearchViewModel.moodSourceCompositeKeys(from: filteredMood.sourceCompositeKey),
+            Mood.sourceCompositeKeys(from: filteredMood.sourceCompositeKey),
             [Self.plexSourceOne]
         )
     }
@@ -583,7 +583,7 @@ final class SearchViewModelResponseTests: XCTestCase {
         let filteredMood = try XCTUnwrap(filteredMoods.first)
         XCTAssertEqual(filteredMoods.map(\.id), ["mood:ambient"])
         XCTAssertEqual(
-            SearchViewModel.moodSourceCompositeKeys(from: filteredMood.sourceCompositeKey),
+            Mood.sourceCompositeKeys(from: filteredMood.sourceCompositeKey),
             [Self.plexSourceOne]
         )
     }

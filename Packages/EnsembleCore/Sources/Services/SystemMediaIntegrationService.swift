@@ -786,7 +786,7 @@ public final class SystemMediaIntegrationService {
         attributeSet.keywords = spotlightKeywords(for: item)
         attributeSet.domainIdentifier = spotlightDomainIdentifier(for: item.reference)
         attributeSet.thumbnailURL = localArtworkURL(
-            for: item,
+            for: item.reference,
             availableArtworkFilenames: availableArtworkFilenames
         )
         return attributeSet
@@ -1070,25 +1070,6 @@ public final class SystemMediaIntegrationService {
     }
 
     nonisolated static func localArtworkURL(
-        for item: SiriMediaIndexItem,
-        artworkDirectory: URL = ArtworkDownloadManager.artworkDirectory,
-        fileManager: FileManager = .default,
-        availableArtworkFilenames: Set<String>? = nil
-    ) -> URL? {
-        localArtworkURL(
-            cacheKey: item.artworkCacheKey,
-            cacheType: item.artworkCacheType,
-            sourceCompositeKey: item.sourceCompositeKey,
-            artworkPath: item.artworkPath,
-            fallbackKey: item.id,
-            fallbackType: defaultArtworkCacheType(for: item.kind),
-            artworkDirectory: artworkDirectory,
-            fileManager: fileManager,
-            availableArtworkFilenames: availableArtworkFilenames
-        )
-    }
-
-    nonisolated static func localArtworkURL(
         for reference: SystemMediaReference,
         artworkDirectory: URL = ArtworkDownloadManager.artworkDirectory,
         fileManager: FileManager = .default,
@@ -1152,7 +1133,7 @@ public final class SystemMediaIntegrationService {
         sourceCompositeKey: String?,
         artworkPath: String?,
         fallbackKey: String,
-        fallbackType: SiriMediaArtworkCacheType?,
+        fallbackType: SiriMediaArtworkCacheType,
         artworkDirectory: URL,
         fileManager: FileManager,
         availableArtworkFilenames: Set<String>?
@@ -1162,20 +1143,18 @@ public final class SystemMediaIntegrationService {
             candidates.append((cacheKey, cacheType))
         }
 
-        if let pathKey = ratingKey(fromArtworkPath: artworkPath) {
-            let pathType = cacheType ?? fallbackType ?? .album
+        if let pathKey = artworkPath.flatMap(ArtworkLoader.extractRatingKey(from:)) {
+            let pathType = cacheType ?? fallbackType
             candidates.append((pathKey, pathType))
         }
 
-        if let fallbackType {
-            candidates.append((fallbackKey, fallbackType))
-        }
+        candidates.append((fallbackKey, fallbackType))
 
         if let cacheKey {
             candidates.append(contentsOf: artworkFallbackTypes.map { (cacheKey, $0) })
         }
 
-        if let pathKey = ratingKey(fromArtworkPath: artworkPath) {
+        if let pathKey = artworkPath.flatMap(ArtworkLoader.extractRatingKey(from:)) {
             candidates.append(contentsOf: artworkFallbackTypes.map { (pathKey, $0) })
         }
 
@@ -1209,7 +1188,7 @@ public final class SystemMediaIntegrationService {
         .track
     ]
 
-    nonisolated private static func defaultArtworkCacheType(for kind: SiriMediaKind) -> SiriMediaArtworkCacheType? {
+    nonisolated private static func defaultArtworkCacheType(for kind: SiriMediaKind) -> SiriMediaArtworkCacheType {
         switch kind {
         case .track:
             return .album
@@ -1220,17 +1199,6 @@ public final class SystemMediaIntegrationService {
         case .playlist:
             return .playlist
         }
-    }
-
-    nonisolated private static func ratingKey(fromArtworkPath path: String?) -> String? {
-        guard let path else { return nil }
-        let components = path.split(separator: "/")
-        guard components.count >= 3,
-              components[0] == "library",
-              components[1] == "metadata" else {
-            return nil
-        }
-        return String(components[2])
     }
 
     nonisolated private static func cachedArtworkFilenames(

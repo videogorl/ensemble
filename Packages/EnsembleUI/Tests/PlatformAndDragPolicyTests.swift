@@ -16,39 +16,20 @@ final class PlatformAndDragPolicyTests: XCTestCase {
         }
     }
 
-    func testPlatformPolicyKeepsFeatureRulesSeparateFromRenderers() {
-        let phone = EnsemblePlatformFeaturePolicy.resolve(
-            family: .iPhone,
-            usesLargeMiniPlayer: false
-        )
+    func testPlatformPolicySelectsNavigationAndCommands() {
+        let phone = EnsemblePlatformFeaturePolicy.resolve(family: .iPhone)
         XCTAssertEqual(phone.rootNavigationShell, .tabs)
         XCTAssertFalse(phone.usesNativeBrowse)
-        XCTAssertEqual(phone.miniPlayerMenuRenderer, .compactButtons)
-        XCTAssertEqual(phone.nativeTrackListBackend, .compactRows)
-        XCTAssertFalse(phone.usesUtilityCardScaffold)
         XCTAssertTrue(phone.commandPolicy.providesSettingsShortcut)
         XCTAssertTrue(phone.commandPolicy.providesRefreshCommand)
-        XCTAssertFalse(phone.commandPolicy.removesSystemSidebarCommand)
 
-        let iPad = EnsemblePlatformFeaturePolicy.resolve(
-            family: .iPad,
-            usesLargeMiniPlayer: true
-        )
+        let iPad = EnsemblePlatformFeaturePolicy.resolve(family: .iPad)
         XCTAssertEqual(iPad.rootNavigationShell, .nativeBrowse)
         XCTAssertTrue(iPad.usesNativeBrowse)
-        XCTAssertEqual(iPad.miniPlayerMenuRenderer, .popover)
-        XCTAssertEqual(iPad.nativeTrackListBackend, .uiKitTable)
 
-        let mac = EnsemblePlatformFeaturePolicy.resolve(
-            family: .macOS,
-            usesLargeMiniPlayer: true
-        )
+        let mac = EnsemblePlatformFeaturePolicy.resolve(family: .macOS)
         XCTAssertEqual(mac.rootNavigationShell, .nativeBrowse)
         XCTAssertTrue(mac.usesNativeBrowse)
-        XCTAssertEqual(mac.miniPlayerMenuRenderer, .appKitMenu)
-        XCTAssertEqual(mac.nativeTrackListBackend, .appKitTable)
-        XCTAssertTrue(mac.usesUtilityCardScaffold)
-        XCTAssertTrue(mac.commandPolicy.removesSystemSidebarCommand)
         XCTAssertTrue(mac.commandPolicy.providesPlaybackCommandMenu)
     }
 

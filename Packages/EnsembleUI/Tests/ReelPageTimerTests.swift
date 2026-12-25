@@ -12,8 +12,4 @@ final class ReelPageTimerTests: XCTestCase {
         timer.reset()
         XCTAssertEqual(timer.progress, 0)
     }
-
-    func testAPageLastsEightSeconds() {
-        XCTAssertEqual(ReelPageTimer.pageDuration, 8)
-    }
 }

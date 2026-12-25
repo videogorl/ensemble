@@ -93,27 +93,6 @@ public final class SiriPlaybackCoordinator {
         self.hiddenMediaStore = hiddenMediaStore ?? .shared
     }
 
-    /// Decodes and executes a Siri payload routed through NSUserActivity.
-    @discardableResult
-    public func handle(userActivity: NSUserActivity) async -> Bool {
-        EnsembleLogger.debug("Siri playback coordinator received activity type: \(userActivity.activityType)")
-        guard userActivity.activityType == SiriPlaybackActivityCodec.activityType,
-              let payload = SiriPlaybackActivityCodec.payload(from: userActivity.userInfo)
-        else {
-            EnsembleLogger.debug("Siri playback coordinator rejected activity (type/payload mismatch)")
-            return false
-        }
-
-        do {
-            EnsembleLogger.debug("Siri playback coordinator executing payload kind=\(payload.kind.rawValue), entity=\(payload.entityID)")
-            try await execute(payload: payload)
-            return true
-        } catch {
-            EnsembleLogger.debug("Siri playback handling failed: \(error.localizedDescription)")
-            return false
-        }
-    }
-
     /// Executes a versioned Siri payload by media kind.
     public func execute(payload: SiriPlaybackRequestPayload) async throws {
         guard payload.schemaVersion == SiriPlaybackRequestPayload.currentSchemaVersion else {
@@ -149,11 +128,6 @@ public final class SiriPlaybackCoordinator {
 
     /// Plays the best match for a name Siri gave no kind for, across songs, albums, artists and playlists among visible
     /// items only, ranked by the resolver the extension ranks with when the index is current (artist hint included).
-    public func executePlayUnspecifiedKind(request: SiriPlaybackRequest) async throws {
-        let (kind, resolvedRequest) = try await bestUnspecifiedKindMatch(for: request)
-        try await play(kind, request: resolvedRequest)
-    }
-
     private func bestUnspecifiedKindMatch(
         for request: SiriPlaybackRequest
     ) async throws -> (SiriMediaKind, SiriPlaybackRequest) {
@@ -174,26 +148,6 @@ public final class SiriPlaybackCoordinator {
             entityID: top.id, sourceCompositeKey: top.sourceCompositeKey, displayName: top.displayName,
             artistHint: request.artistHint, shuffle: request.shuffle
         ))
-    }
-
-    /// Resolves and plays a single track.
-    public func executePlayTrack(request: SiriPlaybackRequest) async throws {
-        try await play(.track, request: request)
-    }
-
-    /// Resolves an album and queues all playable tracks from track 1.
-    public func executePlayAlbum(request: SiriPlaybackRequest) async throws {
-        try await play(.album, request: request)
-    }
-
-    /// Resolves an artist and queues all playable tracks in shuffled order.
-    public func executePlayArtist(request: SiriPlaybackRequest) async throws {
-        try await play(.artist, request: request)
-    }
-
-    /// Resolves a playlist and queues tracks using saved playlist ordering.
-    public func executePlayPlaylist(request: SiriPlaybackRequest) async throws {
-        try await play(.playlist, request: request)
     }
 
     /// Adds a track, album, artist or playlist after the current item or at the end of the queue.
@@ -429,7 +383,7 @@ public final class SiriPlaybackCoordinator {
         let playlistBodies: [(playlist: Playlist, items: [PlaylistItem])]
     }
 
-    private func play(_ kind: SiriMediaKind, request: SiriPlaybackRequest) async throws {
+    func play(_ kind: SiriMediaKind, request: SiriPlaybackRequest) async throws {
         let media = try await resolveMedia(kind: kind, request: request, mergesSamePlaylists: true)
         try Task.checkCancellation()
         if kind == .track, let track = media.tracks.first {
@@ -502,7 +456,7 @@ public final class SiriPlaybackCoordinator {
                 throw SiriPlaybackCoordinatorError.mediaNotFound(.album)
             }
             tracks = try await playableTracksForAlbum(
-                album: album, request: request, enabledSourceKeys: enabledSourceKeys
+                album: album, enabledSourceKeys: enabledSourceKeys
             )
             context = playbackContext(
                 kind: .album,
@@ -516,7 +470,7 @@ public final class SiriPlaybackCoordinator {
                 throw SiriPlaybackCoordinatorError.mediaNotFound(.artist)
             }
             tracks = try await playableTracksForArtist(
-                artist: artist, request: request, enabledSourceKeys: enabledSourceKeys
+                artist: artist, enabledSourceKeys: enabledSourceKeys
             )
             context = playbackContext(
                 kind: .artist,
@@ -526,7 +480,7 @@ public final class SiriPlaybackCoordinator {
                 secondaryText: nil
             )
         case .playlist:
-            let playlistSourceKeys = playlistSearchSourceKeys(from: enabledSourceKeys)
+            let playlistSourceKeys = SystemMediaSourceScope.playlistSourceKeys(forEnabledLibraryKeys: enabledSourceKeys)
             guard let playlist = try await resolvePlaylist(
                 request: request,
                 playlistSearchSourceKeys: playlistSourceKeys
@@ -637,7 +591,7 @@ public final class SiriPlaybackCoordinator {
             return direct
         }
 
-        guard let displayName = bestQueryVariant(for: request.displayName) else {
+        guard let displayName = SiriPhraseNormalizer.bestQueryVariant(for: request.displayName) else {
             return nil
         }
 
@@ -671,7 +625,7 @@ public final class SiriPlaybackCoordinator {
 
         // The title lookup compares raw text, so punctuation ("Kim & Jessie") can miss it. Score normalised titles
         // across the whole library in bounded batches, keeping only the near matches, then load only the winner.
-        let queryVariants = normalizedQueryVariants(for: request.displayName)
+        let queryVariants = SiriPhraseNormalizer.queryVariants(for: request.displayName)
         guard !queryVariants.isEmpty else { return nil }
         let stubs = try await libraryRepository.mapTracks(forSources: enabledSourceKeys, batchSize: 500) { track -> TrackStub? in
             guard
@@ -769,7 +723,7 @@ public final class SiriPlaybackCoordinator {
             return direct
         }
 
-        guard let displayName = bestQueryVariant(for: request.displayName) else {
+        guard let displayName = SiriPhraseNormalizer.bestQueryVariant(for: request.displayName) else {
             return nil
         }
 
@@ -840,7 +794,7 @@ public final class SiriPlaybackCoordinator {
             return direct
         }
 
-        guard let displayName = bestQueryVariant(for: request.displayName) else {
+        guard let displayName = SiriPhraseNormalizer.bestQueryVariant(for: request.displayName) else {
             return nil
         }
 
@@ -907,7 +861,7 @@ public final class SiriPlaybackCoordinator {
             return favorites
         }
 
-        guard let displayName = bestQueryVariant(for: request.displayName) else {
+        guard let displayName = SiriPhraseNormalizer.bestQueryVariant(for: request.displayName) else {
             return nil
         }
 
@@ -1013,11 +967,12 @@ public final class SiriPlaybackCoordinator {
         _ playlists: [CDPlaylist],
         displayName: String
     ) -> [CDPlaylist] {
-        guard let normalizedDisplayName = normalize(displayName), !normalizedDisplayName.isEmpty else {
+        let normalizedDisplayName = SiriPhraseNormalizer.basic(displayName)
+        guard !normalizedDisplayName.isEmpty else {
             return playlists
         }
         let (exact, rest) = playlists.reduce(into: ([CDPlaylist](), [CDPlaylist]())) { result, playlist in
-            if normalize(playlist.title) == normalizedDisplayName {
+            if SiriPhraseNormalizer.basic(playlist.title) == normalizedDisplayName {
                 result.0.append(playlist)
             } else {
                 result.1.append(playlist)
@@ -1030,21 +985,20 @@ public final class SiriPlaybackCoordinator {
         request: SiriPlaybackRequest,
         playlistSearchSourceKeys: Set<String>
     ) async throws -> CDPlaylist? {
-        guard let displayName = bestQueryVariant(for: request.displayName) else { return nil }
-        guard let normalizedDisplayName = normalize(displayName),
-              Self.favoritesPlaylistNames.contains(normalizedDisplayName) else { return nil }
+        guard let displayName = SiriPhraseNormalizer.bestQueryVariant(for: request.displayName) else { return nil }
+        let normalizedDisplayName = SiriPhraseNormalizer.basic(displayName)
+        guard Self.favoritesPlaylistNames.contains(normalizedDisplayName) else { return nil }
 
         return try await playlistRepository.fetchPlaylists().first {
             $0.isSmart &&
                 playlistSearchSourceKeys.contains($0.sourceCompositeKey ?? "") &&
                 sourceMatches(requestSource: request.sourceCompositeKey, candidateSource: $0.sourceCompositeKey) &&
-                Self.favoritesPlaylistNames.contains(normalize($0.title) ?? "")
+                Self.favoritesPlaylistNames.contains(SiriPhraseNormalizer.basic($0.title))
         }
     }
 
     private func playableTracksForAlbum(
         album: CDAlbum,
-        request: SiriPlaybackRequest,
         enabledSourceKeys: Set<String>
     ) async throws -> [Track] {
         guard let sourceKey = album.sourceCompositeKey,
@@ -1059,7 +1013,6 @@ public final class SiriPlaybackCoordinator {
 
     private func playableTracksForArtist(
         artist: CDArtist,
-        request: SiriPlaybackRequest,
         enabledSourceKeys: Set<String>
     ) async throws -> [Track] {
         guard let sourceKey = artist.sourceCompositeKey,
@@ -1131,13 +1084,13 @@ public final class SiriPlaybackCoordinator {
         let pool = requestSource == nil ? candidates : scopedCandidates
         guard !pool.isEmpty else { return nil }
 
-        let normalizedDisplayNameVariants = normalizedQueryVariants(for: requestDisplayName)
+        let normalizedDisplayNameVariants = SiriPhraseNormalizer.queryVariants(for: requestDisplayName)
         let sorted = pool.sorted { lhs, rhs in
-            let lhsName = normalize(name(lhs)) ?? ""
-            let rhsName = normalize(name(rhs)) ?? ""
+            let lhsName = SiriPhraseNormalizer.basic(name(lhs))
+            let rhsName = SiriPhraseNormalizer.basic(name(rhs))
 
-            let lhsScore = matchScore(queries: normalizedDisplayNameVariants, candidate: lhsName)
-            let rhsScore = matchScore(queries: normalizedDisplayNameVariants, candidate: rhsName)
+            let lhsScore = SiriMatchScorer.scoreMatch(queries: normalizedDisplayNameVariants, candidate: lhsName)
+            let rhsScore = SiriMatchScorer.scoreMatch(queries: normalizedDisplayNameVariants, candidate: rhsName)
             if lhsScore != rhsScore {
                 return lhsScore > rhsScore
             }
@@ -1167,7 +1120,7 @@ public final class SiriPlaybackCoordinator {
         name: (T) -> String,
         source: (T) -> String?
     ) -> [T] {
-        let queryVariants = normalizedQueryVariants(for: request.displayName)
+        let queryVariants = SiriPhraseNormalizer.queryVariants(for: request.displayName)
         guard !queryVariants.isEmpty else { return [] }
 
         let scoredCandidates: [(candidate: T, score: Double)] = candidates.compactMap { candidate in
@@ -1178,8 +1131,8 @@ public final class SiriPlaybackCoordinator {
                 return nil
             }
 
-            let candidateName = normalize(name(candidate)) ?? ""
-            let score = matchScore(queries: queryVariants, candidate: candidateName)
+            let candidateName = SiriPhraseNormalizer.basic(name(candidate))
+            let score = SiriMatchScorer.scoreMatch(queries: queryVariants, candidate: candidateName)
             guard score >= 0.66 else { return nil }
             return (candidate, score)
         }
@@ -1189,38 +1142,11 @@ public final class SiriPlaybackCoordinator {
                 if lhs.score != rhs.score {
                     return lhs.score > rhs.score
                 }
-                let lhsName = normalize(name(lhs.candidate)) ?? ""
-                let rhsName = normalize(name(rhs.candidate)) ?? ""
+                let lhsName = SiriPhraseNormalizer.basic(name(lhs.candidate))
+                let rhsName = SiriPhraseNormalizer.basic(name(rhs.candidate))
                 return lhsName.localizedCaseInsensitiveCompare(rhsName) == .orderedAscending
             }
             .map(\.candidate)
     }
 
-    private func normalize(_ value: String?) -> String? {
-        SiriPhraseNormalizer.basic(value)
-    }
-
-    private func normalizedQueryVariants(for value: String?) -> [String] {
-        SiriPhraseNormalizer.queryVariants(for: value)
-    }
-
-    private func bestQueryVariant(for value: String?) -> String? {
-        SiriPhraseNormalizer.bestQueryVariant(for: value)
-    }
-
-    private func matchScore(queries: [String], candidate: String) -> Double {
-        SiriMatchScorer.scoreMatch(queries: queries, candidate: candidate)
-    }
-
-    private func playlistSearchSourceKeys(from enabledLibrarySourceKeys: Set<String>) -> Set<String> {
-        var keys = enabledLibrarySourceKeys
-
-        for libraryKey in enabledLibrarySourceKeys {
-            if let serverKey = MediaSourceIdentity.serverSourceKey(from: libraryKey) {
-                keys.insert(serverKey)
-            }
-        }
-
-        return keys
-    }
 }

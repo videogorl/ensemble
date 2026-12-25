@@ -48,38 +48,7 @@ final class WatchSessionModel: NSObject, ObservableObject {
     override init() {
         super.init()
         activate()
-        #if DEBUG
-        startAutomationPhoneTicks()
-        #endif
     }
-
-    #if DEBUG
-    private var automationTickTimer: Timer?
-
-    /// `-EnsembleAutomationPhoneTicks YES`: applies a playing iPhone snapshot every second, as a paired iPhone
-    /// does while it plays, so a simulator can show what those updates cost.
-    private func startAutomationPhoneTicks() {
-        guard UserDefaults.standard.bool(forKey: "EnsembleAutomationPhoneTicks") else { return }
-        var tick = 0.0
-        automationTickTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                tick += 1
-                self.apply(WatchCompanionSessionSnapshot(
-                    currentTrack: WatchCompanionTrackSnapshot(
-                        id: "automation", sourceKey: nil, title: "Automation Tick", artistName: "Probe",
-                        albumTitle: nil, artworkData: nil
-                    ),
-                    playbackState: .playing, playbackError: nil, currentTime: tick, duration: 600,
-                    currentQueueIndex: 0, queueCount: 1, isShuffleEnabled: false, repeatMode: .off,
-                    updatedAt: Date(), supportsCollections: true
-                ))
-                self.updateSystemNowPlayingProxy()
-                self.statusMessage = "Connected to iPhone"
-            }
-        }
-    }
-    #endif
 
     var isPlaying: Bool {
         snapshot?.playbackState.isPlaying ?? false
@@ -95,37 +64,8 @@ final class WatchSessionModel: NSObject, ObservableObject {
         isReachable && isPlaying
     }
 
-    var currentTrackTitle: String {
-        snapshot?.currentTrack?.title ?? "Not Playing"
-    }
-
-    var currentTrackSubtitle: String {
-        let artist = snapshot?.currentTrack?.artistName
-        let album = snapshot?.currentTrack?.albumTitle
-
-        switch (artist?.isEmpty == false ? artist : nil, album?.isEmpty == false ? album : nil) {
-        case let (.some(artist), .some(album)):
-            return "\(artist) - \(album)"
-        case let (.some(artist), nil):
-            return artist
-        case let (nil, .some(album)):
-            return album
-        case (nil, nil):
-            return statusMessage
-        }
-    }
-
     var progress: Double {
         snapshot?.progress ?? 0
-    }
-
-    var elapsedText: String {
-        formatTime(snapshot?.currentTime ?? 0)
-    }
-
-    var remainingText: String {
-        guard let snapshot else { return "-0:00" }
-        return "-" + formatTime(max(0, snapshot.duration - snapshot.currentTime))
     }
 
     var shouldConfirmQueueReplacement: Bool {
@@ -273,7 +213,6 @@ final class WatchSessionModel: NSObject, ObservableObject {
 
     func send(
         _ kind: WatchCompanionCommandKind,
-        time: TimeInterval? = nil,
         itemID: String? = nil,
         itemSourceKey: String? = nil,
         itemPlaylistItemID: String? = nil,
@@ -318,7 +257,6 @@ final class WatchSessionModel: NSObject, ObservableObject {
 
         let command = WatchCompanionCommand(
             kind: kind,
-            time: time,
             itemID: itemID,
             itemSourceKey: itemSourceKey,
             itemPlaylistItemID: itemPlaylistItemID,
@@ -528,11 +466,6 @@ final class WatchSessionModel: NSObject, ObservableObject {
             isQueueProtected: incoming.isQueueProtected,
             supportsCollections: incoming.supportsCollections
         )
-    }
-
-    private func formatTime(_ time: TimeInterval) -> String {
-        let totalSeconds = max(0, Int(time))
-        return String(format: "%d:%02d", totalSeconds / 60, totalSeconds % 60)
     }
 
     private func configureSystemRemoteCommands() {

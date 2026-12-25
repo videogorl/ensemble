@@ -59,10 +59,6 @@ public struct PlexEndpointDescriptor: Codable, Sendable, Equatable, Hashable, Id
         if !secure && local { return .localInsecure }
         return .remoteInsecure
     }
-
-    public var safeHostDescription: String {
-        host ?? "unknown-host"
-    }
 }
 
 /// Result of ordering/filtering endpoint candidates for probing.
@@ -205,33 +201,6 @@ public struct ConnectionSelectionResult: Sendable, Equatable {
 
     private static func millisecondsDescription(_ duration: TimeInterval) -> String {
         String(Int((duration * 1000).rounded()))
-    }
-}
-
-public struct ConnectionRefreshResult: Sendable, Equatable {
-    public enum RefreshOutcome: String, Sendable, Equatable {
-        case unchanged
-        case switched
-    }
-
-    public let outcome: RefreshOutcome
-    public let selectedEndpoint: PlexEndpointDescriptor
-    public let probeCount: Int
-    public let skippedInsecureCount: Int
-    public let reusedPreferredPath: Bool
-
-    public init(
-        outcome: RefreshOutcome,
-        selectedEndpoint: PlexEndpointDescriptor,
-        probeCount: Int,
-        skippedInsecureCount: Int,
-        reusedPreferredPath: Bool
-    ) {
-        self.outcome = outcome
-        self.selectedEndpoint = selectedEndpoint
-        self.probeCount = probeCount
-        self.skippedInsecureCount = skippedInsecureCount
-        self.reusedPreferredPath = reusedPreferredPath
     }
 }
 

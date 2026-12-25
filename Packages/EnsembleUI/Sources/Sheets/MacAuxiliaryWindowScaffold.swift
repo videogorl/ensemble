@@ -1,7 +1,4 @@
 import SwiftUI
-#if os(macOS)
-import AppKit
-#endif
 
 /// Native macOS auxiliary window shell for Profile, Downloads, and similar tools.
 public struct MacAuxiliaryWindowScaffold<Content: View>: View {
@@ -18,7 +15,7 @@ public struct MacAuxiliaryWindowScaffold<Content: View>: View {
 
     public var body: some View {
         ZStack(alignment: .top) {
-            windowBackground
+            EnsembleScaffold.AuxiliaryWindow.backgroundColor
                 .ignoresSafeArea()
             content
                 .frame(maxWidth: configuration.maxWidth, maxHeight: .infinity, alignment: .top)
@@ -31,9 +28,5 @@ public struct MacAuxiliaryWindowScaffold<Content: View>: View {
             idealHeight: configuration.idealHeight,
             alignment: .top
         )
-    }
-
-    private var windowBackground: Color {
-        EnsembleScaffold.AuxiliaryWindow.backgroundColor
     }
 }

@@ -398,7 +398,7 @@ public final class SyncCoordinator {
                     if let lastSyncDate {
                         return await self.syncIncrementalSource(
                             registration, source: source, lastSyncDate: lastSyncDate,
-                            shouldSyncPlaylists: shouldSyncPlaylists, logTimings: false, cacheArtworkAfterSync: false,
+                            shouldSyncPlaylists: shouldSyncPlaylists, cacheArtworkAfterSync: false,
                             libraryCommitted: libraryCommitted, playlistsCommitted: playlistsCommitted
                         )
                     }
@@ -561,7 +561,6 @@ public final class SyncCoordinator {
         self.lastPlaylistTarget = Self.loadLastPlaylistTarget()
 
         applyNetworkState(networkMonitor.networkState)
-        // Observe network state changes
         setupNetworkMonitoring()
         enabledServerRevisions = serverRevisionsForHealthChecks()
         setupSourceConfigurationMonitoring()
@@ -610,7 +609,6 @@ public final class SyncCoordinator {
 
                     syncProviders[sourceId.compositeKey] = provider
 
-                    // Initialize status with last sync timestamp if available
                     if sourceStatuses[sourceId] == nil {
                         Task {
                             let syncStatus: MusicSourceStatus.SyncStatus
@@ -841,7 +839,6 @@ public final class SyncCoordinator {
         return date
     }
 
-    /// Sync all enabled sources
     public func syncAll() async {
         let registrations = configuredSourceProviderRegistrations
         await syncAll(registrations: registrations)
@@ -1114,7 +1111,7 @@ public final class SyncCoordinator {
 
         if let createdPlaylist = try await provider.capability.createPlaylist(title: trimmed, tracks: compatible) {
             try await persistCreatedPlaylist(createdPlaylist, tracks: compatible)
-            persistLastPlaylistTarget(from: createdPlaylist)
+            rememberLastPlaylistTarget(createdPlaylist)
         }
         Task { [weak self] in
             await self?.refreshPlaylistsAfterMutation(sourceKey: serverSourceKey, requiredTracks: compatible)
@@ -1180,7 +1177,7 @@ public final class SyncCoordinator {
         guard !compatible.isEmpty else { throw PlaylistMutationError.emptySelection }
 
         let added = try await provider.capability.addTracks(compatible, to: playlist.id)
-        persistLastPlaylistTarget(from: playlist)
+        rememberLastPlaylistTarget(playlist)
         let minimumTrackCount = (try? await persistOptimisticPlaylistAdd(compatible, playlist: playlist))
             ?? playlist.trackCount + added
         if let registration = persistenceOperation.work.first(where: {
@@ -1676,7 +1673,7 @@ public final class SyncCoordinator {
     }
 
     private func invalidatePlexReconciliationCursors() async {
-        guard let syncCursorRepository else { return }
+        guard syncCursorRepository != nil else { return }
 
         for provider in syncProviders.values where provider.sourceIdentifier.type == .plex {
             do {
@@ -1784,17 +1781,11 @@ public final class SyncCoordinator {
     ///   - track: The track to stream
     ///   - quality: Streaming quality preference (default: original)
     public func getStreamURL(for track: Track, quality: StreamingQuality = .original) async throws -> StreamResolution {
-        EnsembleLogger.debug("🔍 Getting stream URL for track: \(track.title) [quality: \(quality.rawValue)]")
-        EnsembleLogger.debug("🔍 Track sourceKey: \(track.sourceCompositeKey ?? "nil")")
-        EnsembleLogger.debug("🔍 Track streamKey: \(track.streamKey ?? "nil")")
-        EnsembleLogger.debug("🔍 Available providers: \(syncProviders.keys.joined(separator: ", "))")
-
-        let (provider, resolution) = try await resolveTrackCapability(
+        let provider = try await resolveTrackCapability(
             for: track,
             capability: "streaming",
             as: MusicSourcePlaybackResolving.self
         )
-        logStreamProviderResolution(resolution)
         return try await provider.getStreamURL(
             for: track.id,
             trackStreamKey: track.streamKey,
@@ -1814,7 +1805,7 @@ public final class SyncCoordinator {
         startTime: TimeInterval = 0,
         forceTranscode: Bool = false
     ) async throws -> StreamDecision {
-        let (provider, _) = try await resolveTrackCapability(
+        let provider = try await resolveTrackCapability(
             for: track,
             capability: "streaming",
             as: MusicSourceTwoPhasePlaybackResolving.self
@@ -1834,7 +1825,7 @@ public final class SyncCoordinator {
     /// This is a lightweight operation (no network calls) using the canonical client's
     /// current endpoint and credentials.
     public func assembleStreamResolution(for track: Track, from decision: StreamDecision) async throws -> StreamResolution {
-        let (provider, _) = try await resolveTrackCapability(
+        let provider = try await resolveTrackCapability(
             for: track,
             capability: "streaming",
             as: MusicSourceTwoPhasePlaybackResolving.self
@@ -1846,7 +1837,7 @@ public final class SyncCoordinator {
     /// Routes through the provider's dedicated download path which avoids the unnecessary
     /// HTTP roundtrip that the streaming path requires for AVPlayer session warmup.
     public func getDownloadURL(for track: Track, quality: StreamingQuality = .original) async throws -> URL {
-        let (provider, _) = try await resolveTrackCapability(
+        let provider = try await resolveTrackCapability(
             for: track,
             capability: "downloads",
             as: MusicSourceTwoPhasePlaybackResolving.self
@@ -1959,11 +1950,6 @@ public final class SyncCoordinator {
     ///   - track: The currently playing track
     ///   - state: Playback state ("playing", "paused", or "stopped")
     ///   - time: Current playback time in seconds
-    public func reportTimeline(track: Track, state: String, time: TimeInterval) async {
-        try? await reportTimelineThrowing(track: track, state: state, time: time)
-    }
-
-    /// Throwing variant of reportTimeline that propagates errors to the caller.
     /// Used by PlaybackService for failure-aware backoff during offline periods.
     public func reportTimelineThrowing(track: Track, state: String, time: TimeInterval) async throws {
         guard let provider = providerResolver.resolve(sourceKey: track.sourceCompositeKey, allowServerScope: false)?.provider
@@ -1996,7 +1982,6 @@ public final class SyncCoordinator {
         try await provider.scrobble(ratingKey: track.id)
     }
 
-    /// Get tracks for an album from the music source
     public func getAlbumTracks(albumId: String, sourceKey: String) async throws -> [Track] {
         let detailProvider = try providerResolver.requireCapability(
             sourceKey: sourceKey,
@@ -2071,7 +2056,6 @@ public final class SyncCoordinator {
         return (artistName, requests)
     }
 
-    /// Get albums for an artist from the music source
     public func getArtistAlbums(artistId: String, sourceKey: String) async throws -> [Album] {
         let detailProvider = try providerResolver.requireCapability(
             sourceKey: sourceKey,
@@ -2081,7 +2065,6 @@ public final class SyncCoordinator {
         return try await detailProvider.getArtistAlbums(artistKey: artistId)
     }
 
-    /// Get all tracks for an artist from the music source
     public func getArtistTracks(artistId: String, sourceKey: String) async throws -> [Track] {
         let detailProvider = try providerResolver.requireCapability(
             sourceKey: sourceKey,
@@ -2165,7 +2148,6 @@ public final class SyncCoordinator {
 
         if sourceId.type == .appleMusic {
             Playlist.clearAppleMusicPlaylistCapabilityCache()
-            HomeHubLoader.removeFailedHubKey(forSourceCompositeKey: sourceId.compositeKey)
             clearLastPlaylistTargets(forServerSourceKey: sourceId.compositeKey)
         }
 
@@ -2188,7 +2170,6 @@ public final class SyncCoordinator {
                 return true
             }
 
-            // Remove from status tracking
             sourceStatuses.removeValue(forKey: sourceId)
 
             emit(.sourceCleanedUp(sourceKey: sourceId.compositeKey))
@@ -2313,7 +2294,6 @@ public final class SyncCoordinator {
                 return
             }
 
-            // Delete cached playlist artwork files
             if !playlistKeys.isEmpty {
                 artworkDownloadManager.deleteArtwork(
                     forRatingKeys: playlistKeys,
@@ -2539,7 +2519,7 @@ public final class SyncCoordinator {
         for track: Track,
         capability: String,
         as _: Capability.Type
-    ) async throws -> (Capability, SyncProviderResolver.ProviderResolution) {
+    ) async throws -> Capability {
         guard let sourceKey = resolvedTrackSourceCompositeKey(for: track) else {
             throw MusicSourceRoutingError.invalidSourceKey(track.sourceCompositeKey)
         }
@@ -2548,40 +2528,7 @@ public final class SyncCoordinator {
             name: capability,
             as: Capability.self
         )
-        let resolvedSourceKey = match.provider.sourceIdentifier.compositeKey
-        return (
-            match.capability,
-            SyncProviderResolver.ProviderResolution(
-                sourceKey: resolvedSourceKey,
-                provider: match.provider,
-                usedServerScope: resolvedSourceKey != sourceKey
-            )
-        )
-    }
-
-    private func logStreamProviderResolution(_ resolution: SyncProviderResolver.ProviderResolution) {
-        guard !resolution.usedServerScope else {
-            EnsembleLogger.debug("🔍 Using provider for server-scoped source")
-            return
-        }
-
-        guard let sourceKey = resolution.sourceKey else {
-            EnsembleLogger.debug("🔍 Using provider without source key")
-            return
-        }
-
-        guard let identity = MediaSourceIdentity.parse(sourceKey),
-              let libraryId = identity.libraryId else {
-            EnsembleLogger.debug("🔍 Using provider for sourceKey: \(sourceKey)")
-            return
-        }
-
-        if let account = accountManager.plexAccounts.first(where: { $0.id == identity.accountId }),
-           let server = account.servers.first(where: { $0.id == identity.serverId }) {
-            EnsembleLogger.debug("🔍 Using provider for server: \(server.name) (ID: \(identity.serverId), Library: \(libraryId))")
-        } else {
-            EnsembleLogger.debug("🔍 Using provider for sourceKey: \(sourceKey)")
-        }
+        return match.capability
     }
 
     /// Refresh playlists for a specific server after a mutation so CoreData stays in sync.
@@ -2624,7 +2571,7 @@ public final class SyncCoordinator {
         }
     }
 
-    private func persistLastPlaylistTarget(from playlist: Playlist) {
+    public func rememberLastPlaylistTarget(_ playlist: Playlist) {
         let previousTarget = lastServerPlaylistTarget(forServerSourceKey: playlist.sourceCompositeKey)
         let title = playlist.title.isEmpty && previousTarget?.id == playlist.id
             ? previousTarget?.title ?? ""
@@ -2640,10 +2587,6 @@ public final class SyncCoordinator {
         }
         Self.saveLastPlaylistTarget(target)
         lastPlaylistTarget = target
-    }
-
-    public func rememberLastPlaylistTarget(_ playlist: Playlist) {
-        persistLastPlaylistTarget(from: playlist)
     }
 
     /// Keeps the "Add to <playlist>" quick action's name in step with a rename of its playlist.
@@ -2671,10 +2614,7 @@ public final class SyncCoordinator {
            lastPlaylistTarget.id == deletedPlaylist.id,
            lastPlaylistTarget.sourceCompositeKey == deletedSourceKey {
             self.lastPlaylistTarget = nil
-            let defaults = UserDefaults.standard
-            defaults.removeObject(forKey: Self.lastPlaylistIdKey)
-            defaults.removeObject(forKey: Self.lastPlaylistTitleKey)
-            defaults.removeObject(forKey: Self.lastPlaylistSourceKey)
+            Self.saveLastPlaylistTarget(nil)
         }
     }
 
@@ -2685,10 +2625,7 @@ public final class SyncCoordinator {
         if let lastPlaylistTarget,
            lastPlaylistTarget.sourceCompositeKey == serverSourceKey {
             self.lastPlaylistTarget = nil
-            let defaults = UserDefaults.standard
-            defaults.removeObject(forKey: Self.lastPlaylistIdKey)
-            defaults.removeObject(forKey: Self.lastPlaylistTitleKey)
-            defaults.removeObject(forKey: Self.lastPlaylistSourceKey)
+            Self.saveLastPlaylistTarget(nil)
         }
     }
 
@@ -2721,23 +2658,20 @@ public final class SyncCoordinator {
         }
 
         lastPlaylistTarget = target
-        let defaults = UserDefaults.standard
-        if let target {
-            defaults.set(target.id, forKey: Self.lastPlaylistIdKey)
-            defaults.set(target.title, forKey: Self.lastPlaylistTitleKey)
-            defaults.set(target.sourceCompositeKey, forKey: Self.lastPlaylistSourceKey)
-        } else {
-            defaults.removeObject(forKey: Self.lastPlaylistIdKey)
-            defaults.removeObject(forKey: Self.lastPlaylistTitleKey)
-            defaults.removeObject(forKey: Self.lastPlaylistSourceKey)
-        }
+        Self.saveLastPlaylistTarget(target)
     }
 
-    private static func saveLastPlaylistTarget(_ target: LastPlaylistTarget) {
+    private static func saveLastPlaylistTarget(_ target: LastPlaylistTarget?) {
         let defaults = UserDefaults.standard
-        defaults.set(target.id, forKey: lastPlaylistIdKey)
-        defaults.set(target.title, forKey: lastPlaylistTitleKey)
-        defaults.set(target.sourceCompositeKey, forKey: lastPlaylistSourceKey)
+        if let target {
+            defaults.set(target.id, forKey: lastPlaylistIdKey)
+            defaults.set(target.title, forKey: lastPlaylistTitleKey)
+            defaults.set(target.sourceCompositeKey, forKey: lastPlaylistSourceKey)
+        } else {
+            defaults.removeObject(forKey: lastPlaylistIdKey)
+            defaults.removeObject(forKey: lastPlaylistTitleKey)
+            defaults.removeObject(forKey: lastPlaylistSourceKey)
+        }
     }
 
     private static func loadLastPlaylistTarget() -> LastPlaylistTarget? {
@@ -2772,7 +2706,6 @@ public final class SyncCoordinator {
     
     // MARK: - Network Monitoring
     
-    /// Set up observation of network state changes
     private func setupNetworkMonitoring() {
         subscriptions.append(networkMonitor.snapshots().dropFirst().observe(self) { coordinator, snapshot in
             Task { await coordinator.handleObservedNetworkState(snapshot.state) }
@@ -3015,12 +2948,12 @@ public final class SyncCoordinator {
     }
 
     internal func awaitHealthRefreshForTesting() async {
-        await refreshOrchestrator.awaitHealthRefreshForTesting()
+        await refreshOrchestrator.waitForActiveHealthRefresh()
     }
 
     internal func awaitSourceConfigurationHealthRefreshForTesting() async {
         await Task.yield()
-        await refreshOrchestrator.awaitHealthRefreshForTesting()
+        await refreshOrchestrator.waitForActiveHealthRefresh()
     }
 
     internal func setLastHealthRefreshForTesting(_ date: Date?) {
@@ -3064,7 +2997,6 @@ public final class SyncCoordinator {
         await readiness.value
     }
 
-    /// Update source statuses with current connection states from health checker
     private func updateSourceConnectionStates() {
         for account in accountManager.plexAccounts {
             for server in account.servers {
@@ -3076,24 +3008,15 @@ public final class SyncCoordinator {
                         libraryId: library.key
                     )
                     
-                    // Get connection state from health checker
                     let connectionState = serverHealthChecker.getServerState(
                         accountId: account.id,
                         serverId: server.id
                     )
                     
-                    // Update status preserving sync state
-                    if let currentStatus = sourceStatuses[sourceId] {
-                        sourceStatuses[sourceId] = MusicSourceStatus(
-                            syncStatus: currentStatus.syncStatus,
-                            connectionState: connectionState
-                        )
-                    } else {
-                        sourceStatuses[sourceId] = MusicSourceStatus(
-                            syncStatus: .idle,
-                            connectionState: connectionState
-                        )
-                    }
+                    sourceStatuses[sourceId] = MusicSourceStatus(
+                        syncStatus: sourceStatuses[sourceId]?.syncStatus ?? .idle,
+                        connectionState: connectionState
+                    )
                 }
             }
         }
@@ -3213,10 +3136,6 @@ public final class SyncCoordinator {
 
     /// Trigger an incremental sync for a specific library section.
     /// Called by `PlexWebSocketCoordinator` when a library update notification arrives.
-    public func syncSectionIncremental(sectionKey: String, serverKey: String) async {
-        await syncSectionIncremental(sectionKey: sectionKey, serverKey: serverKey, changes: [])
-    }
-
     func syncSectionIncremental(
         sectionKey: String,
         serverKey: String,
@@ -3313,11 +3232,12 @@ public final class SyncCoordinator {
         defer { finishSourcePersistenceOperation(persistenceOperation) }
 
         do {
-            guard let result = try await webSocketSyncController.refreshServerPlaylists(
-                serverKey: serverKey,
+            guard
+                let result = try await playlistRefreshController.refreshServer(
+                    serverSourceKey: serverSourceKey,
                 providers: persistenceOperation.providers,
                 writer: libraryWriter,
-                playlistRefreshController: playlistRefreshController
+                    trigger: .webSocket
             ) else {
                 EnsembleLogger.error("🔌 SyncCoordinator: No playlist refresh result for server \(serverKey)")
                 return
@@ -3489,7 +3409,6 @@ private extension SyncCoordinator {
                     source: source,
                     lastSyncDate: lastSyncDate,
                     shouldSyncPlaylists: shouldSyncPlaylists,
-                    logTimings: false,
                     cacheArtworkAfterSync: false
                 )
             }
@@ -3526,7 +3445,6 @@ private extension SyncCoordinator {
                 source: source,
                 lastSyncDate: lastSyncDate,
                 shouldSyncPlaylists: true,
-                logTimings: true,
                 cacheArtworkAfterSync: true
             )
         }
@@ -3836,7 +3754,6 @@ private extension SyncCoordinator {
         source: MusicSourceIdentifier,
         lastSyncDate: Date,
         shouldSyncPlaylists: Bool,
-        logTimings: Bool,
         cacheArtworkAfterSync: Bool,
         libraryCommitted: ((LibrarySyncResult) async -> Void)? = nil,
         playlistsCommitted: ((PlaylistSyncResult) async -> Void)? = nil
@@ -3847,7 +3764,6 @@ private extension SyncCoordinator {
         }
         defer { finishSourcePersistenceWork(sourceWork.lease) }
 
-        let overallStart = CFAbsoluteTimeGetCurrent()
         let currentConnectionState = sourceStatuses[source]?.connectionState ?? .unknown
         let previousStatus = sourceStatuses[source]
         var libraryResult: LibrarySyncResult?
@@ -3878,7 +3794,6 @@ private extension SyncCoordinator {
                 return staleSourceOutcome(for: source)
             }
 
-            let playlistPhaseStart = CFAbsoluteTimeGetCurrent()
             try RefreshExecution.checkCancellation()
             if let libraryResult { await libraryCommitted?(libraryResult) }
             try RefreshExecution.checkCancellation()
@@ -3892,12 +3807,6 @@ private extension SyncCoordinator {
             )
             guard isSourcePersistenceWorkCurrent(sourceWork, for: source) else {
                 return staleSourceOutcome(for: source)
-            }
-
-            if logTimings, playlistResult != nil {
-                EnsembleLogger.debug(
-                    "⏱️ SyncCoordinator: playlist phase took \(String(format: "%.2f", CFAbsoluteTimeGetCurrent() - playlistPhaseStart))s"
-                )
             }
 
             await processArtworkInvalidations()
@@ -3918,12 +3827,6 @@ private extension SyncCoordinator {
             if let playlistResult {
                 if let playlistsCommitted { await playlistsCommitted(playlistResult) }
                 else { notifyPlaylistRefreshCompleted(serverSourceKey: MediaSourceIdentity.serverSourceKey(for: source)) }
-            }
-
-            if logTimings {
-                EnsembleLogger.debug(
-                    "⏱️ SyncCoordinator: incremental sync total \(String(format: "%.2f", CFAbsoluteTimeGetCurrent() - overallStart))s for \(source.compositeKey)"
-                )
             }
 
             return await completeSourceSync(

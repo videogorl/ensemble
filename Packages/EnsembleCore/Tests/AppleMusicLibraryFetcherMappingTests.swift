@@ -52,8 +52,6 @@ final class AppleMusicLibraryFetcherMappingTests: XCTestCase {
         """#.utf8)
         let song = try JSONDecoder().decode(Page<LibrarySong>.self, from: data).data[0]
         let trackDate = Date(timeIntervalSince1970: 100)
-        let albumDate = Date(timeIntervalSince1970: 200)
-        let artistDate = Date(timeIntervalSince1970: 300)
         let lastPlayed = Date(timeIntervalSince1970: 400)
         let snapshot = NativeLibraryMetadataSnapshot(
             songs: [
@@ -63,20 +61,7 @@ final class AppleMusicLibraryFetcherMappingTests: XCTestCase {
                     lastPlayed: lastPlayed,
                     playCount: 12
                 )
-            ],
-            albums: [
-                NativeLibraryDateMetadata(
-                    itemID: try XCTUnwrap(song.albumLibraryID),
-                    dateAdded: albumDate
-                )
-            ],
-            artists: [
-                NativeLibraryDateMetadata(
-                    itemID: try XCTUnwrap(song.artistLibraryID),
-                    dateAdded: artistDate
-                )
-            ],
-            elapsedMilliseconds: 25
+            ]
         )
 
         let track = AppleMusicLibraryFetcher.trackUpsertInput(
@@ -86,11 +71,11 @@ final class AppleMusicLibraryFetcherMappingTests: XCTestCase {
         )
         let album = try XCTUnwrap(AppleMusicLibraryFetcher.albumUpsertInputs(
             from: [song],
-            dateAddedByLibraryID: snapshot.albumDateAddedByID
+                songMetadataByLibraryID: snapshot.songsByID
         ).first)
         let artist = try XCTUnwrap(AppleMusicLibraryFetcher.artistUpsertInputs(
             from: [song],
-            dateAddedByLibraryID: snapshot.artistDateAddedByID
+                songMetadataByLibraryID: snapshot.songsByID
         ).first)
 
         XCTAssertEqual(track.dateAdded, trackDate)
@@ -98,27 +83,12 @@ final class AppleMusicLibraryFetcherMappingTests: XCTestCase {
         XCTAssertEqual(track.playCount, 12)
         XCTAssertNil(track.dateModified)
         XCTAssertTrue(track.updatesDateAdded)
-        XCTAssertEqual(album.dateAdded, albumDate)
+        XCTAssertEqual(album.dateAdded, trackDate)
         XCTAssertNil(album.dateModified)
         XCTAssertTrue(album.updatesDateAdded)
-        XCTAssertEqual(artist.dateAdded, artistDate)
+        XCTAssertEqual(artist.dateAdded, trackDate)
         XCTAssertNil(artist.dateModified)
         XCTAssertTrue(artist.updatesDateAdded)
-        XCTAssertEqual(snapshot.elapsedMilliseconds, 25)
-        XCTAssertEqual(
-            AppleMusicLibraryFetcher.albumUpsertInputs(
-                from: [song],
-                songMetadataByLibraryID: snapshot.songsByID
-            ).first?.dateAdded,
-            trackDate
-        )
-        XCTAssertEqual(
-            AppleMusicLibraryFetcher.artistUpsertInputs(
-                from: [song],
-                songMetadataByLibraryID: snapshot.songsByID
-            ).first?.dateAdded,
-            trackDate
-        )
 
         let catalogIdentityOnly = NativeLibraryMetadataSnapshot(
             songs: [
@@ -128,10 +98,7 @@ final class AppleMusicLibraryFetcherMappingTests: XCTestCase {
                     lastPlayed: lastPlayed,
                     playCount: 12
                 )
-            ],
-            albums: [],
-            artists: [],
-            elapsedMilliseconds: 0
+            ]
         )
         XCTAssertNil(catalogIdentityOnly.songsByID[song.id])
         let unmatched = AppleMusicLibraryFetcher.trackUpsertInput(

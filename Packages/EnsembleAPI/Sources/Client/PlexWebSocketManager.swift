@@ -37,7 +37,6 @@ public actor PlexWebSocketManager {
 
     private var webSocketTask: URLSessionWebSocketTask?
     private var session: URLSession?
-    private var isConnected = false
     private var isStopped = true
     private var reconnectTask: Task<Void, Never>?
     private var receiveTask: Task<Void, Never>?
@@ -150,7 +149,6 @@ public actor PlexWebSocketManager {
         let task = newSession.webSocketTask(with: url)
         webSocketTask = task
         task.resume()
-        isConnected = true
 
         EnsembleLogger.info("🔌 WebSocket[\(serverName)]: Connecting to \(components.host ?? "unknown")...")
 
@@ -170,7 +168,6 @@ public actor PlexWebSocketManager {
         webSocketTask = nil
         session?.invalidateAndCancel()
         session = nil
-        isConnected = false
     }
 
     private func handleConnectionOpened(_ task: URLSessionWebSocketTask) {
@@ -193,9 +190,6 @@ public actor PlexWebSocketManager {
         // continuations when the URLSessionWebSocketTask was cancelled externally
         // (especially on iOS 15 where the completion handler may never fire).
         let messageStream = AsyncStream<URLSessionWebSocketTask.Message> { streamContinuation in
-            streamContinuation.onTermination = { _ in
-                // Stream ended (cancelled or finished) — no leaked continuations
-            }
             // Kick off the first receive
             Self.scheduleStreamReceive(task: task, continuation: streamContinuation)
         }
@@ -211,7 +205,6 @@ public actor PlexWebSocketManager {
         // Without the cancellation check, a stale receiveLoop from a prior connection
         // would trigger a spurious reconnect that kills the new connection.
         if !isStopped && !Task.isCancelled && webSocketTask === task {
-            isConnected = false
             scheduleReconnect()
         }
     }

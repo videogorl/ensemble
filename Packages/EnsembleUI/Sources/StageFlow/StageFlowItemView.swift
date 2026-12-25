@@ -14,18 +14,6 @@ struct StageFlowItemView: View {
     let sourceCompositeKey: String?
     let identity: ArtworkRequest.Identity?
 
-    init(
-        ratingKey: String,
-        artworkPath: String?,
-        sourceCompositeKey: String?,
-        identity: ArtworkRequest.Identity? = nil
-    ) {
-        self.ratingKey = ratingKey
-        self.artworkPath = artworkPath
-        self.sourceCompositeKey = sourceCompositeKey
-        self.identity = identity
-    }
-
     var body: some View {
         let artworkCornerRadius = ArtworkCornerRadius.square(for: ArtworkSize.large)
 

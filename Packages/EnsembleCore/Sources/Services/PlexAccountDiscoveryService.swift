@@ -40,10 +40,6 @@ public struct PlexAccountDiscoveryResult: Sendable, Equatable {
         self.serverLibraryErrors = serverLibraryErrors
         self.serverCapabilityErrors = serverCapabilityErrors
     }
-
-    public var hasPartialFailures: Bool {
-        !serverLibraryErrors.isEmpty || !serverCapabilityErrors.isEmpty
-    }
 }
 
 public protocol PlexAccountDiscoveryServiceProtocol: Sendable {

@@ -19,7 +19,6 @@ public struct MoreView: View {
     }
 
     private var moreTabs: [TabItem] {
-        // Exclude .settings — now accessed via profile toolbar button
         TabItem.allCases.filter { $0 != .settings && !barTabs.contains($0) }
     }
 

@@ -107,7 +107,6 @@ public final class NavigationCoordinator {
         case appleMusicReplay(AppleMusicReplay)
     }
     
-    /// The currently selected tab
     public var selectedTab: TabItem = .home {
         didSet {
             guard oldValue != selectedTab else { return }
@@ -124,7 +123,6 @@ public final class NavigationCoordinator {
     /// Whether hidden tab destinations should route through the More tab path.
     public var routesHiddenTabsThroughMore = false
 
-    // Per-tab navigation paths (strictly typed as [Destination] for iOS 15+ compatibility)
     public var homePath: [Destination] = []
     public var songsPath: [Destination] = []
     public var artistsPath: [Destination] = []
@@ -281,25 +279,11 @@ public final class NavigationCoordinator {
     
     // MARK: - Navigation Methods
     
-    /// Push a destination onto a specific tab's stack
     public func push(_ destination: Destination, in tab: TabItem) {
-        // No-op if already viewing same item as last in stack
-        guard path(for: tab).last != destination else { return }
+        guard pathSnapshot(for: tab).last != destination else { return }
 
-        let previousDepth = path(for: tab).count
-        switch tab {
-        case .home: homePath.append(destination)
-        case .songs: songsPath.append(destination)
-        case .artists: artistsPath.append(destination)
-        case .albums: albumsPath.append(destination)
-        case .genres: genresPath.append(destination)
-        case .playlists: playlistsPath.append(destination)
-        case .favorites: favoritesPath.append(destination)
-        case .search: searchPath.append(destination)
-        case .downloads: downloadsPath.append(destination)
-        case .stats: statsPath.append(destination)
-        case .settings: settingsPath.append(destination)
-        }
+        let previousDepth = pathSnapshot(for: tab).count
+        self[keyPath: Self.pathKey(for: tab)].append(destination)
         logJourney(
             event: "push",
             details: [
@@ -325,27 +309,11 @@ public final class NavigationCoordinator {
         routeTransitionTabs.contains(tab)
     }
 
-    public func pathSnapshot(for tab: TabItem) -> [Destination] {
-        path(for: tab)
-    }
-
     public func setPath(_ path: [Destination], for tab: TabItem) {
-        let previousPath = self.path(for: tab)
+        let previousPath = self.pathSnapshot(for: tab)
         guard previousPath != path else { return }
 
-        switch tab {
-        case .home: homePath = path
-        case .songs: songsPath = path
-        case .artists: artistsPath = path
-        case .albums: albumsPath = path
-        case .genres: genresPath = path
-        case .playlists: playlistsPath = path
-        case .favorites: favoritesPath = path
-        case .search: searchPath = path
-        case .downloads: downloadsPath = path
-        case .stats: statsPath = path
-        case .settings: settingsPath = path
-        }
+        self[keyPath: Self.pathKey(for: tab)] = path
         logJourney(
             event: "setPath",
             details: [
@@ -359,7 +327,7 @@ public final class NavigationCoordinator {
     /// Drops Shared Playlist pages whose playlist is gone: deleted elsewhere, or its account was left.
     public func removeCloudPlaylistRoutes(except available: Set<CloudPlaylistID>) {
         for tab in TabItem.allCases {
-            let path = path(for: tab)
+            let path = pathSnapshot(for: tab)
             let kept = path.filter {
                 if case .cloudPlaylist(let id) = $0 { return available.contains(id) }
                 return true
@@ -368,24 +336,11 @@ public final class NavigationCoordinator {
         }
     }
 
-    /// Pop to root for a specific tab
     public func popToRoot(tab: TabItem) {
-        let previousDepth = path(for: tab).count
+        let previousDepth = pathSnapshot(for: tab).count
         guard previousDepth > 0 else { return }
 
-        switch tab {
-        case .home: homePath.removeAll()
-        case .songs: songsPath.removeAll()
-        case .artists: artistsPath.removeAll()
-        case .albums: albumsPath.removeAll()
-        case .genres: genresPath.removeAll()
-        case .playlists: playlistsPath.removeAll()
-        case .favorites: favoritesPath.removeAll()
-        case .search: searchPath.removeAll()
-        case .downloads: downloadsPath.removeAll()
-        case .stats: statsPath.removeAll()
-        case .settings: settingsPath.removeAll()
-        }
+        self[keyPath: Self.pathKey(for: tab)].removeAll()
         logJourney(
             event: "popToRoot",
             details: ["tab": tab.rawValue, "depth": "\(previousDepth)->0"]
@@ -715,19 +670,23 @@ public final class NavigationCoordinator {
         selectedTab = .settings
     }
 
-    private func path(for tab: TabItem) -> [Destination] {
+    public func pathSnapshot(for tab: TabItem) -> [Destination] {
+        self[keyPath: Self.pathKey(for: tab)]
+    }
+
+    private static func pathKey(for tab: TabItem) -> ReferenceWritableKeyPath<NavigationCoordinator, [Destination]> {
         switch tab {
-        case .home: return homePath
-        case .songs: return songsPath
-        case .artists: return artistsPath
-        case .albums: return albumsPath
-        case .genres: return genresPath
-        case .playlists: return playlistsPath
-        case .favorites: return favoritesPath
-        case .search: return searchPath
-        case .downloads: return downloadsPath
-        case .stats: return statsPath
-        case .settings: return settingsPath
+        case .home: return \.homePath
+        case .songs: return \.songsPath
+        case .artists: return \.artistsPath
+        case .albums: return \.albumsPath
+        case .genres: return \.genresPath
+        case .playlists: return \.playlistsPath
+        case .favorites: return \.favoritesPath
+        case .search: return \.searchPath
+        case .downloads: return \.downloadsPath
+        case .stats: return \.statsPath
+        case .settings: return \.settingsPath
         }
     }
 

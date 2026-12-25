@@ -67,10 +67,6 @@ func reportingFailures<Result>(_ action: () async throws -> Result) async throws
     }
 }
 
-/// The container for an intent that only changes playback state that already exists.
-@MainActor
-var intentContainer: DependencyContainer { AppRoot.container }
-
 /// The container for an intent that starts playback or reaches a music source. A process started only for the
 /// intent has no scene to warm it up, so this awaits what a launched scene would have prepared.
 @MainActor
@@ -82,11 +78,11 @@ func readyContainer(serverHealth: BackgroundServerHealth = .awaitAllServers) asy
 /// The current song. A cold-started intent process may not have read the saved queue yet, so this waits for that first.
 @MainActor
 func currentTrackOrThrow() async throws -> Track {
-    let playback = intentContainer.playbackService
+    let playback = AppRoot.container.playbackService
     if playback.currentTrack == nil {
         // Restoring resolves the saved track through its source, which needs the accounts.
-        if intentContainer.accountManager.credentialLoadState != .loaded {
-            await intentContainer.accountManager.loadAccountsAsync()
+        if AppRoot.container.accountManager.credentialLoadState != .loaded {
+            await AppRoot.container.accountManager.loadAccountsAsync()
         }
         try await playback.waitForStartupRestoration(timeout: .seconds(5))
     }

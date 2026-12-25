@@ -8,9 +8,7 @@ import XCTest
 
 @MainActor
 final class MergedAssetResolverTests: XCTestCase {
-    private enum MockError: Error {
-        case unimplemented
-    }
+    private let plexKey = "plex:acct:srv:lib"
 
     private final class AssetProviderStub:
         MusicSourceConnector,
@@ -55,58 +53,27 @@ final class MergedAssetResolverTests: XCTestCase {
         func getSimilarAlbums(albumKey: String) async throws -> [Album] { similarAlbumsByKey[albumKey] ?? [] }
     }
 
-    private final class LibraryRepositoryStub: LibraryRepositoryProtocol, @unchecked Sendable {
+    private final class LibraryRepositoryStub: EmptyLibraryRepository, @unchecked Sendable {
         var artists: [CDArtist] = []
         var albumsByArtistSource: [String: [CDAlbum]] = [:]
 
-        func refreshContext() async {}
-        func fetchArtists() async throws -> [CDArtist] { artists }
-        func fetchArtist(ratingKey: String) async throws -> CDArtist? {
+        override func fetchArtists() async throws -> [CDArtist] { artists }
+        override func fetchArtist(ratingKey: String) async throws -> CDArtist? {
             artists.first { $0.ratingKey == ratingKey }
         }
-        func fetchArtist(ratingKey: String, sourceCompositeKey: String?) async throws -> CDArtist? {
+        override func fetchArtist(ratingKey: String, sourceCompositeKey: String?) async throws -> CDArtist? {
             artists.first {
                 $0.ratingKey == ratingKey
                     && (sourceCompositeKey == nil || $0.sourceCompositeKey == sourceCompositeKey)
             }
         }
-        func fetchAlbums() async throws -> [CDAlbum] { albumsByArtistSource.values.flatMap { $0 } }
-        func fetchAlbum(ratingKey: String) async throws -> CDAlbum? { nil }
-        func fetchAlbums(forArtist artistRatingKey: String) async throws -> [CDAlbum] { [] }
-        func fetchAlbums(forArtist artistRatingKey: String, sourceCompositeKey: String) async throws -> [CDAlbum] {
+        override func fetchAlbums() async throws -> [CDAlbum] { albumsByArtistSource.values.flatMap { $0 } }
+        override func fetchAlbums(forArtist artistRatingKey: String, sourceCompositeKey: String) async throws
+            -> [CDAlbum]
+        {
             albumsByArtistSource["\(sourceCompositeKey)||\(artistRatingKey)"] ?? []
         }
-        func fetchTracks() async throws -> [CDTrack] { [] }
-        func fetchTracks(forSource sourceCompositeKey: String) async throws -> [CDTrack] { [] }
-        func fetchSiriEligibleTracks() async throws -> [CDTrack] { [] }
-        func fetchTracks(forAlbum albumRatingKey: String) async throws -> [CDTrack] { [] }
-        func fetchTracks(forAlbum albumRatingKey: String, sourceCompositeKey: String) async throws -> [CDTrack] { [] }
-        func fetchTracks(forArtist artistRatingKey: String) async throws -> [CDTrack] { [] }
-        func fetchTracks(forArtist artistRatingKey: String, sourceCompositeKey: String) async throws -> [CDTrack] { [] }
-        func fetchFavoriteTracks() async throws -> [CDTrack] { [] }
-        func fetchTrack(ratingKey: String) async throws -> CDTrack? { nil }
-        func fetchTrack(ratingKey: String, sourceCompositeKey: String?) async throws -> CDTrack? { nil }
-        func upsertTrack(
-            ratingKey: String, key: String, title: String, artistName: String?, albumName: String?,
-            albumRatingKey: String?, trackNumber: Int?, discNumber: Int?, duration: Int?, thumbPath: String?,
-            streamKey: String?, dateAdded: Date?, dateModified: Date?, lastPlayed: Date?, lastRatedAt: Date?,
-            rating: Int?, playCount: Int?, genreNames: String?, sourceCompositeKey: String?
-        ) async throws -> CDTrack { throw MockError.unimplemented }
-        func fetchGenres() async throws -> [CDGenre] { [] }
-        func upsertGenre(ratingKey: String?, key: String, title: String, sourceCompositeKey: String?) async throws
-            -> CDGenre
-        { throw MockError.unimplemented }
-        func searchTracks<Value: Sendable>(query: String, map: @escaping @Sendable ([CDTrack]) -> [Value]) async throws
-            -> [Value]
-        { [] }
-        func searchArtists<Value: Sendable>(query: String, map: @escaping @Sendable ([CDArtist]) -> [Value])
-            async throws -> [Value]
-        { [] }
-        func searchAlbums<Value: Sendable>(query: String, map: @escaping @Sendable ([CDAlbum]) -> [Value]) async throws
-            -> [Value]
-        { [] }
-        func findTracksByTitle(_ title: String, sourceCompositeKeys: Set<String>?) async throws -> [CDTrack] { [] }
-        func findArtistsByName(_ name: String, sourceCompositeKeys: Set<String>?) async throws -> [CDArtist] {
+        override func findArtistsByName(_ name: String, sourceCompositeKeys: Set<String>?) async throws -> [CDArtist] {
             artists.filter { artist in
                 let matchesName = artist.name.localizedCaseInsensitiveContains(name)
                 let matchesSource =
@@ -116,35 +83,6 @@ final class MergedAssetResolverTests: XCTestCase {
                 return matchesName && matchesSource
             }
         }
-        func findAlbumsByTitle(_ title: String, sourceCompositeKeys: Set<String>?) async throws -> [CDAlbum] { [] }
-        func fetchMusicSources() async throws -> [CDMusicSource] { [] }
-        func upsertMusicSource(
-            compositeKey: String, type: String, accountId: String, serverId: String, libraryId: String,
-            displayName: String?, accountName: String?
-        ) async throws -> CDMusicSource { throw MockError.unimplemented }
-        func updateMusicSourceSyncTimestamp(compositeKey: String) async throws {}
-        func deleteAllData(forSourceCompositeKey: String) async throws {}
-        func deleteAllLibraryData() async throws {}
-        func removeOrphanedArtists(notIn validRatingKeys: Set<String>, forSource sourceKey: String) async throws -> Int
-        { 0 }
-        func removeOrphanedAlbums(notIn validRatingKeys: Set<String>, forSource sourceKey: String) async throws -> Int {
-            0
-        }
-        func removeOrphanedTracks(notIn validRatingKeys: Set<String>, forSource sourceKey: String) async throws -> Int {
-            0
-        }
-        func fetchArtistTimestamps(forSource sourceKey: String) async throws -> [String: Date] { [:] }
-        func removeOrphanedGenres(notIn validRatingKeys: Set<String>, forSource sourceKey: String) async throws -> Int {
-            0
-        }
-        func batchUpsertArtists(_ inputs: [ArtistUpsertInput], sourceCompositeKey: String) async throws {}
-        func batchUpsertAlbums(_ inputs: [AlbumUpsertInput], sourceCompositeKey: String) async throws {}
-        func batchUpsertTracks(_ inputs: [TrackUpsertInput], sourceCompositeKey: String) async throws {}
-        func drainTrackReparentInfo() -> [TrackReparentInfo] { [] }
-    }
-
-    private func makeStack() -> CoreDataStack {
-        CoreDataStack.inMemory()
     }
 
     private func makeCDArtist(
@@ -185,8 +123,11 @@ final class MergedAssetResolverTests: XCTestCase {
         return album
     }
 
+    private func preferSources(_ keys: [String], settings: SettingsManager) {
+        settings.setMergingPreferences(EnsembleMergingPreferences(isEnabled: true, preferredSourceKeys: keys))
+    }
+
     private func makeHarness(
-        plexKey: String = "plex:acct:srv:lib",
         secondaryKey: String = "plex:acct:srv:lib2",
         includeAccountManager: Bool = true
     ) -> (
@@ -201,7 +142,7 @@ final class MergedAssetResolverTests: XCTestCase {
         secondaryProvider: AssetProviderStub,
         resolver: MergedAssetResolver
     ) {
-        let stack = makeStack()
+        let stack = CoreDataStack.inMemory()
         let repository = LibraryRepositoryStub()
         let accountManager = AccountManager(keychain: TestKeychain())
         accountManager.addPlexAccount(
@@ -228,12 +169,7 @@ final class MergedAssetResolverTests: XCTestCase {
         let hiddenMediaStore = HiddenMediaStore(defaults: .isolated())
         let settingsManager = SettingsManager(defaults: .isolated())
 
-        let networkMonitor = NetworkMonitor(
-            defaults: .isolated(),
-            debounceNanoseconds: 1_000,
-            monitorQueue: DispatchQueue(label: "test.merged-asset.network"),
-            monitorFactory: { SystemNetworkPathMonitor() }
-        )
+        let networkMonitor = NetworkMonitor(defaults: .isolated())
         networkMonitor.injectNetworkStateForTesting(.online(.wifi), debounced: false)
         let serverHealthChecker = ServerHealthChecker(accountManager: accountManager, networkMonitor: networkMonitor)
         let syncCoordinator = SyncCoordinator(
@@ -270,14 +206,9 @@ final class MergedAssetResolverTests: XCTestCase {
     }
 
     func testAppleMusicTrackPicksUpPreferredPlexArtistBackdropAndSlideshow() async {
-        let plexKey = "plex:acct:srv:lib"
         let appleKey = MusicSourceIdentifier.appleMusic.compositeKey
-        let h = makeHarness(plexKey: plexKey, secondaryKey: appleKey, includeAccountManager: false)
-        h.settingsManager.setMergingPreferences(
-            EnsembleMergingPreferences(
-                isEnabled: true,
-                preferredSourceKeys: [plexKey, appleKey]
-            ))
+        let h = makeHarness(secondaryKey: appleKey, includeAccountManager: false)
+        preferSources([plexKey, appleKey], settings: h.settingsManager)
 
         h.repository.artists = [
             makeCDArtist(
@@ -338,14 +269,9 @@ final class MergedAssetResolverTests: XCTestCase {
     }
 
     func testHiddenPlexLibraryDoesNotLeakArtistAssetsToOtherVisibleLibrary() async {
-        let plexKey = "plex:acct:srv:lib"
         let secondaryKey = "plex:acct:srv:lib2"
-        let h = makeHarness(plexKey: plexKey, secondaryKey: secondaryKey, includeAccountManager: true)
-        h.settingsManager.setMergingPreferences(
-            EnsembleMergingPreferences(
-                isEnabled: true,
-                preferredSourceKeys: [plexKey, secondaryKey]
-            ))
+        let h = makeHarness(secondaryKey: secondaryKey, includeAccountManager: true)
+        preferSources([plexKey, secondaryKey], settings: h.settingsManager)
         let profile = h.visibilityStore.createProfile(name: "Secondary Only")
         h.visibilityStore.setHiddenSourceCompositeKeys([plexKey], inProfile: profile.id)
         h.visibilityStore.setActiveProfile(id: profile.id)
@@ -393,9 +319,8 @@ final class MergedAssetResolverTests: XCTestCase {
     }
 
     func testPreferredLibrariesOrderChangeFlipsBackdropOrderAndPoolFingerprint() async {
-        let plexKey = "plex:acct:srv:lib"
         let appleKey = MusicSourceIdentifier.appleMusic.compositeKey
-        let h = makeHarness(plexKey: plexKey, secondaryKey: appleKey, includeAccountManager: false)
+        let h = makeHarness(secondaryKey: appleKey, includeAccountManager: false)
 
         h.repository.artists = [
             makeCDArtist(
@@ -443,14 +368,9 @@ final class MergedAssetResolverTests: XCTestCase {
     }
 
     func testPunctuationNormalizedArtistMatchesAcrossSources() async {
-        let plexKey = "plex:acct:srv:lib"
         let appleKey = MusicSourceIdentifier.appleMusic.compositeKey
-        let h = makeHarness(plexKey: plexKey, secondaryKey: appleKey, includeAccountManager: false)
-        h.settingsManager.setMergingPreferences(
-            EnsembleMergingPreferences(
-                isEnabled: true,
-                preferredSourceKeys: [plexKey, appleKey]
-            ))
+        let h = makeHarness(secondaryKey: appleKey, includeAccountManager: false)
+        preferSources([plexKey, appleKey], settings: h.settingsManager)
 
         h.repository.artists = [
             makeCDArtist(
@@ -472,14 +392,9 @@ final class MergedAssetResolverTests: XCTestCase {
     }
 
     func testArtistSlideshowRequestsCascadeAcrossPreferredSources() async {
-        let plexKey = "plex:acct:srv:lib"
         let secondaryKey = "plex:acct:srv:lib2"
-        let h = makeHarness(plexKey: plexKey, secondaryKey: secondaryKey, includeAccountManager: true)
-        h.settingsManager.setMergingPreferences(
-            EnsembleMergingPreferences(
-                isEnabled: true,
-                preferredSourceKeys: [plexKey, secondaryKey]
-            ))
+        let h = makeHarness(secondaryKey: secondaryKey, includeAccountManager: true)
+        preferSources([plexKey, secondaryKey], settings: h.settingsManager)
 
         h.repository.artists = [
             makeCDArtist(
@@ -514,14 +429,9 @@ final class MergedAssetResolverTests: XCTestCase {
     }
 
     func testArtistDetailCascadesBioQuickFactsAndSimilarArtistsFromSecondaryVisibleSource() async {
-        let plexKey = "plex:acct:srv:lib"
         let appleKey = MusicSourceIdentifier.appleMusic.compositeKey
-        let h = makeHarness(plexKey: plexKey, secondaryKey: appleKey, includeAccountManager: false)
-        h.settingsManager.setMergingPreferences(
-            EnsembleMergingPreferences(
-                isEnabled: true,
-                preferredSourceKeys: [appleKey, plexKey]
-            ))
+        let h = makeHarness(secondaryKey: appleKey, includeAccountManager: false)
+        preferSources([appleKey, plexKey], settings: h.settingsManager)
 
         h.repository.artists = [
             makeCDArtist(
@@ -579,14 +489,9 @@ final class MergedAssetResolverTests: XCTestCase {
     }
 
     func testAlbumDetailCascadesRichMetadataAndSimilarAlbumsFromSecondaryConstituent() async {
-        let plexKey = "plex:acct:srv:lib"
         let appleKey = MusicSourceIdentifier.appleMusic.compositeKey
-        let h = makeHarness(plexKey: plexKey, secondaryKey: appleKey, includeAccountManager: false)
-        h.settingsManager.setMergingPreferences(
-            EnsembleMergingPreferences(
-                isEnabled: true,
-                preferredSourceKeys: [appleKey, plexKey]
-            ))
+        let h = makeHarness(secondaryKey: appleKey, includeAccountManager: false)
+        preferSources([appleKey, plexKey], settings: h.settingsManager)
 
         h.plexProvider.albumDetailByKey["plex-alb-1"] = AlbumDetail(
             genres: ["Synth-pop"],
@@ -706,9 +611,8 @@ final class MergedAssetResolverTests: XCTestCase {
     }
 
     func testHiddenSoleSourceAndHiddenArtistDoNotLeakBackdropOrLockScreenCandidates() async {
-        let plexKey = "plex:acct:srv:lib"
         let secondaryKey = "plex:acct:srv:lib2"
-        let h = makeHarness(plexKey: plexKey, secondaryKey: secondaryKey, includeAccountManager: true)
+        let h = makeHarness(secondaryKey: secondaryKey, includeAccountManager: true)
         let profile = h.visibilityStore.createProfile(name: "Hide Primary")
         h.visibilityStore.setHiddenSourceCompositeKeys([plexKey], inProfile: profile.id)
         h.visibilityStore.setActiveProfile(id: profile.id)
@@ -752,14 +656,9 @@ final class MergedAssetResolverTests: XCTestCase {
     }
 
     func testArtistDetailRanksHigherPriorityVisiblePeerAboveSingleArtistAndClearsWhenHidden() async {
-        let plexKey = "plex:acct:srv:lib"
         let secondaryKey = "plex:acct:srv:lib2"
-        let h = makeHarness(plexKey: plexKey, secondaryKey: secondaryKey, includeAccountManager: true)
-        h.settingsManager.setMergingPreferences(
-            EnsembleMergingPreferences(
-                isEnabled: true,
-                preferredSourceKeys: [plexKey, secondaryKey]
-            ))
+        let h = makeHarness(secondaryKey: secondaryKey, includeAccountManager: true)
+        preferSources([plexKey, secondaryKey], settings: h.settingsManager)
 
         h.repository.artists = [
             makeCDArtist(
@@ -810,9 +709,8 @@ final class MergedAssetResolverTests: XCTestCase {
     }
 
     func testAlbumDetailReactsToHidingSoleCopyAndExactSourcePreservesProviderDetail() async {
-        let plexKey = "plex:acct:srv:lib"
         let secondaryKey = "plex:acct:srv:lib2"
-        let h = makeHarness(plexKey: plexKey, secondaryKey: secondaryKey, includeAccountManager: true)
+        let h = makeHarness(secondaryKey: secondaryKey, includeAccountManager: true)
 
         let providerDetail = AlbumDetail(
             genres: ["Electronic"],

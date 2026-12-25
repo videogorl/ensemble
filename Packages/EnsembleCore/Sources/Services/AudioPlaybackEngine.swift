@@ -5,13 +5,6 @@ import EnsembleSupport
 import QuartzCore
 
 /// General-purpose AVAudioEngine wrapper for file-based audio playback.
-/// Replaces AVQueuePlayer with direct PCM scheduling for gapless transitions,
-/// inline audio effects (AUSoundIsolation for instrumental mode), and
-/// frame-accurate time tracking.
-///
-/// Evolved from InstrumentalAudioEngine -- carries its proven patterns
-/// (generation counter, scheduleSegment, time tracking) while adding
-/// gapless FIFO scheduling, toggleable isolation, and route change recovery.
 ///
 /// Audio graph (isolation disabled):
 /// ```
@@ -86,7 +79,6 @@ public final class AudioPlaybackEngine {
 
     // MARK: - Playback State
 
-    /// The currently loaded audio file
     private var currentFile: AVAudioFile?
     /// Track ID of the currently playing file (for caller identification)
     private(set) var currentTrackId: String?
@@ -105,7 +97,6 @@ public final class AudioPlaybackEngine {
     /// Nil when the render clock cannot be tied to the current segment; the
     /// tracked playhead is used until the next stop or gapless advance.
     private var playerTimeBaseOffset: AVAudioFramePosition? = 0
-    /// Sample rate of the currently loaded file
     private var sampleRate: Double = 44100
     /// Whether the engine was playing when last paused (for resume logic)
     private var wasPlaying = false
@@ -271,13 +262,11 @@ public final class AudioPlaybackEngine {
     /// Fires as streaming decode advances far enough to draw loaded waveform regions.
     var onBufferedProgress: ((_ trackId: String, _ playbackGeneration: UInt64, _ progress: Double) -> Void)?
     /// Fires after a full offset-zero stream reaches clean EOF and all encoded bytes were decoded.
-    var onStreamingFileComplete: ((URL, PlaybackArtifactKey, TimeInterval?, UInt64) -> Void)?
+    var onStreamingFileComplete: ((URL, PlaybackArtifactKey) -> Void)?
     /// A pipeline the engine made itself (not a prefetched one), before it starts.
     var onStreamingPipelineCreated: ((StreamingAudioPipeline, PlaybackSourceMetadata) -> Void)?
     /// Fires on unrecoverable engine errors (route change failure, etc.)
-    /// Parameters: (error, trackId or nil). When trackId is non-nil, the error
-    /// originated from a gapless-scheduled track (not the currently playing one).
-    var onError: ((Error, String?, UInt64) -> Void)?
+    var onError: ((Error, UInt64) -> Void)?
 
 
     // MARK: - Setup
@@ -566,11 +555,9 @@ public final class AudioPlaybackEngine {
             updateDurablePlaybackPosition(renderClockPosition, publish: false)
         }
         let observedPosition = durablePlaybackPosition
-        let fallbackPosition = durablePlaybackPosition
         let position = Self.resolvedPreparedRouteRecoveryPosition(
             renderClockPosition: renderClockPosition,
             observedPosition: observedPosition,
-            fallbackPosition: fallbackPosition,
             duration: fileDuration
         )
         pendingRouteRecovery = RouteRecoverySnapshot(
@@ -584,7 +571,6 @@ public final class AudioPlaybackEngine {
             "[AudioEngine] Prepared route recovery snapshot at \(position)s"
             + " render=\(renderClockDescription)"
             + " observed=\(observedPosition)s"
-            + " fallback=\(fallbackPosition)s"
         )
     }
 
@@ -640,7 +626,7 @@ public final class AudioPlaybackEngine {
                 )
             } catch {
                 EnsembleLogger.error("[AudioEngine] Streaming route recovery failed: \(error.localizedDescription)")
-                onError?(error, nil, playbackRequestGeneration)
+                onError?(error, playbackRequestGeneration)
             }
             return
         }
@@ -662,16 +648,7 @@ public final class AudioPlaybackEngine {
             let myGeneration = scheduleGeneration
             activePlayerNode.stop()
 
-            activePlayerNode.scheduleSegment(
-                file,
-                startingFrame: fileFrame,
-                frameCount: frameCount,
-                at: nil
-            ) { [weak self] in
-                DispatchQueue.main.async {
-                    self?.handleSegmentComplete(generation: myGeneration)
-                }
-            }
+            scheduleFileSegment(file, startingFrame: fileFrame, frameCount: frameCount, generation: myGeneration)
 
             // Re-schedule any queued gapless files with correct content bounds
             rescheduleGaplessFiles()
@@ -694,7 +671,7 @@ public final class AudioPlaybackEngine {
             )
         } catch {
             EnsembleLogger.error("[AudioEngine] Route change recovery failed: \(error.localizedDescription)")
-            onError?(error, nil, playbackRequestGeneration)
+            onError?(error, playbackRequestGeneration)
         }
     }
 
@@ -702,12 +679,8 @@ public final class AudioPlaybackEngine {
 
     /// Lazily create the AUSoundIsolation effect node. Only called on first isolation toggle.
     ///
-    /// Uses the DEFAULT built-in model (no model override). Per the QuietNow project maintainer,
-    /// the default AUSoundIsolation already isolates background/instrumental audio from vocals.
-    /// Loading the MediaPlaybackCore model CHANGES the behavior to isolate vocals instead
     /// Explicitly sets the stream format on the AU before attaching to prevent a channel
     /// assertion crash on iOS 26+ (the AU's neural network requires stereo I/O).
-    /// Then loads the v0 neural network model for high-quality vocal isolation.
     private func createIsolationEffect() throws {
         guard !isolationNodeCreated else { return }
 
@@ -746,17 +719,9 @@ public final class AudioPlaybackEngine {
         // neural-network effect; if AVAudioEngine must split a large hardware buffer
         // into several smaller AU render calls, deadline misses become much more
         // likely on device.
-        #if os(macOS)
         effect.auAudioUnit.maximumFramesToRender = Self.instrumentalIsolationMaxFramesToRender
-        #else
-        effect.auAudioUnit.maximumFramesToRender = Self.instrumentalIsolationMaxFramesToRender
-        #endif
 
         isolationNodeCreated = true
-
-        #if DEBUG
-        dumpAUParameters(au: effect.audioUnit, label: "after attach + model load")
-        #endif
     }
 
     /// Set the stream format on the AU before initialization.
@@ -971,16 +936,7 @@ public final class AudioPlaybackEngine {
                 seekFrameOffset = userFrame
                 let frameCount = AVAudioFrameCount(contentEnd - fileFrame)
 
-                activePlayerNode.scheduleSegment(
-                    file,
-                    startingFrame: fileFrame,
-                    frameCount: frameCount,
-                    at: nil
-                ) { [weak self] in
-                    DispatchQueue.main.async {
-                        self?.handleSegmentComplete(generation: myGeneration)
-                    }
-                }
+                scheduleFileSegment(file, startingFrame: fileFrame, frameCount: frameCount, generation: myGeneration)
             }
         }
 
@@ -1007,22 +963,12 @@ public final class AudioPlaybackEngine {
 
     /// Apply AUSoundIsolation parameters based on current isIsolationActive state.
     ///
-    /// With the v0 model loaded, the AU performs high-quality vocal/instrumental separation.
-    /// We isolate vocals (address 1 = 1.0) then use negative wetDryMix (-100) to get the
-    /// complementary signal (instrumentals = original minus vocals).
-    ///
-    /// The wetDryMix range is -100 to 100:
-    /// - 100 = fully isolated signal (vocals only)
-    /// - 0 = 50/50 blend of original and isolated
-    /// - -100 = fully complementary signal (instrumentals only)
-    ///
     /// When disabled, the AU is bypassed via kAudioUnitProperty_BypassEffect so the neural
     /// network doesn't run at all — just setting wetDryMix=0 still invokes the render callback.
     ///
     /// Uses the C API because AUSoundIsolation hides parameters from the AUParameterTree.
-    private func applyIsolationParameters(to effect: AVAudioUnitEffect? = nil) {
-        let target = effect ?? isolationEffect
-        guard let target else { return }
+    private func applyIsolationParameters() {
+        guard let target = isolationEffect else { return }
         let au = target.audioUnit
 
         // Bypass the AU entirely when isolation is off. This skips the neural network
@@ -1064,45 +1010,9 @@ public final class AudioPlaybackEngine {
         EnsembleLogger.debug("[AudioEngine] Isolation params: wetDry=\(wetDry), soundToIsolate=\(isolate), active=\(isIsolationActive), bypass=\(bypass), modelLoaded=\(musicModelLoaded)")
     }
 
-    /// Dump all parameters exposed by the AU via both the C API and the AUParameterTree.
-    private func dumpAUParameters(au: AudioUnit, label: String) {
-        EnsembleLogger.debug("[AudioEngine] === Parameter dump (\(label)) ===")
-
-        // Try C API: probe known parameter addresses
-        let knownAddresses: [AudioUnitParameterID] = [0, 1, 2, 3, 0x17626, 0x17627]
-        for addr in knownAddresses {
-            var value: AudioUnitParameterValue = -999
-            let status = AudioUnitGetParameter(au, addr, kAudioUnitScope_Global, 0, &value)
-            if status == noErr {
-                EnsembleLogger.debug("[AudioEngine]   C-API param addr=\(addr) (0x\(String(addr, radix: 16))): value=\(value)")
-            }
-        }
-
-        // Try AUParameterTree (may be empty for this AU)
-        #if os(macOS)
-        if let avUnit = isolationEffect, let tree = avUnit.auAudioUnit.parameterTree {
-            for param in tree.allParameters {
-                EnsembleLogger.debug("[AudioEngine]   Tree param: address=\(param.address), name='\(param.displayName)', min=\(param.minValue), max=\(param.maxValue), value=\(param.value)")
-            }
-        } else {
-            EnsembleLogger.debug("[AudioEngine]   No AUParameterTree available")
-        }
-        #else
-        if let avUnit = isolationEffect, let tree = avUnit.auAudioUnit.parameterTree {
-            for param in tree.allParameters {
-                EnsembleLogger.debug("[AudioEngine]   Tree param: address=\(param.address), name='\(param.displayName)', min=\(param.minValue), max=\(param.maxValue), value=\(param.value)")
-            }
-        } else {
-            EnsembleLogger.debug("[AudioEngine]   No AUParameterTree available")
-        }
-        #endif
-        EnsembleLogger.debug("[AudioEngine] === End parameter dump ===")
-    }
-
     // MARK: - File Loading
 
     /// Load an audio file for playback through the fixed source mixer.
-    /// (`play(from:)` and `seek(to:)` call `playerNode.stop()` first, which clears this schedule.)
     func load(
         fileURL: URL,
         validatedFile: AVAudioFile? = nil,
@@ -1157,21 +1067,14 @@ public final class AudioPlaybackEngine {
         playerTimeBaseOffset = 0
         updateDurablePlaybackPosition(position)
 
-        // Clear any previously scheduled gapless files
         scheduleGeneration &+= 1
         let myGeneration = scheduleGeneration
         scheduledFiles.removeAll()
 
-        activePlayerNode.scheduleSegment(
-            file,
-            startingFrame: AVAudioFramePosition(contentStart) + seekFrameOffset,
-            frameCount: contentFrames - AVAudioFrameCount(seekFrameOffset),
-            at: nil
-        ) { [weak self] in
-            DispatchQueue.main.async {
-                self?.handleSegmentComplete(generation: myGeneration)
-            }
-        }
+        scheduleFileSegment(
+            file, startingFrame: AVAudioFramePosition(contentStart) + seekFrameOffset,
+            frameCount: contentFrames - AVAudioFrameCount(seekFrameOffset), generation: myGeneration
+        )
 
         let trimmed = contentStart > 0 ? ", trim=\(contentStart)+\(Int64(file.length) - Int64(contentStart) - Int64(contentFrames))" : ""
         EnsembleLogger.debug("[AudioEngine][Graph] sourceAttached kind=file trackId=\(trackId), rate=\(sampleRate), frames=\(contentFrames)/\(file.length)\(trimmed), duration=\(String(format: "%.1f", fileDuration))s, engineStopped=\(!engine.isRunning), downstreamRevision=\(downstreamTopologyRevision), downstreamMutation=false")
@@ -1187,7 +1090,7 @@ public final class AudioPlaybackEngine {
         preparedPipeline: StreamingAudioPipeline? = nil
     ) async throws {
         switch source {
-        case let .localFile(url), let .cachedFile(url, _):
+        case let .localFile(url), let .cachedFile(url):
             try load(
                 fileURL: url, validatedFile: validatedFile, startTime: fileStartTime,
                 trackId: trackId, playbackGeneration: playbackGeneration)
@@ -1262,12 +1165,7 @@ public final class AudioPlaybackEngine {
             onStreamingPipelineCreated?(pipeline, metadata)
             if let artifactKey = metadata.artifactKey, artifactKey.isCompleteTrack {
                 pipeline.onDownloadComplete = { [weak self] fileURL in
-                    self?.onStreamingFileComplete?(
-                        fileURL,
-                        artifactKey,
-                        metadata.duration,
-                        playbackGeneration
-                    )
+                    self?.onStreamingFileComplete?(fileURL, artifactKey)
                 }
             }
         }
@@ -1412,7 +1310,7 @@ public final class AudioPlaybackEngine {
                                 + " message=\(error.localizedDescription)"
                                 + " \(pipeline.diagnostics().summary)"
                         )
-                        self.onError?(error, nil, playbackGeneration)
+                        self.onError?(error, playbackGeneration)
                     }
                 } else {
                     resumeOnce(.failure(error))
@@ -1481,16 +1379,10 @@ public final class AudioPlaybackEngine {
     private func rescheduleGaplessFiles() {
         for entry in scheduledFiles {
             let entryGen = scheduleGeneration
-            activePlayerNode.scheduleSegment(
-                entry.file,
-                startingFrame: AVAudioFramePosition(entry.contentStartFrame),
-                frameCount: entry.contentFrameCount,
-                at: nil
-            ) { [weak self] in
-                DispatchQueue.main.async {
-                    self?.handleScheduledFileComplete(trackId: entry.trackId, generation: entryGen)
-                }
-            }
+            scheduleFileSegment(
+                entry.file, startingFrame: AVAudioFramePosition(entry.contentStartFrame),
+                frameCount: entry.contentFrameCount, generation: entryGen
+            )
         }
     }
 
@@ -1550,16 +1442,10 @@ public final class AudioPlaybackEngine {
         let myGeneration = scheduleGeneration
 
         // Schedule only the content portion (skipping encoder delay/padding)
-        activePlayerNode.scheduleSegment(
-            file,
-            startingFrame: AVAudioFramePosition(contentStart),
-            frameCount: contentFrames,
-            at: nil
-        ) { [weak self] in
-            DispatchQueue.main.async {
-                self?.handleScheduledFileComplete(trackId: trackId, generation: myGeneration)
-            }
-        }
+        scheduleFileSegment(
+            file, startingFrame: AVAudioFramePosition(contentStart),
+            frameCount: contentFrames, generation: myGeneration
+        )
 
         scheduledFiles.append((file: file, trackId: trackId, generation: myGeneration, contentStartFrame: contentStart, contentFrameCount: contentFrames))
 
@@ -1814,9 +1700,6 @@ public final class AudioPlaybackEngine {
         finishSmartMixTransition(continueAt: transition.duration)
     }
 
-    /// Remove a single scheduled track by ID (e.g. when a gapless-scheduled file fails to decode).
-    /// Only removes it from the tracking array — the playerNode's FIFO segment cannot be surgically
-    /// removed, but its completion callback will find no matching entry and be ignored.
     /// Remove all pending gapless files from the schedule.
     /// Called when the queue changes (skip, shuffle, etc.) to prevent stale transitions.
     ///
@@ -1885,16 +1768,7 @@ public final class AudioPlaybackEngine {
         seekFrameOffset = userFrame
         let frameCount = AVAudioFrameCount(contentEnd - fileFrame)
 
-        activePlayerNode.scheduleSegment(
-            file,
-            startingFrame: fileFrame,
-            frameCount: frameCount,
-            at: nil
-        ) { [weak self] in
-            DispatchQueue.main.async {
-                self?.handleSegmentComplete(generation: myGeneration)
-            }
-        }
+        scheduleFileSegment(file, startingFrame: fileFrame, frameCount: frameCount, generation: myGeneration)
 
         // Resume playback if it was active — the gap is imperceptible (microseconds)
         if wasActive {
@@ -1904,7 +1778,7 @@ public final class AudioPlaybackEngine {
                 } catch {
                     wasPlaying = false
                     stopTimeUpdates()
-                    onError?(error, nil, playbackRequestGeneration)
+                    onError?(error, playbackRequestGeneration)
                     return
                 }
                 applyIsolationParameters()
@@ -1932,16 +1806,8 @@ public final class AudioPlaybackEngine {
         playbackRequestGeneration = playbackGeneration
     }
 
-    /// Schedule and start playback from the given time offset (in user-visible seconds).
-    func play(from time: TimeInterval = 0) throws {
-        try play(from: time, useLoadedSegment: false)
-    }
-
     func playLoadedSource() throws {
-        try play(from: durablePlaybackPosition, useLoadedSegment: true)
-    }
-
-    private func play(from time: TimeInterval, useLoadedSegment: Bool) throws {
+        let time = durablePlaybackPosition
         streamSuspensionGeneration &+= 1
         cancelSmartMixTransition()
         if streamingPipeline != nil {
@@ -1959,7 +1825,7 @@ public final class AudioPlaybackEngine {
             EnsembleLogger.debug("[AudioEngine] Streaming play from \(String(format: "%.1f", startPosition))s")
             return
         }
-        guard let file = currentFile else {
+        guard currentFile != nil else {
             throw AudioPlaybackEngineError.noFileLoaded
         }
         pendingRouteRecovery = nil
@@ -1971,28 +1837,6 @@ public final class AudioPlaybackEngine {
         guard fileFrame < contentEnd else {
             onPlaybackComplete?(playbackRequestGeneration)
             return
-        }
-
-        if !useLoadedSegment {
-            scheduleGeneration &+= 1
-            let myGeneration = scheduleGeneration
-
-            seekFrameOffset = userFrame
-            playerTimeBaseOffset = 0
-            let frameCount = AVAudioFrameCount(contentEnd - fileFrame)
-
-            activePlayerNode.stop()
-            file.framePosition = fileFrame
-            activePlayerNode.scheduleSegment(
-                file,
-                startingFrame: fileFrame,
-                frameCount: frameCount,
-                at: nil
-            ) { [weak self] in
-                DispatchQueue.main.async {
-                    self?.handleSegmentComplete(generation: myGeneration)
-                }
-            }
         }
 
         if !engine.isRunning {
@@ -2174,16 +2018,7 @@ public final class AudioPlaybackEngine {
         let frameCount = AVAudioFrameCount(contentEnd - fileFrame)
 
         file.framePosition = fileFrame
-        activePlayerNode.scheduleSegment(
-            file,
-            startingFrame: fileFrame,
-            frameCount: frameCount,
-            at: nil
-        ) { [weak self] in
-            DispatchQueue.main.async {
-                self?.handleSegmentComplete(generation: myGeneration)
-            }
-        }
+        scheduleFileSegment(file, startingFrame: fileFrame, frameCount: frameCount, generation: myGeneration)
 
         // Re-schedule any gapless files that were cleared by playerNode.stop()
         rescheduleGaplessFiles()
@@ -2290,7 +2125,7 @@ public final class AudioPlaybackEngine {
                 try seekInCurrentFile(to: position)
             } catch {
                 endScanning()
-                onError?(error, currentTrackId, playbackRequestGeneration)
+                onError?(error, playbackRequestGeneration)
             }
         }
     }
@@ -2306,11 +2141,7 @@ public final class AudioPlaybackEngine {
             return updateDurablePlaybackPosition(scanPosition, publish: false)
         }
         guard let renderClockPosition = currentRenderClockPosition() else {
-            return Self.resolvedCurrentPlaybackPosition(
-                renderClockPosition: nil,
-                durablePlaybackPosition: durablePlaybackPosition,
-                duration: fileDuration
-            )
+            return Self.clampedPlaybackPosition(durablePlaybackPosition, duration: fileDuration)
         }
         return updateDurablePlaybackPosition(renderClockPosition, publish: false)
     }
@@ -2409,7 +2240,7 @@ public final class AudioPlaybackEngine {
             if !reportedStreamingStall, now - (streamingRebufferStartedAt ?? now) >= Self.maximumRebufferSeconds {
                 reportedStreamingStall = true
                 EnsembleLogger.error("[StreamingPipeline] Rebuffering timed out \(pipeline.diagnostics().summary)")
-                onError?(AudioPlaybackEngineError.streamingUnderrun, nil, playbackRequestGeneration)
+                onError?(AudioPlaybackEngineError.streamingUnderrun, playbackRequestGeneration)
             }
         } else if streamingRebufferStartedAt != nil {
             streamingRebufferStartedAt = nil
@@ -2454,7 +2285,6 @@ public final class AudioPlaybackEngine {
         return clamped
     }
 
-    /// Stop periodic time updates.
     private func stopTimeUpdates() {
         progressRevision &+= 1
         timeUpdateTimer?.cancel()
@@ -2479,18 +2309,6 @@ public final class AudioPlaybackEngine {
         updateDurablePlaybackPosition(position)
         pendingRouteRecovery = nil
         return position
-    }
-
-    static func resolvedCurrentPlaybackPosition(
-        renderClockPosition: TimeInterval?,
-        durablePlaybackPosition: TimeInterval,
-        duration: TimeInterval
-    ) -> TimeInterval {
-        if let renderClockPosition {
-            return clampedPlaybackPosition(renderClockPosition, duration: duration)
-        }
-
-        return clampedPlaybackPosition(durablePlaybackPosition, duration: duration)
     }
 
     static func resolvedRouteRecoveryPosition(
@@ -2536,7 +2354,6 @@ public final class AudioPlaybackEngine {
     static func resolvedPreparedRouteRecoveryPosition(
         renderClockPosition: TimeInterval?,
         observedPosition: TimeInterval,
-        fallbackPosition: TimeInterval,
         duration: TimeInterval
     ) -> TimeInterval {
         if let renderClockPosition {
@@ -2547,13 +2364,7 @@ public final class AudioPlaybackEngine {
             )
         }
 
-        let upperBound = duration > 0 ? duration : max(observedPosition, fallbackPosition)
-        let clampedObserved = min(max(observedPosition, 0), upperBound)
-        if clampedObserved > 0.25 {
-            return clampedObserved
-        }
-
-        return min(max(fallbackPosition, 0), upperBound)
+        return clampedPlaybackPosition(observedPosition, duration: duration)
     }
 
     /// The wall-clock playhead tracks the render clock within a fraction of a
@@ -2593,6 +2404,20 @@ public final class AudioPlaybackEngine {
         return max(0, renderedSeconds + seekSeconds)
     }
 
+    private func scheduleFileSegment(
+        _ file: AVAudioFile,
+        startingFrame: AVAudioFramePosition,
+        frameCount: AVAudioFrameCount,
+        generation: UInt64
+    ) {
+        activePlayerNode.scheduleSegment(file, startingFrame: startingFrame, frameCount: frameCount, at: nil) {
+            [weak self] in
+            DispatchQueue.main.async {
+                self?.handleSegmentComplete(generation: generation)
+            }
+        }
+    }
+
     // MARK: - Completion Handling
 
     /// Handle completion of the primary (current) segment.
@@ -2621,7 +2446,6 @@ public final class AudioPlaybackEngine {
             onTrackAdvance?(next.trackId, playbackRequestGeneration)
             updateDurablePlaybackPosition(0)
         } else {
-            // Queue exhausted
             wasPlaying = false
             stopTimeUpdates()
             EnsembleLogger.debug("[AudioEngine] All segments complete -- queue exhausted")
@@ -2675,7 +2499,7 @@ public final class AudioPlaybackEngine {
         if let earlyEnd {
             // The audio played out to where it really ends; that end is a failure, not a finish.
             EnsembleLogger.debug("[AudioEngine] Streaming source ended early -- \(earlyEnd.localizedDescription)")
-            onError?(earlyEnd, nil, playbackRequestGeneration)
+            onError?(earlyEnd, playbackRequestGeneration)
             return
         }
         wasPlaying = false
@@ -2685,35 +2509,6 @@ public final class AudioPlaybackEngine {
             PlaybackJourneyLogger.finish("currentTrackEndedAdvanced", trackId: currentTrackId, detail: "streaming queueExhausted")
         }
         onPlaybackComplete?(playbackRequestGeneration)
-    }
-
-    /// Handle completion of a gapless-scheduled file.
-    /// This fires after the scheduled file finishes playing (it was already advanced
-    /// to by handleSegmentComplete). Used for chaining further gapless transitions.
-    private func handleScheduledFileComplete(trackId: String, generation: UInt64) {
-        // Stale check -- if generation doesn't match, this was from a cleared schedule
-        guard generation == scheduleGeneration else {
-            EnsembleLogger.debug("[AudioEngine] Ignoring stale gapless completion for trackId=\(trackId) (gen \(generation) vs current \(scheduleGeneration))")
-            return
-        }
-        guard wasPlaying else {
-            EnsembleLogger.debug("[AudioEngine] Gapless completion ignored — wasPlaying=false, trackId=\(trackId)")
-            return
-        }
-        endScanning()
-        logIfSegmentEndedEarly()
-
-        if let next = scheduledFiles.first {
-            advanceToFirstScheduledFile()
-            onTrackAdvance?(next.trackId, playbackRequestGeneration)
-            updateDurablePlaybackPosition(0)
-        } else {
-            // No more files
-            wasPlaying = false
-            stopTimeUpdates()
-            EnsembleLogger.debug("[AudioEngine] All segments complete -- queue exhausted")
-            onPlaybackComplete?(playbackRequestGeneration)
-        }
     }
 
     // MARK: - Encoder Delay Detection
