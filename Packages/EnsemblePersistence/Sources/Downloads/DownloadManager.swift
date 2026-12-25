@@ -4,20 +4,11 @@ import Foundation
 
 public enum DownloadError: Error, LocalizedError {
     case trackNotFound
-    case downloadFailed(Error)
-    case fileSystemError(Error)
-    case noStreamURL
 
     public var errorDescription: String? {
         switch self {
         case .trackNotFound:
             return "Track not found"
-        case .downloadFailed(let error):
-            return "Download failed: \(error.localizedDescription)"
-        case .fileSystemError(let error):
-            return "File system error: \(error.localizedDescription)"
-        case .noStreamURL:
-            return "No stream URL available"
         }
     }
 }
@@ -282,209 +273,138 @@ public final class DownloadManager: DownloadManagerProtocol, @unchecked Sendable
     }
 
     public func countDownloads() async throws -> Int {
-        try await withCheckedThrowingContinuation { continuation in
-            let context = coreDataStack.viewContext
-            context.perform {
-                let request = CDDownload.fetchRequest()
-                do {
-                    continuation.resume(returning: try context.count(for: request))
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
+        try await coreDataStack.performViewContext { context in
+            let request = CDDownload.fetchRequest()
+            return try context.count(for: request)
         }
     }
 
     public func fetchPendingDownloads() async throws -> [CDDownload] {
-        try await withCheckedThrowingContinuation { continuation in
-            let context = coreDataStack.viewContext
-            context.perform {
-                let request = CDDownload.fetchRequest()
-                request.predicate = NSPredicate(
-                    format: "status == %@ OR status == %@",
-                    CDDownload.Status.pending.rawValue,
-                    CDDownload.Status.downloading.rawValue
-                )
-                request.sortDescriptors = [NSSortDescriptor(key: "startedAt", ascending: true)]
-                request.fetchBatchSize = 50
-                do {
-                    let downloads = try context.fetch(request)
-                    continuation.resume(returning: downloads)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
+        try await coreDataStack.performViewContext { context in
+            let request = CDDownload.fetchRequest()
+            request.predicate = NSPredicate(
+                format: "status == %@ OR status == %@",
+                CDDownload.Status.pending.rawValue,
+                CDDownload.Status.downloading.rawValue
+            )
+            request.sortDescriptors = [NSSortDescriptor(key: "startedAt", ascending: true)]
+            request.fetchBatchSize = 50
+            let downloads = try context.fetch(request)
+            return downloads
         }
     }
 
     public func countPendingDownloads() async throws -> Int {
-        try await withCheckedThrowingContinuation { continuation in
-            let context = coreDataStack.viewContext
-            context.perform {
-                let request = CDDownload.fetchRequest()
-                request.predicate = NSPredicate(
-                    format: "status == %@ OR status == %@",
-                    CDDownload.Status.pending.rawValue,
-                    CDDownload.Status.downloading.rawValue
-                )
-                do {
-                    continuation.resume(returning: try context.count(for: request))
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
+        try await coreDataStack.performViewContext { context in
+            let request = CDDownload.fetchRequest()
+            request.predicate = NSPredicate(
+                format: "status == %@ OR status == %@",
+                CDDownload.Status.pending.rawValue,
+                CDDownload.Status.downloading.rawValue
+            )
+            return try context.count(for: request)
         }
     }
 
     public func fetchNextPendingDownload(excluding downloadIDs: Set<NSManagedObjectID>) async throws -> CDDownload? {
-        try await withCheckedThrowingContinuation { continuation in
-            let context = coreDataStack.viewContext
-            context.perform {
-                let request = CDDownload.fetchRequest()
-                request.predicate = NSPredicate(
-                    format: "status == %@ AND NOT (SELF IN %@)",
-                    CDDownload.Status.pending.rawValue, downloadIDs
-                )
-                request.sortDescriptors = [NSSortDescriptor(key: "startedAt", ascending: true)]
-                request.fetchLimit = 1
-                do {
-                    guard let download = try context.fetch(request).first else {
-                        continuation.resume(returning: nil)
-                        return
-                    }
-                    // Claim it so other workers don't pick the same one
-                    download.status = CDDownload.Status.downloading.rawValue
-                    try context.save()
-                    continuation.resume(returning: download)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
+        try await coreDataStack.performViewContext { context in
+            let request = CDDownload.fetchRequest()
+            request.predicate = NSPredicate(
+                format: "status == %@ AND NOT (SELF IN %@)",
+                CDDownload.Status.pending.rawValue, downloadIDs
+            )
+            request.sortDescriptors = [NSSortDescriptor(key: "startedAt", ascending: true)]
+            request.fetchLimit = 1
+            guard let download = try context.fetch(request).first else {
+                return nil
             }
+            // Claim it so other workers don't pick the same one
+            download.status = CDDownload.Status.downloading.rawValue
+            try context.save()
+            return download
         }
     }
 
     public func fetchCompletedDownloads() async throws -> [CDDownload] {
-        try await withCheckedThrowingContinuation { continuation in
-            let context = coreDataStack.viewContext
-            context.perform {
-                let request = CDDownload.fetchRequest()
-                request.predicate = NSPredicate(format: "status == %@", CDDownload.Status.completed.rawValue)
-                request.sortDescriptors = [NSSortDescriptor(key: "completedAt", ascending: false)]
-                request.fetchBatchSize = 50
-                do {
-                    let downloads = try context.fetch(request)
-                    continuation.resume(returning: downloads)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
+        try await coreDataStack.performViewContext { context in
+            let request = CDDownload.fetchRequest()
+            request.predicate = NSPredicate(format: "status == %@", CDDownload.Status.completed.rawValue)
+            request.sortDescriptors = [NSSortDescriptor(key: "completedAt", ascending: false)]
+            request.fetchBatchSize = 50
+            let downloads = try context.fetch(request)
+            return downloads
         }
     }
 
     public func countCompletedDownloads() async throws -> Int {
-        try await withCheckedThrowingContinuation { continuation in
-            let context = coreDataStack.viewContext
-            context.perform {
-                let request = CDDownload.fetchRequest()
-                request.predicate = NSPredicate(format: "status == %@", CDDownload.Status.completed.rawValue)
-                do {
-                    continuation.resume(returning: try context.count(for: request))
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
+        try await coreDataStack.performViewContext { context in
+            let request = CDDownload.fetchRequest()
+            request.predicate = NSPredicate(format: "status == %@", CDDownload.Status.completed.rawValue)
+            return try context.count(for: request)
         }
     }
 
     public func fetchDownload(forTrackRatingKey trackRatingKey: String, sourceCompositeKey: String) async throws -> CDDownload? {
-        try await withCheckedThrowingContinuation { continuation in
-            let context = coreDataStack.viewContext
-            context.perform {
-                let request = CDDownload.fetchRequest()
-                request.predicate = Self.downloadPredicate(
-                    trackRatingKey: trackRatingKey,
-                    sourceCompositeKey: sourceCompositeKey
-                )
-                request.sortDescriptors = [NSSortDescriptor(key: "startedAt", ascending: false)]
+        try await coreDataStack.performViewContext { context in
+            let request = CDDownload.fetchRequest()
+            request.predicate = Self.downloadPredicate(
+                trackRatingKey: trackRatingKey,
+                sourceCompositeKey: sourceCompositeKey
+            )
+            request.sortDescriptors = [NSSortDescriptor(key: "startedAt", ascending: false)]
 
-                do {
-                    let download = try context.fetch(request).first
-                    continuation.resume(returning: download)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
+            let download = try context.fetch(request).first
+            return download
         }
     }
 
     public func fetchDownloadsBatch(forReferences references: [OfflineTrackReference]) async throws -> [String: CDDownload] {
         guard !references.isEmpty else { return [:] }
-        return try await withCheckedThrowingContinuation { continuation in
-            let context = coreDataStack.viewContext
-            context.perform {
-                do {
-                    // Fetch all downloads whose track ratingKey is in the reference set
-                    let ratingKeys = Array(Set(references.map(\.trackRatingKey)))
-                    let request = CDDownload.fetchRequest()
-                    request.predicate = NSPredicate(format: "track.ratingKey IN %@", ratingKeys)
-                    request.sortDescriptors = [NSSortDescriptor(key: "startedAt", ascending: false)]
+        return try await coreDataStack.performViewContext { context in
+            // Fetch all downloads whose track ratingKey is in the reference set
+            let ratingKeys = Array(Set(references.map(\.trackRatingKey)))
+            let request = CDDownload.fetchRequest()
+            request.predicate = NSPredicate(format: "track.ratingKey IN %@", ratingKeys)
+            request.sortDescriptors = [NSSortDescriptor(key: "startedAt", ascending: false)]
 
-                    let downloads = try context.fetch(request)
+            let downloads = try context.fetch(request)
 
-                    let requestedKeys = Set(references.map(\.membershipID))
+            let requestedKeys = Set(references.map(\.membershipID))
 
-                    // Index by "sourceCompositeKey|ratingKey" for O(1) lookup
-                    var result: [String: CDDownload] = [:]
-                    result.reserveCapacity(min(downloads.count, requestedKeys.count))
-                    for download in downloads {
-                        guard let track = download.track else { continue }
-                        let key = "\(track.sourceCompositeKey ?? "")|\(track.ratingKey)"
-                        guard requestedKeys.contains(key), result[key] == nil else { continue }
-                        result[key] = download
-                    }
-                    continuation.resume(returning: result)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
+            // Index by "sourceCompositeKey|ratingKey" for O(1) lookup
+            var result: [String: CDDownload] = [:]
+            result.reserveCapacity(min(downloads.count, requestedKeys.count))
+            for download in downloads {
+                guard let track = download.track else { continue }
+                let key = "\(track.sourceCompositeKey ?? "")|\(track.ratingKey)"
+                guard requestedKeys.contains(key), result[key] == nil else { continue }
+                result[key] = download
             }
+            return result
         }
     }
 
     public func fetchDownloads(forSourceCompositeKey sourceCompositeKey: String) async throws -> [CDDownload] {
-        try await withCheckedThrowingContinuation { continuation in
-            let context = coreDataStack.viewContext
-            context.perform {
-                let request = CDDownload.fetchRequest()
-                request.predicate = NSPredicate(
-                    format: "track.sourceCompositeKey == %@",
-                    sourceCompositeKey
-                )
-                request.sortDescriptors = [NSSortDescriptor(key: "startedAt", ascending: false)]
-                do {
-                    let downloads = try context.fetch(request)
-                    continuation.resume(returning: downloads)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
+        try await coreDataStack.performViewContext { context in
+            let request = CDDownload.fetchRequest()
+            request.predicate = NSPredicate(
+                format: "track.sourceCompositeKey == %@",
+                sourceCompositeKey
+            )
+            request.sortDescriptors = [NSSortDescriptor(key: "startedAt", ascending: false)]
+            let downloads = try context.fetch(request)
+            return downloads
         }
     }
 
     public func countDownloads(forSourceCompositeKey sourceCompositeKey: String) async throws -> Int {
-        try await withCheckedThrowingContinuation { continuation in
-            let context = coreDataStack.viewContext
-            context.perform {
-                let request = CDDownload.fetchRequest()
-                request.predicate = NSPredicate(
-                    format: "track.sourceCompositeKey == %@",
-                    sourceCompositeKey
-                )
-                do {
-                    continuation.resume(returning: try context.count(for: request))
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
+        try await coreDataStack.performViewContext { context in
+            let request = CDDownload.fetchRequest()
+            request.predicate = NSPredicate(
+                format: "track.sourceCompositeKey == %@",
+                sourceCompositeKey
+            )
+            return try context.count(for: request)
         }
     }
 
@@ -670,22 +590,15 @@ public final class DownloadManager: DownloadManagerProtocol, @unchecked Sendable
         let fromRawValues = statuses.map(\.rawValue)
         guard !fromRawValues.isEmpty else { return }
 
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            coreDataStack.performBackgroundTask { context in
-                do {
-                    let request = CDDownload.fetchRequest()
-                    request.predicate = NSPredicate(format: "status IN %@", fromRawValues)
-                    let downloads = try context.fetch(request)
-                    for download in downloads {
-                        download.status = status.rawValue
-                    }
-                    if !downloads.isEmpty {
-                        try context.save()
-                    }
-                    continuation.resume()
-                } catch {
-                    continuation.resume(throwing: error)
-                }
+        try await coreDataStack.performBackgroundContext { context in
+            let request = CDDownload.fetchRequest()
+            request.predicate = NSPredicate(format: "status IN %@", fromRawValues)
+            let downloads = try context.fetch(request)
+            for download in downloads {
+                download.status = status.rawValue
+            }
+            if !downloads.isEmpty {
+                try context.save()
             }
         }
     }
@@ -731,26 +644,19 @@ public final class DownloadManager: DownloadManagerProtocol, @unchecked Sendable
     }
 
     public func deleteDownload(forTrackRatingKey trackRatingKey: String, sourceCompositeKey: String) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            coreDataStack.performBackgroundTask { context in
-                let request = CDDownload.fetchRequest()
-                request.predicate = Self.downloadPredicate(
-                    trackRatingKey: trackRatingKey,
-                    sourceCompositeKey: sourceCompositeKey
-                )
+        try await coreDataStack.performBackgroundContext { context in
+            let request = CDDownload.fetchRequest()
+            request.predicate = Self.downloadPredicate(
+                trackRatingKey: trackRatingKey,
+                sourceCompositeKey: sourceCompositeKey
+            )
 
-                do {
-                    if let download = try context.fetch(request).first {
-                        Self.removeStoredDownloadFileAndSidecar(download.filePath)
+            if let download = try context.fetch(request).first {
+                Self.removeStoredDownloadFileAndSidecar(download.filePath)
 
-                        download.track?.localFilePath = nil
-                        context.delete(download)
-                        try context.save()
-                    }
-                    continuation.resume()
-                } catch {
-                    continuation.resume(throwing: error)
-                }
+                download.track?.localFilePath = nil
+                context.delete(download)
+                try context.save()
             }
         }
     }
@@ -789,114 +695,87 @@ public final class DownloadManager: DownloadManagerProtocol, @unchecked Sendable
     }
 
     public func getLocalFilePath(forTrackRatingKey trackRatingKey: String, sourceCompositeKey: String) async throws -> String? {
-        try await withCheckedThrowingContinuation { continuation in
-            let context = coreDataStack.viewContext
-            context.perform {
-                let request = CDTrack.fetchRequest()
-                request.predicate = Self.trackPredicate(
-                    trackRatingKey: trackRatingKey,
-                    sourceCompositeKey: sourceCompositeKey
-                )
-                request.sortDescriptors = [NSSortDescriptor(key: "updatedAt", ascending: false)]
+        try await coreDataStack.performViewContext { context in
+            let request = CDTrack.fetchRequest()
+            request.predicate = Self.trackPredicate(
+                trackRatingKey: trackRatingKey,
+                sourceCompositeKey: sourceCompositeKey
+            )
+            request.sortDescriptors = [NSSortDescriptor(key: "updatedAt", ascending: false)]
 
-                do {
-                    guard let track = try context.fetch(request).first,
-                          let storedPath = track.localFilePath, !storedPath.isEmpty else {
-                        continuation.resume(returning: nil)
-                        return
-                    }
+            guard let track = try context.fetch(request).first,
+                let storedPath = track.localFilePath, !storedPath.isEmpty
+            else {
+                return nil
+            }
 
-                    // Migrate legacy absolute paths to filename-only.
-                    let filename = Self.extractFilename(from: storedPath)
-                    if filename != storedPath {
-                        track.localFilePath = filename
-                        try? context.save()
-                    }
+            // Migrate legacy absolute paths to filename-only.
+            let filename = Self.extractFilename(from: storedPath)
+            if filename != storedPath {
+                track.localFilePath = filename
+                try? context.save()
+            }
 
-                    // Resolve filename to current absolute path.
-                    let absolutePath = Self.absolutePath(forFilename: filename)
-                    if FileManager.default.fileExists(atPath: absolutePath) {
-                        continuation.resume(returning: absolutePath)
-                    } else {
-                        continuation.resume(returning: nil)
-                    }
-                } catch {
-                    continuation.resume(throwing: error)
-                }
+            // Resolve filename to current absolute path.
+            let absolutePath = Self.absolutePath(forFilename: filename)
+            if FileManager.default.fileExists(atPath: absolutePath) {
+                return absolutePath
+            } else {
+                return nil
             }
         }
     }
 
     public func getTotalDownloadSize() async throws -> Int64 {
-        try await withCheckedThrowingContinuation { continuation in
-            let context = coreDataStack.viewContext
-            context.perform {
-                let request = CDDownload.fetchRequest()
-                request.predicate = NSPredicate(format: "filePath != nil AND filePath != ''")
+        try await coreDataStack.performViewContext { context in
+            let request = CDDownload.fetchRequest()
+            request.predicate = NSPredicate(format: "filePath != nil AND filePath != ''")
 
-                do {
-                    let downloads = try context.fetch(request)
-                    let totalSize = downloads.reduce(0) { $0 + $1.fileSize }
-                    continuation.resume(returning: totalSize)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
+            let downloads = try context.fetch(request)
+            let totalSize = downloads.reduce(0) { $0 + $1.fileSize }
+            return totalSize
         }
     }
 
     public func downloadUsageBySource() async throws -> [String: DownloadUsage] {
-        try await withCheckedThrowingContinuation { continuation in
-            coreDataStack.performBackgroundTask { context in
-                let request = CDDownload.fetchRequest()
-                request.predicate = NSPredicate(
-                    format: "status == %@ AND filePath != nil AND filePath != ''",
-                    CDDownload.Status.completed.rawValue
-                )
-                request.relationshipKeyPathsForPrefetching = ["track"]
-                request.fetchBatchSize = 200
+        try await coreDataStack.performBackgroundContext { context in
+            let request = CDDownload.fetchRequest()
+            request.predicate = NSPredicate(
+                format: "status == %@ AND filePath != nil AND filePath != ''",
+                CDDownload.Status.completed.rawValue
+            )
+            request.relationshipKeyPathsForPrefetching = ["track"]
+            request.fetchBatchSize = 200
 
-                do {
-                    var usage: [String: DownloadUsage] = [:]
-                    for download in try context.fetch(request) {
-                        let key = download.track?.sourceCompositeKey ?? ""
-                        var entry = usage[key] ?? DownloadUsage(size: 0, count: 0)
-                        entry.size += download.fileSize
-                        entry.count += 1
-                        usage[key] = entry
-                    }
-                    continuation.resume(returning: usage)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
+            var usage: [String: DownloadUsage] = [:]
+            for download in try context.fetch(request) {
+                let key = download.track?.sourceCompositeKey ?? ""
+                var entry = usage[key] ?? DownloadUsage(size: 0, count: 0)
+                entry.size += download.fileSize
+                entry.count += 1
+                usage[key] = entry
             }
+            return usage
         }
     }
 
     public func deleteDownloads(forSourceCompositeKey sourceCompositeKey: String) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            coreDataStack.performBackgroundTask { context in
-                do {
-                    let request = CDDownload.fetchRequest()
-                    request.predicate = NSPredicate(
-                        format: "track.sourceCompositeKey == %@",
-                        sourceCompositeKey
-                    )
-                    let downloads = try context.fetch(request)
+        try await coreDataStack.performBackgroundContext { context in
+            let request = CDDownload.fetchRequest()
+            request.predicate = NSPredicate(
+                format: "track.sourceCompositeKey == %@",
+                sourceCompositeKey
+            )
+            let downloads = try context.fetch(request)
 
-                    for download in downloads {
-                        Self.removeStoredDownloadFileAndSidecar(download.filePath)
-                        download.track?.localFilePath = nil
-                        context.delete(download)
-                    }
+            for download in downloads {
+                Self.removeStoredDownloadFileAndSidecar(download.filePath)
+                download.track?.localFilePath = nil
+                context.delete(download)
+            }
 
-                    if context.hasChanges {
-                        try context.save()
-                    }
-                    continuation.resume()
-                } catch {
-                    continuation.resume(throwing: error)
-                }
+            if context.hasChanges {
+                try context.save()
             }
         }
     }
@@ -935,44 +814,42 @@ public final class DownloadManager: DownloadManagerProtocol, @unchecked Sendable
     }
 
     public func removeOrphanedDownloadFiles() async throws -> Int {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Int, Error>) in
-            coreDataStack.performBackgroundTask { context in
-                do {
-                    let request = CDDownload.fetchRequest()
-                    let downloads = try context.fetch(request)
-                    let referencedFilenames = Set(downloads.compactMap { download -> String? in
-                        guard let filePath = download.filePath, !filePath.isEmpty else { return nil }
-                        return Self.extractFilename(from: filePath)
-                    })
+        try await coreDataStack.performBackgroundContext { context in
+            let request = CDDownload.fetchRequest()
+            let downloads = try context.fetch(request)
+            let referencedFilenames = Set(
+                downloads.compactMap { download -> String? in
+                    guard let filePath = download.filePath, !filePath.isEmpty else { return nil }
+                    return Self.extractFilename(from: filePath)
+                })
 
-                    let contents = (try? FileManager.default.contentsOfDirectory(
-                        at: Self.downloadsDirectory,
-                        includingPropertiesForKeys: [.contentModificationDateKey],
-                        options: []
-                    )) ?? []
-                    let settledBefore = Date().addingTimeInterval(-Self.orphanFileGracePeriod)
+            let contents =
+                (try? FileManager.default.contentsOfDirectory(
+                    at: Self.downloadsDirectory,
+                    includingPropertiesForKeys: [.contentModificationDateKey],
+                    options: []
+                )) ?? []
+            let settledBefore = Date().addingTimeInterval(-Self.orphanFileGracePeriod)
 
-                    var removedCount = 0
-                    for url in contents {
-                        let filename = url.lastPathComponent
-                        let ownerFilename = filename.hasSuffix(".freq")
-                            ? String(filename.dropLast(".freq".count))
-                            : filename
-                        guard !referencedFilenames.contains(ownerFilename),
-                              !filename.contains(".installing-"),
-                              let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey])
-                                  .contentModificationDate,
-                              modified < settledBefore else { continue }
+            var removedCount = 0
+            for url in contents {
+                let filename = url.lastPathComponent
+                let ownerFilename =
+                    filename.hasSuffix(".freq")
+                    ? String(filename.dropLast(".freq".count))
+                    : filename
+                guard !referencedFilenames.contains(ownerFilename),
+                    !filename.contains(".installing-"),
+                    let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey])
+                        .contentModificationDate,
+                    modified < settledBefore
+                else { continue }
 
-                        try? FileManager.default.removeItem(at: url)
-                        removedCount += 1
-                    }
-
-                    continuation.resume(returning: removedCount)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
+                try? FileManager.default.removeItem(at: url)
+                removedCount += 1
             }
+
+            return removedCount
         }
     }
 
@@ -992,22 +869,14 @@ public final class DownloadManager: DownloadManagerProtocol, @unchecked Sendable
         _ downloadId: NSManagedObjectID,
         mutate: @escaping (CDDownload) throws -> Void
     ) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            coreDataStack.performBackgroundTask { context in
-                do {
-                    guard let download = try context.existingObject(with: downloadId) as? CDDownload else {
-                        continuation.resume()
-                        return
-                    }
+        try await coreDataStack.performBackgroundContext { context in
+            guard let download = try context.existingObject(with: downloadId) as? CDDownload else {
+                return
+            }
 
-                    try mutate(download)
-                    if context.hasChanges {
-                        try context.save()
-                    }
-                    continuation.resume()
-                } catch {
-                    continuation.resume(throwing: error)
-                }
+            try mutate(download)
+            if context.hasChanges {
+                try context.save()
             }
         }
     }

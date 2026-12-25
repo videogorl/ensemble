@@ -38,12 +38,6 @@ public class CDServer: NSManagedObject {
     @NSManaged public var artists: NSSet?
 }
 
-extension CDServer {
-    @nonobjc public class func fetchRequest() -> NSFetchRequest<CDServer> {
-        return NSFetchRequest<CDServer>(entityName: "CDServer")
-    }
-}
-
 // MARK: - CDSyncCursor
 
 @objc(CDSyncCursor)
@@ -162,17 +156,6 @@ extension CDAlbum {
     @nonobjc public class func fetchRequest() -> NSFetchRequest<CDAlbum> {
         return NSFetchRequest<CDAlbum>(entityName: "CDAlbum")
     }
-
-    public var tracksArray: [CDTrack] {
-        let set = tracks as? Set<CDTrack> ?? []
-        return set.sorted {
-            if $0.discNumber != $1.discNumber {
-                return $0.discNumber < $1.discNumber
-            }
-            return $0.trackNumber < $1.trackNumber
-        }
-    }
-
 }
 
 // MARK: - CDTrack
@@ -216,10 +199,6 @@ extension CDTrack {
 
     public var durationSeconds: TimeInterval {
         TimeInterval(duration) / 1000.0
-    }
-
-    public var isDownloaded: Bool {
-        localFilePath != nil
     }
 }
 

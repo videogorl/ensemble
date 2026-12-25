@@ -5,11 +5,6 @@ import XCTest
 @testable import EnsemblePersistence
 
 final class LibraryRepositoryTests: XCTestCase {
-    func testCoreDataStackInitializationWithInMemoryStore() throws {
-        let stack = CoreDataStack.inMemory()
-        XCTAssertNotNil(stack.viewContext)
-    }
-
     func testArtworkInvalidationBufferScopesSourcesAndLetsRemovalDominate() {
         let buffer = ArtworkInvalidationBuffer()
         let sourceA = "plex:account:server:library-a"

@@ -7,23 +7,6 @@ public struct PendingMutationRecord: Sendable {
     public let payload: Data
     public let sourceCompositeKey: String?
     public let retryCount: Int16
-    public let status: CDPendingMutation.MutationStatus
-
-    public init(
-        id: String,
-        mutationType: CDPendingMutation.MutationType,
-        payload: Data,
-        sourceCompositeKey: String?,
-        retryCount: Int16,
-        status: CDPendingMutation.MutationStatus
-    ) {
-        self.id = id
-        self.mutationType = mutationType
-        self.payload = payload
-        self.sourceCompositeKey = sourceCompositeKey
-        self.retryCount = retryCount
-        self.status = status
-    }
 }
 
 public protocol PendingMutationRepositoryProtocol: Sendable {
@@ -216,8 +199,7 @@ private extension PendingMutationRecord {
             mutationType: mutation.mutationType,
             payload: mutation.payload,
             sourceCompositeKey: mutation.sourceCompositeKey,
-            retryCount: mutation.retryCount,
-            status: mutation.mutationStatus
+            retryCount: mutation.retryCount
         )
     }
 }

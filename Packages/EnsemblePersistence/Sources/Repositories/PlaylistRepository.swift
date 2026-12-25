@@ -562,22 +562,18 @@ public final class PlaylistRepository: PlaylistRepositoryProtocol, @unchecked Se
     public func fetchPlaylists(sourceCompositeKey: String?) async throws -> [CDPlaylist] {
         let sourceCompositeKeys = sourceCompositeKey.map { Set([$0]) }
         try await backfillPlaylistFallbackArtwork(sourceCompositeKeys: sourceCompositeKeys)
-        return try await withCheckedThrowingContinuation { continuation in
-            let context = self.coreDataStack.viewContext
-            context.perform {
-                let request = CDPlaylist.fetchRequest()
-                if let sourceCompositeKey {
-                    request.predicate = NSPredicate(format: "sourceCompositeKey == %@", sourceCompositeKey)
-                }
-                request.sortDescriptors = [NSSortDescriptor(key: "title", ascending: true, selector: #selector(NSString.localizedCaseInsensitiveCompare(_:)))]
-                request.fetchBatchSize = 100
-                do {
-                    let playlists = try context.fetch(request)
-                    continuation.resume(returning: playlists)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
+        return try await coreDataStack.performViewContext { context in
+            let request = CDPlaylist.fetchRequest()
+            if let sourceCompositeKey {
+                request.predicate = NSPredicate(format: "sourceCompositeKey == %@", sourceCompositeKey)
             }
+            request.sortDescriptors = [
+                NSSortDescriptor(
+                    key: "title", ascending: true, selector: #selector(NSString.localizedCaseInsensitiveCompare(_:)))
+            ]
+            request.fetchBatchSize = 100
+            let playlists = try context.fetch(request)
+            return playlists
         }
     }
 
@@ -617,60 +613,43 @@ public final class PlaylistRepository: PlaylistRepositoryProtocol, @unchecked Se
 
     public func countPlaylists(sourceCompositeKeys: Set<String>?) async throws -> Int {
         guard sourceCompositeKeys?.isEmpty != true else { return 0 }
-        return try await withCheckedThrowingContinuation { continuation in
-            let context = self.coreDataStack.viewContext
-            context.perform {
-                let request = CDPlaylist.fetchRequest()
-                if let sourceCompositeKeys {
-                    request.predicate = NSPredicate(format: "sourceCompositeKey IN %@", Array(sourceCompositeKeys))
-                }
-                do {
-                    continuation.resume(returning: try context.count(for: request))
-                } catch {
-                    continuation.resume(throwing: error)
-                }
+        return try await coreDataStack.performViewContext { context in
+            let request = CDPlaylist.fetchRequest()
+            if let sourceCompositeKeys {
+                request.predicate = NSPredicate(format: "sourceCompositeKey IN %@", Array(sourceCompositeKeys))
             }
+            return try context.count(for: request)
         }
     }
 
     public func searchPlaylists<Value: Sendable>(query: String, map: @escaping @Sendable ([CDPlaylist]) -> [Value]) async throws -> [Value] {
-        try await withCheckedThrowingContinuation { continuation in
-            let context = self.coreDataStack.newBackgroundContext()
-            context.perform {
-                let request = CDPlaylist.fetchRequest()
-                request.predicate = RepositoryPredicates.tokenized(
-                    query: query,
-                    fieldNames: ["title"]
-                )
-                request.sortDescriptors = [NSSortDescriptor(key: "title", ascending: true, selector: #selector(NSString.localizedCaseInsensitiveCompare(_:)))]
-                request.fetchBatchSize = 100
-                do {
-                    let playlists = try context.fetch(request)
-                    continuation.resume(returning: map(playlists))
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
+        try await coreDataStack.performBackgroundContext { context in
+            let request = CDPlaylist.fetchRequest()
+            request.predicate = RepositoryPredicates.tokenized(
+                query: query,
+                fieldNames: ["title"]
+            )
+            request.sortDescriptors = [
+                NSSortDescriptor(
+                    key: "title", ascending: true, selector: #selector(NSString.localizedCaseInsensitiveCompare(_:)))
+            ]
+            request.fetchBatchSize = 100
+            let playlists = try context.fetch(request)
+            return map(playlists)
         }
     }
 
     public func findPlaylistsByTitle(_ title: String, sourceCompositeKeys: Set<String>? = nil) async throws -> [CDPlaylist] {
-        try await withCheckedThrowingContinuation { continuation in
-            let context = self.coreDataStack.viewContext
-            context.perform {
-                let request = CDPlaylist.fetchRequest()
-                request.predicate = Self.scopedTitleSearchPredicate(query: title, sourceCompositeKeys: sourceCompositeKeys)
-                request.sortDescriptors = [
-                    NSSortDescriptor(key: "title", ascending: true, selector: #selector(NSString.localizedCaseInsensitiveCompare(_:))),
-                    NSSortDescriptor(key: "updatedAt", ascending: false)
-                ]
-                do {
-                    let playlists = try context.fetch(request)
-                    continuation.resume(returning: playlists)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
+        try await coreDataStack.performViewContext { context in
+            let request = CDPlaylist.fetchRequest()
+            request.predicate = Self.scopedTitleSearchPredicate(query: title, sourceCompositeKeys: sourceCompositeKeys)
+            request.sortDescriptors = [
+                NSSortDescriptor(
+                    key: "title", ascending: true, selector: #selector(NSString.localizedCaseInsensitiveCompare(_:))),
+                NSSortDescriptor(key: "updatedAt", ascending: false),
+            ]
+            let playlists = try context.fetch(request)
+            return playlists
         }
     }
 
@@ -699,23 +678,16 @@ public final class PlaylistRepository: PlaylistRepositoryProtocol, @unchecked Se
 
     public func fetchPlaylist(ratingKey: String, sourceCompositeKey: String?) async throws -> CDPlaylist? {
         guard let sourceCompositeKey else { return nil }
-        return try await withCheckedThrowingContinuation { continuation in
-            let context = self.coreDataStack.viewContext
-            context.perform {
-                do {
-                    let request = CDPlaylist.fetchRequest()
-                    request.predicate = RepositoryPredicates.ratingKey(
-                        ratingKey,
-                        sourceCompositeKey: sourceCompositeKey
-                    )
-                    request.fetchLimit = 1
-                    request.relationshipKeyPathsForPrefetching = ["playlistTracks", "playlistTracks.track"]
-                    let playlist = try context.fetch(request).first
-                    continuation.resume(returning: playlist)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
+        return try await coreDataStack.performViewContext { context in
+            let request = CDPlaylist.fetchRequest()
+            request.predicate = RepositoryPredicates.ratingKey(
+                ratingKey,
+                sourceCompositeKey: sourceCompositeKey
+            )
+            request.fetchLimit = 1
+            request.relationshipKeyPathsForPrefetching = ["playlistTracks", "playlistTracks.track"]
+            let playlist = try context.fetch(request).first
+            return playlist
         }
     }
 
@@ -761,34 +733,28 @@ public final class PlaylistRepository: PlaylistRepositoryProtocol, @unchecked Se
         forReferences references: [SourceScopedArtworkReference],
         relationshipKeyPathsForPrefetching: [String]
     ) async throws -> [String: CDPlaylist] {
-        return try await withCheckedThrowingContinuation { continuation in
-            let context = self.coreDataStack.viewContext
-            context.perform {
-                do {
-                    let request = CDPlaylist.fetchRequest()
-                    request.predicate = NSCompoundPredicate(orPredicateWithSubpredicates: Set(references).map { reference in
-                        NSCompoundPredicate(andPredicateWithSubpredicates: [
-                            NSPredicate(format: "ratingKey == %@", reference.ratingKey),
-                            NSPredicate(format: "sourceCompositeKey == %@", reference.sourceCompositeKey)
-                        ])
-                    })
-                    request.relationshipKeyPathsForPrefetching = relationshipKeyPathsForPrefetching
+        return try await coreDataStack.performViewContext { context in
+            let request = CDPlaylist.fetchRequest()
+            request.predicate = NSCompoundPredicate(
+                orPredicateWithSubpredicates: Set(references).map { reference in
+                    NSCompoundPredicate(andPredicateWithSubpredicates: [
+                        NSPredicate(format: "ratingKey == %@", reference.ratingKey),
+                        NSPredicate(format: "sourceCompositeKey == %@", reference.sourceCompositeKey),
+                    ])
+                })
+            request.relationshipKeyPathsForPrefetching = relationshipKeyPathsForPrefetching
 
-                    let requestedKeys = Set(references.map(\.lookupKey))
-                    let playlists = try context.fetch(request)
-                    var result: [String: CDPlaylist] = [:]
-                    result.reserveCapacity(min(playlists.count, requestedKeys.count))
-                    for playlist in playlists {
-                        guard let sourceCompositeKey = playlist.sourceCompositeKey else { continue }
-                        let key = "\(sourceCompositeKey)|\(playlist.ratingKey)"
-                        guard requestedKeys.contains(key) else { continue }
-                        result[key] = playlist
-                    }
-                    continuation.resume(returning: result)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
+            let requestedKeys = Set(references.map(\.lookupKey))
+            let playlists = try context.fetch(request)
+            var result: [String: CDPlaylist] = [:]
+            result.reserveCapacity(min(playlists.count, requestedKeys.count))
+            for playlist in playlists {
+                guard let sourceCompositeKey = playlist.sourceCompositeKey else { continue }
+                let key = "\(sourceCompositeKey)|\(playlist.ratingKey)"
+                guard requestedKeys.contains(key) else { continue }
+                result[key] = playlist
             }
+            return result
         }
     }
 
@@ -1097,86 +1063,69 @@ public final class PlaylistRepository: PlaylistRepositoryProtocol, @unchecked Se
     }
 
     public func deletePlaylists(sourceCompositeKey: String) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            self.coreDataStack.performBackgroundTask { context in
-                let request = CDPlaylist.fetchRequest()
-                request.predicate = NSPredicate(format: "sourceCompositeKey == %@", sourceCompositeKey)
+        try await coreDataStack.performBackgroundContext { context in
+            let request = CDPlaylist.fetchRequest()
+            request.predicate = NSPredicate(format: "sourceCompositeKey == %@", sourceCompositeKey)
 
-                do {
-                    let playlists = try context.fetch(request)
-                    for playlist in playlists {
-                        context.delete(playlist)
-                    }
-                    if !playlists.isEmpty {
-                        try context.save()
-                    }
-                    continuation.resume()
-                } catch {
-                    continuation.resume(throwing: error)
-                }
+            let playlists = try context.fetch(request)
+            for playlist in playlists {
+                context.delete(playlist)
+            }
+            if !playlists.isEmpty {
+                try context.save()
             }
         }
     }
     
     @discardableResult
     public func deletePlaylist(ratingKey: String, sourceCompositeKey: String) async throws -> Bool {
-        try await withCheckedThrowingContinuation { continuation in
-            coreDataStack.performBackgroundTask { context in
-                do {
-                    let request: NSFetchRequest<CDPlaylist> = CDPlaylist.fetchRequest()
-                    request.predicate = RepositoryPredicates.ratingKey(ratingKey, sourceCompositeKey: sourceCompositeKey)
-                    let playlists = try context.fetch(request)
-                    for playlist in playlists {
-                        self.recordArtworkInvalidation(ArtworkInvalidationInfo(
-                            ratingKey: playlist.ratingKey,
-                            type: .playlist,
-                            reason: .removed,
-                            sourceCompositeKey: sourceCompositeKey
-                        ))
-                        context.delete(playlist)
-                    }
-                    if !playlists.isEmpty { try context.save() }
-                    continuation.resume(returning: !playlists.isEmpty)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
+        try await coreDataStack.performBackgroundContext { context in
+            let request: NSFetchRequest<CDPlaylist> = CDPlaylist.fetchRequest()
+            request.predicate = RepositoryPredicates.ratingKey(ratingKey, sourceCompositeKey: sourceCompositeKey)
+            let playlists = try context.fetch(request)
+            for playlist in playlists {
+                self.recordArtworkInvalidation(
+                    ArtworkInvalidationInfo(
+                        ratingKey: playlist.ratingKey,
+                        type: .playlist,
+                        reason: .removed,
+                        sourceCompositeKey: sourceCompositeKey
+                    ))
+                context.delete(playlist)
             }
+            if !playlists.isEmpty { try context.save() }
+            return !playlists.isEmpty
         }
     }
 
     public func removeOrphanedPlaylists(notIn validRatingKeys: Set<String>, forSource sourceKey: String) async throws -> Int {
-        try await withCheckedThrowingContinuation { continuation in
-            coreDataStack.performBackgroundTask { context in
-                do {
-                    let request: NSFetchRequest<CDPlaylist> = CDPlaylist.fetchRequest()
-                    request.predicate = RepositoryPredicates.sourceScopedOrphan(
-                        sourceKey: sourceKey,
-                        validRatingKeys: validRatingKeys
-                    )
-                    let localPlaylists = try context.fetch(request)
+        try await coreDataStack.performBackgroundContext { context in
+            let request: NSFetchRequest<CDPlaylist> = CDPlaylist.fetchRequest()
+            request.predicate = RepositoryPredicates.sourceScopedOrphan(
+                sourceKey: sourceKey,
+                validRatingKeys: validRatingKeys
+            )
+            let localPlaylists = try context.fetch(request)
 
-                    var removedCount = 0
-                    for playlist in localPlaylists {
-                        if !validRatingKeys.contains(playlist.ratingKey) {
-                            self.recordArtworkInvalidation(ArtworkInvalidationInfo(
-                                ratingKey: playlist.ratingKey,
-                                type: .playlist,
-                                reason: .removed,
-                                sourceCompositeKey: sourceKey
-                            ))
-                            context.delete(playlist)
-                            removedCount += 1
-                        }
-                    }
-
-                    if removedCount > 0 {
-                        try context.save()
-                    }
-                    continuation.resume(returning: removedCount)
-                } catch {
-                    continuation.resume(throwing: error)
+            var removedCount = 0
+            for playlist in localPlaylists {
+                if !validRatingKeys.contains(playlist.ratingKey) {
+                    self.recordArtworkInvalidation(
+                        ArtworkInvalidationInfo(
+                            ratingKey: playlist.ratingKey,
+                            type: .playlist,
+                            reason: .removed,
+                            sourceCompositeKey: sourceKey
+                        ))
+                    context.delete(playlist)
+                    removedCount += 1
                 }
             }
+
+            if removedCount > 0 {
+                try context.save()
+            }
+            return removedCount
         }
     }
 }

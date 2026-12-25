@@ -612,7 +612,15 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
         forRatingKeys ratingKeys: Set<String>,
         sourceCompositeKey: String
     ) {
-        deleteArtwork(forRatingKeys: ratingKeys, sourceCompositeKey: Optional(sourceCompositeKey))
+        for key in ratingKeys {
+            for type in [ArtworkType.album, .artist, .track, .playlist] {
+                deleteArtwork(
+                    ratingKey: key,
+                    type: type,
+                    sourceCompositeKey: sourceCompositeKey
+                )
+            }
+        }
     }
 
     /// Whether any durable artwork entry is owned by one source.
@@ -658,21 +666,6 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
             if remaining.contains(where: { $0.lastPathComponent.hasPrefix(prefix) }) {
                 throw ArtworkDownloadError.fileSystemError(
                     CocoaError(.fileWriteUnknown)
-                )
-            }
-        }
-    }
-
-    private func deleteArtwork(
-        forRatingKeys ratingKeys: Set<String>,
-        sourceCompositeKey: String?
-    ) {
-        for key in ratingKeys {
-            for type in [ArtworkType.album, .artist, .track, .playlist] {
-                deleteArtwork(
-                    ratingKey: key,
-                    type: type,
-                    sourceCompositeKey: sourceCompositeKey
                 )
             }
         }

@@ -80,19 +80,12 @@ extension LibraryRepository {
     }
 
     public func fetchAlbums() async throws -> [CDAlbum] {
-        try await withCheckedThrowingContinuation { continuation in
-            let context = coreDataStack.viewContext
-            context.perform {
-                let request = CDAlbum.fetchRequest()
-                request.sortDescriptors = Self.albumSortDescriptors
-                request.relationshipKeyPathsForPrefetching = ["artist"]
-                do {
-                    let albums = try context.fetch(request)
-                    continuation.resume(returning: albums)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
+        try await coreDataStack.performViewContext { context in
+            let request = CDAlbum.fetchRequest()
+            request.sortDescriptors = Self.albumSortDescriptors
+            request.relationshipKeyPathsForPrefetching = ["artist"]
+            let albums = try context.fetch(request)
+            return albums
         }
     }
 
@@ -138,52 +131,38 @@ extension LibraryRepository {
 
     public func fetchAlbum(ratingKey: String, sourceCompositeKey: String?) async throws -> CDAlbum? {
         guard let sourceCompositeKey else { return nil }
-        return try await withCheckedThrowingContinuation { continuation in
-            let context = coreDataStack.viewContext
-            context.perform {
-                do {
-                    let request = CDAlbum.fetchRequest()
-                    request.predicate = RepositoryPredicates.ratingKey(
-                        ratingKey,
-                        sourceCompositeKey: sourceCompositeKey
-                    )
-                    request.fetchLimit = 1
-                    request.relationshipKeyPathsForPrefetching = ["artist"]
-                    let album = try context.fetch(request).first
-                    continuation.resume(returning: album)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
+        return try await coreDataStack.performViewContext { context in
+            let request = CDAlbum.fetchRequest()
+            request.predicate = RepositoryPredicates.ratingKey(
+                ratingKey,
+                sourceCompositeKey: sourceCompositeKey
+            )
+            request.fetchLimit = 1
+            request.relationshipKeyPathsForPrefetching = ["artist"]
+            let album = try context.fetch(request).first
+            return album
         }
     }
 
     public func fetchAlbums(forReferences references: [SourceScopedArtworkReference]) async throws -> [String: CDAlbum] {
         guard !references.isEmpty else { return [:] }
-        return try await withCheckedThrowingContinuation { continuation in
-            let context = coreDataStack.viewContext
-            context.perform {
-                do {
-                    let ratingKeys = Array(Set(references.map(\.ratingKey)))
-                    let request = CDAlbum.fetchRequest()
-                    request.predicate = NSPredicate(format: "ratingKey IN %@", ratingKeys)
-                    request.relationshipKeyPathsForPrefetching = ["artist"]
+        return try await coreDataStack.performViewContext { context in
+            let ratingKeys = Array(Set(references.map(\.ratingKey)))
+            let request = CDAlbum.fetchRequest()
+            request.predicate = NSPredicate(format: "ratingKey IN %@", ratingKeys)
+            request.relationshipKeyPathsForPrefetching = ["artist"]
 
-                    let requestedKeys = Set(references.map(\.lookupKey))
-                    let albums = try context.fetch(request)
-                    var result: [String: CDAlbum] = [:]
-                    result.reserveCapacity(min(albums.count, requestedKeys.count))
-                    for album in albums {
-                        guard let sourceCompositeKey = album.sourceCompositeKey else { continue }
-                        let key = "\(sourceCompositeKey)|\(album.ratingKey)"
-                        guard requestedKeys.contains(key) else { continue }
-                        result[key] = album
-                    }
-                    continuation.resume(returning: result)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
+            let requestedKeys = Set(references.map(\.lookupKey))
+            let albums = try context.fetch(request)
+            var result: [String: CDAlbum] = [:]
+            result.reserveCapacity(min(albums.count, requestedKeys.count))
+            for album in albums {
+                guard let sourceCompositeKey = album.sourceCompositeKey else { continue }
+                let key = "\(sourceCompositeKey)|\(album.ratingKey)"
+                guard requestedKeys.contains(key) else { continue }
+                result[key] = album
             }
+            return result
         }
     }
 
@@ -218,107 +197,77 @@ extension LibraryRepository {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            coreDataStack.performBackgroundTask { context in
-                do {
-                    let request = CDAlbum.fetchRequest()
-                    request.predicate = RepositoryPredicates.ratingKey(ratingKey, sourceCompositeKey: sourceCompositeKey)
-                    request.fetchLimit = 1
+        try await coreDataStack.performBackgroundContext { context in
+            let request = CDAlbum.fetchRequest()
+            request.predicate = RepositoryPredicates.ratingKey(ratingKey, sourceCompositeKey: sourceCompositeKey)
+            request.fetchLimit = 1
 
-                    guard let album = try context.fetch(request).first else {
-                        continuation.resume()
-                        return
-                    }
+            guard let album = try context.fetch(request).first else {
+                return
+            }
 
-                    album.title = trimmed
-                    album.dateModified = Date()
-                    album.updatedAt = Date()
+            album.title = trimmed
+            album.dateModified = Date()
+            album.updatedAt = Date()
 
-                    if let tracks = album.tracks as? Set<CDTrack> {
-                        for track in tracks {
-                            track.albumName = trimmed
-                            track.dateModified = Date()
-                            track.updatedAt = Date()
-                        }
-                    }
-
-                    try context.save()
-                    continuation.resume()
-                } catch {
-                    continuation.resume(throwing: error)
+            if let tracks = album.tracks as? Set<CDTrack> {
+                for track in tracks {
+                    track.albumName = trimmed
+                    track.dateModified = Date()
+                    track.updatedAt = Date()
                 }
             }
+
+            try context.save()
         }
     }
 
     public func deleteAlbum(ratingKey: String, sourceCompositeKey: String?) async throws {
         guard coreDataStack.finishMembershipBackfill() else { return }
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            coreDataStack.performBackgroundTask { context in
-                do {
-                    let request = CDAlbum.fetchRequest()
-                    request.predicate = RepositoryPredicates.ratingKey(ratingKey, sourceCompositeKey: sourceCompositeKey)
-                    request.fetchLimit = 1
+        try await coreDataStack.performBackgroundContext { context in
+            let request = CDAlbum.fetchRequest()
+            request.predicate = RepositoryPredicates.ratingKey(ratingKey, sourceCompositeKey: sourceCompositeKey)
+            request.fetchLimit = 1
 
-                    guard let album = try context.fetch(request).first else {
-                        continuation.resume()
-                        return
-                    }
+            guard let album = try context.fetch(request).first else {
+                return
+            }
 
-                    if let tracks = album.tracks as? Set<CDTrack> {
-                        for track in tracks {
-                            self.deleteTrackManagedObject(track, in: context)
-                        }
-                    }
-
-                    context.delete(album)
-                    if context.hasChanges {
-                        try context.save()
-                    }
-                    continuation.resume()
-                } catch {
-                    continuation.resume(throwing: error)
+            if let tracks = album.tracks as? Set<CDTrack> {
+                for track in tracks {
+                    self.deleteTrackManagedObject(track, in: context)
                 }
+            }
+
+            context.delete(album)
+            if context.hasChanges {
+                try context.save()
             }
         }
     }
 
     public func fetchAlbums(forArtist artistRatingKey: String) async throws -> [CDAlbum] {
-        try await withCheckedThrowingContinuation { continuation in
-            let context = coreDataStack.viewContext
-            context.perform {
-                let request = CDAlbum.fetchRequest()
-                request.predicate = NSPredicate(format: "artist.ratingKey == %@", artistRatingKey)
-                request.sortDescriptors = [NSSortDescriptor(key: "year", ascending: false)]
-                do {
-                    let albums = try context.fetch(request)
-                    continuation.resume(returning: albums)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
+        try await coreDataStack.performViewContext { context in
+            let request = CDAlbum.fetchRequest()
+            request.predicate = NSPredicate(format: "artist.ratingKey == %@", artistRatingKey)
+            request.sortDescriptors = [NSSortDescriptor(key: "year", ascending: false)]
+            let albums = try context.fetch(request)
+            return albums
         }
     }
 
     public func fetchAlbums(forArtist artistRatingKey: String, sourceCompositeKey: String) async throws -> [CDAlbum] {
-        try await withCheckedThrowingContinuation { continuation in
-            let context = coreDataStack.viewContext
-            context.perform {
-                let request = CDAlbum.fetchRequest()
-                request.predicate = NSPredicate(
-                    format: "artist.ratingKey == %@ AND sourceCompositeKey == %@",
-                    artistRatingKey,
-                    sourceCompositeKey
-                )
-                request.sortDescriptors = [NSSortDescriptor(key: "year", ascending: false)]
-                request.relationshipKeyPathsForPrefetching = ["artist"]
-                do {
-                    let albums = try context.fetch(request)
-                    continuation.resume(returning: albums)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
+        try await coreDataStack.performViewContext { context in
+            let request = CDAlbum.fetchRequest()
+            request.predicate = NSPredicate(
+                format: "artist.ratingKey == %@ AND sourceCompositeKey == %@",
+                artistRatingKey,
+                sourceCompositeKey
+            )
+            request.sortDescriptors = [NSSortDescriptor(key: "year", ascending: false)]
+            request.relationshipKeyPathsForPrefetching = ["artist"]
+            let albums = try context.fetch(request)
+            return albums
         }
     }
 
