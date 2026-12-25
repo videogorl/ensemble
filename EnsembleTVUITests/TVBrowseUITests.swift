@@ -223,12 +223,6 @@ final class TVBrowseUITests: TVUITestCase {
         press(.select, gap: 1.5)
     }
 
-    private func gotoTab(_ app: XCUIApplication, _ title: String, from current: String, pressing direction: XCUIRemote.Button, times: Int) {
-        for _ in 0..<8 where !tab(app, current).hasFocus { press(.up, gap: 0.8) }
-        XCTAssertTrue(tab(app, current).hasFocus, "focus reaches the tab bar")
-        press(direction, times: times, gap: 1.2)
-        XCTAssertTrue(tab(app, title).hasFocus)
-    }
 
     /// Long press an album, Pin to Home; Home shows a Pinned shelf; long press it there, Unpin from Home.
     func testPinAndUnpin() {

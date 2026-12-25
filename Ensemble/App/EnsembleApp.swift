@@ -68,6 +68,20 @@ struct EnsembleApp: App {
         #endif
     }
 
+    private var refreshCommand: some View {
+        Button(focusedRefreshAction?.title ?? "Refresh") {
+            guard EnsemblePlatformFeaturePolicy.currentCommandPolicy.providesRefreshCommand,
+                let action = focusedRefreshAction
+            else { return }
+            Task { @MainActor in
+                await action.perform()
+            }
+        }
+        .keyboardShortcut("r", modifiers: .command)
+        .disabled(
+            focusedRefreshAction == nil || !EnsemblePlatformFeaturePolicy.currentCommandPolicy.providesRefreshCommand)
+    }
+
     var body: some Scene {
         WindowGroup {
             sceneContent
@@ -136,15 +150,7 @@ struct EnsembleApp: App {
 
             #if os(iOS)
             CommandGroup(after: .toolbar) {
-                Button(focusedRefreshAction?.title ?? "Refresh") {
-                    guard EnsemblePlatformFeaturePolicy.currentCommandPolicy.providesRefreshCommand,
-                          let action = focusedRefreshAction else { return }
-                    Task { @MainActor in
-                        await action.perform()
-                    }
-                }
-                .keyboardShortcut("r", modifiers: .command)
-                .disabled(focusedRefreshAction == nil || !EnsemblePlatformFeaturePolicy.currentCommandPolicy.providesRefreshCommand)
+                refreshCommand
             }
             #endif
 
@@ -152,15 +158,7 @@ struct EnsembleApp: App {
             // View > Show/Hide Sidebar (⌃⌘S) for the native split view.
             SidebarCommands()
             CommandGroup(after: .sidebar) {
-                Button(focusedRefreshAction?.title ?? "Refresh") {
-                    guard EnsemblePlatformFeaturePolicy.currentCommandPolicy.providesRefreshCommand,
-                          let action = focusedRefreshAction else { return }
-                    Task { @MainActor in
-                        await action.perform()
-                    }
-                }
-                .keyboardShortcut("r", modifiers: .command)
-                .disabled(focusedRefreshAction == nil || !EnsemblePlatformFeaturePolicy.currentCommandPolicy.providesRefreshCommand)
+                refreshCommand
             }
 
             CommandMenu("Playback") {

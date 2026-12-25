@@ -1257,38 +1257,9 @@ private enum WatchMediaActionTarget {
                 )
             )
         case .track(let track):
-            guard let artistID = track.artistID,
-                  let artistTitle = track.artistName,
-                  !artistID.isEmpty,
-                  !artistTitle.isEmpty else {
-                return nil
-            }
-            return WatchMediaActionDestination(
-                item: EnsembleMediaSummary(
-                    id: artistID,
-                    kind: .artist,
-                    title: artistTitle,
-                    artworkPath: track.artworkPath,
-                    sourceKey: track.sourceKey
-                )
-            )
+            return Self.media(track.summary).artistDestination
         case .artistAlbum(let album):
-            guard let track = album.representativeTrack,
-                  let artistID = track.artistID,
-                  let artistTitle = track.artistName,
-                  !artistID.isEmpty,
-                  !artistTitle.isEmpty else {
-                return nil
-            }
-            return WatchMediaActionDestination(
-                item: EnsembleMediaSummary(
-                    id: artistID,
-                    kind: .artist,
-                    title: artistTitle,
-                    artworkPath: track.artworkPath,
-                    sourceKey: track.sourceKey
-                )
-            )
+            return album.representativeTrack.flatMap { Self.track($0).artistDestination }
         case .playlistGroup, .genre:
             return nil
         }
@@ -3276,12 +3247,12 @@ private struct WatchPinArtworkFrame: View {
             let side = min(proxy.size.width, proxy.size.height)
 
             if item.kind == .artist {
-                artworkContent
+                WatchArtworkImage(url: artworkURL)
                     .frame(width: side, height: side)
                     .clipShape(Circle())
                     .background(Circle().fill(EnsembleDesign.Color.subtleFill))
             } else {
-                artworkContent
+                WatchArtworkImage(url: artworkURL)
                     .frame(width: side, height: side)
                     .clipShape(RoundedRectangle(cornerRadius: WatchPinsGrid.cornerRadius, style: .continuous))
                     .background(
@@ -3290,11 +3261,6 @@ private struct WatchPinArtworkFrame: View {
                     )
             }
         }
-    }
-
-    @ViewBuilder
-    private var artworkContent: some View {
-        WatchArtworkImage(url: artworkURL)
     }
 }
 

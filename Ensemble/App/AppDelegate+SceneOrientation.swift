@@ -56,14 +56,9 @@ extension AppDelegate {
             return
         }
 
-        guard stageFlowRotationSupportTokens.contains(change.token) else {
-            return
-        }
+        guard stageFlowRotationSupportTokens.remove(change.token) != nil else { return }
 
-        let hadActiveSupport = !stageFlowRotationSupportTokens.isEmpty
-        stageFlowRotationSupportTokens.remove(change.token)
-
-        if hadActiveSupport && stageFlowRotationSupportTokens.isEmpty {
+        if stageFlowRotationSupportTokens.isEmpty {
             refreshSupportedOrientations()
         }
     }

@@ -50,7 +50,7 @@ func prepareForBackgroundPlayback(
         // A seeded connected state returns at once (no 1 s live-path debounce); only an unknown one waits.
         await startNetworkMonitorAndAwaitCurrentState(container.networkMonitor)
     } else {
-        await waitBounded(timeout) {
+        _ = await SharedRestoration().ensure(timeout: timeout) {
             // Offline needs no server, so decide that before joining a health check that cannot succeed.
             await startNetworkMonitorAndAwaitCurrentState(container.networkMonitor)
             guard container.networkMonitor.networkState != .offline else {
@@ -117,21 +117,4 @@ func startNetworkMonitorAndAwaitCurrentState(_ network: NetworkMonitor, maxWait:
         guard (try? await Task.sleep(for: .milliseconds(100))) != nil else { break }
     }
     return startedMonitor
-}
-
-/// Waits for `work` or `timeout`, whichever comes first. `work` is never cancelled: it may be waiting on a health
-/// refresh other callers share, and it is harmless once the caller has moved on.
-@MainActor
-private func waitBounded(_ timeout: Duration, _ work: @escaping @MainActor () async -> Void) async {
-    let (finished, signal) = AsyncStream.makeStream(of: Void.self)
-    Task { @MainActor in
-        await work()
-        signal.yield()
-    }
-    let deadline = Task {
-        try? await Task.sleep(for: timeout)
-        signal.yield()
-    }
-    await finished.first { _ in true }
-    deadline.cancel()
 }
