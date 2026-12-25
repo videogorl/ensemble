@@ -12,7 +12,7 @@
 </script>
 
 <div class="host" role="status">
-  {#key toast?.id}
+  {#key toast}
     {#if toast}
       <div class="toast" in:fade={{ duration: 150 }}>
         <span>{toast.text}</span>

@@ -21,8 +21,7 @@ interface OpenMenu {
   returnFocus: HTMLElement | null
 }
 
-export interface Toast {
-  id: number
+interface Toast {
   text: string
   action?: { label: string; run(): void }
 }
@@ -34,7 +33,6 @@ export class Overlays {
   toast = $state.raw<Toast>()
   announcement = $state('')
   addingToPlaylist = $state.raw<{ title: string; trackIDs: () => Promise<string[]> }>()
-  #nextToast = 0
   #toastTimer?: ReturnType<typeof setTimeout>
 
   openMenu(event: MouseEvent, title: string, groups: MenuGroup[]) {
@@ -62,7 +60,7 @@ export class Overlays {
 
   show(text: string, action?: Toast['action']) {
     clearTimeout(this.#toastTimer)
-    this.toast = { id: this.#nextToast++, text, action }
+    this.toast = { text, action }
     this.#toastTimer = setTimeout(() => this.dismissToast(), toastMilliseconds)
   }
 
