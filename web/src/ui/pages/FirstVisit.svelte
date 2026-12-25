@@ -13,7 +13,6 @@
 
   async function startPlex() {
     const plexWindow = open('', '_blank')
-    if (plexWindow) plexWindow.opener = null
     starting = true
     problem = ''
     let cancelled = false
