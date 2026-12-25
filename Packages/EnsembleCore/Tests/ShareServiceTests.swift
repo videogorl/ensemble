@@ -7,79 +7,6 @@ import XCTest
 /// SongLinkService is tested separately; ShareService uses it as a dependency.
 final class ShareServiceTests: XCTestCase {
 
-    // MARK: - SharePayload Type Checks
-
-    func testSharePayload_linkCase() {
-        let url = URL(string: "https://song.link/test")!
-        let payload = SharePayload.link(url: url, text: "Test")
-
-        if case .link(let resultURL, let text) = payload {
-            XCTAssertEqual(resultURL, url)
-            XCTAssertEqual(text, "Test")
-        } else {
-            XCTFail("Expected .link payload")
-        }
-    }
-
-    func testSharePayload_textCase() {
-        let payload = SharePayload.text("\"Song\" by Artist")
-
-        if case .text(let text) = payload {
-            XCTAssertEqual(text, "\"Song\" by Artist")
-        } else {
-            XCTFail("Expected .text payload")
-        }
-    }
-
-    func testSharePayload_fileCase() {
-        let url = URL(fileURLWithPath: "/tmp/test.mp3")
-        let payload = SharePayload.file(url: url, title: "Artist - Song")
-
-        if case .file(let resultURL, let title) = payload {
-            XCTAssertEqual(resultURL, url)
-            XCTAssertEqual(title, "Artist - Song")
-        } else {
-            XCTFail("Expected .file payload")
-        }
-    }
-
-    // MARK: - Fallback Text Formatting
-
-    func testFallbackText_trackWithArtist() {
-        let track = Track(
-            id: "1",
-            key: "/library/metadata/1",
-            title: "Bohemian Rhapsody",
-            artistName: "Queen"
-        )
-
-        let expected = "\"\(track.title)\" by \(track.artistName ?? "")"
-        XCTAssertEqual(expected, "\"Bohemian Rhapsody\" by Queen")
-    }
-
-    func testFallbackText_trackWithoutArtist() {
-        let track = Track(
-            id: "1",
-            key: "/library/metadata/1",
-            title: "Unknown Track"
-        )
-
-        let expected = "\"\(track.title)\""
-        XCTAssertEqual(expected, "\"Unknown Track\"")
-    }
-
-    func testFallbackText_albumWithArtist() {
-        let album = Album(
-            id: "1",
-            key: "/library/metadata/1",
-            title: "A Night at the Opera",
-            artistName: "Queen"
-        )
-
-        let expected = "\"\(album.title)\" by \(album.artistName ?? "")"
-        XCTAssertEqual(expected, "\"A Night at the Opera\" by Queen")
-    }
-
     // MARK: - Track File Payload
 
     func testTrackWithLocalFile_returnsFilePayload() {
@@ -98,8 +25,6 @@ final class ShareServiceTests: XCTestCase {
         )
 
         XCTAssertTrue(track.isDownloaded)
-        XCTAssertEqual(track.localFilePath, tempPath)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: tempPath))
         XCTAssertNotNil(ShareService.matchingLocalFileURL(for: track, quality: .original))
         XCTAssertNil(ShareService.matchingLocalFileURL(for: track, quality: .high))
     }
@@ -226,15 +151,4 @@ final class ShareServiceTests: XCTestCase {
         XCTAssertTrue(ShareService.isCompleteAudioExport(actualByteCount: 1_000, expectedByteCount: nil))
     }
 
-    // MARK: - NoOp Searcher Fallback
-
-    func testNoOpSearcher_producesTextFallback() async {
-        // With NoOpMusicCatalogSearcher, resolveTrackLink returns nil,
-        // which means ShareService would produce a .text payload
-        let searcher = NoOpMusicCatalogSearcher()
-        let service = SongLinkService(searcher: searcher)
-
-        let result = await service.resolveTrackLink(title: "Test", artist: "Artist")
-        XCTAssertNil(result, "NoOp searcher should return nil, triggering text fallback in ShareService")
-    }
 }

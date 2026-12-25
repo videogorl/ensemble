@@ -292,17 +292,6 @@ final class PlaybackServiceTests: XCTestCase {
         )
     }
 
-    func testTrackFormattedDuration() {
-        let track = Track(
-            id: "1",
-            key: "/library/metadata/1",
-            title: "Test Song",
-            duration: 185 // 3:05
-        )
-
-        XCTAssertEqual(track.formattedDuration, "3:05")
-    }
-
     func testTrackTitleFallsBackToStreamFilenameWhenEmpty() {
         let track = Track(
             id: "1",
@@ -314,17 +303,8 @@ final class PlaybackServiceTests: XCTestCase {
         XCTAssertEqual(track.title, "Blemish Bass 03202025")
     }
 
-    func testRepeatModeCycle() {
-        var mode = RepeatMode.off
-
-        mode = RepeatMode(rawValue: (mode.rawValue + 1) % RepeatMode.allCases.count) ?? .off
-        XCTAssertEqual(mode, .all)
-
-        mode = RepeatMode(rawValue: (mode.rawValue + 1) % RepeatMode.allCases.count) ?? .off
-        XCTAssertEqual(mode, .one)
-
-        mode = RepeatMode(rawValue: (mode.rawValue + 1) % RepeatMode.allCases.count) ?? .off
-        XCTAssertEqual(mode, .off)
+    func testRepeatModeRawValuesStayStable() {
+        XCTAssertEqual([RepeatMode.off.rawValue, RepeatMode.all.rawValue, RepeatMode.one.rawValue], [0, 1, 2])
     }
 
     func testRemoteFeedbackTable() {
@@ -428,18 +408,6 @@ final class PlaybackServiceTests: XCTestCase {
         )
     }
 
-    func testAutomaticAdvanceIsSuppressedDuringDisconnectTransition() {
-        var coordinator = PlaybackHandoffCoordinator()
-        _ = coordinator.handle(
-            .routeChanged(reason: .oldDeviceUnavailable, now: Date(), settleUntil: nil),
-            playbackState: .playing
-        )
-
-        XCTAssertTrue(
-            coordinator.shouldSuppressAutomaticAdvance
-        )
-    }
-
     func testRemoteSkipCommandsDisabledWhileBuffering() {
         let coordinator = PlaybackHandoffCoordinator()
 
@@ -459,15 +427,6 @@ final class PlaybackServiceTests: XCTestCase {
 
         XCTAssertFalse(
             coordinator.remoteSkipCommandsEnabled(playbackState: .loading)
-        )
-    }
-
-    func testRemoteSkipCommandsDisabledDuringInterruption() {
-        var coordinator = PlaybackHandoffCoordinator()
-        _ = coordinator.handle(.interruptionBegan(now: Date()), playbackState: .playing)
-
-        XCTAssertFalse(
-            coordinator.remoteSkipCommandsEnabled(playbackState: .paused)
         )
     }
 

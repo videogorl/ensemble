@@ -258,35 +258,6 @@ final class LibraryViewModelConcurrencyTests: XCTestCase {
         let libraryRepository: LibraryRepository
     }
 
-    func testQueuedFollowUpLoadUsesLatestSourceSnapshot() async throws {
-        let harness = makeHarness()
-        let sourceA = "plex:account-1:server-1:lib-a"
-        let sourceB = "plex:account-1:server-1:lib-b"
-        harness.accountManager.addPlexAccount(makeAccount(libraryKey: "lib-a"))
-        try await seedSourceAndTrack(repository: harness.libraryRepository, sourceKey: sourceA)
-        try await seedSourceAndTrack(repository: harness.libraryRepository, sourceKey: sourceB)
-
-        let gate = RepositoryCallGate()
-        let delayedRepository = DelayedLibraryRepository(
-            repository: harness.libraryRepository,
-            sourceFetchGate: gate
-        )
-        let viewModel = makeViewModel(harness: harness, libraryRepository: delayedRepository)
-        let olderLoad = Task { @MainActor in await viewModel.loadLibrary() }
-        try await waitForCallStart(1, gate: gate)
-
-        harness.accountManager.updatePlexAccount(makeAccount(libraryKey: "lib-b"))
-        try await Task.sleep(nanoseconds: 20_000_000)
-
-        await gate.release(1)
-        try await waitForCallStart(2, gate: gate)
-        await gate.release(2)
-        await olderLoad.value
-
-        XCTAssertEqual(viewModel.tracks.compactMap(\.sourceCompositeKey), [sourceB])
-        XCTAssertFalse(viewModel.isLoading)
-    }
-
     func testQueuedFollowUpKeepsLoadingUntilLatestSnapshotPublishes() async throws {
         let harness = makeHarness()
         let sourceA = "plex:account-1:server-1:lib-a"

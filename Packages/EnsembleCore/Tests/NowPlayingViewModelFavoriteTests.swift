@@ -1290,7 +1290,6 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
 
         await waitForProjectionPropagation()
 
-        // scrubberDuration should match the playback duration exactly
         XCTAssertEqual(viewModel.scrubberDuration, 200, accuracy: 0.001)
     }
 

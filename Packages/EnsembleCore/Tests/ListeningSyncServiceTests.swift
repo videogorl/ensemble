@@ -264,7 +264,7 @@ final class ListeningSyncServiceTests: XCTestCase {
         XCTAssertEqual(Set(store.markedDays), ["1970-01-01", "1970-01-02"])
     }
 
-    // MARK: - Review fixes
+    // MARK: - Listening intervals and merges
 
     private final class FakeAuthorStore: ListeningAuthorIDStoring {
         var stored: String?

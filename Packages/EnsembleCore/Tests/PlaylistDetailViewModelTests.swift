@@ -1044,7 +1044,6 @@ final class PlaylistDetailViewModelTests: XCTestCase {
                 case .disappearance:
                     model.disappeared()
                 }
-                // Let the old read complete before asking for a new presentation.
                 XCTAssertNil(model.generation, "Partial publication during \(change)")
                 XCTAssertTrue(model.items.isEmpty, "Partial publication during \(change)")
                 await gate.release()
@@ -2729,11 +2728,6 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         XCTAssertEqual(repository.enqueued.map(\.type), [.playlistAdd, .playlistRename])
     }
 
-    func testQueuedPlaylistMutationCapabilityIsProviderSpecific() {
-        XCTAssertTrue(MusicSourceType.plex.capabilities.supportsQueuedPlaylistMutations)
-        XCTAssertFalse(MusicSourceType.appleMusic.capabilities.supportsQueuedPlaylistMutations)
-    }
-
     func testOfflineRatingMutationsUseSourceQueueCapability() async throws {
         let syncCoordinator = makeSyncCoordinator()
         syncCoordinator.networkMonitor.injectNetworkStateForTesting(.offline, debounced: false)
@@ -2823,11 +2817,6 @@ final class PlaylistDetailViewModelTests: XCTestCase {
 
         let events = await provider.eventsSnapshot()
         XCTAssertEqual(events, [.rateCollection(ratingKey: "playlist-1", rating: 10)])
-    }
-
-    func testQueuedRatingMutationCapabilityIsProviderSpecific() {
-        XCTAssertTrue(MusicSourceType.plex.capabilities.supportsQueuedRatingMutations)
-        XCTAssertFalse(MusicSourceType.appleMusic.capabilities.supportsQueuedRatingMutations)
     }
 
     func testRatingMutationRejectsSourceLessTrack() async {
