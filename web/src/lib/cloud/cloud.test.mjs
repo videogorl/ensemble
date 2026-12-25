@@ -340,3 +340,38 @@ test('a tab saving its older snapshot keeps pending edits and retries another ta
   assert.deepEqual(first.value.settings.pending, {})
   assert.deepEqual(first.value.additions, { selection: retry })
 })
+
+test('a share link is accepted only after iCloud identifies a playlist', async () => {
+  const sharedZone = { ...zoneID, ownerRecordName: 'friend' }
+  const link = 'https://www.icloud.com/share/token'
+  let metadata
+  let accepts = 0
+  const sharedCloudDatabase = {
+    async fetchAllRecordZones() { return { zones: [{ zoneID: sharedZone }] } },
+    async fetchRecordZoneChanges() { return page(sharedZone, [root], 'cursor') },
+    async fetchRecords() { return { records: [] } },
+  }
+  const client = new PlaylistSync({
+    privateCloudDatabase: noZones, sharedCloudDatabase,
+    async fetchRecordInfos() {
+      if (!metadata) throw new Error('Offline')
+      return { results: [metadata] }
+    },
+    async acceptShares() {
+      accepts++
+      throw new Error('Reply lost')
+    },
+  }, 'owner', {}, confirm, noop)
+  const unidentified = [
+    undefined,
+    { serverErrorCode: 'INTERNAL_ERROR' },
+    { record: { recordName: 'share', recordType: 'cloudkit.share' } },
+    { zoneID: { zoneName: 'Notes', ownerRecordName: 'friend' } },
+    { zoneID: sharedZone, rootRecord: { recordName: 'note', recordType: 'Note' } },
+  ]
+  for (metadata of unidentified) await assert.rejects(client.openShareLink(link), /Shared Playlist/)
+  assert.equal(accepts, 0)
+  metadata = { zoneID: sharedZone }
+  assert.match(await client.openShareLink(link), /^shared:/)
+  assert.equal(accepts, 1)
+})

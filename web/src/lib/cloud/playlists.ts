@@ -210,6 +210,9 @@ export class PlaylistSync {
       || (root?.recordType && !rootIsShare && root.recordType !== rootType)) {
       throw new Error('This iCloud link doesn’t open a Shared Playlist.')
     }
+    if (!targetZone?.zoneName && root?.recordType !== rootType) {
+      throw new Error('iCloud couldn’t confirm that this link opens a Shared Playlist. Try again.')
+    }
     await this.confirm()
     let accepted: ZoneID | undefined
     try {
