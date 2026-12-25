@@ -590,11 +590,13 @@ public final class SearchViewModel {
     }
     
     public func removeRecentSearch(_ query: String) {
+        if let lastHistoryQuery, trimmedSearchQuery(lastHistoryQuery) == query { self.lastHistoryQuery = nil }
         recentSearches.removeAll { $0 == query }
         UserDefaults.standard.set(recentSearches, forKey: recentSearchesKey)
     }
     
     public func clearRecentSearches() {
+        lastHistoryQuery = nil
         recentSearches = []
         UserDefaults.standard.removeObject(forKey: recentSearchesKey)
     }

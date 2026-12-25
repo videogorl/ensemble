@@ -229,7 +229,15 @@ public final class CacheManager {
         guard let url = storeURL else { return 0 }
         
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
-        return attributes[.size] as? Int64 ?? 0
+        let metadataSize = attributes[.size] as? Int64 ?? 0
+        let walSize: Int64
+        do {
+            let walAttributes = try FileManager.default.attributesOfItem(atPath: url.path + "-wal")
+            walSize = walAttributes[.size] as? Int64 ?? 0
+        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+            walSize = 0
+        }
+        return metadataSize + walSize
     }
 
     private func invalidateArtworkCacheConsumers() {

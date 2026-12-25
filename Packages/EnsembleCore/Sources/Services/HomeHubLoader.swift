@@ -350,14 +350,15 @@ public final class HomeHubLoader: HomeHubLoaderProtocol, @unchecked Sendable {
 
     @MainActor
     private func currentSourceContext() -> SourceContext {
-        let servers = accountManager.plexAccounts.flatMap(\.servers)
-        let hasMultipleServers = servers.count > 1
+        let sources = accountManager.plexAccounts.flatMap(\.servers).flatMap(\.libraries).filter(\.isEnabled)
+        let multipleSources = sources.count > 1 || accountManager.isAppleMusicEnabled
+        let hasMultipleServers = accountManager.plexAccounts.flatMap(\.servers).count > 1
 
         for account in accountManager.plexAccounts {
             for server in account.servers {
-                let enabledLibraries = server.libraries.filter(\.isEnabled)
-                if !enabledLibraries.isEmpty {
-                    let sourceName = hasMultipleServers ? "Editing Music (on \(server.name))" : "Editing Music"
+                if let library = server.libraries.first(where: \.isEnabled) {
+                    let libraryName = hasMultipleServers ? "\(library.title) (on \(server.name))" : library.title
+                    let sourceName = multipleSources ? "Feed" : libraryName
                     return SourceContext(
                         sourceKey: "plex:\(account.id):\(server.id)",
                         sourceName: sourceName
@@ -366,7 +367,7 @@ public final class HomeHubLoader: HomeHubLoaderProtocol, @unchecked Sendable {
             }
         }
 
-        return SourceContext(sourceKey: nil, sourceName: "Editing Music")
+        return SourceContext(sourceKey: nil, sourceName: accountManager.isAppleMusicEnabled ? "Apple Music" : "Feed")
     }
 
     private static func fetchHubs(
