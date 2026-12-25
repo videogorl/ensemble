@@ -72,7 +72,19 @@ public final class SiriAffinityCoordinator {
             toastIcon = "heart.slash"
         }
 
-        let outcome = try await mutationCoordinator.rateTrack(currentTrack, rating: rating)
+        let outcome: MutationOutcome
+        do {
+            outcome = try await mutationCoordinator.rateTrack(currentTrack, rating: rating)
+        } catch {
+            toastCenter.show(
+                ToastPayload(
+                    style: .error,
+                    iconSystemName: "exclamationmark.triangle",
+                    title: "Couldn’t update rating",
+                    message: error.localizedDescription
+                ))
+            throw error
+        }
 
         // Update in-memory model, CoreData, and Now Playing feedback commands
         // so the UI reflects the change immediately (heart icon, etc.)
