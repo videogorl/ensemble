@@ -157,7 +157,8 @@ WebAssembly.
 | **Rules: merging, visibility, copy and artwork choice, conflicts** | **`EnsembleRules` and `EnsembleDomain`** | **The same packages as WebAssembly** |
 | Plumbing: storage, network, audio | Core Data, CKSyncEngine, AVFoundation | IndexedDB, CloudKit JS, `<audio>` and hls.js |
 
-`EnsembleRules` imports only `Foundation` and `EnsembleDomain`; `scripts/lint.py` enforces it. A rule takes values
+`EnsembleRules` imports only `Foundation` or `FoundationEssentials`, and `EnsembleDomain`; `scripts/lint.py` enforces
+it. A rule takes values
 and returns values. Fetching, caching, settings storage and logging stay outside.
 
 ### 4.2 Evidence, 2026-12-24
@@ -168,10 +169,13 @@ official Swift 6.4.4 WebAssembly SDK and run in Node 26, not in a browser.
 - Merging, hidden-item filtering and playlist matching gave the same output as the Mac build on 30,000 synthetic
   tracks. The settings-conflict code compiled and was only partly exercised.
 - Merging those tracks took about 165 ms, against 122 ms native.
-- The download is **14.9 MB** compressed with brotli, mostly the text library inside full Foundation. A trivial
-  program on `FoundationEssentials` is 2.4 MB: a floor, not a measurement of these rules.
-- The rules do not build on `FoundationEssentials` yet. They use text folding, regular expressions, trimming,
-  localized comparison and formatters.
+- With full Foundation the download was **14.9 MB** compressed with brotli, mostly its text library. The real packages
+  now build on `FoundationEssentials` and a test program using them is **2.5 MB**, checked in the linker's own list.
+- Text matching moved to `EnsembleText`, backed by a table generated from Apple's folding
+  (`scripts/generate-folding-table.swift`). It matched Apple's result on every assigned character and 302,000 random
+  strings, in English, Turkish and Azeri. The before-and-after comparison of the merge rules is byte-identical.
+- Accepted differences: Tangut and Todhri titles index under their own letter instead of `#`, a track with no title and
+  a path like `.` or `~/` is named differently, and full-width `ＥＰ` counts as an EP.
 - Not tested: a real browser, the cost of calls between JavaScript and Swift, or the artwork and bio cascade.
 
 ### 4.3 Rejected: a TypeScript port
@@ -294,13 +298,11 @@ transcoder to produce MP3 or AAC.
 
 1. **Shared rules package.** Move merging, visibility and Shared Playlist copy choice into `EnsembleRules`, then the
    settings conflict rules, then split the ranking in `MergedAssetResolver` from its fetching. The apps behave the same.
-2. **Shrink the download.** Get the rules building on `FoundationEssentials`, proving that merge results do not change.
-   `DisplayGenre.normalizedTitle` and `AlbumReleaseFormat(plexTag:)` also fold text with the device's language, so a
-   Turkish iPhone and an English browser could group genres differently. Settle that here.
-   Fix three more things that only matter in a browser:
-   - WebAssembly's `Int` is 32-bit, so `Int(duration.rounded())` crashes on a malformed duration above about 2.1 billion
-     seconds (`CloudPlaylistResolver` and `EnsembleMergeIdentity`).
-   - `Track` uses `URL(fileURLWithPath:)` to name a song with a blank title, which can read the file system.
+2. **Shrink the download.** Done: 14.9 MB to 2.5 MB, with merge results unchanged (section 4.2). Left for the web app:
+   - Text matching follows the device's language, which only matters for Turkish and Azeri. A browser has no such setting
+     in WebAssembly, so the web app must set `EnsembleText.$localeIdentifier` around every call into the rules.
+   - Names sort with Apple's localized order in the apps and plain text order in WebAssembly. The web must sort what it
+     shows with `Intl.Collator`.
    - `Track.platformUnplayableReason` chooses its platform with `#if os(tvOS)`. The web needs to pass in what it can play,
      since a library-only Apple Music song may not play there.
 3. **Browser test, then go or no-go.** Sign in to iCloud and Plex, show one merged album list from the shared rules,
