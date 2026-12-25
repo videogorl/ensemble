@@ -38,6 +38,7 @@ export class AppModel {
   readonly #player: { readonly current: PlayerState }
   readonly #position: { readonly current: number }
   readonly #cloud: { readonly current: CloudState }
+  readonly #revision = $derived.by(() => this.library.revision)
   readonly #playlists: Resource<PlaylistRow[]>
   readonly #recentFavorites = new SvelteMap<string, boolean>()
 
@@ -83,12 +84,13 @@ export class AppModel {
 
   load<Value>(read: (library: Services['library']) => Promise<Value>) {
     return new Resource(() => {
-      void this.library.revision
+      void this.#revision
       return read(this.services.library)
     })
   }
 
   artworkURL(ref: ArtworkRef, cssPixels: number) {
+    void this.library
     const wanted = cssPixels * Math.min(devicePixelRatio, 3)
     return this.services.library.artworkURL(ref, artworkSizes.find((size) => size >= wanted) ?? artworkSizes.at(-1)!)
   }

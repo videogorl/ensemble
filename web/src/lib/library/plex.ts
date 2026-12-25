@@ -237,6 +237,7 @@ export const itemPath = (item: PlexItem) => serverPath(item.key) ? item.key : un
 export class PlexServer {
   origin?: string
   onAddress?: (origin?: string) => void
+  onUnreachable?: () => void
   private pending?: Promise<string>
 
   private readonly client: PlexAccount
@@ -274,6 +275,9 @@ export class PlexServer {
         this.onAddress?.(origin)
       }
       return origin
+    }).catch(error => {
+      if (this.pending === pending && !exclude) this.onUnreachable?.()
+      throw error
     }).finally(() => {
       if (this.pending === pending) this.pending = undefined
     })

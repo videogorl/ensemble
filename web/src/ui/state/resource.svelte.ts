@@ -5,23 +5,23 @@ export class Resource<Value> {
   #attempt = $state(0)
 
   constructor(load: () => Promise<Value>) {
+    let latest = 0
+    let shown = 0
     $effect(() => {
       void this.#attempt
-      let current = true
+      const request = ++latest
       load().then(
         (value) => {
-          if (!current) return
+          if (request < shown) return
+          shown = request
           this.value = value
           this.loaded = true
           this.failed = false
         },
         () => {
-          if (current) this.failed = true
+          if (request === latest) this.failed = true
         },
       )
-      return () => {
-        current = false
-      }
     })
   }
 
