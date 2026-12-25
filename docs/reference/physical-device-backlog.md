@@ -20,10 +20,12 @@ These items were deferred on 2026-11-02 and written for the iPhone 16 Pro. On
 2026-11-09 Felicity moved them to the iPhone SE. They are not passed and not
 verified until they run there.
 
-### Shared library rules, `docs/review-web-app-plan` at `9a282528e` or later
+### Shared library rules, `docs/review-web-app-plan` at `97d9c18c7` or later
 
 These need Albums and Songs merging, a Shared Playlist and a second device, which the iPhone SE doesn't have set up.
 
+- Open Artists, Albums and Songs, then search with and without an accent, such as `beyonce` and `beyoncé`. Lists should
+  look the same as before and both searches should match.
 - Turn on Albums and Songs merging. Merged albums and songs should show one copy, from the preferred library, and play.
 - Hide an album, then show it again. It should leave and return to Albums, Songs and search, here and on another device.
 - Open a Shared Playlist. Each song should play from the preferred library.
