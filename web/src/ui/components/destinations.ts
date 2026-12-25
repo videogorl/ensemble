@@ -11,7 +11,7 @@ import Settings from 'lucide-svelte/icons/settings'
 import type { IconComponent } from '../state/overlays.svelte'
 import { paths } from '../state/paths'
 
-export interface Destination {
+interface Destination {
   href: string
   title: string
   icon: IconComponent

@@ -6,6 +6,5 @@ export function morph(change: () => void) {
     change()
     await tick()
   })
-  const skipped = () => {}
-  transition.ready.catch(skipped)
+  transition.ready.catch(() => {})
 }

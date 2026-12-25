@@ -5,7 +5,7 @@
   --background: light-dark(#fff, #1c1c1e);
   --sidebar: light-dark(#f3f3f5, #262629);
   --line: light-dark(#0000001a, #ffffff1f);
-  --control-line: light-dark(#85858c, #85858c);
+  --control-line: #85858c;
   --fill: light-dark(#0000000d, #ffffff14);
   --fill-strong: light-dark(#0000001a, #ffffff26);
   --glass: light-dark(#ffffffeb, #38383ceb);

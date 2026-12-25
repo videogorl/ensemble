@@ -14,8 +14,8 @@ export function runningTime(seconds: number) {
   return minutes % 60 ? `${hours} hr ${minutes % 60} min` : `${hours} hr`
 }
 
-export const count = (value: number, singular: string, plural = `${singular}s`) =>
-  `${value.toLocaleString()} ${value === 1 ? singular : plural}`
+export const count = (value: number, singular: string) =>
+  `${value.toLocaleString()} ${value === 1 ? singular : `${singular}s`}`
 
 export const totalSeconds = (tracks: { durationSeconds: number }[]) =>
   tracks.reduce((sum, track) => sum + track.durationSeconds, 0)

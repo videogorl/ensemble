@@ -8,7 +8,6 @@
 
   let { children }: { children: Snippet } = $props()
   const app = useApp()
-  const hasQueue = $derived(app.player.queue.length > 0)
 </script>
 
 <div class="shell" inert={app.nowPlayingVisible}>
@@ -18,7 +17,7 @@
     <StatusBanner />
     {@render children()}
   </main>
-  {#if hasQueue}<MiniPlayer />{/if}
+  <MiniPlayer />
   <TabBar />
 </div>
 

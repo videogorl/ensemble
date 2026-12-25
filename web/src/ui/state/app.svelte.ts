@@ -31,7 +31,7 @@ interface TrackMenuOptions {
 
 const icon = (component: unknown) => component as IconComponent
 
-export class AppModel {
+class AppModel {
   readonly router = new Router()
   readonly overlays = new Overlays()
   readonly #library: { readonly current: LibraryState }
@@ -39,7 +39,7 @@ export class AppModel {
   readonly #position: { readonly current: number }
   readonly #cloud: { readonly current: CloudState }
   readonly #revision = $derived.by(() => this.library.revision)
-  readonly #playlists: Resource<PlaylistRow[]>
+  readonly playlists: Resource<PlaylistRow[]>
   readonly #recentFavorites = new SvelteMap<string, boolean>()
 
   constructor(readonly services: Services) {
@@ -47,7 +47,7 @@ export class AppModel {
     this.#player = fromStore(services.player)
     this.#position = fromStore(services.player.position)
     this.#cloud = fromStore(services.cloud)
-    this.#playlists = this.load((library) => library.playlists())
+    this.playlists = this.load((library) => library.playlists())
   }
 
   get library() {
@@ -66,10 +66,6 @@ export class AppModel {
     return this.#cloud.current
   }
 
-  get playlists() {
-    return this.#playlists
-  }
-
   get currentTrack(): TrackRow | undefined {
     return this.player.queue[this.player.index]?.track
   }
@@ -79,7 +75,7 @@ export class AppModel {
   }
 
   get editablePlaylists() {
-    return (this.#playlists.value ?? []).filter((playlist) => playlist.kind === 'shared' && playlist.canEdit)
+    return (this.playlists.value ?? []).filter((playlist) => playlist.kind === 'shared' && playlist.canEdit)
   }
 
   load<Value>(read: (library: Services['library']) => Promise<Value>) {
@@ -180,7 +176,6 @@ export class AppModel {
       (error) => error instanceof Error ? error.message : `Couldn’t add to “${playlist.title}”. Try again.`,
     )
     if (saved) this.overlays.show(`Added ${count(trackIDs.length, 'song')} to “${playlist.title}”`)
-    return saved
   }
 
   #playGroup(title: string, read: () => Promise<TrackRow[]>, play: () => void = () => void this.playFrom(read)): MenuGroup {

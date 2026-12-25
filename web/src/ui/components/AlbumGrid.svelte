@@ -7,16 +7,15 @@
 
   interface Props {
     albums: AlbumRow[]
-    label?: string
     hidden?: boolean
     subtitle?: 'artist' | 'year'
   }
 
-  let { albums, label = 'Albums', hidden = false, subtitle = 'artist' }: Props = $props()
+  let { albums, hidden = false, subtitle = 'artist' }: Props = $props()
   const app = useApp()
 </script>
 
-<CardGrid items={albums} {label}>
+<CardGrid items={albums} label="Albums">
   {#snippet card(album, tabindex)}
     <Card
       {tabindex}
