@@ -28,8 +28,6 @@ struct MediaDetailSurface<Content: View>: View {
     let preBlurredArtworkCacheKey: String?
     let artworkContinuityIdentity: String?
     let backgroundHeight: CGFloat
-    let darkLegibilityOpacity: Double
-    let lightLegibilityOpacity: Double
     let contentBleedsUnderTopChrome: Bool
     let contentBleedsUnderBottomChrome: Bool
     @ViewBuilder private let content: () -> Content
@@ -40,8 +38,6 @@ struct MediaDetailSurface<Content: View>: View {
         preBlurredArtworkCacheKey: String? = nil,
         artworkContinuityIdentity: String? = nil,
         backgroundHeight: CGFloat = 500,
-        darkLegibilityOpacity: Double = EnsembleScaffold.DetailSurface.darkLegibilityOverlayOpacity,
-        lightLegibilityOpacity: Double = EnsembleScaffold.DetailSurface.lightLegibilityOverlayOpacity,
         contentBleedsUnderTopChrome: Bool = false,
         contentBleedsUnderBottomChrome: Bool = false,
         @ViewBuilder content: @escaping () -> Content
@@ -51,8 +47,6 @@ struct MediaDetailSurface<Content: View>: View {
         self.preBlurredArtworkCacheKey = preBlurredArtworkCacheKey
         self.artworkContinuityIdentity = artworkContinuityIdentity
         self.backgroundHeight = backgroundHeight
-        self.darkLegibilityOpacity = darkLegibilityOpacity
-        self.lightLegibilityOpacity = lightLegibilityOpacity
         self.contentBleedsUnderTopChrome = contentBleedsUnderTopChrome
         self.contentBleedsUnderBottomChrome = contentBleedsUnderBottomChrome
         self.content = content
@@ -68,8 +62,6 @@ struct MediaDetailSurface<Content: View>: View {
                 preBlurredImage: preBlurredArtworkImage,
                 preBlurredCacheKey: preBlurredArtworkCacheKey,
                 height: backgroundHeight,
-                darkLegibilityOpacity: darkLegibilityOpacity,
-                lightLegibilityOpacity: lightLegibilityOpacity,
                 usesNavigationContinuity: true,
                 continuityIdentity: artworkContinuityIdentity
             )
@@ -281,24 +273,15 @@ extension MediaDetailSurface {
     /// Shared icon-only action used beside Play/Shuffle rows, such as Radio.
     struct IconActionLabel: View {
         let systemImage: String
-        let role: ActionRole
-
-        init(
-            systemImage: String,
-            role: ActionRole = .secondary
-        ) {
-            self.systemImage = systemImage
-            self.role = role
-        }
 
         var body: some View {
             if #available(iOS 26, macOS 26, *) {
                 content
-                    .foregroundColor(role.foregroundColor)
+                    .foregroundColor(ActionRole.secondary.foregroundColor)
             } else {
                 content
-                    .background(role.backgroundColor)
-                    .foregroundColor(role.foregroundColor)
+                    .background(ActionRole.secondary.backgroundColor)
+                    .foregroundColor(ActionRole.secondary.foregroundColor)
                     .clipShape(Capsule())
             }
         }

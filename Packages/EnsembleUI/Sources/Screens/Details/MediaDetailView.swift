@@ -440,11 +440,6 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         }
     }
 
-    /// Whether the radio button should be shown.
-    private var hasRadioButton: Bool {
-        isAlbum
-    }
-
     private var playableTracks: [Track] {
         viewModel.playableTracks
     }
@@ -1524,7 +1519,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         MediaDetailSurface<EmptyView>.AdaptivePlaybackActionRow(
             availableWidth: availableWidth,
             isDisabled: playableTracks.isEmpty,
-            includesExtraActions: hasRadioButton,
+            includesExtraActions: isAlbum,
             play: { playDetail(shuffle: false) },
             shuffle: { playDetail(shuffle: true) }
         ) {
@@ -1573,17 +1568,13 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
             Button {
                 nowPlayingVM.enableRadio(tracks: viewModel.filteredTracks)
             } label: {
-                radioButtonLabel
+                MediaDetailSurface<EmptyView>.IconActionLabel(systemImage: EnsembleDesign.Icon.radio)
             }
             .mediaDetailActionButtonStyle(role: .secondary)
             #if os(macOS)
             .help("Album Radio - Queue all shuffled, enable sonically similar")
             #endif
         }
-    }
-
-    private var radioButtonLabel: some View {
-        MediaDetailSurface<EmptyView>.IconActionLabel(systemImage: EnsembleDesign.Icon.radio)
     }
 
     private var tableFooterContent: AnyView? {

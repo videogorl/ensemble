@@ -8,7 +8,6 @@ struct NavigationDestinationFactory {
         for tab: TabItem,
         nowPlayingVM: NowPlayingViewModel,
         viewModels: RootScreenModels,
-        mediaNavigationNamespace: Namespace.ID? = nil,
         isMoreRoot: Bool = false,
         isSelectedRoot: Bool = true
     ) -> some View {
@@ -16,7 +15,6 @@ struct NavigationDestinationFactory {
             tab: tab,
             nowPlayingVM: nowPlayingVM,
             viewModels: viewModels,
-            mediaNavigationNamespace: mediaNavigationNamespace,
             isMoreRoot: isMoreRoot,
             isSelectedRoot: isSelectedRoot
         )
@@ -170,7 +168,6 @@ struct NavigationDestinationFactory {
                 tab: tab,
                 nowPlayingVM: nowPlayingVM,
                 viewModels: viewModels,
-                mediaNavigationNamespace: mediaNavigationNamespace,
                 isMoreRoot: false,
                 isSelectedRoot: true
             )
@@ -255,7 +252,6 @@ private struct NavigationTabContentView: View {
     let tab: TabItem
     let nowPlayingVM: NowPlayingViewModel
     let viewModels: RootScreenModels
-    let mediaNavigationNamespace: Namespace.ID?
     let isMoreRoot: Bool
     let isSelectedRoot: Bool
 

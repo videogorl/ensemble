@@ -971,7 +971,7 @@ final class EnsembleUITests: XCTestCase {
             isSmart: false,
             sourceCompositeKey: "server/library"
         )
-        let expected = MediaDragPayload.playlist(playlist)
+        let expected = MediaDragPayload.displayPlaylist(.single(playlist))
         let provider = expected.itemProvider()
 
         let decoded = await MediaDragPayload.load(from: [provider])
@@ -1088,15 +1088,12 @@ final class EnsembleUITests: XCTestCase {
         let track = Track(id: "track-1", key: "/tracks/1", title: "Track")
         let expected = MediaDragPayload.track(track)
         let item = try XCTUnwrap(MediaDragPayload.track(track).pasteboardItem())
-        let pasteboard = NSPasteboard(name: NSPasteboard.Name(UUID().uuidString))
-        pasteboard.clearContents()
 
-        XCTAssertTrue(item.types.contains(NSPasteboard.PasteboardType(MediaDragPayload.typeIdentifier)))
-        XCTAssertTrue(item.types.contains(NSPasteboard.PasteboardType(UTType.json.identifier)))
+        let customData = try XCTUnwrap(item.data(forType: NSPasteboard.PasteboardType(MediaDragPayload.typeIdentifier)))
+        let jsonData = try XCTUnwrap(item.data(forType: NSPasteboard.PasteboardType(UTType.json.identifier)))
         XCTAssertFalse(item.types.contains(.string))
-        XCTAssertTrue(pasteboard.writeObjects([item]))
-        XCTAssertTrue(MediaDragPayload.canLoad(from: pasteboard))
-        XCTAssertEqual(MediaDragPayload.load(from: pasteboard), expected)
+        XCTAssertEqual(try JSONDecoder().decode(MediaDragPayload.self, from: customData), expected)
+        XCTAssertEqual(try JSONDecoder().decode(MediaDragPayload.self, from: jsonData), expected)
     }
 
     func testMediaDragPayloadFilePromiseWriterKeepsPayloadAndPromisesFile() throws {

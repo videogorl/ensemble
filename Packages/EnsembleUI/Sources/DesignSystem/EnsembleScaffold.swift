@@ -137,8 +137,6 @@ public enum EnsembleScaffold {
         public static let descriptionSpacing = EnsembleDesign.Spacing.sm
         public static let aboutSpacing = EnsembleDesign.Spacing.lg
         public static let factLabelWidth: CGFloat = 50
-        public static let darkLegibilityOverlayOpacity = EnsembleScaffold.DetailSurface.darkLegibilityOverlayOpacity
-        public static let lightLegibilityOverlayOpacity = EnsembleScaffold.DetailSurface.lightLegibilityOverlayOpacity
     }
 
     public enum RootWindow {
@@ -1118,18 +1116,18 @@ public struct EnsembleLibraryEmptyStateScaffold: View {
             VStack(spacing: EnsembleDesign.Spacing.sm) {
                 if let retryCredentials {
                     Button(action: retryCredentials) {
-                        actionLabel("Retry", systemImage: EnsembleDesign.Icon.retry)
+                        EnsembleStateActionLabel("Retry", systemImage: EnsembleDesign.Icon.retry)
                     }
                     .buttonStyle(.plain)
                 }
                 Button(action: addSource) {
-                    actionLabel("Add Source", systemImage: EnsembleDesign.Icon.addCircle)
+                    EnsembleStateActionLabel("Add Source", systemImage: EnsembleDesign.Icon.addCircle)
                 }
                 .buttonStyle(.plain)
             }
         case .noSources:
             Button(action: addSource) {
-                actionLabel("Add Source", systemImage: EnsembleDesign.Icon.addCircle)
+                EnsembleStateActionLabel("Add Source", systemImage: EnsembleDesign.Icon.addCircle)
             }
             .buttonStyle(.plain)
         case .syncing:
@@ -1141,15 +1139,11 @@ public struct EnsembleLibraryEmptyStateScaffold: View {
             }
         case .noEnabledLibraries:
             Button(action: manageSources) {
-                actionLabel("Manage Sources", systemImage: EnsembleDesign.Icon.editPlaylist)
+                EnsembleStateActionLabel("Manage Sources", systemImage: EnsembleDesign.Icon.editPlaylist)
             }
             .buttonStyle(.plain)
         case .empty:
             EmptyView()
         }
-    }
-
-    private func actionLabel(_ title: String, systemImage: String) -> some View {
-        EnsembleStateActionLabel(title, systemImage: systemImage)
     }
 }

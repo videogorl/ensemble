@@ -1093,8 +1093,7 @@ public struct SidebarView: View {
                 NavigationDestinationFactory.tabContent(
                     for: tab,
                     nowPlayingVM: nowPlayingVM,
-                    viewModels: viewModels,
-                    mediaNavigationNamespace: mediaNavigationNamespace
+                    viewModels: viewModels
                 )
             }
         }

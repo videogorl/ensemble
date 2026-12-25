@@ -241,7 +241,6 @@ struct GenreDetailContentView: View {
                     if isSortIndexed && !sections.isEmpty && ScrollIndex.isVisible(forContainerWidth: geometry.size.width) {
                         ScrollIndex(
                             letters: sections.map { $0.letter },
-                            currentLetter: .constant(nil),
                             onLetterTap: { letter in
                                 proxy.scrollTo(letter, anchor: .top)
                             }

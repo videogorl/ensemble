@@ -171,7 +171,6 @@ public struct TrackListHost: View {
         if configuration.showsSectionIndex && !sections.isEmpty {
             ScrollIndex(
                 letters: sections.map(\.title),
-                currentLetter: .constant(nil),
                 onLetterTap: { sectionID in
                     sectionScrollRequestID += 1
                     sectionScrollRequest = TrackSectionScrollRequest(

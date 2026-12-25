@@ -429,14 +429,6 @@ struct MacNativeTrackTableView: NSViewRepresentable {
         func tableView(
             _ tableView: NSTableView,
             draggingSession session: NSDraggingSession,
-            sourceOperationMaskFor context: NSDraggingContext
-        ) -> NSDragOperation {
-            .copy
-        }
-
-        func tableView(
-            _ tableView: NSTableView,
-            draggingSession session: NSDraggingSession,
             willBeginAt screenPoint: NSPoint,
             forRowIndexes rowIndexes: IndexSet
         ) {

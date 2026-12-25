@@ -334,7 +334,6 @@ struct LibraryIndexedScroll<ChipBar: View, Content: View, Decoration: ViewModifi
                     if !letters.isEmpty && count > 0 && ScrollIndex.isVisible(forContainerWidth: geometry.size.width) {
                         ScrollIndex(
                             letters: letters,
-                            currentLetter: .constant(nil),
                             onLetterTap: { letter in
                                 proxy.scrollTo(letter, anchor: .top)
                             }

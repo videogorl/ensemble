@@ -88,8 +88,6 @@ struct DetailScreen<Actions: View, Content: View>: View {
                 preBlurredArtworkCacheKey: backdrop.blurCacheKey,
                 artworkContinuityIdentity: backdrop.continuityIdentity,
                 backgroundHeight: EnsembleScaffold.ArtistDetail.backgroundHeight,
-                darkLegibilityOpacity: EnsembleScaffold.ArtistDetail.darkLegibilityOverlayOpacity,
-                lightLegibilityOpacity: EnsembleScaffold.ArtistDetail.lightLegibilityOverlayOpacity,
                 contentBleedsUnderTopChrome: true,
                 content: content
             )

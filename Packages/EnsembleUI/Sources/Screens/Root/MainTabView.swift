@@ -333,7 +333,6 @@ public struct MainTabView: View {
             for: tab,
             nowPlayingVM: nowPlayingVM,
             viewModels: viewModels,
-            mediaNavigationNamespace: mediaNavigationNamespace,
             isMoreRoot: isMoreRoot,
             isSelectedRoot: selectedRootTab == tab
         )
