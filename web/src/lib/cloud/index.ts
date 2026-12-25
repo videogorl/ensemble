@@ -15,6 +15,7 @@ interface Account {
   owner: string
   scope: string
   queue: Promise<unknown>
+  refreshing?: Promise<void>
   editVersion: number
   accentVersion: number
   settings: SettingsSync
@@ -270,6 +271,18 @@ export function createCloud(library: BrowserLibrary): Cloud {
     })
   }
 
+  function resume() {
+    const active = account
+    if (!active) {
+      if (restoreKey && readLocal(restoreKey) === 'yes') void initialize()
+      return
+    }
+    active.refreshing ??= enqueue(active, () => refresh(active)).catch(error => {
+      if (active === account && code(error) === 'AUTHENTICATION_REQUIRED') sessionExpired()
+      else syncFailed(active)
+    }).finally(() => { active.refreshing = undefined })
+  }
+
   if (config) {
     library.cloud.subscribeEdits((scope, delta: LibraryPreferences, editVersion: number) => {
       const active = account
@@ -279,14 +292,9 @@ export function createCloud(library: BrowserLibrary): Cloud {
       void syncEdit(active, active.settings.addLibraryEdit(delta), editVersion, accentVersion)
         .catch(() => syncFailed(active))
     })
-    window.addEventListener('focus', () => {
-      const active = account
-      if (!active) return
-      void enqueue(active, () => refresh(active)).catch(error => {
-        if (active === account && code(error) === 'AUTHENTICATION_REQUIRED') sessionExpired()
-        else syncFailed(active)
-      })
-    })
+    window.addEventListener('focus', resume)
+    window.addEventListener('online', resume)
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) resume() })
     if (restoring) void initialize()
   }
 

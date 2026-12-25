@@ -200,8 +200,8 @@ function installGlobals(t, globals) {
 function installBrowser(t, container) {
   const node = () => ({ setAttribute() {}, append() {}, addEventListener() {}, showModal() {}, close() {}, querySelector() {} })
   installGlobals(t, {
-    window: { addEventListener() {}, CloudKit: { configure() {}, getDefaultContainer: () => container } },
-    document: { createElement: node, body: node() },
+    window: Object.assign(new EventTarget(), { CloudKit: { configure() {}, getDefaultContainer: () => container } }),
+    document: Object.assign(new EventTarget(), { createElement: node, body: node() }),
   })
 }
 
@@ -398,6 +398,38 @@ test('failed account checks keep unsent edits and signing out discards them', as
   await cloud.signOut()
   await new Promise(resolve => setTimeout(resolve, 10))
   assert.deepEqual(await stored(), {})
+})
+
+test('a saved sign-in that failed to restore tries again when the network returns', async t => {
+  const { createCloud } = await import('./index.ts')
+  const never = new Promise(() => {})
+  let offline = true
+  installBrowser(t, {
+    async setUpAuth() {
+      if (offline) throw new Error('Offline')
+      return { userRecordName: 'owner' }
+    },
+    async fetchCurrentUserIdentity() { return { userRecordName: 'owner' } },
+    whenUserSignsIn: () => never,
+    whenUserSignsOut: () => never,
+    privateCloudDatabase: noZones,
+    sharedCloudDatabase: noZones,
+  })
+  const saved = new Map([['ensemble.icloud.restore.iCloud.test.development', 'yes']])
+  installGlobals(t, { localStorage: {
+    getItem: key => saved.get(key) ?? null,
+    setItem: (key, value) => saved.set(key, value),
+    removeItem: key => saved.delete(key),
+  } })
+  const cloud = createCloud({ cloud: {
+    subscribeEdits() {}, async activate() {}, async apply() {}, async settings() { return [] },
+  } })
+  const reached = phase => new Promise(resolve => cloud.subscribe(state => { if (state.phase === phase) resolve() }))
+  await reached('signedOut')
+  offline = false
+  window.dispatchEvent(new Event('online'))
+  await reached('signedIn')
+  assert.equal(cloud.state.problem, undefined)
 })
 
 test('a share link is accepted only after iCloud identifies a playlist', async () => {
