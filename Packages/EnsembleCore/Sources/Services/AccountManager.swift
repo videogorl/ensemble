@@ -355,12 +355,16 @@ public final class AccountManager {
         isAwaitingCloudSources = awaiting
     }
 
-    private func storeAccounts(_ accounts: [PlexAccountConfig]) -> Bool {
-        guard credentialLoadState == .loaded else { return false }
+    private func storeAccounts(_ accounts: [PlexAccountConfig], replacingUnreadable: Bool = false) -> Bool {
+        guard credentialLoadState == .loaded || replacingUnreadable else { return false }
         do {
             let json = String(decoding: try JSONEncoder().encode(accounts), as: UTF8.self)
             try keychain.save(json, forKey: KeychainKey.plexAccounts)
             plexAccounts = accounts
+            if replacingUnreadable {
+                hasUnreadableStoredAccounts = false
+                credentialLoadState = .loaded
+            }
             return true
         } catch {
             EnsembleLogger.error("AccountManager: could not save Plex credentials")
@@ -386,24 +390,17 @@ public final class AccountManager {
     /// not present locally. DependencyContainer wires this to account discovery.
     public var onNewAccountsFromSync: (([SyncableAccountCredential]) -> Void)?
 
-    private func accountsAwaitingCloudRemoval() throws -> Set<String> {
-        guard let json = try keychain.get(KeychainKey.plexAccountsAwaitingCloudRemoval) else { return [] }
-        return try JSONDecoder().decode(Set<String>.self, from: Data(json.utf8))
+    private func removedAccountTokens() throws -> [String: String] {
+        guard let json = try keychain.get(KeychainKey.removedPlexAccountTokens) else { return [:] }
+        return try JSONDecoder().decode([String: String].self, from: Data(json.utf8))
     }
 
-    private func setAwaitingCloudRemoval(_ isAwaiting: Bool, for id: String) {
-        var ids = (try? accountsAwaitingCloudRemoval()) ?? []
-        if isAwaiting { ids.insert(id) } else if ids.remove(id) == nil { return }
-        do {
-            try setAccountsAwaitingCloudRemoval(ids)
-        } catch {
-            EnsembleLogger.error("AccountManager: could not record an account removal for iCloud")
-        }
-    }
-
-    private func setAccountsAwaitingCloudRemoval(_ ids: Set<String>) throws {
-        let json = String(decoding: try JSONEncoder().encode(ids), as: UTF8.self)
-        try keychain.save(json, forKey: KeychainKey.plexAccountsAwaitingCloudRemoval)
+    private func setRemovedAccountToken(_ token: String?, for id: String) throws {
+        var tokens = try removedAccountTokens()
+        guard tokens[id] != token else { return }
+        tokens[id] = token
+        let json = String(decoding: try JSONEncoder().encode(tokens), as: UTF8.self)
+        try keychain.save(json, forKey: KeychainKey.removedPlexAccountTokens)
     }
 
     private func pushSyncCredentials(
@@ -414,7 +411,7 @@ public final class AccountManager {
         do {
             let local = canonicalSyncCredentials()
             let localIDs = Set(local.map(\.accountId))
-            let removedIDs = try accountsAwaitingCloudRemoval()
+            let removedTokens = try removedAccountTokens()
             let remote: [SyncableAccountCredential]
             do {
                 remote = try readSyncedCredentials() ?? []
@@ -422,12 +419,12 @@ public final class AccountManager {
                 remote = []
             }
             let undiscovered = remote.filter {
-                !localIDs.contains($0.accountId) && !removedIDs.contains($0.accountId) && !excludingRemote($0)
+                !localIDs.contains($0.accountId) && removedTokens[$0.accountId] != $0.authToken
+                    && !excludingRemote($0)
             }
             let credentials = (local + undiscovered).sorted { $0.accountId < $1.accountId }
             let json = String(decoding: try JSONEncoder().encode(credentials), as: UTF8.self)
             try keychain.saveSynchronizable(json, forKey: KeychainKey.plexAccountsSync)
-            if !removedIDs.isEmpty { try setAccountsAwaitingCloudRemoval([]) }
             return true
         } catch {
             EnsembleLogger.error("AccountManager: could not read or save iCloud Plex credentials")
@@ -451,15 +448,14 @@ public final class AccountManager {
     /// Pull credentials from iCloud Keychain and compare them against local accounts.
     /// Returns remote credentials that need discovery or re-discovery on this device.
     public func pullSyncCredentials() -> [SyncableAccountCredential] {
-        if (try? accountsAwaitingCloudRemoval().isEmpty) == false { _ = pushSyncCredentials() }
-        guard let synced = try? readSyncedCredentials(), let removedIDs = try? accountsAwaitingCloudRemoval() else {
+        guard let synced = try? readSyncedCredentials(), let removedTokens = try? removedAccountTokens() else {
             return []
         }
 
         let localAccountsById = Dictionary(uniqueKeysWithValues: plexAccounts.map { ($0.id, $0) })
         return synced.filter { credential in
             guard let localAccount = localAccountsById[credential.accountId] else {
-                return !removedIDs.contains(credential.accountId)
+                return removedTokens[credential.accountId] != credential.authToken
             }
             return requiresSyncReconciliation(localAccount: localAccount, remoteCredential: credential)
         }
@@ -689,18 +685,16 @@ public final class AccountManager {
     @discardableResult
     public func addPlexAccount(_ account: PlexAccountConfig, fromCloudSync: Bool = false) -> Bool {
         if credentialLoadState != .loaded, accountLoadTask == nil { loadAccounts() }
-        if hasUnreadableStoredAccounts, !fromCloudSync {
-            hasUnreadableStoredAccounts = false
-            plexAccounts = []
-            credentialLoadState = .loaded
-        }
-        guard credentialLoadState == .loaded else { return false }
+        let replacesUnreadable = hasUnreadableStoredAccounts && !fromCloudSync
+        guard credentialLoadState == .loaded || replacesUnreadable else { return false }
         let resolvedAccount = applyingSyncedLibraryFlags(to: preservingExistingConfiguration(in: account))
         guard !plexAccounts.contains(resolvedAccount) else { return true }
-        guard storeAccounts(plexAccounts.filter { $0.id != resolvedAccount.id } + [resolvedAccount]) else {
-            return false
-        }
-        if !fromCloudSync { setAwaitingCloudRemoval(false, for: resolvedAccount.id) }
+        guard
+            storeAccounts(
+                plexAccounts.filter { $0.id != resolvedAccount.id } + [resolvedAccount],
+                replacingUnreadable: replacesUnreadable)
+        else { return false }
+        if !fromCloudSync { try? setRemovedAccountToken(nil, for: resolvedAccount.id) }
         publishAccountChange(syncCredentials: !fromCloudSync, replacingUnreadableRemote: true)
         return true
     }
@@ -718,10 +712,18 @@ public final class AccountManager {
 
     @discardableResult
     public func removePlexAccount(id: String) -> Bool {
-        guard plexAccounts.contains(where: { $0.id == id }) else { return true }
-        guard storeAccounts(plexAccounts.filter { $0.id != id }) else { return false }
-        setAwaitingCloudRemoval(true, for: id)
-        publishAccountChange()
+        guard let account = plexAccounts.first(where: { $0.id == id }) else { return true }
+        do {
+            try setRemovedAccountToken(account.authToken, for: id)
+        } catch {
+            EnsembleLogger.error("AccountManager: could not record a Plex account removal")
+            return false
+        }
+        guard storeAccounts(plexAccounts.filter { $0.id != id }) else {
+            try? setRemovedAccountToken(nil, for: id)
+            return false
+        }
+        publishAccountChange(excludingRemote: { $0.accountId == id })
         return true
     }
 

@@ -352,7 +352,8 @@ final class WatchSessionModel: NSObject, ObservableObject {
             [WatchCompanionPayloadKey.command: payload],
             replyHandler: { [weak self] reply in
                 Task { @MainActor in
-                    self?.handleReply(reply)
+                    guard let self, self.inFlightCommandID == command.id else { return }
+                    self.handleReply(reply)
                 }
             },
             errorHandler: { [weak self] error in
@@ -402,7 +403,6 @@ final class WatchSessionModel: NSObject, ObservableObject {
 
         do {
             let response = try decoder.decode(WatchCompanionCommandResponse.self, from: responseData)
-            if let commandID = response.commandID, commandID != inFlightCommandID { return }
             inFlightCommandID = nil
             if let responseSnapshot = response.snapshot {
                 apply(responseSnapshot)

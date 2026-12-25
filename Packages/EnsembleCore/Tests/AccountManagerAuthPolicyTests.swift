@@ -134,7 +134,13 @@ final class AccountManagerAuthPolicyTests: XCTestCase {
             XCTAssertEqual(try keychain.get(KeychainKey.plexAccounts), malformed)
             XCTAssertNil(try keychain.getSynchronizable(KeychainKey.plexAccountsSync))
 
+            keychain.localWriteFailure = .unavailable
+            XCTAssertFalse(manager.addPlexAccount(account))
+            XCTAssertEqual(manager.credentialLoadState, .unavailable)
+            keychain.localWriteFailure = nil
+
             XCTAssertTrue(manager.addPlexAccount(account))
+            XCTAssertEqual(manager.credentialLoadState, .loaded)
             XCTAssertEqual(manager.plexAccounts.map(\.id), ["new"])
         }
     }
@@ -153,7 +159,7 @@ final class AccountManagerAuthPolicyTests: XCTestCase {
         XCTAssertTrue(manager.hasSyncedCloudCredentials())
     }
 
-    func testRemovedAccountDoesNotReturnAfterAFailedCloudRead() {
+    func testRemovedAccountDoesNotReturnFromICloud() throws {
         let keychain = TestKeychain()
         let manager = AccountManager(keychain: keychain)
         XCTAssertTrue(manager.addPlexAccount(PlexAccountConfig(id: "removed", authToken: "token", servers: [])))
@@ -167,6 +173,16 @@ final class AccountManagerAuthPolicyTests: XCTestCase {
 
         XCTAssertEqual(relaunched.plexAccounts.map(\.id), ["kept"])
         XCTAssertEqual(relaunched.pullSyncCredentials(), [])
+
+        let otherDevice = SyncableAccountCredential(
+            from: PlexAccountConfig(id: "removed", authToken: "token", servers: []))
+        let payload = String(decoding: try JSONEncoder().encode([otherDevice]), as: UTF8.self)
+        try keychain.saveSynchronizable(payload, forKey: KeychainKey.plexAccountsSync)
+        XCTAssertEqual(relaunched.pullSyncCredentials(), [])
+
+        XCTAssertTrue(relaunched.addPlexAccount(PlexAccountConfig(id: "removed", authToken: "token", servers: [])))
+        XCTAssertTrue(relaunched.removePlexAccount(id: "kept"))
+        XCTAssertEqual(relaunched.plexAccounts.map(\.id), ["removed"])
     }
 
     func testLocalAccountChangesPreserveUndiscoveredCloudCredentials() throws {
