@@ -96,10 +96,6 @@ public final class WatchPlaybackQueueStore: @unchecked Sendable {
         self.snapshotURL = snapshotURL
     }
 
-    public func load() -> WatchPlaybackQueueSnapshot? {
-        writer.sync { loadStoredSnapshot() }
-    }
-
     public func loadAsync() async -> WatchPlaybackQueueSnapshot? {
         await withCheckedContinuation { continuation in
             writer.async { continuation.resume(returning: self.loadStoredSnapshot()) }
@@ -120,10 +116,6 @@ public final class WatchPlaybackQueueStore: @unchecked Sendable {
             writeSnapshot(snapshot)
         }
         return restoringPosition(in: snapshot)
-    }
-
-    public func save(_ snapshot: WatchPlaybackQueueSnapshot) {
-        writer.sync { writeSnapshot(snapshot) }
     }
 
     public func saveAsync(_ snapshot: WatchPlaybackQueueSnapshot) {
@@ -178,17 +170,6 @@ public final class WatchPlaybackQueueStore: @unchecked Sendable {
             try? FileManager.default.removeItem(at: snapshotURL.appendingPathExtension("position"))
         } catch {
             logger.error("Could not save Watch playback queue")
-        }
-    }
-
-    public func clear() {
-        writer.sync {
-            if let snapshotURL {
-                try? FileManager.default.removeItem(at: snapshotURL)
-                try? FileManager.default.removeItem(at: snapshotURL.appendingPathExtension("position"))
-            }
-            defaults.removeObject(forKey: key)
-            defaults.removeObject(forKey: positionKey)
         }
     }
 }
