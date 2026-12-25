@@ -25,3 +25,13 @@ ssh bigmac "rm -r -- '$wasm_dir'"
 
 For native comparison, run `swift run --package-path web -c release EnsembleWeb < input.json`.
 Each request has a locale and one operation, such as `{"locale":"en","fold":"Beyoncé"}`.
+
+## Hosting
+
+`wrangler.jsonc` serves `dist` at `ensemble.videogorl.app`. Deploying needs Felicity's approval each time.
+A new outside address must be added to the content security policy in `public/_headers`; `npm run dev` doesn't
+apply that policy, so check with `npm run build && wrangler dev --port 4173`.
+
+A release build reads `web/.env.production.local`, which Git ignores: `VITE_CLOUDKIT_API_TOKEN`,
+`VITE_CLOUDKIT_CONTAINER=iCloud.com.videogorl.ensemble` and `VITE_CLOUDKIT_ENVIRONMENT=production`. The built page
+contains that token, so it must be a web token limited to `https://ensemble.videogorl.app`.

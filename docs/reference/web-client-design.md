@@ -317,7 +317,8 @@ transcoder to produce MP3 or AAC.
 
 - `ensemble` is public, so the web source is too. No keys or tokens in the folder.
 - A Cloudflare Worker with static assets serves `web/dist` at **`ensemble.videogorl.app`**. `videogorl.app` is on
-  Cloudflare; this address has no DNS record yet.
+  Cloudflare; this address has no DNS record yet. `web/wrangler.jsonc` creates the record and certificate on the
+  first deployment, and `web/public/_headers` holds the content security policy.
 - `ensemble.videogorl.me` stays the marketing site, from `ensemble-site`, and keeps universal links. Separate
   addresses also keep the web app's Plex token out of reach of the marketing site's scripts.
 - A short `web/CLAUDE.md` covers the web toolchain. Xcode ignores the folder.
