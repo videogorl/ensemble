@@ -64,28 +64,7 @@ public final class HubOrderManager {
 
         EnsembleLogger.debug("[HubOrder] Apply order sourceKey=\(sourceKey) hubs=\(hubs.count)")
         
-        // Create a map of hub IDs to hubs for quick lookup.
-        // Use uniquingKeysWith to safely handle any duplicate IDs that may have
-        // entered the cache via a concurrent-save race in HubRepository.saveHubs.
-        let hubMap = Dictionary(hubs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-
-        var reorderedHubs: [Hub] = []
-        var processedIds = Set<String>()
-        
-        for savedId in savedOrder {
-            if let hub = hubMap[savedId] {
-                reorderedHubs.append(hub)
-                processedIds.insert(savedId)
-            }
-        }
-        
-        for hub in hubs {
-            if !processedIds.contains(hub.id) {
-                reorderedHubs.append(hub)
-            }
-        }
-        
-        return reorderedHubs
+        return reorder(hubs, by: savedOrder)
     }
 
     /// Adds the local "Your Stats" section to already-ordered visible hubs: where the saved order
@@ -112,11 +91,19 @@ public final class HubOrderManager {
 
         EnsembleLogger.debug("[HubOrder] Apply default order sourceKey=\(sourceKey) hubs=\(hubs.count)")
 
+        return reorder(hubs, by: defaultOrder)
+    }
+
+    private func reorder(_ hubs: [Hub], by ids: [String]) -> [Hub] {
+        // Create a map of hub IDs to hubs for quick lookup.
+        // Use uniquingKeysWith to safely handle any duplicate IDs that may have
+        // entered the cache via a concurrent-save race in HubRepository.saveHubs.
         let hubMap = Dictionary(hubs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+
         var reorderedHubs: [Hub] = []
         var processedIds = Set<String>()
 
-        for savedId in defaultOrder {
+        for savedId in ids {
             if let hub = hubMap[savedId] {
                 reorderedHubs.append(hub)
                 processedIds.insert(savedId)
@@ -131,7 +118,7 @@ public final class HubOrderManager {
 
         return reorderedHubs
     }
-    
+
     /// Remap saved hub IDs using a pre-built mapping, then re-save.
     /// Used when hub IDs change format (single <-> merged) after library changes.
     public func migrateOrder(remapping: [String: String], for sourceKey: String) {

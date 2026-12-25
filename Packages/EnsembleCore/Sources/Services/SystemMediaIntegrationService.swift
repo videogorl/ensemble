@@ -1162,7 +1162,7 @@ public final class SystemMediaIntegrationService {
             candidates.append((cacheKey, cacheType))
         }
 
-        if let pathKey = ratingKey(fromArtworkPath: artworkPath) {
+        if let pathKey = artworkPath.flatMap(ArtworkLoader.extractRatingKey(from:)) {
             let pathType = cacheType ?? fallbackType ?? .album
             candidates.append((pathKey, pathType))
         }
@@ -1175,7 +1175,7 @@ public final class SystemMediaIntegrationService {
             candidates.append(contentsOf: artworkFallbackTypes.map { (cacheKey, $0) })
         }
 
-        if let pathKey = ratingKey(fromArtworkPath: artworkPath) {
+        if let pathKey = artworkPath.flatMap(ArtworkLoader.extractRatingKey(from:)) {
             candidates.append(contentsOf: artworkFallbackTypes.map { (pathKey, $0) })
         }
 
@@ -1220,17 +1220,6 @@ public final class SystemMediaIntegrationService {
         case .playlist:
             return .playlist
         }
-    }
-
-    nonisolated private static func ratingKey(fromArtworkPath path: String?) -> String? {
-        guard let path else { return nil }
-        let components = path.split(separator: "/")
-        guard components.count >= 3,
-              components[0] == "library",
-              components[1] == "metadata" else {
-            return nil
-        }
-        return String(components[2])
     }
 
     nonisolated private static func cachedArtworkFilenames(

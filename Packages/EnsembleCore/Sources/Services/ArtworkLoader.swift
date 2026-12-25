@@ -794,7 +794,7 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
     }
 
     /// Extract ratingKey from an artwork path like `/library/metadata/{ratingKey}/thumb/...`
-    private static func extractRatingKey(from path: String) -> String? {
+    static func extractRatingKey(from path: String) -> String? {
         let components = path.split(separator: "/")
         // Expected: ["library", "metadata", "{ratingKey}", "thumb", ...]
         guard components.count >= 3,

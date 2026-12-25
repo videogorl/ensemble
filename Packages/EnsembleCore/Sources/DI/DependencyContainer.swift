@@ -111,15 +111,15 @@ public final class DependencyContainer: @unchecked Sendable {
         let keychain: KeychainServiceProtocol
         let coreDataStack: CoreDataStack
         let authService: PlexAuthService
-        let libraryRepository: LibraryRepositoryProtocol
+        let libraryRepository: LibraryRepository
         let playlistRepository: PlaylistRepositoryProtocol
         let syncCursorRepository: SyncCursorRepositoryProtocol
         let listeningHistoryRepository: ListeningHistoryRepositoryProtocol
         let hubRepository: HubRepositoryProtocol
         let moodRepository: MoodRepository
         let downloadManager: DownloadManagerProtocol
-        let offlineDownloadTargetRepository: OfflineDownloadTargetRepositoryProtocol
-        let artworkDownloadManager: ArtworkDownloadManagerProtocol
+        let offlineDownloadTargetRepository: OfflineDownloadTargetRepository
+        let artworkDownloadManager: ArtworkDownloadManager
         let pendingMutationRepository: PendingMutationRepository
         let settingsManager: SettingsManager
         let navigationCoordinator: NavigationCoordinator
@@ -282,28 +282,22 @@ public final class DependencyContainer: @unchecked Sendable {
             pendingMutationRepository: core.pendingMutationRepository,
             artworkDownloadManager: artworkDownloadManager,
             fetchArtworkRatingKeys: { [libraryRepository = core.libraryRepository] sourceKey in
-                guard let repository = libraryRepository as? LibraryRepository else { return [] }
-                return try await repository.fetchArtworkRatingKeys(forSourceCompositeKey: sourceKey)
+                try await libraryRepository.fetchArtworkRatingKeys(forSourceCompositeKey: sourceKey)
             },
             countLibraryItemsForSource: { [libraryRepository = core.libraryRepository] sourceKey in
-                guard let repository = libraryRepository as? LibraryRepository else { return 0 }
-                return try await repository.countLibraryItems(forSourceCompositeKey: sourceKey)
+                try await libraryRepository.countLibraryItems(forSourceCompositeKey: sourceKey)
             },
             countAllLibraryItems: { [libraryRepository = core.libraryRepository] in
-                guard let repository = libraryRepository as? LibraryRepository else { return 0 }
-                return try await repository.countAllLibraryItems()
+                try await libraryRepository.countAllLibraryItems()
             },
             countTargetsForSource: { [targetRepository = core.offlineDownloadTargetRepository] sourceKey in
-                guard let repository = targetRepository as? OfflineDownloadTargetRepository else { return 0 }
-                return try await repository.countTargets(forSourceCompositeKey: sourceKey)
+                try await targetRepository.countTargets(forSourceCompositeKey: sourceKey)
             },
             countAllTargets: { [targetRepository = core.offlineDownloadTargetRepository] in
-                guard let repository = targetRepository as? OfflineDownloadTargetRepository else { return 0 }
-                return try await repository.countAllTargets()
+                try await targetRepository.countAllTargets()
             },
             countArtworkItems: { [artworkDownloadManager = core.artworkDownloadManager] in
-                guard let manager = artworkDownloadManager as? ArtworkDownloadManager else { return 0 }
-                return try await manager.getArtworkCacheFileCount()
+                try await artworkDownloadManager.getArtworkCacheFileCount()
             },
             clearLyricsCache: { [lyricsService = playback.lyricsService] sourceKey in
                 await lyricsService.clearCache(forSourceCompositeKey: sourceKey)
@@ -311,12 +305,11 @@ public final class DependencyContainer: @unchecked Sendable {
             clearAllLyricsCaches: { [lyricsService = playback.lyricsService] in
                 await lyricsService.clearAllCaches()
             },
-            clearSharedArtworkCaches: { [weak artworkLoader = playback.artworkLoader as? ArtworkLoader] in
+            clearSharedArtworkCaches: { [weak artworkLoader = playback.artworkLoader] in
                 try await artworkLoader?.resetTransientCaches()
             },
             hasLibraryData: { [libraryRepository = core.libraryRepository] sourceKey in
-                guard let repository = libraryRepository as? LibraryRepository else { return true }
-                return try await repository.hasStoredData(forSourceCompositeKey: sourceKey)
+                try await libraryRepository.hasStoredData(forSourceCompositeKey: sourceKey)
             },
             hasLyricsCache: { [lyricsService = playback.lyricsService] sourceKey in
                 await lyricsService.hasCache(forSourceCompositeKey: sourceKey)

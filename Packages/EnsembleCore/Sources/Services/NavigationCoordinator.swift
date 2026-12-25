@@ -283,19 +283,7 @@ public final class NavigationCoordinator {
         guard pathSnapshot(for: tab).last != destination else { return }
 
         let previousDepth = pathSnapshot(for: tab).count
-        switch tab {
-        case .home: homePath.append(destination)
-        case .songs: songsPath.append(destination)
-        case .artists: artistsPath.append(destination)
-        case .albums: albumsPath.append(destination)
-        case .genres: genresPath.append(destination)
-        case .playlists: playlistsPath.append(destination)
-        case .favorites: favoritesPath.append(destination)
-        case .search: searchPath.append(destination)
-        case .downloads: downloadsPath.append(destination)
-        case .stats: statsPath.append(destination)
-        case .settings: settingsPath.append(destination)
-        }
+        self[keyPath: Self.pathKey(for: tab)].append(destination)
         logJourney(
             event: "push",
             details: [
@@ -325,19 +313,7 @@ public final class NavigationCoordinator {
         let previousPath = self.pathSnapshot(for: tab)
         guard previousPath != path else { return }
 
-        switch tab {
-        case .home: homePath = path
-        case .songs: songsPath = path
-        case .artists: artistsPath = path
-        case .albums: albumsPath = path
-        case .genres: genresPath = path
-        case .playlists: playlistsPath = path
-        case .favorites: favoritesPath = path
-        case .search: searchPath = path
-        case .downloads: downloadsPath = path
-        case .stats: statsPath = path
-        case .settings: settingsPath = path
-        }
+        self[keyPath: Self.pathKey(for: tab)] = path
         logJourney(
             event: "setPath",
             details: [
@@ -364,19 +340,7 @@ public final class NavigationCoordinator {
         let previousDepth = pathSnapshot(for: tab).count
         guard previousDepth > 0 else { return }
 
-        switch tab {
-        case .home: homePath.removeAll()
-        case .songs: songsPath.removeAll()
-        case .artists: artistsPath.removeAll()
-        case .albums: albumsPath.removeAll()
-        case .genres: genresPath.removeAll()
-        case .playlists: playlistsPath.removeAll()
-        case .favorites: favoritesPath.removeAll()
-        case .search: searchPath.removeAll()
-        case .downloads: downloadsPath.removeAll()
-        case .stats: statsPath.removeAll()
-        case .settings: settingsPath.removeAll()
-        }
+        self[keyPath: Self.pathKey(for: tab)].removeAll()
         logJourney(
             event: "popToRoot",
             details: ["tab": tab.rawValue, "depth": "\(previousDepth)->0"]
@@ -707,18 +671,22 @@ public final class NavigationCoordinator {
     }
 
     public func pathSnapshot(for tab: TabItem) -> [Destination] {
+        self[keyPath: Self.pathKey(for: tab)]
+    }
+
+    private static func pathKey(for tab: TabItem) -> ReferenceWritableKeyPath<NavigationCoordinator, [Destination]> {
         switch tab {
-        case .home: return homePath
-        case .songs: return songsPath
-        case .artists: return artistsPath
-        case .albums: return albumsPath
-        case .genres: return genresPath
-        case .playlists: return playlistsPath
-        case .favorites: return favoritesPath
-        case .search: return searchPath
-        case .downloads: return downloadsPath
-        case .stats: return statsPath
-        case .settings: return settingsPath
+        case .home: return \.homePath
+        case .songs: return \.songsPath
+        case .artists: return \.artistsPath
+        case .albums: return \.albumsPath
+        case .genres: return \.genresPath
+        case .playlists: return \.playlistsPath
+        case .favorites: return \.favoritesPath
+        case .search: return \.searchPath
+        case .downloads: return \.downloadsPath
+        case .stats: return \.statsPath
+        case .settings: return \.settingsPath
         }
     }
 

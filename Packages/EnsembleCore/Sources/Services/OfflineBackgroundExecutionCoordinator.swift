@@ -41,7 +41,7 @@ public extension OfflineDownloadBackgroundCoordinating {
 }
 
 @MainActor
-private final class OfflineDownloadBackgroundEventStore {
+class OfflineBackgroundExecutionCoordinatorBase: OfflineDownloadBackgroundCoordinating {
     var onExecutionRequested: (() -> Void)?
     var onExpiration: (() -> Void)?
     var onBackgroundURLSessionEvents: ((_ identifier: String, _ completion: @escaping () -> Void) -> Void)?
@@ -49,6 +49,12 @@ private final class OfflineDownloadBackgroundEventStore {
     var onSystemDidWake: (() -> Void)?
 
     private var backgroundURLSessionCompletions: [String: () -> Void] = [:]
+
+    func register() {}
+    func beginExecutionWindow() {}
+    func requestContinuedProcessingIfAvailable(pendingTrackCount: Int) {}
+    func setProgress(completedUnitCount: Int, totalUnitCount: Int) {}
+    func finishCurrentTask(success: Bool) {}
 
     func handleBackgroundURLSessionEvents(identifier: String, completionHandler: @escaping () -> Void) {
         backgroundURLSessionCompletions[identifier] = completionHandler
@@ -77,58 +83,6 @@ private final class OfflineDownloadBackgroundEventStore {
 
     func handleSystemDidWake() {
         onSystemDidWake?()
-    }
-}
-
-@MainActor
-class OfflineBackgroundExecutionCoordinatorBase: OfflineDownloadBackgroundCoordinating {
-    var onExecutionRequested: (() -> Void)? {
-        get { eventStore.onExecutionRequested }
-        set { eventStore.onExecutionRequested = newValue }
-    }
-
-    var onExpiration: (() -> Void)? {
-        get { eventStore.onExpiration }
-        set { eventStore.onExpiration = newValue }
-    }
-
-    var onBackgroundURLSessionEvents: ((_ identifier: String, _ completion: @escaping () -> Void) -> Void)? {
-        get { eventStore.onBackgroundURLSessionEvents }
-        set { eventStore.onBackgroundURLSessionEvents = newValue }
-    }
-
-    var onSystemWillSleep: (() -> Void)? {
-        get { eventStore.onSystemWillSleep }
-        set { eventStore.onSystemWillSleep = newValue }
-    }
-
-    var onSystemDidWake: (() -> Void)? {
-        get { eventStore.onSystemDidWake }
-        set { eventStore.onSystemDidWake = newValue }
-    }
-
-    fileprivate let eventStore = OfflineDownloadBackgroundEventStore()
-
-    func register() {}
-    func beginExecutionWindow() {}
-    func requestContinuedProcessingIfAvailable(pendingTrackCount: Int) {}
-    func setProgress(completedUnitCount: Int, totalUnitCount: Int) {}
-    func finishCurrentTask(success: Bool) {}
-
-    func handleBackgroundURLSessionEvents(identifier: String, completionHandler: @escaping () -> Void) {
-        eventStore.handleBackgroundURLSessionEvents(identifier: identifier, completionHandler: completionHandler)
-    }
-
-    func completeBackgroundURLSessionEvents(identifier: String) {
-        eventStore.completeBackgroundURLSessionEvents(identifier: identifier)
-    }
-
-    func handleSystemWillSleep() {
-        eventStore.handleSystemWillSleep()
-    }
-
-    func handleSystemDidWake() {
-        eventStore.handleSystemDidWake()
     }
 }
 
@@ -175,7 +129,7 @@ final class OfflineBackgroundExecutionCoordinator: OfflineBackgroundExecutionCoo
                 Task { @MainActor in
                     guard let self, let continuedTask, self.currentTask === continuedTask else { return }
                     EnsembleLogger.debug("📦 Offline continued processing grant expired")
-                    self.eventStore.onExpiration?()
+                    self.onExpiration?()
                     // Relinquish this execution grant. Durable URLSession transfers and
                     // queue recovery are independent; iOS may still display expiration.
                     self.finishCurrentTask(success: true)
@@ -185,7 +139,7 @@ final class OfflineBackgroundExecutionCoordinator: OfflineBackgroundExecutionCoo
             // If the queue is already idle (downloads finished while in foreground),
             // the callback starts the queue which immediately drains and calls
             // finishCurrentTask(success: true).
-            self.eventStore.onExecutionRequested?()
+            self.onExecutionRequested?()
         }
 
         EnsembleLogger.debug("📦 Offline BG registration \(registered ? "succeeded" : "failed")")
@@ -263,7 +217,7 @@ final class OfflineBackgroundExecutionCoordinator: OfflineBackgroundExecutionCoo
             self.endApplicationBackgroundTaskIfNeeded()
             guard self.currentTask == nil else { return }
             EnsembleLogger.debug("📦 Offline short background window expired without a continued grant")
-            self.eventStore.onExpiration?()
+            self.onExpiration?()
             self.finishCurrentTask(success: true)
         }
         EnsembleLogger.debug("📦 Began app background task for offline downloads")
@@ -306,7 +260,7 @@ final class OfflineBackgroundExecutionCoordinator: OfflineBackgroundExecutionCoo
                 queue: .main
             ) { [weak self] _ in
                 Task { @MainActor in
-                    self?.eventStore.handleSystemWillSleep()
+                    self?.handleSystemWillSleep()
                 }
             },
             center.addObserver(
@@ -315,7 +269,7 @@ final class OfflineBackgroundExecutionCoordinator: OfflineBackgroundExecutionCoo
                 queue: .main
             ) { [weak self] _ in
                 Task { @MainActor in
-                    self?.eventStore.handleSystemDidWake()
+                    self?.handleSystemDidWake()
                 }
             },
         ]

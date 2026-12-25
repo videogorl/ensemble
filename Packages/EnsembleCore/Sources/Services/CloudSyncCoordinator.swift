@@ -742,7 +742,7 @@ final class CloudSyncCoordinator {
                     accountStatus: lastKnownICloudAccountStatus,
                     profileTransportState: lastKnownProfileTransportState
                 )
-        case .noRecord, .transport:
+        case .transport:
             return false
         }
     }

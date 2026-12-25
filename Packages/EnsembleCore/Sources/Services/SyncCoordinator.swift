@@ -2614,10 +2614,7 @@ public final class SyncCoordinator {
            lastPlaylistTarget.id == deletedPlaylist.id,
            lastPlaylistTarget.sourceCompositeKey == deletedSourceKey {
             self.lastPlaylistTarget = nil
-            let defaults = UserDefaults.standard
-            defaults.removeObject(forKey: Self.lastPlaylistIdKey)
-            defaults.removeObject(forKey: Self.lastPlaylistTitleKey)
-            defaults.removeObject(forKey: Self.lastPlaylistSourceKey)
+            Self.saveLastPlaylistTarget(nil)
         }
     }
 
@@ -2628,10 +2625,7 @@ public final class SyncCoordinator {
         if let lastPlaylistTarget,
            lastPlaylistTarget.sourceCompositeKey == serverSourceKey {
             self.lastPlaylistTarget = nil
-            let defaults = UserDefaults.standard
-            defaults.removeObject(forKey: Self.lastPlaylistIdKey)
-            defaults.removeObject(forKey: Self.lastPlaylistTitleKey)
-            defaults.removeObject(forKey: Self.lastPlaylistSourceKey)
+            Self.saveLastPlaylistTarget(nil)
         }
     }
 
@@ -2664,23 +2658,20 @@ public final class SyncCoordinator {
         }
 
         lastPlaylistTarget = target
-        let defaults = UserDefaults.standard
-        if let target {
-            defaults.set(target.id, forKey: Self.lastPlaylistIdKey)
-            defaults.set(target.title, forKey: Self.lastPlaylistTitleKey)
-            defaults.set(target.sourceCompositeKey, forKey: Self.lastPlaylistSourceKey)
-        } else {
-            defaults.removeObject(forKey: Self.lastPlaylistIdKey)
-            defaults.removeObject(forKey: Self.lastPlaylistTitleKey)
-            defaults.removeObject(forKey: Self.lastPlaylistSourceKey)
-        }
+        Self.saveLastPlaylistTarget(target)
     }
 
-    private static func saveLastPlaylistTarget(_ target: LastPlaylistTarget) {
+    private static func saveLastPlaylistTarget(_ target: LastPlaylistTarget?) {
         let defaults = UserDefaults.standard
-        defaults.set(target.id, forKey: lastPlaylistIdKey)
-        defaults.set(target.title, forKey: lastPlaylistTitleKey)
-        defaults.set(target.sourceCompositeKey, forKey: lastPlaylistSourceKey)
+        if let target {
+            defaults.set(target.id, forKey: lastPlaylistIdKey)
+            defaults.set(target.title, forKey: lastPlaylistTitleKey)
+            defaults.set(target.sourceCompositeKey, forKey: lastPlaylistSourceKey)
+        } else {
+            defaults.removeObject(forKey: lastPlaylistIdKey)
+            defaults.removeObject(forKey: lastPlaylistTitleKey)
+            defaults.removeObject(forKey: lastPlaylistSourceKey)
+        }
     }
 
     private static func loadLastPlaylistTarget() -> LastPlaylistTarget? {
