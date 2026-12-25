@@ -193,9 +193,9 @@ class AppModel {
     ]
   }
 
-  #goTo(label: string, component: unknown, path: string): MenuItem | undefined {
-    if (this.router.path === path && !this.router.nowPlayingOpen) return undefined
-    return { label, icon: icon(component), run: () => this.router.go(path) }
+  #goTo(label: string, component: unknown, path?: string): MenuGroup {
+    if (!path || (this.router.path === path && !this.router.nowPlayingOpen)) return []
+    return [{ label, icon: icon(component), run: () => this.router.go(path) }]
   }
 
   #addGroup(title: string, trackIDs: () => Promise<string[]>): MenuGroup {
@@ -216,13 +216,12 @@ class AppModel {
 
   trackMenu(track: TrackRow, { hidden = false, play, onremove }: TrackMenuOptions = {}): MenuGroup[] {
     const favorite = this.isFavorite(track)
-    const destinations = [
-      track.albumID && this.#goTo('Go to Album', DiscAlbum, paths.album(track.albumID)),
-      track.artistID && this.#goTo('Go to Artist', MicVocal, paths.artist(track.artistID)),
-    ].filter((item) => typeof item === 'object')
     return [
       track.unplayableReason ? [] : this.#playGroup(track.title, async () => [track], play),
-      destinations,
+      [
+        ...this.#goTo('Go to Album', DiscAlbum, track.albumID && paths.album(track.albumID)),
+        ...this.#goTo('Go to Artist', MicVocal, track.artistID && paths.artist(track.artistID)),
+      ],
       [
         {
           label: favorite ? 'Remove Favorite' : 'Favorite',
@@ -240,13 +239,12 @@ class AppModel {
 
   albumMenu(album: AlbumRow, { hidden = false } = {}): MenuGroup[] {
     const read = () => this.albumTracks(album.id)
-    const destinations = [
-      this.#goTo('Go to Album', DiscAlbum, paths.album(album.id)),
-      album.artistID && this.#goTo('Go to Artist', MicVocal, paths.artist(album.artistID)),
-    ].filter((item) => typeof item === 'object')
     return [
       this.#playGroup(album.title, read),
-      destinations,
+      [
+        ...this.#goTo('Go to Album', DiscAlbum, paths.album(album.id)),
+        ...this.#goTo('Go to Artist', MicVocal, album.artistID && paths.artist(album.artistID)),
+      ],
       this.#addGroup(album.title, async () => (await read()).map(({ id }) => id)),
       [this.#hideItem('album', album.id, album.title, hidden)],
     ]
@@ -254,10 +252,9 @@ class AppModel {
 
   artistMenu(artist: ArtistRow, { hidden = false } = {}): MenuGroup[] {
     const read = () => this.artistTracks(artist.id)
-    const destination = this.#goTo('Go to Artist', MicVocal, paths.artist(artist.id))
     return [
       this.#playGroup(artist.name, read),
-      destination ? [destination] : [],
+      this.#goTo('Go to Artist', MicVocal, paths.artist(artist.id)),
       [this.#hideItem('artist', artist.id, artist.name, hidden)],
     ]
   }
