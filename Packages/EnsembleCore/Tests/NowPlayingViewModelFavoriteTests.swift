@@ -160,10 +160,6 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
             presentationTimeSubject.eraseToAnyPublisher()
         }
 
-        var presentationTime: TimeInterval {
-            presentationTimeSubject.value
-        }
-
 
 
 
