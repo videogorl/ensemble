@@ -5,13 +5,6 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
-## Confirmed: the tvOS app does not compile on develop (2026-12-24)
-
-- Evidence: `python3 scripts/remote_compile.py tvos` at 807151483 fails with `MediaShelf.swift:39:14: error:
-  'scrollContentBackground' is unavailable in tvOS`. The line arrived in e926718a8.
-- Impact: no Apple TV build can be made from develop.
-- Next step: apply that modifier only where it exists, then rerun the tvOS compile for any errors behind this one.
-
 ## Suspected: three small playback and playlist slips seen during UI checks (2026-12-16)
 
 - Evidence, all on `refactor/ui-consistency-audit` at c7f81e225 or ff39414e4, not compared with develop:

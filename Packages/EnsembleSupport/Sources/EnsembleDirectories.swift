@@ -8,11 +8,24 @@ public enum EnsembleDirectories {
     public static var applicationSupport: URL { root(.applicationSupportDirectory) }
     public static var documents: URL { root(.documentDirectory) }
 
-    private static func root(_ directory: FileManager.SearchPathDirectory) -> URL {
-        #if os(tvOS)
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+    private static let testRoot: URL? = {
+        #if DEBUG
+        guard NSClassFromString("XCTestCase") != nil else { return nil }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("EnsembleTests-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
         #else
-        FileManager.default.urls(for: directory, in: .userDomainMask)[0]
+        return nil
+        #endif
+    }()
+
+    private static func root(_ directory: FileManager.SearchPathDirectory) -> URL {
+        if let testRoot { return testRoot }
+        #if os(tvOS)
+        return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        #else
+        return FileManager.default.urls(for: directory, in: .userDomainMask)[0]
         #endif
     }
 }
