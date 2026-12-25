@@ -29,6 +29,7 @@ function save(key: string, value: unknown) {
 export function createLibrary(): BrowserLibrary {
   const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name: 'ensemble-library' })
   const subscribers = new Set<(state: LibraryState) => void>()
+  const cloudEdits = new Set<(scope: string, delta: LibraryPreferences, version: number) => void>()
   const preferenceSubscribers = new Set<(value: LibraryPreferences) => void>()
   const replies = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>()
   const pins = new Map<number, { resolve(): void; reject(error: Error): void }>()
@@ -63,8 +64,10 @@ export function createLibrary(): BrowserLibrary {
     } else if ('session' in data) {
       save(storage.session, data.session)
     } else if ('preferences' in data) {
-      save(storage.preferences, data.preferences)
+      if (data.browser) save(storage.preferences, data.preferences)
       for (const subscriber of preferenceSubscribers) subscriber(data.preferences)
+    } else if ('cloudEdit' in data) {
+      for (const subscriber of cloudEdits) subscriber(data.scope, data.cloudEdit, data.editVersion)
     } else {
       const pin = pins.get(data.signIn)
       pins.delete(data.signIn)
@@ -111,6 +114,16 @@ export function createLibrary(): BrowserLibrary {
       subscribe(listener) {
         preferenceSubscribers.add(listener)
         return () => { preferenceSubscribers.delete(listener) }
+      },
+    },
+    cloud: {
+      activate: scope => request('activateCloud', scope),
+      apply: (scope, settings, playlists, editedThrough) => request('applyCloud', scope, settings, playlists, editedThrough),
+      settings: <T>(scope: string, changes: object[]) => request('cloudSettings', scope, changes) as Promise<T>,
+      songs: ids => request('sharedSongs', ids),
+      subscribeEdits(listener) {
+        cloudEdits.add(listener)
+        return () => { cloudEdits.delete(listener) }
       },
     },
     async signIn(): Promise<PlexSignIn> {

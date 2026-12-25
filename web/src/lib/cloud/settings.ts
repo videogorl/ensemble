@@ -1,0 +1,256 @@
+import type { AccentColor } from '../contract'
+import type { CloudPreferences, LibraryPreferences } from '../library/preferences'
+import { checked, code, field, incomplete, lookup, zoneRecords } from './transport'
+import type { CloudRecord, Database } from './transport'
+
+const settingsZone = { zoneName: 'EnsembleSettings' }
+
+export const names = {
+  accent: 'ensemble.sync.accentColor',
+  flags: 'ensemble.sync.libraryFlags',
+  merging: 'ensemble.sync.mergingPreferences',
+  hidden: 'currentHiddenMediaState',
+  personal: 'sharedPlaylistPersonal',
+} as const
+export type Name = typeof names[keyof typeof names]
+const settingNames = Object.values(names)
+
+interface Value {
+  payload: string
+  modifiedAt?: number
+}
+
+interface Change {
+  name: Name
+  local?: Value
+  server?: Value
+}
+
+interface PersonalEntry {
+  rating: number
+  lastPlayed?: number
+}
+
+interface Resolved extends Partial<LibraryPreferences> {
+  value: Value
+  write: boolean
+  personal?: Record<string, PersonalEntry>
+}
+
+export type Resolve = (changes: Change[]) => Promise<(Resolved | null)[]>
+type Values = Partial<Record<Name, Value>>
+
+export interface SettingsCache {
+  syncToken?: string
+  values: Values
+  pending: Values
+}
+
+export function accentColor(value?: string): AccentColor | undefined {
+  return value && ['purple', 'blue', 'pink', 'red', 'orange', 'yellow', 'green'].includes(value)
+    ? value as AccentColor : undefined
+}
+
+const recordType = (name: Name) => name === names.hidden ? 'HiddenMediaState' : 'SyncedSetting'
+
+function fromRecord(name: Name, record: CloudRecord): Value | undefined {
+  const version = field(record, 'schemaVersion') ?? 1
+  if (record.recordType !== recordType(name) || !Number.isInteger(version) || (version as number) > 1) return
+  const payload = field(record, name === names.hidden ? 'mutations' : 'payload')
+  if (typeof payload !== 'string') return
+  const modifiedAt = field(record, 'modifiedAt') ?? record.modified?.timestamp
+  return { payload, modifiedAt: typeof modifiedAt === 'number' && Number.isFinite(modifiedAt) ? modifiedAt : undefined }
+}
+
+const encodeBytes = (value: string) => {
+  const bytes = new TextEncoder().encode(value)
+  let binary = ''
+  for (const byte of bytes) binary += String.fromCharCode(byte)
+  return btoa(binary)
+}
+const decodeBytes = (value: string) => new TextDecoder().decode(Uint8Array.from(atob(value), char => char.charCodeAt(0)))
+
+type JsonObject = Record<string, unknown>
+
+function preserveFields(name: Name, value: Value, server: Value): Value {
+  if (name !== names.flags && name !== names.hidden) return value
+  const hidden = name === names.hidden
+  const original = JSON.parse(hidden ? decodeBytes(server.payload) : server.payload) as JsonObject[]
+  if (!Array.isArray(original)) return value
+  const updated = JSON.parse(hidden ? decodeBytes(value.payload) : value.payload) as JsonObject[]
+  const identity = (entry: JsonObject) => {
+    if (!hidden) return entry.key
+    const id = entry.identity as JsonObject
+    return JSON.stringify([id.kind, id.itemID, id.sourceCompositeKey])
+  }
+  const known = hidden ? ['identity', 'isHidden', 'modifiedAt', 'relatedCatalogID'] : ['key', 'isEnabled', 'updatedAt']
+  const byID = new Map(original.map(entry => [identity(entry), entry]))
+  const merged = updated.map(entry => {
+    const previous = byID.get(identity(entry))
+    if (!previous) return entry
+    const extra = Object.fromEntries(Object.entries(previous).filter(([key]) => !known.includes(key)))
+    if (hidden) entry.identity = { ...previous.identity as JsonObject, ...entry.identity as JsonObject }
+    return { ...extra, ...entry }
+  })
+  const payload = JSON.stringify(merged)
+  return { ...value, payload: hidden ? encodeBytes(payload) : payload }
+}
+
+function asRecord(name: Name, value: Value, previous?: CloudRecord): CloudRecord {
+  return {
+    recordName: name,
+    recordType: recordType(name),
+    recordChangeTag: previous?.recordChangeTag,
+    fields: name === names.hidden ? { mutations: { value: value.payload, type: 'BYTES' } } : {
+      payload: { value: value.payload },
+      modifiedAt: { value: value.modifiedAt, type: 'TIMESTAMP' },
+      ...(!previous ? { schemaVersion: { value: 1, type: 'INT64' } } : {}),
+    },
+  }
+}
+
+export class SettingsSync {
+  private readonly database: Database
+  readonly cache: SettingsCache
+  private readonly resolve: Resolve
+  private readonly confirm: () => Promise<void>
+  private readonly changed: () => void
+
+  constructor(database: Database, cache: SettingsCache, resolve: Resolve, confirm: () => Promise<void>, changed: () => void) {
+    this.database = database
+    this.cache = cache
+    this.resolve = resolve
+    this.confirm = confirm
+    this.changed = changed
+  }
+
+  async addEdit(edits: Values) {
+    const changes = settingNames.flatMap(name =>
+      edits[name] ? [{ name, local: edits[name], server: this.cache.pending[name] }] : [])
+    const resolutions = await this.resolve(changes)
+    for (const [index, { name }] of changes.entries()) {
+      const result = resolutions[index]
+      if (result) this.cache.pending[name] = result.value
+    }
+    this.changed()
+  }
+
+  async addLibraryEdit(delta: LibraryPreferences) {
+    await this.addEdit({
+      [names.flags]: delta.libraryFlags.length ? { payload: JSON.stringify(delta.libraryFlags), modifiedAt: Date.now() } : undefined,
+      [names.hidden]: delta.hiddenMutations.length ? { payload: encodeBytes(JSON.stringify(delta.hiddenMutations)) } : undefined,
+    })
+  }
+
+  async projection() {
+    const changes = settingNames.map(name => ({ name, server: this.cache.values[name], local: this.cache.pending[name] }))
+    const results = await this.resolve(changes)
+    const [accent, flags, merging, hidden, personal] = results
+    const preferences: CloudPreferences = { confirmed: {}, pending: {} }
+    if (flags?.libraryFlags) {
+      const target = this.cache.values[names.flags] ? preferences.confirmed : preferences.pending
+      target.libraryFlags = flags.libraryFlags
+    }
+    if (merging?.mergingPreferences) preferences.confirmed.mergingPreferences = merging.mergingPreferences
+    if (hidden?.hiddenMutations) {
+      const target = this.cache.values[names.hidden] ? preferences.confirmed : preferences.pending
+      target.hiddenMutations = hidden.hiddenMutations
+    }
+    return { accent: accentColor(accent?.value.payload), preferences, personal: personal?.personal }
+  }
+
+  async fetch() {
+    let page: Awaited<ReturnType<typeof zoneRecords>>
+    try {
+      page = await this.changes(this.cache.syncToken)
+    } catch (error) {
+      if (code(error) === 'ZONE_NOT_FOUND') return
+      throw error
+    }
+    const changes = settingNames.flatMap(name => {
+      const record = page.records.get(name)
+      const server = record && !record.deleted ? fromRecord(name, record) : undefined
+      return server ? [{ name, server }] : []
+    })
+    const results = await this.resolve(changes)
+    for (const [index, { name }] of changes.entries()) {
+      const result = results[index]
+      if (result) this.cache.values[name] = result.value
+    }
+    this.cache.syncToken = page.syncToken
+    this.changed()
+  }
+
+  private async changes(cursor?: string) {
+    try {
+      return await zoneRecords(this.database, settingsZone, cursor, ['SyncedSetting', 'HiddenMediaState'])
+    } catch (error) {
+      if (cursor && ['CHANGE_TOKEN_EXPIRED', 'BAD_REQUEST'].includes(code(error) ?? '')) {
+        return zoneRecords(this.database, settingsZone, undefined, ['SyncedSetting', 'HiddenMediaState'])
+      }
+      throw error
+    }
+  }
+
+  async flush() {
+    let failed = false
+    for (const name of settingNames) {
+      if (!this.cache.pending[name]) continue
+      try {
+        await this.write(name, this.cache.pending[name])
+      } catch {
+        failed = true
+      }
+    }
+    if (failed) throw new Error('Some iCloud choices are waiting to sync.')
+  }
+
+  private async currentRecord(name: Name) {
+    try {
+      return await lookup(this.database, settingsZone, name)
+    } catch (error) {
+      if (code(error) !== 'ZONE_NOT_FOUND') throw error
+      await this.confirm()
+      try {
+        const response = checked(await this.database.saveRecordZones({ zoneID: settingsZone }))
+        if (!response.zones?.some(zone => zone.zoneID?.zoneName === settingsZone.zoneName)) throw incomplete()
+      } catch (createError) {
+        if (!['EXISTS', 'CONFLICT'].includes(code(createError) ?? '')) throw createError
+      }
+      return lookup(this.database, settingsZone, name)
+    }
+  }
+
+  private async write(name: Name, local: Value) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await this.confirm()
+      const previous = await this.currentRecord(name)
+      const server = previous ? fromRecord(name, previous) : undefined
+      if (previous && (!server || !previous.recordChangeTag)) throw incomplete()
+      const cached = !server ? this.cache.values[name] : undefined
+      const [resolved] = await this.resolve([{ name, local, server: server ?? cached }])
+      if (!resolved) throw incomplete()
+      let value = resolved.value
+      if (cached) value = preserveFields(name, value, cached)
+      if (!previous || (resolved.write && value.payload !== server?.payload)) {
+        if (server) value = preserveFields(name, value, server)
+        const record = asRecord(name, value, previous ?? undefined)
+        await this.confirm()
+        const batch = this.database.newRecordsBatch({ zoneID: settingsZone })
+        try {
+          const response = checked(await (previous ? batch.update(record) : batch.create(record)).commit())
+          if (!response.records?.some(saved => saved.recordName === name && saved.recordChangeTag && !saved.serverErrorCode)) {
+            throw incomplete()
+          }
+        } catch (error) {
+          if (['CONFLICT', 'EXISTS', 'NOT_FOUND'].includes(code(error) ?? '') && attempt < 2) continue
+          throw error
+        }
+      }
+      this.cache.values[name] = value
+      if (this.cache.pending[name] === local) delete this.cache.pending[name]
+      this.changed()
+      return
+    }
+  }
+}

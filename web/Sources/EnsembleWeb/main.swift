@@ -31,6 +31,7 @@ private struct Names: Decodable {
 private struct Settings: Codable {
     var hiddenMutations: [HiddenMediaMutation]
     var libraryFlags: [EnsembleLibraryFlagEntry]
+    var mergingPreferences: EnsembleMergingPreferences?
 
     func merged(with request: SettingsChange) -> Settings {
         var hidden = request.remote?.hiddenMutations ?? []
@@ -49,7 +50,8 @@ private struct Settings: Codable {
         return Settings(
             hiddenMutations: HiddenMediaMutation.merged(hiddenMutations, hidden),
             libraryFlags: EnsembleLibraryFlagPolicy.merged(local: indexed(libraryFlags), remote: indexed(flags))
-                .values.sorted { $0.key < $1.key }
+                .values.sorted { $0.key < $1.key },
+            mergingPreferences: request.remote?.mergingPreferences ?? mergingPreferences
         )
     }
 }
@@ -70,6 +72,8 @@ private struct Projection: Decodable {
     let genres: [Genre]
     let playlistTracks: [Track]
     let playlists: [Playlist]
+    let sharedPlaylists: [SharedPlaylist]?
+    let reachableServers: Set<String>?
     let sourceKeys: [String]
     let settings: Settings
 
@@ -118,12 +122,14 @@ private struct Projection: Decodable {
         let folded: [String: String]
         let trackRating: Int
         let noRating: Int
+        let sharedPlaylists: [String: [SharedPlaylist.Entry]]
         let mergeMs: Double
     }
 
     func run() -> Result {
         let start = ContinuousClock.now
-        let preferences = EnsembleMergingPreferences(mergeAlbums: true, mergeTracks: true)
+        let preferences =
+            settings.mergingPreferences ?? EnsembleMergingPreferences(mergeAlbums: true, mergeTracks: true)
         let hidden = HiddenMediaSnapshot(identities: Set(settings.hiddenMutations.filter(\.isHidden).map(\.identity)))
         let disabled = Set(settings.libraryFlags.filter { !$0.isEnabled }.map(\.key))
         let sources = sourceKeys.compactMap(MusicSourceIdentifier.init(compositeKey:))
@@ -151,8 +157,11 @@ private struct Projection: Decodable {
         }
         let groupedArtists = DisplayArtist.group(albumArtists, preferences: preferences)
         let groupedAlbums = MergingProjection.albums(visibleAlbums, preferences: preferences)
+        let trackIdentity: (Track) -> String? = {
+            preferences.isEnabled && preferences.mergeTracks ? MergingProjection.trackIdentity($0) : nil
+        }
         let trackGroups = EnsembleMergeIdentity.grouped(
-            visibleTracks, preferences: preferences, identity: MergingProjection.trackIdentity,
+            visibleTracks, preferences: preferences, identity: trackIdentity,
             sourceKey: \.sourceCompositeKey
         )
         let visiblePlaylistTracks = LibraryVisibilityFiltering.visiblePlaylistTracks(playlistTracks, snapshot: snapshot)
@@ -161,7 +170,7 @@ private struct Projection: Decodable {
             ? nil
             : EnsembleMergeIdentity.grouped(
                 visibleTracks + visiblePlaylistTracks, preferences: preferences,
-                identity: MergingProjection.trackIdentity,
+                identity: trackIdentity,
                 sourceKey: \.sourceCompositeKey
             )
         let allTracksVisible =
@@ -170,7 +179,7 @@ private struct Projection: Decodable {
             allTracksVisible
             ? nil
             : EnsembleMergeIdentity.grouped(
-                tracks + playlistTracks, preferences: preferences, identity: MergingProjection.trackIdentity,
+                tracks + playlistTracks, preferences: preferences, identity: trackIdentity,
                 sourceKey: \.sourceCompositeKey
             )
         let elapsed = start.duration(to: .now).components
@@ -209,6 +218,8 @@ private struct Projection: Decodable {
                 sourceScopedIdentity(ratingKey: playlist.id, sourceCompositeKey: playlist.sourceCompositeKey),
                 playlist.title)
         }
+        let shared = sharedPlaylists ?? []
+        for playlist in shared { index(playlist.id, playlist.title) }
         func directlyHidden(_ kind: HiddenMediaKind, _ id: String, _ source: String?) -> Bool {
             guard let source else { return false }
             return hidden.contains(.init(kind: kind, itemID: id, sourceCompositeKey: source))
@@ -240,6 +251,10 @@ private struct Projection: Decodable {
                 (tracks + playlistTracks).filter(\.isFavorite).map(\.sourceScopedID)
                     + albums.filter(\.isFavorite).map(\.sourceScopedID)),
             folded: folded, trackRating: MediaRating.favorite.storedRating, noRating: MediaRating.unrated.storedRating,
+            sharedPlaylists: SharedPlaylist.resolve(
+                shared, tracks: visibleTracks + visiblePlaylistTracks,
+                sourceKeys: enabled.map(\.compositeKey), preferences: preferences, reachable: reachableServers ?? []
+            ),
             mergeMs: mergeMs
         )
     }
@@ -251,15 +266,20 @@ private struct Request: Decodable {
     let project: Projection?
     let settings: SettingsChange?
     let fold: String?
+    let cloudSettings: [CloudSettingChange]?
 }
 
 private func run(_ input: Data) throws -> Data {
     let request = try JSONDecoder().decode(Request.self, from: input)
     return try EnsembleText.$localeIdentifier.withValue(request.locale) {
         let encoder = JSONEncoder()
+        if let changes = request.cloudSettings { return try encoder.encode(changes.map { try? $0.resolve() }) }
         if let names = request.names { return try encoder.encode(names.resolve()) }
         if let project = request.project { return try encoder.encode(project.run()) }
-        if let settings = request.settings { return try encoder.encode(settings.local.merged(with: settings)) }
+        if let settings = request.settings {
+            encoder.outputFormatting = [.sortedKeys]
+            return try encoder.encode(settings.local.merged(with: settings))
+        }
         if let text = request.fold { return try encoder.encode(EnsembleText.folded(EnsembleText.trimmed(text))) }
         return Data("null".utf8)
     }
