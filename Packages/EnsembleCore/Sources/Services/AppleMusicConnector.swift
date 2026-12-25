@@ -285,9 +285,8 @@ public actor AppleMusicConnector:
                 playlist,
                 artworkURL: rest?.attributes.artwork?.url,
                 canEdit: rest?.attributes.canEdit == true,
-                dateModified: Self.effectivePlaylistModifiedDate(musicKit: playlist.lastModifiedDate, library: rest?.dateModified),
-                duration: nil,
-                trackCount: nil
+                    dateModified: Self.effectivePlaylistModifiedDate(
+                        musicKit: playlist.lastModifiedDate, library: rest?.dateModified)
             ))
         }
         for playlist in Self.restOnlyPlaylists(libraryPlaylists, excluding: Set(listed.keys)) {
@@ -351,7 +350,7 @@ public actor AppleMusicConnector:
               PlaylistActionService().tracks(requiredTracks, excluding: body.tracks).isEmpty
         else { return nil }
         let header = body.completing(Self.playlistInput(
-            playlist, artworkURL: nil, canEdit: true, dateModified: playlist.lastModifiedDate, duration: nil, trackCount: nil
+                playlist, artworkURL: nil, canEdit: true, dateModified: playlist.lastModifiedDate
         ))
         return PlaylistBatch(entries: [PlaylistEntry(header: header, body: body.snapshots)], queryStartedAt: queryStartedAt)
     }
@@ -779,44 +778,28 @@ public actor AppleMusicConnector:
     private nonisolated static func fetchNativeLibraryMetadata() async throws
         -> NativeLibraryMetadataSnapshot
     {
-        let startedAt = Date()
-        let songs = try await fetchNativeLibraryItems(Song.self) {
-            NativeLibrarySongMetadata(
-                itemID: $0.id.rawValue,
-                dateAdded: $0.libraryAddedDate,
-                lastPlayed: $0.lastPlayedDate,
-                playCount: $0.playCount
-            )
-        }
-        return NativeLibraryMetadataSnapshot(
-            songs: songs,
-            albums: [],
-            artists: [],
-            elapsedMilliseconds: max(0, Int(Date().timeIntervalSince(startedAt) * 1_000))
-        )
-    }
-
-    private nonisolated static func fetchNativeLibraryItems<Item, Output>(
-        _: Item.Type,
-        transform: @Sendable (Item) -> Output
-    ) async throws -> [Output]
-    where Item: MusicLibraryRequestable, Output: Sendable {
-        var result: [Output] = []
+        var songs: [NativeLibrarySongMetadata] = []
         var seenIDs = Set<MusicItemID>()
         var offset = 0
         while true {
             try RefreshExecution.checkCancellation()
-            var request = MusicLibraryRequest<Item>()
+            var request = MusicLibraryRequest<Song>()
             request.limit = 100
             request.offset = offset
             let page = Array(try await request.response().items)
-            result.append(contentsOf: page.compactMap {
-                seenIDs.insert($0.id).inserted ? transform($0) : nil
-            })
+            for song in page where seenIDs.insert(song.id).inserted {
+                songs.append(
+                    NativeLibrarySongMetadata(
+                        itemID: song.id.rawValue,
+                        dateAdded: song.libraryAddedDate,
+                        lastPlayed: song.lastPlayedDate,
+                        playCount: song.playCount
+                    ))
+            }
             guard page.count == request.limit else { break }
             offset += page.count
         }
-        return result
+        return NativeLibraryMetadataSnapshot(songs: songs)
     }
 
     private static func logPlaylistBodyFailure(id: String, title: String, error: Error) {
@@ -966,7 +949,7 @@ public actor AppleMusicConnector:
         )
     }
 
-    private static func domainAlbum(_ album: MusicKit.Album, artistID: String? = nil) -> Album {
+    static func domainAlbum(_ album: MusicKit.Album, artistID: String? = nil) -> Album {
         Album(
             id: String(describing: album.id),
             key: "apple-catalog",
@@ -1023,9 +1006,7 @@ public actor AppleMusicConnector:
         _ playlist: MusicKit.Playlist,
         artworkURL: String?,
         canEdit: Bool,
-        dateModified: Date?,
-        duration: Int?,
-        trackCount: Int?
+        dateModified: Date?
     ) -> PlaylistUpsertInput {
         let isSmart = isSmartPlaylist(playlist.kind, canEdit: canEdit)
         let capabilities = playlistActionCapabilities(
@@ -1040,8 +1021,8 @@ public actor AppleMusicConnector:
             summary: playlist.standardDescription,
             compositePath: artworkURL ?? AppleMusicArtworkPath.stable(playlist.artwork?.ensembleResolvableURL()),
             isSmart: isSmart,
-            duration: duration,
-            trackCount: trackCount,
+            duration: nil,
+            trackCount: nil,
             dateAdded: playlist.libraryAddedDate,
             dateModified: dateModified,
             lastPlayed: playlist.lastPlayedDate,
