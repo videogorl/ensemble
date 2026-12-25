@@ -1956,11 +1956,6 @@ public final class SyncCoordinator {
     ///   - track: The currently playing track
     ///   - state: Playback state ("playing", "paused", or "stopped")
     ///   - time: Current playback time in seconds
-    public func reportTimeline(track: Track, state: String, time: TimeInterval) async {
-        try? await reportTimelineThrowing(track: track, state: state, time: time)
-    }
-
-    /// Throwing variant of reportTimeline that propagates errors to the caller.
     /// Used by PlaybackService for failure-aware backoff during offline periods.
     public func reportTimelineThrowing(track: Track, state: String, time: TimeInterval) async throws {
         guard let provider = providerResolver.resolve(sourceKey: track.sourceCompositeKey, allowServerScope: false)?.provider
@@ -3201,10 +3196,6 @@ public final class SyncCoordinator {
 
     /// Trigger an incremental sync for a specific library section.
     /// Called by `PlexWebSocketCoordinator` when a library update notification arrives.
-    public func syncSectionIncremental(sectionKey: String, serverKey: String) async {
-        await syncSectionIncremental(sectionKey: sectionKey, serverKey: serverKey, changes: [])
-    }
-
     func syncSectionIncremental(
         sectionKey: String,
         serverKey: String,

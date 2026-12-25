@@ -1,5 +1,4 @@
 import AsyncAlgorithms
-import Combine
 import EnsembleDomain
 import EnsemblePersistence
 import EnsembleSupport
@@ -212,7 +211,6 @@ public final class LibraryViewModel {
     private let hiddenMediaStore: HiddenMediaStore
     private let appReadinessCoordinator: AppReadinessCoordinator?
     @ObservationIgnored private let trackAvailabilityResolver: TrackAvailabilityResolver?
-    private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
     private var isStarted = false
     // Scheduled browse computations, each debounced, computed off the main
@@ -1340,10 +1338,6 @@ public final class LibraryViewModel {
         )
     }
 
-    private nonisolated static func filterGenres(_ genres: [Genre], with options: FilterOptions) -> [Genre] {
-        MediaFilterEngine.filterGenres(genres, with: options)
-    }
-
     nonisolated static func displayGenres(
         from genres: [Genre],
         albums: [Album],
@@ -1353,7 +1347,7 @@ public final class LibraryViewModel {
         let albumGenreTitles = Set(albums.flatMap(\.genres).map(DisplayGenre.normalizedTitle))
         let sorted = genres.sortedByCachedStringKey({ $0.title.sortingKey }, ascending: true)
         let albumBacked = sorted.filter { albumGenreTitles.contains(DisplayGenre.normalizedTitle($0.title)) }
-        let filtered = Self.filterGenres(albumBacked, with: options)
+        let filtered = MediaFilterEngine.filterGenres(albumBacked, with: options)
         return DisplayGenre.group(filtered, preferences: preferences)
     }
 }

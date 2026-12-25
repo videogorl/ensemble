@@ -534,12 +534,6 @@ final class DownloadTransferExecutor {
         if payload.starts(with: [0xFF, 0xFB]) || payload.starts(with: [0xFF, 0xF3]) || payload.starts(with: [0xFF, 0xF2]) {
             return "mp3"
         }
-        if payload.count >= 12 {
-            let ftypMarker = Data([0x66, 0x74, 0x79, 0x70])
-            if payload.subdata(in: 4..<8) == ftypMarker {
-                return "m4a"
-            }
-        }
 
         return "m4a"
     }

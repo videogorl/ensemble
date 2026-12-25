@@ -21,10 +21,6 @@ public struct OfflineDownloadTargetSnapshot: Identifiable, Equatable, Sendable {
     public let progress: Float
     /// Number of tracks in a failed state
     public let failedTrackCount: Int
-
-    public var isComplete: Bool {
-        totalTrackCount > 0 && completedTrackCount >= totalTrackCount
-    }
 }
 
 public struct OfflineDownloadQualityRefreshResult: Sendable {
@@ -2556,7 +2552,7 @@ public final class OfflineDownloadService {
         }
         let librarySourceKeys = Set(updatedSources.keys)
         let playlistServerSourceKeys = Set(
-            librarySourceKeys.compactMap(Self.serverSourceKey(fromLibrarySourceKey:))
+            librarySourceKeys.compactMap(MediaSourceIdentity.serverSourceKey(from:))
         )
 
         guard await reconcileAfterRefresh(
@@ -2597,9 +2593,6 @@ public final class OfflineDownloadService {
         }
     }
 
-    private static func serverSourceKey(fromLibrarySourceKey sourceCompositeKey: String) -> String? {
-        MediaSourceIdentity.serverSourceKey(from: sourceCompositeKey)
-    }
 
     public static func targetKey(
         kind: CDOfflineDownloadTarget.Kind,

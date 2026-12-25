@@ -1,5 +1,4 @@
 import AsyncAlgorithms
-import Combine
 import EnsembleAPI
 import EnsembleSupport
 import Foundation
@@ -362,7 +361,7 @@ public final class PlexWebSocketCoordinator {
     private func handleEvent(
         _ event: PlexServerEvent,
         from serverKey: String,
-        isCurrent: (() async -> Bool)? = nil
+        isCurrent: () async -> Bool
     ) async {
         switch event {
         case .libraryUpdate(let sectionID, let itemID, let type, let state):
@@ -378,14 +377,14 @@ public final class PlexWebSocketCoordinator {
             if type == 9 && state == 5 {
                 let ratingKey = String(itemID)
                 await onArtworkInvalidation?(ratingKey, "album")
-                guard await isCurrent?() ?? true else { return }
+                guard await isCurrent() else { return }
             }
 
             // Artist metadata update (type=8, state=5) may include artwork changes
             if type == 8 && state == 5 {
                 let ratingKey = String(itemID)
                 await onArtworkInvalidation?(ratingKey, "artist")
-                guard await isCurrent?() ?? true else { return }
+                guard await isCurrent() else { return }
             }
 
             let actionableStates = [0, 5, 9]
@@ -567,10 +566,6 @@ public final class PlexWebSocketCoordinator {
 
     internal func setConnectedStateForTesting(_ serverKeys: Set<String>) {
         applyConnectedState(serverKeys)
-    }
-
-    internal func handleEventForTesting(_ event: PlexServerEvent, from serverKey: String) async {
-        await handleEvent(event, from: serverKey)
     }
 
     private func applyConnectedState(_ newValue: Set<String>) {

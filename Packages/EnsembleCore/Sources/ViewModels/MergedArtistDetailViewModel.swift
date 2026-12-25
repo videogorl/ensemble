@@ -1,4 +1,3 @@
-import Combine
 import EnsemblePersistence
 import EnsembleSupport
 import Foundation
@@ -58,7 +57,6 @@ public final class MergedArtistDetailViewModel {
     private let visibleCatalogPool: VisibleCatalogPool
     private let settingsManager: SettingsManager
     private let includesHidden: Bool
-    private var cancellables = Set<AnyCancellable>()
     private var peerRefreshGeneration: UInt64 = 0
     private var loadGeneration: UInt64 = 0
     @ObservationIgnored private var remoteContent: [String: (albums: [Album], tracks: [Track])] = [:]

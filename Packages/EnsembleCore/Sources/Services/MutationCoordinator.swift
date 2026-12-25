@@ -1,5 +1,4 @@
 import AsyncAlgorithms
-import Combine
 import EnsembleAPI
 import EnsemblePersistence
 import EnsembleSupport
@@ -141,7 +140,6 @@ public final class MutationCoordinator {
     private let playlistRepository: PlaylistRepositoryProtocol?
     private let networkMonitor: NetworkMonitor
     let syncCoordinator: SyncCoordinator
-    private var cancellables = Set<AnyCancellable>()
     private var subscriptions: [StreamSubscription] = []
     private var isDraining = false
     private var needsAnotherDrain = false
@@ -156,9 +154,6 @@ public final class MutationCoordinator {
             return classification.isRetryable || classification == .cancelled ? .deferred : .rejected
         }
     }
-
-    /// Whether the device is currently offline
-    public var isOffline: Bool { syncCoordinator.isOffline }
 
     public init(
         repository: PendingMutationRepositoryProtocol,

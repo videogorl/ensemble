@@ -1301,7 +1301,6 @@ struct LibraryPlaylist: Decodable {
         let description: DescriptionAttribute?
         let dateAdded: String?
         let lastModifiedDate: String?
-        let hasCatalog: Bool?
         let playParams: PlayParameters?
     }
 

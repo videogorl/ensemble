@@ -1,5 +1,4 @@
 import AsyncAlgorithms
-import Combine
 import EnsembleAPI
 import EnsemblePersistence
 import EnsembleSupport
@@ -40,7 +39,6 @@ public final class HomeViewModel {
     private let playlistRepository: PlaylistRepositoryProtocol
     private let appReadinessCoordinator: AppReadinessCoordinator?
     @ObservationIgnored private let sharedWithYou: SharedWithYouStore?
-    private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored private var isStarted = false
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
     @ObservationIgnored private var refreshTriggerSubscription: StreamSubscription?

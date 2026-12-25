@@ -107,10 +107,6 @@ public final class ServerHealthChecker {
         }
     }
 
-    public func checkAllServers() async {
-        _ = await checkAllServers(forceRefresh: false, eligibleServerKeys: nil)
-    }
-
     func checkAllServers(forceRefresh: Bool, eligibleServerKeys: Set<String>?) async -> CheckSummary {
         prepopulateUnknownStates()
         var checked = 0

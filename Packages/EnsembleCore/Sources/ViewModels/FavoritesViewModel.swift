@@ -1,5 +1,4 @@
 import AsyncAlgorithms
-import Combine
 import EnsembleDomain
 import EnsemblePersistence
 import EnsembleSupport
@@ -45,7 +44,6 @@ public final class FavoritesViewModel: MediaDetailViewModelProtocol {
     private let visibilityStore: LibraryVisibilityStore
     private let hiddenMediaStore: HiddenMediaStore
     private let settingsManager: SettingsManager
-    private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
     private var allTracks: [Track] = []
     private var isStarted = false

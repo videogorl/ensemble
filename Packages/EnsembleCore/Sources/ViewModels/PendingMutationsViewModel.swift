@@ -1,5 +1,4 @@
 import AsyncAlgorithms
-import Combine
 import EnsemblePersistence
 import EnsembleSupport
 import Foundation
@@ -26,7 +25,6 @@ public final class PendingMutationsViewModel {
     private let repository: PendingMutationRepositoryProtocol
     private let libraryRepository: LibraryRepositoryProtocol
     private let playlistRepository: PlaylistRepositoryProtocol
-    private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
     @ObservationIgnored private var isStarted = false
 

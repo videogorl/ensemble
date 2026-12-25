@@ -1,5 +1,4 @@
 import AsyncAlgorithms
-import Combine
 import EnsemblePersistence
 import EnsembleSupport
 import Foundation
@@ -96,7 +95,6 @@ public final class MusicSourceAccountDetailViewModel {
     private let webSocketCoordinator: PlexWebSocketCoordinator
     private var sourceStatuses: [MusicSourceIdentifier: MusicSourceStatus] = [:]
     private var syncedTrackCounts: [MusicSourceIdentifier: Int] = [:]
-    private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored private var isStarted = false
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
     private var hasPerformedInitialRefresh = false
@@ -178,12 +176,7 @@ public final class MusicSourceAccountDetailViewModel {
     public func performInitialRefreshIfNeeded() async {
         guard !hasPerformedInitialRefresh else { return }
         hasPerformedInitialRefresh = true
-        await refreshAccountInventory()
-    }
-
-    /// Manually refreshes discovered servers/libraries for this account.
-    public func refreshAvailableLibraries() async {
-        await refreshAccountInventory()
+        await refreshAvailableLibraries()
     }
 
     /// Toggles whether a single library is enabled for syncing under this account.
@@ -318,7 +311,7 @@ public final class MusicSourceAccountDetailViewModel {
         return cleanupSucceeded
     }
 
-    private func refreshAccountInventory() async {
+    public func refreshAvailableLibraries() async {
         guard let account = accountManager.plexAccounts.first(where: { $0.id == accountId }) else {
             isAccountMissing = true
             return

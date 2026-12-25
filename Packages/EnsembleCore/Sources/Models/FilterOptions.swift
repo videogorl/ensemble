@@ -95,13 +95,6 @@ public struct FilterOptions: Codable, Equatable, Sendable {
         showsSharedPlaylistsOnly = false
     }
     
-    public mutating func reset() {
-        searchText = ""
-        sortBy = "default"
-        sortDirection = .ascending
-        groupBy = .none
-        clearFilters()
-    }
 }
 
 // MARK: - Filter Persistence
@@ -125,8 +118,4 @@ public final class FilterPersistence {
         return options
     }
     
-    public static func clear(for viewType: String) {
-        let key = keyPrefix + viewType
-        UserDefaults.standard.removeObject(forKey: key)
-    }
 }

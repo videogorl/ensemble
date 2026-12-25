@@ -104,8 +104,6 @@ public final class CloudPlaylistService {
     /// A joined playlist this account may only view. It is not an Add target and every edit of it is refused.
     public func isViewOnly(_ id: CloudPlaylistID) -> Bool { playlists.first { $0.id == id }?.access == .view }
 
-    public func isReadOnly(_ playlist: CloudPlaylistSummary) -> Bool { playlist.isNewerSchema || isSignedOut }
-
     /// Why edits are off right now, for the explanation next to a disabled control; nil when they are on.
     /// Pass a playlist's ID to include its own read-only state.
     public func editBlockedReason(forPlaylist id: CloudPlaylistID? = nil) -> String? {

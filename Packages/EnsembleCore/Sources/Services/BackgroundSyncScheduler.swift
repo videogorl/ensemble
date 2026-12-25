@@ -1,10 +1,8 @@
 import BackgroundTasks
 import Foundation
-#if canImport(UIKit)
-import UIKit
-#endif
-
 #if os(iOS)
+import UIKit
+
 /// Manages iOS background app refresh for syncing
 public final class BackgroundSyncScheduler {
     public static let shared = BackgroundSyncScheduler()
@@ -22,12 +20,10 @@ public final class BackgroundSyncScheduler {
         EnsembleLogger.debug("ℹ️ Background refresh scheduling skipped on simulator")
         return
         #else
-        #if canImport(UIKit)
         guard UIApplication.shared.backgroundRefreshStatus == .available else {
             EnsembleLogger.debug("ℹ️ Background refresh unavailable; skipping schedule")
             return
         }
-        #endif
 
         let request = BGAppRefreshTaskRequest(identifier: taskIdentifier)
         
@@ -41,12 +37,6 @@ public final class BackgroundSyncScheduler {
             EnsembleLogger.debug("❌ Failed to schedule background refresh: \(error.localizedDescription)")
         }
         #endif
-    }
-    
-    /// Cancel any pending background refresh
-    public func cancelAppRefresh() {
-        BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: taskIdentifier)
-        EnsembleLogger.debug("🚫 Background refresh cancelled")
     }
 }
 #endif

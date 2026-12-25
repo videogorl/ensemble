@@ -1124,7 +1124,7 @@ public func getStreamURL(
             if sectionAlbums.count >= childAlbums.count {
                 let releaseFormats: [String: AlbumReleaseFormat]
                 do {
-                    releaseFormats = try await artistAlbumReleaseFormats(artistTitle: artistTitle)
+                    releaseFormats = try await albumReleaseFormats(artistTitle: artistTitle)
                 } catch {
                     EnsembleLogger.debug("PlexConnector: Album format query failed for \(artistKey): \(error.localizedDescription)")
                     releaseFormats = [:]
@@ -1142,10 +1142,6 @@ public func getStreamURL(
         }
 
         return childAlbums.map { Album(from: $0, sourceKey: sourceIdentifier.compositeKey) }
-    }
-
-    private func artistAlbumReleaseFormats(artistTitle: String) async throws -> [String: AlbumReleaseFormat] {
-        try await albumReleaseFormats(artistTitle: artistTitle)
     }
 
     private func libraryAlbumReleaseFormats() async -> [String: AlbumReleaseFormat]? {

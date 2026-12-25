@@ -1,5 +1,4 @@
 import AsyncAlgorithms
-import Combine
 import EnsemblePersistence
 import EnsembleSupport
 import Foundation
@@ -74,8 +73,6 @@ public final class AlbumDetailViewModel: MediaDetailViewModelProtocol {
         didSet { footerMetadataRevision += 1 }
     }
     public private(set) var footerMetadataRevision = 0
-    /// Whether detail metadata is still loading
-    public private(set) var isLoadingDetail = false
 
     private let libraryRepository: LibraryRepositoryProtocol
     private let syncCoordinator: SyncCoordinator
@@ -91,7 +88,6 @@ public final class AlbumDetailViewModel: MediaDetailViewModelProtocol {
     private var detailLoadGeneration: UInt64 = 0
     private var hasRequestedDetail = false
     @ObservationIgnored private var detailRefreshTask: Task<Void, Never>?
-    private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored private var isStarted = false
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
 
@@ -329,8 +325,6 @@ public final class AlbumDetailViewModel: MediaDetailViewModelProtocol {
         }
         if exactSource {
             guard let sourceKey = album.sourceCompositeKey else { return }
-            isLoadingDetail = true
-            defer { isLoadingDetail = false }
             do {
                 let detail = try await syncCoordinator.getAlbumDetail(albumId: album.id, sourceKey: sourceKey)
                 guard !Task.isCancelled, generation == detailLoadGeneration else { return }
@@ -343,8 +337,6 @@ public final class AlbumDetailViewModel: MediaDetailViewModelProtocol {
 
         let candidates = visibleDisplayAlbum.albums
         guard !candidates.isEmpty else { return }
-        isLoadingDetail = true
-        defer { isLoadingDetail = false }
 
         var mergedStudio: String?
         var mergedSummary: String?

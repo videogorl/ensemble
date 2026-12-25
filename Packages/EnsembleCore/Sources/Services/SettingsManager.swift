@@ -517,10 +517,6 @@ public final class SettingsManager {
 
     public var focusScrobblingOverride: Bool? { settings.focusScrobblingOverride }
 
-    public var effectiveScrobblingEnabled: Bool {
-        focusScrobblingOverride ?? scrobblingEnabled
-    }
-
     public func setMergingPreferences(_ preferences: EnsembleMergingPreferences) {
         if preferences != settings.mergingPreferences {
             EnsembleLogger.info(

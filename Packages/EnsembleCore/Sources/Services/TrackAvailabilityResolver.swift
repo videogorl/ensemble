@@ -169,9 +169,6 @@ public final class TrackAvailabilityResolver {
         )
     }
 
-    public func canPlay(_ track: Track) -> Bool {
-        track.isPlayable && availability(for: track).canPlay
-    }
 
     public func availability(for track: Track) -> TrackAvailability {
         guard track.isLibraryAvailable else { return .unavailableLibraryNotSynced }
