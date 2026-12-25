@@ -29,11 +29,20 @@ public enum SiriPhraseNormalizer {
     /// Applies only case, diacritic, punctuation, and whitespace normalization.
     /// Apostrophes vanish ("don't" and "dont" agree) and "&" reads as "and", so a title and what Siri heard compare equal.
     public static func basic(_ raw: String) -> String {
-        raw
+        let folded =
+            raw
             .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
             .replacingOccurrences(of: "['\u{2018}\u{2019}\u{02BC}`]", with: "", options: .regularExpression)
             .replacingOccurrences(of: "&", with: " and ")
-            .replacingOccurrences(of: "[^a-zA-Z0-9 ]", with: " ", options: .regularExpression)
+        let includesNonLatinText =
+            folded.range(
+                of: #"[\p{L}\p{M}\p{N}&&[^\p{sc=Latin}\p{sc=Common}\p{sc=Inherited}]]"#,
+                options: .regularExpression
+            ) != nil
+        let separators = includesNonLatinText ? #"[^\p{L}\p{M}\p{N} ]"# : "[^a-zA-Z0-9 ]"
+        return
+            folded
+            .replacingOccurrences(of: separators, with: " ", options: .regularExpression)
             .components(separatedBy: .whitespacesAndNewlines)
             .filter { !$0.isEmpty }
             .joined(separator: " ")

@@ -298,8 +298,9 @@ func executeSiriPlaybackInBackground(
     let backgroundTaskID = application.beginBackgroundTask(withName: "SiriPlayback.\(origin)")
 
     Task { @MainActor in
+        var executionSucceeded = false
         defer {
-            SiriPlaybackExecutionGate.finishExecution(signature: executionSignature)
+            SiriPlaybackExecutionGate.finishExecution(signature: executionSignature, succeeded: executionSucceeded)
             if backgroundTaskID != .invalid {
                 application.endBackgroundTask(backgroundTaskID)
             }
@@ -352,6 +353,7 @@ func executeSiriPlaybackInBackground(
             AppLogger.info("SIRI_APP: [origin=\(origin)] Calling coordinator.execute()")
             do {
                 try await AppRoot.container.siriPlaybackCoordinator.execute(payload: payload)
+                executionSucceeded = true
             } catch {
                 startDeferredServerHealthChecks(origin: origin)
                 throw error
@@ -459,7 +461,8 @@ enum SiriPlaybackExecutionGate {
             payload.kind.rawValue,
             payload.entityID,
             payload.shuffle == true ? "shuffle" : "ordered",
-            (payload.queueLocation ?? .now).rawValue
+            (payload.queueLocation ?? .now).rawValue,
+            payload.repeatMode?.rawValue ?? ""
         ].joined(separator: "|")
 
         let now = Date()
@@ -479,10 +482,13 @@ enum SiriPlaybackExecutionGate {
         return signature
     }
 
-    static func finishExecution(signature: String) {
+    static func finishExecution(signature: String, succeeded: Bool) {
         lock.lock()
         defer { lock.unlock() }
         inFlightSignatures.remove(signature)
+        if !succeeded {
+            lastExecutionDates.removeValue(forKey: signature)
+        }
     }
 
     /// Returns true if any Siri playback execution is currently in-flight.

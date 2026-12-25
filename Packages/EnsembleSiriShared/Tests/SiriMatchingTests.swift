@@ -22,6 +22,14 @@ final class SiriMatchingTests: XCTestCase {
         )
     }
 
+    func testMatchingKeepsNonLatinNamesAndExistingLatinForms() {
+        XCTAssertEqual(SiriPhraseNormalizer.queryVariants(for: "Playlist Ленинград on Ensemble").first, "ленинград")
+        XCTAssertEqual(SiriPhraseNormalizer.basic("宇多田ヒカル"), "宇多田ヒカル")
+        XCTAssertNotEqual(SiriPhraseNormalizer.basic("宇多田ヒカル"), SiriPhraseNormalizer.basic("坂本龍一"))
+        XCTAssertEqual(SiriPhraseNormalizer.basic("Beyoncé & Don’t"), "beyonce and dont")
+        XCTAssertEqual(SiriPhraseNormalizer.basic("Bjørk"), "bj rk")
+    }
+
     func testQueryVariantsIncludeShortestMediaTitleFormFirst() {
         let variants = SiriPhraseNormalizer.queryVariants(for: "Playlist Road Trip on Ensemble")
 
