@@ -4,6 +4,7 @@ import { createCloud } from './lib/cloud'
 import type { Services } from './lib/contract'
 import { createLibrary } from './lib/library'
 import { createPlayer } from './lib/player'
+import { preloadHls } from './lib/player/engine'
 
 async function createServices(): Promise<Services> {
   if (import.meta.env.DEV && new URLSearchParams(location.search).has('sample')) {
@@ -17,3 +18,4 @@ async function createServices(): Promise<Services> {
 const services = await createServices()
 
 mount(App, { target: document.getElementById('app')!, props: { services } })
+preloadHls()

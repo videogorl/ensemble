@@ -89,6 +89,10 @@ async function defaultLoadHls(): Promise<HlsConstructor> {
   return (await import('hls.js')).default
 }
 
+export function preloadHls(): void {
+  if (!defaultIsSafari()) void defaultLoadHls().catch(() => {})
+}
+
 function createBrowserAudioElement(): AudioElementLike {
   const element = document.createElement('audio')
   element.preload = 'auto'

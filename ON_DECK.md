@@ -1599,11 +1599,3 @@ Evidence: Stats fixture seeding arrives asynchronously; StatsViewModel does not 
   then A finishes the old one, A's save deletes B's newer row.
 - Impact: retrying in B could add those songs twice. It needs two tabs, the same selection twice and a lost reply.
 - Next step: give each add its own ID and delete a stored row only when that ID matches.
-
-## Suspected: a tab left open across a web deployment can't start a transcoded song (2026-12-25)
-
-- Evidence: Chrome loads `hls.js` on first use from a file whose name changes with its content
-  (`web/src/lib/player/engine.ts:89`). After a deployment the old name returns `index.html`, so the import fails.
-- Impact: low. Songs that need a transcode fail in that tab until it is reloaded.
-- Next step: reload on Vite's `vite:preloadError` event, and check that the queue comes back.
-
