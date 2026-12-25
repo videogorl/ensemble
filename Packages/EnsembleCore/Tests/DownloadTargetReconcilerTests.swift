@@ -192,7 +192,6 @@ final class DownloadTargetReconcilerTests: XCTestCase {
             .init(
                 trackReferenceCount: 2,
                 newPendingCount: 2,
-                downloadQuality: "high",
                 targetWasRemoved: false
             )
         )
@@ -242,7 +241,6 @@ final class DownloadTargetReconcilerTests: XCTestCase {
             .init(
                 trackReferenceCount: 1,
                 newPendingCount: 1,
-                downloadQuality: "high",
                 targetWasRemoved: false
             )
         )

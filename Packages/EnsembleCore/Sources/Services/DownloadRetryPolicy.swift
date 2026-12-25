@@ -33,8 +33,8 @@ final class DownloadRetryPolicy {
 
     enum FailureResolution: Equatable {
         case deferTransientFailure
-        case retryPending(attempt: Int, maxAttempts: Int, blockDirectFallback: Bool)
-        case fail(message: String, blockDirectFallback: Bool)
+        case retryPending(attempt: Int, maxAttempts: Int)
+        case fail(message: String)
     }
 
     private var transferRetryCount: [String: Int] = [:]
@@ -75,8 +75,7 @@ final class DownloadRetryPolicy {
                 }
                 return .retryPending(
                     attempt: retries,
-                    maxAttempts: Self.maxTransferRetries,
-                    blockDirectFallback: context.attemptedDirectFallback
+                    maxAttempts: Self.maxTransferRetries
                 )
             }
 
@@ -85,8 +84,7 @@ final class DownloadRetryPolicy {
                 blockDirectFallback(trackRatingKey: context.trackRatingKey, sourceCompositeKey: context.sourceCompositeKey)
             }
             return .fail(
-                message: "Transfer incomplete after \(Self.maxTransferRetries) attempts",
-                blockDirectFallback: context.attemptedDirectFallback
+                message: "Transfer incomplete after \(Self.maxTransferRetries) attempts"
             )
         }
 
@@ -94,8 +92,7 @@ final class DownloadRetryPolicy {
             blockDirectFallback(trackRatingKey: context.trackRatingKey, sourceCompositeKey: context.sourceCompositeKey)
         }
         return .fail(
-            message: context.errorDescription,
-            blockDirectFallback: context.attemptedDirectFallback
+            message: context.errorDescription
         )
     }
 

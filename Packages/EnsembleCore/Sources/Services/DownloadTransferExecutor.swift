@@ -24,20 +24,6 @@ enum DownloadProcessingError: LocalizedError {
     }
 }
 
-/// Transport-level error for incomplete byte transfer.
-/// Separate from DownloadProcessingError because these are retryable —
-/// the download should be re-queued as pending, not permanently failed.
-enum DownloadTransferError: LocalizedError {
-    case incompleteTransfer(bytesReceived: Int64, bytesExpected: Int64, percentComplete: Int)
-
-    var errorDescription: String? {
-        switch self {
-        case .incompleteTransfer(let received, let expected, let pct):
-            return "Incomplete transfer: received \(received)/\(expected) bytes (\(pct)%)"
-        }
-    }
-}
-
 /// Value-type snapshot of CDDownload + CDTrack properties captured before async download begins.
 /// Prevents issues when viewContext.reset() invalidates managed objects mid-download
 /// or when cascade deletes remove the CDDownload from the store during sync.
