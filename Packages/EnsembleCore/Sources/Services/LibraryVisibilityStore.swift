@@ -75,8 +75,8 @@ public final class LibraryVisibilityStore {
     }
 
     private let userDefaults: UserDefaults
-    private let canPersistProfiles: Bool
     private let profilesKey = "library_visibility_profiles_v1"
+    private let unreadableProfilesKey = "library_visibility_profiles_v1_unreadable"
     private let activeProfileKey = "library_visibility_active_profile_id_v1"
     private let encoder = JSONEncoder()
 
@@ -87,7 +87,9 @@ public final class LibraryVisibilityStore {
         let decodedProfiles = (storedProfiles as? Data).flatMap {
             try? JSONDecoder().decode([LibraryVisibilityProfile].self, from: $0)
         }
-        canPersistProfiles = storedProfiles == nil || decodedProfiles != nil
+        if let storedProfiles, decodedProfiles == nil {
+            userDefaults.set(storedProfiles, forKey: unreadableProfilesKey)
+        }
 
         let normalizedProfiles = Self.normalizedProfiles(from: decodedProfiles ?? [])
         let storedActiveProfileID = userDefaults.string(forKey: activeProfileKey) ?? LibraryVisibilityProfile.defaultProfileID
@@ -229,7 +231,6 @@ public final class LibraryVisibilityStore {
     }
 
     private func persist() {
-        guard canPersistProfiles else { return }
         if let encoded = try? encoder.encode(profiles) {
             userDefaults.set(encoded, forKey: profilesKey)
         }

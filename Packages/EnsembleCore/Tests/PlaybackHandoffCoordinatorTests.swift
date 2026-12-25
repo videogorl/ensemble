@@ -270,6 +270,7 @@ final class PlaybackHandoffCoordinatorTests: XCTestCase {
         XCTAssertEqual(began.actions, [])
         XCTAssertEqual(ended.actions, [])
         XCTAssertEqual(coordinator.state.pauseReason, .user)
+        XCTAssertTrue(coordinator.remoteSkipCommandsEnabled(playbackState: .paused))
     }
 
     func testInterruptionEndWithoutResumeMovesBufferingToPausedState() {

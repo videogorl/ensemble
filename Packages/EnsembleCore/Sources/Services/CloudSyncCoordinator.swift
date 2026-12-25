@@ -32,7 +32,7 @@ final class CloudSyncCoordinator {
     private static func mergingShape(_ p: EnsembleMergingPreferences) -> String {
         "on:\(p.isEnabled) artists:\(p.mergeArtists) albums:\(p.mergeAlbums) tracks:\(p.mergeTracks) playlists:\(p.mergePlaylists) keys:\(p.preferredSourceKeys.count)"
     }
-    private var lastSyncedPins: [PinnedItem]?
+    private var lastSyncedPins: [PinnedItem]
     private var lastSyncedHiddenMedia: [HiddenMediaMutation] = []
     private var syncBootstrapTask: Task<Void, Never>?
     private var firstConnectRetryTask: Task<Void, Never>?
@@ -404,7 +404,7 @@ final class CloudSyncCoordinator {
             guard let self, let pins else { return }
             guard syncToggles.isFeatureEnabled(.pins) else { return }
             guard let remotePins = try? JSONDecoder().decode([PinnedItem].self, from: data) else {
-                self.lastSyncedPins = nil
+                self.lastSyncedPins = pins.pinnedItems
                 syncToggles.recordFeatureActivity(
                     for: .pins,
                     state: .error,
@@ -426,7 +426,7 @@ final class CloudSyncCoordinator {
         kvsSyncSubscriptions.append(pins.pinnedItemUpdates().dropFirst().debounce(for: .milliseconds(500)).observe(pins) { [weak self, weak syncToggles] pins, _ in
                 guard let self, let syncToggles else { return }
                 guard syncToggles.isFeatureEnabled(.pins) else { return }
-                guard let lastSyncedPins = self.lastSyncedPins, pins.pinnedItems != lastSyncedPins,
+                guard pins.pinnedItems != self.lastSyncedPins,
                     let data = pins.exportPinsData()
                 else { return }
                 self.lastSyncedPins = pins.pinnedItems
@@ -454,6 +454,10 @@ final class CloudSyncCoordinator {
                     do {
                         let result = try await discovery.discoverAccount(authToken: credential.authToken)
                         await MainActor.run {
+                            let isStillWanted = acctMgr.pullSyncCredentials().contains {
+                                $0.accountId == credential.accountId && $0.authToken == credential.authToken
+                            }
+                            guard isStillWanted else { return }
                             var config = PlexAccountConfig(
                                 id: credential.accountId,
                                 email: credential.email,
@@ -911,6 +915,10 @@ final class CloudSyncCoordinator {
         }
 
         accountManager.setAwaitingCloudSources(false)
+        guard !accountManager.plexAccounts.isEmpty else {
+            syncSettingsManager.setFeatureState(.idle, for: .sources)
+            return true
+        }
         EnsembleLogger.info("Sync bootstrap: seeding local sources after \(reason)")
         guard accountManager.seedCloudSyncCredentialsFromLocal() else {
             syncSettingsManager.setFeatureState(.error, for: .sources)

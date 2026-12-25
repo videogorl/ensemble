@@ -139,16 +139,34 @@ final class AccountManagerAuthPolicyTests: XCTestCase {
         }
     }
 
-    func testMalformedSyncedAccountPayloadIsPreservedDuringLocalSave() throws {
+    func testOnlySigningInReplacesAnUnreadableSyncedAccountPayload() throws {
         let keychain = TestKeychain()
         let malformed = #"[{"accountId":"broken"}]"#
-        try keychain.saveSynchronizable(malformed, forKey: KeychainKey.plexAccountsSync)
         let manager = AccountManager(keychain: keychain)
+        XCTAssertTrue(manager.addPlexAccount(PlexAccountConfig(id: "first", authToken: "token", servers: [])))
+        try keychain.saveSynchronizable(malformed, forKey: KeychainKey.plexAccountsSync)
 
-        XCTAssertTrue(manager.addPlexAccount(PlexAccountConfig(id: "new", authToken: "token", servers: [])))
-        XCTAssertEqual(manager.plexAccounts.map(\.id), ["new"])
         XCTAssertFalse(manager.seedCloudSyncCredentialsFromLocal())
         XCTAssertEqual(try keychain.getSynchronizable(KeychainKey.plexAccountsSync), malformed)
+
+        XCTAssertTrue(manager.addPlexAccount(PlexAccountConfig(id: "new", authToken: "token", servers: [])))
+        XCTAssertTrue(manager.hasSyncedCloudCredentials())
+    }
+
+    func testRemovedAccountDoesNotReturnAfterAFailedCloudRead() {
+        let keychain = TestKeychain()
+        let manager = AccountManager(keychain: keychain)
+        XCTAssertTrue(manager.addPlexAccount(PlexAccountConfig(id: "removed", authToken: "token", servers: [])))
+        XCTAssertTrue(manager.addPlexAccount(PlexAccountConfig(id: "kept", authToken: "token", servers: [])))
+        keychain.syncReadFailure = .unavailable
+        XCTAssertTrue(manager.removePlexAccount(id: "removed"))
+        keychain.syncReadFailure = nil
+
+        let relaunched = AccountManager(keychain: keychain)
+        relaunched.loadAccounts()
+
+        XCTAssertEqual(relaunched.plexAccounts.map(\.id), ["kept"])
+        XCTAssertEqual(relaunched.pullSyncCredentials(), [])
     }
 
     func testLocalAccountChangesPreserveUndiscoveredCloudCredentials() throws {

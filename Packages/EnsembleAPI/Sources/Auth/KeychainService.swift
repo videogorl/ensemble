@@ -82,6 +82,7 @@ public final class KeychainService: KeychainServiceProtocol, Sendable {
 public enum KeychainKey {
     // Multi-account storage (JSON blob, local-only)
     public static let plexAccounts = "plex_accounts"
+    public static let plexAccountsAwaitingCloudRemoval = "plex_accounts_awaiting_cloud_removal"
 
     // Syncable account credentials (JSON blob, iCloud Keychain)
     public static let plexAccountsSync = "plex_accounts_sync"

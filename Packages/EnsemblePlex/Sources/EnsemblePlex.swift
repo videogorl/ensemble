@@ -226,6 +226,8 @@ public actor EnsemblePlexDiscoveryService {
             credentials = try loadSyncedCredentials()
         } catch EnsemblePlexError.noSyncedCredentials {
             credentials = []
+        } catch is DecodingError {
+            credentials = []
         }
         credentials.removeAll { $0.accountId == credential.accountId }
         credentials.append(credential)

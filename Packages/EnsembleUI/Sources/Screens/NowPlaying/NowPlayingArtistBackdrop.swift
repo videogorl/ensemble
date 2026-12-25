@@ -106,7 +106,9 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
                     schedulePreloadNext(for: reference)
                 }
             }
+            .onAppear(perform: updateAdvanceAction)
             .onDisappear {
+                slideshowController.onAdvance = nil
                 preloadTask?.cancel()
                 preloadTask = nil
                 nextPhoto = nil

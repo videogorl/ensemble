@@ -384,7 +384,7 @@ struct PlaybackHandoffCoordinator {
             )
         }
 
-        if !shouldResume {
+        if !shouldResume || !state.hasSystemManagedPause {
             state.interruption = .none
         }
 

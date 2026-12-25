@@ -20,9 +20,8 @@ final class EnsemblePlexTests: XCTestCase {
         do {
             try await discovery.saveSyncedCredential(.init(accountId: "new", authToken: "test-token"))
             XCTFail("Expected the credential read to fail")
-        } catch is DecodingError {
         } catch {
-            XCTFail("Unexpected error: \(error)")
+            XCTAssertEqual((error as? CocoaError)?.code, .fileReadNoPermission)
         }
     }
 
@@ -220,7 +219,7 @@ private struct UnreadableSyncedAccounts: KeychainServiceProtocol {
     func save(_ value: String, forKey key: String) throws {}
     func get(_ key: String) throws -> String? { nil }
     func delete(_ key: String) throws {}
-    func getSynchronizable(_ key: String) throws -> String? { "unreadable credentials" }
+    func getSynchronizable(_ key: String) throws -> String? { throw CocoaError(.fileReadNoPermission) }
     func saveSynchronizable(_ value: String, forKey key: String) throws {
         throw CocoaError(.fileWriteUnknown)
     }

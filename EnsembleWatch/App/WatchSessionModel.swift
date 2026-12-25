@@ -1,5 +1,6 @@
 import Combine
 import EnsembleDomain
+import EnsembleSupport
 import Foundation
 import MediaPlayer
 import UIKit
@@ -38,6 +39,8 @@ final class WatchSessionModel: NSObject, ObservableObject {
     private var inFlightQueueReplacement: WatchRemoteQueueReplacementRequest?
     /// Sends the tracks when the iPhone can't read the in-flight command's collection.
     private var inFlightFallback: (@MainActor (Bool) async -> Void)?
+    private var fallbackTask: Task<Void, Never>?
+    private let commandDeadline = Debouncer(delay: .seconds(60), clock: ContinuousClock())
     private var requestedQueueArtworkRevision: Int?
     private var remoteCommandTargets: [(MPRemoteCommand, Any)] = []
     private var systemArtwork: (data: Data, artwork: MPMediaItemArtwork)?
@@ -159,7 +162,7 @@ final class WatchSessionModel: NSObject, ObservableObject {
     ) {
         let sendTracks: @MainActor (Bool) async -> Void = { [weak self] retryingCollection in
             let tracks = await loadTracks()
-            guard let self, let fitted = self.fitting(kind, tracks, startIndex: nil) else { return }
+            guard !Task.isCancelled, let self, let fitted = self.fitting(kind, tracks, startIndex: nil) else { return }
             self.send(
                 kind, tracks: fitted.tracks, targetID: targetID, targetSourceKey: targetSourceKey,
                 retryingCollection: retryingCollection)
@@ -176,6 +179,7 @@ final class WatchSessionModel: NSObject, ObservableObject {
         let sendTracks: @MainActor (Bool) async -> Void = { [weak self] retryingCollection in
             var tracks = request.tracks
             if tracks.isEmpty, let loadTracks = request.loadTracks { tracks = await loadTracks() }
+            guard !Task.isCancelled else { return }
             let startIndex = request.startIndex ?? request.start.flatMap { start in
                 tracks.firstIndex {
                     $0.id == start.id && $0.sourceKey == start.sourceKey && $0.playlistItemID == start.playlistItemID
@@ -342,6 +346,7 @@ final class WatchSessionModel: NSObject, ObservableObject {
                 ?? WatchRemoteQueueReplacementRequest(kind: kind, tracks: tracks ?? [], startIndex: startIndex)
         }
         isCommandInFlight = true
+        startCommandDeadline()
 
         WCSession.default.sendMessage(
             [WatchCompanionPayloadKey.command: payload],
@@ -353,12 +358,7 @@ final class WatchSessionModel: NSObject, ObservableObject {
             errorHandler: { [weak self] error in
                 Task { @MainActor in
                     guard let self, self.inFlightCommandID == command.id else { return }
-                    self.inFlightCommandID = nil
-                    self.isCommandInFlight = false
-                    self.inFlightQueueReplacement = nil
-                    self.inFlightFallback = nil
-                    self.statusMessage = error.localizedDescription
-                    self.finishCommand(false, error.localizedDescription)
+                    self.failCommand(error.localizedDescription)
                 }
             }
         )
@@ -396,22 +396,13 @@ final class WatchSessionModel: NSObject, ObservableObject {
 
     private func handleReply(_ reply: [String: Any]) {
         guard let responseData = reply[WatchCompanionPayloadKey.response] as? Data else {
-            inFlightCommandID = nil
-            inFlightQueueReplacement = nil
-            inFlightFallback = nil
-            isCommandInFlight = false
-            statusMessage = "iPhone returned an invalid response."
-            finishCommand(false, statusMessage)
+            failCommand("iPhone returned an invalid response.")
             return
         }
 
         do {
             let response = try decoder.decode(WatchCompanionCommandResponse.self, from: responseData)
-            if let commandID = response.commandID,
-               let inFlightCommandID,
-               commandID != inFlightCommandID {
-                return
-            }
+            if let commandID = response.commandID, commandID != inFlightCommandID { return }
             inFlightCommandID = nil
             if let responseSnapshot = response.snapshot {
                 apply(responseSnapshot)
@@ -433,28 +424,39 @@ final class WatchSessionModel: NSObject, ObservableObject {
             let fallback = inFlightFallback
             inFlightFallback = nil
             if response.needsTracks == true, let fallback {
-                Task {
+                startCommandDeadline()
+                fallbackTask = Task {
                     await fallback(true)
-                    if inFlightCommandID == nil {
-                        isCommandInFlight = false
-                        finishCommand(false, statusMessage)
-                    }
+                    if !Task.isCancelled, inFlightCommandID == nil { failCommand(statusMessage) }
                 }
                 return
             }
+            commandDeadline.cancel()
             isCommandInFlight = false
             finishCommand(response.accepted, response.errorMessage)
             if let queue = response.queue, inFlightCommandID == nil {
                 requestQueueArtworkIfNeeded(for: queue)
             }
         } catch {
-            inFlightCommandID = nil
-            isCommandInFlight = false
-            inFlightQueueReplacement = nil
-            inFlightFallback = nil
-            statusMessage = error.localizedDescription
-            finishCommand(false, error.localizedDescription)
+            failCommand(error.localizedDescription)
         }
+    }
+
+    private func startCommandDeadline() {
+        commandDeadline.schedule { [weak self] in
+            self?.failCommand("iPhone took too long to respond.")
+        }
+    }
+
+    private func failCommand(_ message: String) {
+        commandDeadline.cancel()
+        fallbackTask?.cancel()
+        inFlightCommandID = nil
+        inFlightQueueReplacement = nil
+        inFlightFallback = nil
+        isCommandInFlight = false
+        statusMessage = message
+        finishCommand(false, message)
     }
 
     private func finishCommand(_ accepted: Bool, _ errorMessage: String?) {
@@ -672,7 +674,11 @@ extension WatchSessionModel: WCSessionDelegate {
 
     nonisolated func sessionReachabilityDidChange(_ session: WCSession) {
         Task { @MainActor [weak self] in
-            self?.isReachable = session.isReachable
+            guard let self else { return }
+            isReachable = session.isReachable
+            if !isReachable, isCommandInFlight, inFlightCommandID == nil {
+                failCommand("Waiting for iPhone connection.")
+            }
         }
     }
 

@@ -137,7 +137,7 @@ final class NowPlayingActionsSyncTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode([PinnedItem].self, from: data), fixture.pins.pinnedItems)
     }
 
-    func testMalformedRemotePinsReportAnErrorAndAreNotOverwritten() async {
+    func testMalformedRemotePinsStayUntilTheNextLocalEdit() async throws {
         let fixture = makeFixture()
         defer { fixture.cleanup() }
         let key = KVSSyncService.KVSKey.pins
@@ -147,13 +147,15 @@ final class NowPlayingActionsSyncTests: XCTestCase {
         XCTAssertEqual(fixture.toggles.featureState(for: .pins), .error)
         XCTAssertTrue(fixture.pins.pinnedItems.isEmpty)
 
-        let pushed = expectation(description: "Malformed payload must be preserved")
-        pushed.isInverted = true
+        XCTAssertEqual(fixture.store.data(forKey: key), unknown)
+
+        let pushed = expectation(description: "Local pin edit pushed")
         fixture.store.onSet = { if $0 == key { pushed.fulfill() } }
         fixture.pins.pin(id: "local", sourceKey: "plex:a:s:l", type: .album, title: "Local")
 
-        await fulfillment(of: [pushed], timeout: 0.8)
-        XCTAssertEqual(fixture.store.data(forKey: key), unknown)
+        await fulfillment(of: [pushed], timeout: 1.5)
+        let data = try XCTUnwrap(fixture.store.data(forKey: key))
+        XCTAssertEqual(try JSONDecoder().decode([PinnedItem].self, from: data), fixture.pins.pinnedItems)
     }
 
     private struct Fixture {

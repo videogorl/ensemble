@@ -1507,6 +1507,7 @@ extension PlaybackService {
                 return
             }
             audioEngine.adoptPlaybackGeneration(sessionGeneration)
+            playbackPreparationShouldStart = true
             try audioEngine.resume()
             updatePlaybackTimes(rawTime: audioEngine.currentTimeSubject.value.time)
         } catch {

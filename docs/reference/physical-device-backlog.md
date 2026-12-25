@@ -20,6 +20,26 @@ These items were deferred on 2026-11-02 and written for the iPhone 16 Pro. On
 2026-11-09 Felicity moved them to the iPhone SE. They are not passed and not
 verified until they run there.
 
+### Audit bug fixes, `fix/audit-bugs`
+
+Compiled and unit tested only. Nothing here has run in the app.
+
+- Pause, take a call, hang up. Playback should stay paused and the Lock Screen's Next should still work.
+- Turn on instrumental mode just before and just after SmartMix takes over. The song should not go silent.
+- Change streaming quality while paused, then press Play. It should resume in place and survive a brief stall.
+- Switch from the speaker to headphones between two gapless songs, and play a short beat-matched blend.
+- Open a Stats reel with the silent switch on, then off.
+- Ask Siri for an album by an artist, and for a title in a non-Latin script.
+- Add a second Plex account, pin an album and hide a song. Each should reach a second device and stay there.
+- Remove a Plex account and relaunch both devices. It should not come back.
+- Create an empty playlist on Plex. It should appear once with no songs, and other playlists should be unchanged.
+- Shuffle a mood, and swipe the mini player sideways and diagonally. Only the sideways swipe should skip.
+- Apple Watch, needs the paired watch: Play Next and Shuffle mid-song, Repeat One, then press Play after the queue ends,
+  also from the system Now Playing screen. Start a large playlist on the iPhone from the Watch and walk out of range;
+  the controls should come back.
+- Apple TV, needs a TV: click to seek with a finger resting on the remote, and disable a library that has a pinned album.
+  The album should leave Top Shelf.
+
 ### Shared UI pieces and the Lock Screen backdrop, `refactor/ui-consistency-audit` at `2e54be72f` or later
 
 - Play a song by an artist with at least two photos and lock the phone. The Lock Screen should loop the moving

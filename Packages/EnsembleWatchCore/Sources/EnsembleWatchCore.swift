@@ -1298,8 +1298,8 @@ public final class WatchPlaybackController: ObservableObject {
     }
 
     private func resume() {
-        guard let player, status != .playing else { return }
-        player.play()
+        guard status != .playing else { return }
+        if let player { player.play() } else { resumeHandler?() }
     }
     #endif
 
