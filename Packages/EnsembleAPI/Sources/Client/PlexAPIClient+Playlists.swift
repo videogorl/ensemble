@@ -40,13 +40,8 @@ extension PlexAPIClient {
 
     /// Get playlist tracks
     public func getPlaylistTracks(playlistKey: String) async throws -> [PlexTrack] {
-        EnsembleLogger.debug("🎵 PlexAPIClient.getPlaylistTracks() called")
-        EnsembleLogger.debug("  - Playlist key: \(playlistKey)")
-        EnsembleLogger.debug("🔄 Fetching playlist items from /playlists/\(playlistKey)/items...")
 
         let data = try await serverRequest(path: "/playlists/\(playlistKey)/items")
-        EnsembleLogger.debug("✅ Got response data (\(data.count) bytes)")
-        EnsembleLogger.debug("🔄 Decoding playlist tracks...")
 
         let container = try JSONDecoder().decode(
             PlexMediaContainer<PlexTrack>.self,

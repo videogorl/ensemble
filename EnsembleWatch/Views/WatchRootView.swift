@@ -3,7 +3,6 @@ import EnsembleDesignTokens
 import EnsemblePlex
 import EnsembleWatchCore
 import Foundation
-import OSLog
 import SwiftUI
 import WatchKit
 #if canImport(UIKit)
@@ -540,13 +539,6 @@ private struct WatchPersonalizationView: View {
     }
 }
 
-#if DEBUG
-/// Simulator measurements (`log stream --predicate 'category == "probe"'`).
-enum WatchProbe {
-    static let logger = Logger(subsystem: "com.videogorl.ensemble.watchkitapp", category: "probe")
-}
-#endif
-
 private struct WatchCategoryView: View {
     @EnvironmentObject private var experience: WatchExperienceModel
     /// Read on tap only: observing it would redraw every song on each iPhone update (about once a second).
@@ -619,13 +611,7 @@ private struct WatchCategoryView: View {
     }
 
     private var songList: some View {
-        #if DEBUG
-        let probeStart = Date()
-        #endif
         let sections = songSections
-        #if DEBUG
-        WatchProbe.logger.debug("songs rebuild count=\(sections.reduce(0) { $0 + $1.tracks.count }, privacy: .public) ms=\(Int(Date().timeIntervalSince(probeStart) * 1000), privacy: .public)")
-        #endif
         let collection = songCollection
         return List {
             if sections.isEmpty {

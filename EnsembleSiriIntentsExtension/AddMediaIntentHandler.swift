@@ -12,11 +12,6 @@ public final class AddMediaIntentHandler: NSObject, INAddMediaIntentHandling {
         category: "AddMediaIntentHandler"
     )
 
-    public override init() {
-        super.init()
-        SiriExtensionLogger.info("SIRI_EXT: AddMediaIntentHandler.init()")
-    }
-
     // MARK: - INAddMediaIntentHandling
 
     public func resolveMediaItems(

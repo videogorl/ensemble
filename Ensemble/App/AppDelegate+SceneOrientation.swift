@@ -11,9 +11,6 @@ extension AppDelegate {
         configurationForConnecting connectingSceneSession: UISceneSession,
         options: UIScene.ConnectionOptions
     ) -> UISceneConfiguration {
-        AppLogger.info(
-            "SIRI_APP: configurationForConnecting - activities=\(options.userActivities.count), intents=\(options.shortcutItem != nil ? 1 : 0)"
-        )
 
         // iOS 27 uses RootView's SwiftUI scene accessory. Keep the delegate
         // route for earlier systems without overriding the accessory's scene.
@@ -28,13 +25,6 @@ extension AppDelegate {
             return config
         }
 
-        // Check if there's a Siri userActivity in the connection options
-        for activity in options.userActivities {
-            AppLogger.info("SIRI_APP: scene connection has activity type=\(activity.activityType)")
-            if activity.activityType == "com.videogorl.ensemble.siri.playmedia" {
-                AppLogger.info("SIRI_APP: Detected Siri playmedia activity in scene connection")
-            }
-        }
 
         let config = UISceneConfiguration(name: "Default Configuration", sessionRole: connectingSceneSession.role)
         if connectingSceneSession.role == .windowApplication {

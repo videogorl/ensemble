@@ -13,16 +13,10 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
         category: "PlayMediaIntentHandler"
     )
 
-    public override init() {
-        super.init()
-        SiriExtensionLogger.info("SIRI_EXT: PlayMediaIntentHandler.init() called")
-    }
-
     public func resolveMediaItems(
         for intent: INPlayMediaIntent,
         with completion: @escaping ([INPlayMediaMediaItemResolutionResult]) -> Void
     ) {
-        SiriExtensionLogger.info("SIRI_EXT: resolveMediaItems ENTRY")
         logger.info("resolveMediaItems: ENTRY - received intent")
 
         // Siri may re-enter resolution after the user taps a disambiguation option.
@@ -168,7 +162,6 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
 
         guard let payload = payloadIdentifier(from: intent, mediaType: requestedMediaType) else {
             logger.error("handle: missing identifier and query; returning failureUnknownMediaType")
-            SiriExtensionLogger.info("SIRI_EXT: handle returning failureUnknownMediaType")
             completion(INPlayMediaIntentResponse(code: .failureUnknownMediaType, userActivity: nil))
             return
         }
@@ -189,7 +182,6 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
 
         guard let activity = playbackUserActivity(for: playbackPayload) else {
             logger.error("handle: failed to construct playback user activity")
-            SiriExtensionLogger.info("SIRI_EXT: handle returning failure (no activity)")
             completion(INPlayMediaIntentResponse(code: .failure, userActivity: nil))
             return
         }

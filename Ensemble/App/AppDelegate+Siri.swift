@@ -220,17 +220,6 @@ extension AppDelegate {
     ) -> Bool {
         AppLogger.info("SIRI_APP: AppDelegate.continue(userActivity:) ENTRY - type=\(userActivity.activityType)")
 
-        // Log all details about the incoming activity
-        let forwardedIntent: String
-        if let intent = userActivity.interaction?.intent {
-            forwardedIntent = String(describing: type(of: intent))
-        } else {
-            forwardedIntent = "nil"
-        }
-        AppLogger.info("SIRI_APP: activity type=\(userActivity.activityType), intent=\(forwardedIntent)")
-        AppLogger.info(
-            "SIRI_APP: interaction=\(userActivity.interaction != nil ? "present" : "nil"), userInfo keys=\(String(describing: userActivity.userInfo?.keys.map { "\($0)" } ?? []))"
-        )
 
         if SystemMediaSpotlightRouter.isSpotlightActivity(userActivity) {
             Task { @MainActor in
@@ -239,21 +228,6 @@ extension AppDelegate {
             return true
         }
 
-        // Log if this is a Siri-initiated activity
-        if let interaction = userActivity.interaction {
-            AppLogger.info("SIRI_APP: interaction.intentHandlingStatus=\(interaction.intentHandlingStatus.rawValue)")
-            if let playMediaIntent = interaction.intent as? INPlayMediaIntent {
-                AppLogger.info("SIRI_APP: INPlayMediaIntent found in interaction")
-                AppLogger.info(
-                    "SIRI_APP: mediaItems count=\(playMediaIntent.mediaItems?.count ?? 0), container=\(playMediaIntent.mediaContainer?.title ?? "nil")"
-                )
-                if let firstItem = playMediaIntent.mediaItems?.first {
-                    AppLogger.info(
-                        "SIRI_APP: firstItem title=\(firstItem.title ?? "nil"), identifier=\(firstItem.identifier ?? "nil")"
-                    )
-                }
-            }
-        }
 
         guard let payload = siriPlaybackPayload(from: userActivity) else {
             AppLogger.error("SIRI_APP: Payload decode FAILED - returning false")

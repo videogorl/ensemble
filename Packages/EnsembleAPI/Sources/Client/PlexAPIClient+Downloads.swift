@@ -31,14 +31,11 @@ extension PlexAPIClient {
         let timeoutDeadline = Date().addingTimeInterval(120)
         var pollInterval: UInt64 = 1_000_000_000
         let maxPollInterval: UInt64 = 15_000_000_000
-        var statusPollCount = 0
-        defer { recordDownloadQueueTelemetry(statusPollCount: statusPollCount) }
         while Date() < timeoutDeadline {
             try Task.checkCancellation()
 
             let item: DownloadQueueItemRecord
             do {
-                statusPollCount += 1
                 item = try await getDownloadQueueItem(queueId: queueId, itemId: itemId)
             } catch PlexAPIError.httpError(statusCode: 404) {
                 interruptedDownloadQueueItems.removeValue(forKey: jobKey)
@@ -208,15 +205,12 @@ extension PlexAPIClient {
 
     func getOrCreateDownloadQueueID() async throws -> Int {
         if let cachedDownloadQueueID {
-            downloadQueueCacheHitCount += 1
             return cachedDownloadQueueID
         }
         if let downloadQueueIDTask {
-            downloadQueueCacheHitCount += 1
             return try await downloadQueueIDTask.value
         }
 
-        downloadQueueCacheMissCount += 1
         let task = Task { try await fetchDownloadQueueID() }
         downloadQueueIDTask = task
         do {
@@ -262,16 +256,6 @@ extension PlexAPIClient {
             )
             return (queueId, itemId)
         }
-    }
-
-    func recordDownloadQueueTelemetry(statusPollCount: Int) {
-        downloadQueueItemCount += 1
-        downloadQueueStatusPollCount += statusPollCount
-        guard downloadQueueItemCount == 1 || downloadQueueItemCount.isMultiple(of: 100) else { return }
-
-        EnsembleLogger.debug(
-            "DownloadQueue aggregate items=\(downloadQueueItemCount) statusPolls=\(downloadQueueStatusPollCount) queueCacheHits=\(downloadQueueCacheHitCount) queueCacheMisses=\(downloadQueueCacheMissCount)"
-        )
     }
 
     func addDownloadQueueItem(

@@ -11,11 +11,6 @@ public final class UpdateMediaAffinityIntentHandler: NSObject, INUpdateMediaAffi
         category: "UpdateMediaAffinityIntentHandler"
     )
 
-    public override init() {
-        super.init()
-        SiriExtensionLogger.info("SIRI_EXT: UpdateMediaAffinityIntentHandler.init()")
-    }
-
     // MARK: - INUpdateMediaAffinityIntentHandling
 
     public func resolveMediaItems(

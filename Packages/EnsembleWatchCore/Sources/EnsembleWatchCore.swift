@@ -2649,13 +2649,6 @@ public final class WatchExperienceModel: ObservableObject {
         guard !Task.isCancelled else { return }
         bootstrapState = catalogSnapshot == nil ? .loading : .ready
         Self.logger.info("WATCH_STARTUP cachedAlbums=\(self.catalogSnapshot?.albums.count ?? 0) cachedTracks=\(self.catalogSnapshot?.tracks.count ?? 0) elapsedMs=\(Int((ProcessInfo.processInfo.systemUptime - startTime) * 1000))")
-        #if DEBUG
-        if UserDefaults.standard.bool(forKey: "EnsembleAutomationDisableNetwork") {
-            isCatalogRefreshing = false
-            statusMessage = "Using cached library (offline simulation)"
-            return
-        }
-        #endif
         isCatalogRefreshing = true
         defer { if !Task.isCancelled { isCatalogRefreshing = false } }
         refreshHiddenMedia()

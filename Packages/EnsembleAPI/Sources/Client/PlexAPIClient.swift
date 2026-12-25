@@ -259,10 +259,6 @@ public actor PlexAPIClient {
     var interruptedDownloadQueueItems: [String: (queueId: Int, itemId: Int)] = [:]
     var cachedDownloadQueueID: Int?
     var downloadQueueIDTask: Task<Int, Error>?
-    var downloadQueueItemCount = 0
-    var downloadQueueStatusPollCount = 0
-    var downloadQueueCacheHitCount = 0
-    var downloadQueueCacheMissCount = 0
     let isNetworkAvailable: @Sendable () async -> Bool
 
     private static let plexTVBaseURL = "https://plex.tv"

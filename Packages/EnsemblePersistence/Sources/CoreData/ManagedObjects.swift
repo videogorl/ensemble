@@ -260,13 +260,7 @@ extension CDPlaylist {
     }
 
     public var tracksArray: [CDTrack] {
-        let memberships = playlistItemsArray
-        let result = memberships.compactMap { $0.track }
-        if result.count != memberships.count {
-            let nilIndices = memberships.enumerated().filter { $0.element.track == nil }.map { $0.offset }
-            EnsembleLogger.debug("⚠️ CDPlaylist.tracksArray '\(title)': \(memberships.count) CDPlaylistTrack entries but only \(result.count) have non-nil track. Nil at indices: \(nilIndices)")
-        }
-        return result
+        playlistItemsArray.compactMap(\.track)
     }
 
     /// Rows in position order. A store that has not finished its membership backfill can
