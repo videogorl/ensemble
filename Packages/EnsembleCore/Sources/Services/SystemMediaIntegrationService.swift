@@ -786,7 +786,7 @@ public final class SystemMediaIntegrationService {
         attributeSet.keywords = spotlightKeywords(for: item)
         attributeSet.domainIdentifier = spotlightDomainIdentifier(for: item.reference)
         attributeSet.thumbnailURL = localArtworkURL(
-            for: item,
+            for: item.reference,
             availableArtworkFilenames: availableArtworkFilenames
         )
         return attributeSet
@@ -1067,25 +1067,6 @@ public final class SystemMediaIntegrationService {
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
         }
-    }
-
-    nonisolated static func localArtworkURL(
-        for item: SiriMediaIndexItem,
-        artworkDirectory: URL = ArtworkDownloadManager.artworkDirectory,
-        fileManager: FileManager = .default,
-        availableArtworkFilenames: Set<String>? = nil
-    ) -> URL? {
-        localArtworkURL(
-            cacheKey: item.artworkCacheKey,
-            cacheType: item.artworkCacheType,
-            sourceCompositeKey: item.sourceCompositeKey,
-            artworkPath: item.artworkPath,
-            fallbackKey: item.id,
-            fallbackType: defaultArtworkCacheType(for: item.kind),
-            artworkDirectory: artworkDirectory,
-            fileManager: fileManager,
-            availableArtworkFilenames: availableArtworkFilenames
-        )
     }
 
     nonisolated static func localArtworkURL(

@@ -472,8 +472,8 @@ public final class PlexConnector:
             ratingKey: { $0.ratingKey },
             updatedAt: { $0.updatedAt }
         )
-        let releaseFormats = albumChanges.changedItems.isEmpty ? nil : await libraryAlbumReleaseFormats()
-        let albumInputs = albumChanges.changedItems.map {
+        let releaseFormats = albumChanges.isEmpty ? nil : await libraryAlbumReleaseFormats()
+        let albumInputs = albumChanges.map {
             Self.albumUpsertInput(from: $0, releaseFormat: releaseFormats?[$0.ratingKey], updatesReleaseFormat: releaseFormats != nil)
         }
         // A track's genre is its album's: a changed album's own, otherwise the stored album's.
@@ -493,7 +493,7 @@ public final class PlexConnector:
                 stored.tracks[track.ratingKey].map { $0.rating != Int16(track.userRating.map { Int($0) } ?? 0) } ?? false
             }
         )
-        let trackInputs = trackChanges.changedItems.map {
+        let trackInputs = trackChanges.map {
             Self.trackUpsertInput(from: $0, genreNames: $0.parentRatingKey.flatMap { albumGenres[$0] })
         }
 
@@ -628,11 +628,6 @@ public final class PlexConnector:
         )
     }
 
-    struct IncrementalChangeSet<Item> {
-        let uniqueItems: [Item]
-        let changedItems: [Item]
-    }
-
     static func deduplicatedChangedItems<Item>(
         added: [Item],
         updated: [Item],
@@ -640,7 +635,7 @@ public final class PlexConnector:
         ratingKey: (Item) -> String,
         updatedAt: (Item) -> Int?,
         hasAdditionalChange: (Item) -> Bool = { _ in false }
-    ) -> IncrementalChangeSet<Item> {
+    ) -> [Item] {
         var itemsByRatingKey: [String: Item] = [:]
         for item in added {
             itemsByRatingKey[ratingKey(item)] = item
@@ -665,7 +660,7 @@ public final class PlexConnector:
             return serverUpdated != Int(localDate.timeIntervalSince1970)
         }
 
-        return IncrementalChangeSet(uniqueItems: uniqueItems, changedItems: changedItems)
+        return changedItems
     }
 
     private static func artistUpsertInput(from artist: PlexArtist) -> ArtistUpsertInput {

@@ -42,13 +42,7 @@ public struct ForegroundWorkSchedulerConfiguration: Equatable, Sendable {
     }
 
     public static var live: Self {
-        let constrainedMemory = ProcessInfo.processInfo.physicalMemory <= 2_500_000_000
-        #if os(macOS)
-        let isConstrainedLegacyDevice = constrainedMemory
-        #else
-        let isConstrainedLegacyDevice =
-            constrainedMemory || ProcessInfo.processInfo.operatingSystemVersion.majorVersion <= 15
-        #endif
+        let isConstrainedLegacyDevice = ProcessInfo.processInfo.physicalMemory <= 2_500_000_000
         return Self(
             isConstrainedLegacyDevice: isConstrainedLegacyDevice,
             idleDelay: isConstrainedLegacyDevice ? 15.0 : 1.5
