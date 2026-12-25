@@ -18,6 +18,7 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../EnsembleSupport"),
+        .package(path: "../EnsembleDomain"),
         .package(url: "https://github.com/kishikawakatsumi/KeychainAccess.git", from: "4.2.0"),
     ],
     targets: [
@@ -25,6 +26,7 @@ let package = Package(
             name: "EnsembleAPI",
             dependencies: [
                 "EnsembleSupport",
+                "EnsembleDomain",
                 "KeychainAccess",
             ],
             path: "Sources"

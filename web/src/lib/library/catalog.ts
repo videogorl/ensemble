@@ -1,0 +1,336 @@
+import type {
+  AlbumPage, AlbumRow, AlbumSort, ArtistPage, ArtistRow, GenreRow, ListQuery,
+  PlaylistPage, SearchResults, TrackRow, TrackSort,
+} from '../contract'
+import type { PlaylistData, Section } from './cache'
+import { serverPath, validScope } from './plex'
+import type { PlexItem } from './plex'
+import type { LibraryPreferences } from './preferences'
+import type { Rules } from './wasm'
+
+export interface Media {
+  item: PlexItem
+  source: string
+  serverID: string
+}
+
+interface AlbumGroup {
+  id: string
+  copies: string[]
+  art: string
+  genres: string[]
+  tracks: string[]
+  addedAt?: number
+  year?: number
+}
+
+interface ArtistGroup {
+  id: string
+  name: string
+  copies: string[]
+  art: string
+}
+
+interface Projection {
+  albums: AlbumGroup[]
+  artists: ArtistGroup[]
+  tracks: string[][]
+  playbackCopies?: string[][]
+  mutationCopies?: string[][]
+  genres: { id: string; name: string; key: string }[]
+  playlistTracks: string[]
+  playlists: string[]
+  hiddenAlbums: string[]
+  hiddenArtists: string[]
+  hiddenTracks: string[]
+  favorites: string[]
+  folded: Record<string, string>
+  trackRating: number
+  noRating: number
+}
+
+const scope = (source: string, id: string) => source + '||' + id
+const mediaID = (media: Media) => scope(media.source, media.item.ratingKey!)
+const number = (value?: number, fallback = 0) => Number.isFinite(value) ? Math.trunc(value!) : fallback
+const artwork = (media: Media, path?: string) => serverPath(path) ? JSON.stringify([media.serverID, path]) : undefined
+const file = (item: PlexItem) => item.Media?.[0]?.Part?.[0]?.file
+const genres = (item: PlexItem) => item.Genre?.map(genre => genre.tag) ?? []
+const albumArtist = (item: PlexItem) => item.parentTitle
+const trackArtist = (item: PlexItem) => item.originalTitle ?? item.grandparentTitle
+const date = (value?: number) => Number.isFinite(value) ? value! - 978307200 : undefined
+
+function swiftMedia({ item, source }: Media) {
+  return {
+    id: item.ratingKey, key: item.key, sourceCompositeKey: source, thumbPath: item.thumb,
+    dateAdded: date(item.addedAt), rating: number(item.userRating), genres: genres(item),
+  }
+}
+
+function swiftTrack(media: Media, title: string, albumName: string) {
+  const { item } = media
+  return {
+    ...swiftMedia(media), title, albumName,
+    artistName: trackArtist(item), albumArtistName: item.grandparentTitle, albumRatingKey: item.parentRatingKey,
+    artistRatingKey: item.grandparentRatingKey, trackNumber: number(item.index), discNumber: number(item.parentIndex, 1),
+    duration: number(item.duration) / 1000, playCount: number(item.viewCount),
+  }
+}
+
+export class Catalog {
+  private readonly titles: Intl.Collator
+  private readonly names: Intl.Collator
+  private readonly albumPages = new Map<string, AlbumPage>()
+  private readonly artistPages = new Map<string, ArtistPage>()
+  private readonly playlistPages = new Map<string, PlaylistPage>()
+  private readonly genreKeys = new Map<string, string>()
+  private readonly genresByAlbum = new Map<string, string[]>()
+  private readonly exactTracks = new Map<string, TrackRow>()
+  private readonly playableTrackIDs = new Map<string, string[]>()
+  private readonly ratingTrackIDs = new Map<string, string[]>()
+  private readonly albumCopies = new Map<string, string[]>()
+  private readonly artistCopies = new Map<string, string[]>()
+  private readonly media = new Map<string, Media>()
+  private readonly folded: Record<string, string>
+  private readonly hiddenItems: SearchResults
+  readonly rating: { favorite: number; clear: number }
+  readonly genreRows: GenreRow[]
+  readonly albumRows: AlbumRow[]
+  readonly artistRows: ArtistRow[]
+  readonly trackRows: TrackRow[]
+  readonly playlistRows: PlaylistPage['playlist'][]
+
+  constructor(
+    sections: Iterable<Section>,
+    playlists: Iterable<PlaylistData>,
+    settings: LibraryPreferences,
+    private readonly rules: Rules,
+    locale: string,
+    sourceKeys: string[],
+    reachable: ReadonlySet<string>,
+  ) {
+    this.titles = new Intl.Collator(locale, { numeric: true })
+    this.names = new Intl.Collator(locale, { sensitivity: 'accent' })
+    const artists: Media[] = [], albums: Media[] = [], tracks: Media[] = [], allGenres: Media[] = []
+    const playlistMedia = new Map<string, Media>()
+    const playlistEntries = new Map<string, { id: string; track: string }[]>()
+    const extra = new Map<string, Media>()
+    for (const section of sections) {
+      const media = (item: PlexItem): Media => ({ item, serverID: section.serverID, source: section.key })
+      artists.push(...section.artists.map(media))
+      albums.push(...section.albums.map(media))
+      tracks.push(...section.tracks.map(media))
+      allGenres.push(...section.genres.map(item => media({ ...item, ratingKey: item.ratingKey ?? item.key })))
+    }
+    for (const media of [...artists, ...albums, ...tracks]) this.media.set(mediaID(media), media)
+    const tracksByServer = new Map(tracks.map(track => [scope(track.serverID, track.item.ratingKey!), track]))
+    for (const data of playlists) {
+      for (const { item, entries } of data.lists) {
+        const id = scope(data.key, item.ratingKey!)
+        playlistMedia.set(id, { item, serverID: data.serverID, source: data.key })
+        playlistEntries.set(id, entries.map((entry, index) => {
+          const section = String(entry.librarySectionID ?? '')
+          const media = tracksByServer.get(scope(data.serverID, entry.ratingKey!))
+            ?? { item: entry, serverID: data.serverID, source: validScope(section) ? data.key + ':' + section : data.key }
+          const track = mediaID(media)
+          if (!this.media.has(track)) {
+            extra.set(track, media)
+            this.media.set(track, media)
+          }
+          return { id: scope(id, String(entry.playlistItemID ?? index)), track }
+        }))
+      }
+    }
+
+    const named = [...albums, ...tracks, ...extra.values()]
+    const titles = this.rules<string[]>({ names: { titles: [
+      ...named.map((media, index) => ({ kind: index < albums.length ? 'album' : 'track', title: media.item.title, file: file(media.item) })),
+      ...named.slice(albums.length).map(media => ({ kind: 'album', title: media.item.parentTitle, file: file(media.item) })),
+    ] } })
+    const names = new Map(named.map((media, index) => [mediaID(media), titles[index]]))
+    const albumNames = new Map(named.slice(albums.length).map((media, index) => [mediaID(media), titles[named.length + index]]))
+    const byTitle = (a: Media, b: Media) => this.compareTitles(names.get(mediaID(a))!, names.get(mediaID(b))!)
+      || lexical(a.item.ratingKey!, b.item.ratingKey!)
+    albums.sort((a, b) => this.names.compare(albumArtist(a.item) ?? '', albumArtist(b.item) ?? '')
+      || number(b.item.year) - number(a.item.year)).sort(byTitle)
+    tracks.sort(byTitle)
+    artists.sort((a, b) => this.names.compare(a.item.title ?? '', b.item.title ?? '')
+      || lexical(a.item.ratingKey!, b.item.ratingKey!))
+    const trackInput = (media: Media) => swiftTrack(media, names.get(mediaID(media))!, albumNames.get(mediaID(media))!)
+    const projection = this.rules<Projection>({ project: {
+      sourceKeys, settings,
+      albums: albums.map(media => ({
+        ...swiftMedia(media), title: names.get(mediaID(media)), artistName: albumArtist(media.item),
+        albumArtist: albumArtist(media.item), artistRatingKey: media.item.parentRatingKey,
+        year: media.item.year, trackCount: number(media.item.leafCount),
+      })),
+      artists: artists.map(media => ({ ...swiftMedia(media), name: media.item.title ?? '' })),
+      tracks: tracks.map(trackInput),
+      genres: allGenres.map(media => ({ ...swiftMedia(media), title: media.item.title })),
+      playlistTracks: [...extra.values()].map(trackInput),
+      playlists: [...playlistMedia.values()].map(media => ({ ...swiftMedia(media), title: media.item.title ?? '' })),
+    } })
+    this.rating = { favorite: projection.trackRating, clear: projection.noRating }
+    this.folded = projection.folded
+    const favorites = new Set(projection.favorites)
+    const artistIDs = new Map(projection.artists.flatMap(group => group.copies.map(copy => [copy, group.id])))
+    const albumIDs = new Map(projection.albums.flatMap(group => group.copies.map(copy => [copy, group.id])))
+    const artistID = (media: Media, key?: string) => key ? artistIDs.get(scope(media.source, key)) : undefined
+    const albumRow = (id: string, media: Media, group?: AlbumGroup): AlbumRow => {
+      const art = group ? this.media.get(group.art)! : media
+      return {
+        id, title: names.get(mediaID(media))!, artist: albumArtist(media.item),
+        artistID: artistID(media, media.item.parentRatingKey), year: group?.year ?? media.item.year,
+        genres: genres(media.item), artwork: artwork(art, art.item.thumb ?? art.item.art),
+        trackCount: number(media.item.leafCount), favorite: (group?.copies ?? [id]).some(copy => favorites.has(copy)),
+        addedAt: group?.addedAt ?? media.item.addedAt,
+      }
+    }
+    const playableCopies = projection.playbackCopies ?? projection.tracks
+    for (const group of playableCopies) {
+      for (const id of group) this.playableTrackIDs.set(id, group)
+    }
+    for (const group of projection.mutationCopies ?? playableCopies) {
+      for (const id of group) this.ratingTrackIDs.set(id, group)
+    }
+    for (const media of [...tracks, ...extra.values()]) {
+      const id = mediaID(media)
+      const { item } = media
+      const copies = this.playableTrackIDs.get(id) ?? [id]
+      const available = copies.some(copy => reachable.has(this.media.get(copy)!.serverID))
+      this.exactTracks.set(id, {
+        id, title: names.get(id)!, artist: trackArtist(item), artistID: artistID(media, item.grandparentRatingKey),
+        album: albumNames.get(id), albumID: item.parentRatingKey ? albumIDs.get(scope(media.source, item.parentRatingKey)) : undefined,
+        artwork: artwork(media, item.thumb ?? item.parentThumb ?? item.grandparentThumb),
+        discNumber: number(item.parentIndex, 1), trackNumber: number(item.index), durationSeconds: number(item.duration) / 1000,
+        favorite: copies.some(copy => favorites.has(copy)), playCount: number(item.viewCount), addedAt: item.addedAt,
+        unplayableReason: available ? undefined : 'Connect to this track’s Plex server to play it.',
+      })
+    }
+    const albumsByArtist = new Map<string, AlbumRow[]>()
+    this.albumRows = projection.albums.map(group => {
+      const album = albumRow(group.id, this.media.get(group.copies[0])!, group)
+      this.albumCopies.set(group.id, group.copies)
+      const artistGroups = new Set(group.copies.map(copy => {
+        const media = this.media.get(copy)!
+        return artistID(media, media.item.parentRatingKey)
+      }))
+      for (const id of artistGroups) {
+        if (!id) continue
+        const rows = albumsByArtist.get(id) ?? []
+        rows.push(album)
+        albumsByArtist.set(id, rows)
+      }
+      this.genresByAlbum.set(group.id, group.genres)
+      this.albumPages.set(group.id, { album, tracks: group.tracks.map(id => this.exactTracks.get(id)!) })
+      return album
+    }).sort((a, b) => this.compareTitles(a.title, b.title))
+    this.trackRows = projection.tracks.map(copies => this.exactTracks.get(copies[0])!)
+      .sort((a, b) => this.compareTitles(a.title, b.title))
+    const popularByArtist = new Map<string, TrackRow[]>()
+    for (const track of this.trackRows) {
+      if (!track.artistID || track.playCount <= 0) continue
+      const rows = popularByArtist.get(track.artistID) ?? []
+      rows.push(track)
+      popularByArtist.set(track.artistID, rows)
+    }
+    const artistRow = (id: string, media: Media, name: string): ArtistRow => ({
+      id, name, artwork: artwork(media, media.item.thumb ?? media.item.art), albumCount: albumsByArtist.get(id)?.length ?? 0,
+    })
+    this.artistRows = projection.artists.map(group => {
+      const artist = artistRow(group.id, this.media.get(group.art)!, group.name)
+      this.artistCopies.set(group.id, group.copies)
+      this.artistPages.set(group.id, {
+        artist, albums: albumsByArtist.get(group.id) ?? [],
+        popular: (popularByArtist.get(group.id) ?? []).sort((a, b) => b.playCount - a.playCount).slice(0, 10),
+      })
+      return artist
+    }).sort((a, b) => this.compareTitles(a.name, b.name))
+    const genreCounts = new Map<string, number>()
+    for (const keys of this.genresByAlbum.values()) {
+      for (const key of new Set(keys)) genreCounts.set(key, (genreCounts.get(key) ?? 0) + 1)
+    }
+    this.genreRows = projection.genres.map(({ id, name, key }) => {
+      this.genreKeys.set(id, key)
+      return { id, name, albumCount: genreCounts.get(key) ?? 0 }
+    }).sort((a, b) => this.compareTitles(a.name, b.name))
+    const visiblePlaylistTracks = new Set([...projection.playlistTracks, ...this.playableTrackIDs.keys()])
+    this.playlistRows = projection.playlists.map(id => {
+      const media = playlistMedia.get(id)!
+      const entries = playlistEntries.get(id)!.filter(entry => visiblePlaylistTracks.has(entry.track))
+        .map(entry => ({ entryID: entry.id, track: this.exactTracks.get(entry.track)! }))
+      const playlist: PlaylistPage['playlist'] = {
+        id, title: media.item.title ?? '', kind: media.item.smart ? 'smart' : 'plex', canEdit: false,
+        trackCount: entries.length, durationSeconds: entries.reduce((sum, entry) => sum + entry.track.durationSeconds, 0),
+        artwork: artwork(media, media.item.composite ?? media.item.thumb) ?? entries[0]?.track.artwork,
+      }
+      this.playlistPages.set(id, { playlist, entries })
+      return playlist
+    }).sort((a, b) => this.compareTitles(a.title, b.title))
+    this.hiddenItems = {
+      albums: projection.hiddenAlbums.map(id => albumRow(id, this.media.get(id)!))
+        .sort((a, b) => this.compareTitles(a.title, b.title)),
+      artists: projection.hiddenArtists.map(id => artistRow(id, this.media.get(id)!, this.media.get(id)!.item.title ?? ''))
+        .sort((a, b) => this.compareTitles(a.name, b.name)),
+      tracks: projection.hiddenTracks.map(id => this.exactTracks.get(id)!)
+        .sort((a, b) => this.compareTitles(a.title, b.title)),
+      playlists: [],
+    }
+  }
+
+  private compareTitles(a: string, b: string) {
+    return this.titles.compare(a.replace(/^(the|a|an) /i, ''), b.replace(/^(the|a|an) /i, ''))
+  }
+
+  albums(query: ListQuery<AlbumSort>) {
+    const genre = query.genre ? this.genreKeys.get(query.genre) ?? this.rules<string>({ fold: query.genre }) : undefined
+    const rows = this.albumRows.filter(album => (!query.favoritesOnly || album.favorite)
+      && (!genre || this.genresByAlbum.get(album.id)?.includes(genre)))
+    const sort = query.sort
+    if (sort === 'artist') rows.sort((a, b) => this.compareTitles(a.artist ?? '', b.artist ?? ''))
+    if (sort === 'year') rows.sort((a, b) => (a.year ?? 0) - (b.year ?? 0))
+    if (sort === 'added') rows.sort((a, b) => (a.addedAt ?? 0) - (b.addedAt ?? 0))
+    return query.descending ? rows.reverse() : rows
+  }
+
+  tracks(query: ListQuery<TrackSort>) {
+    const genre = query.genre ? this.genreKeys.get(query.genre) ?? this.rules<string>({ fold: query.genre }) : undefined
+    const rows = this.trackRows.filter(track => (!query.favoritesOnly || track.favorite)
+      && (!genre || (track.albumID && this.genresByAlbum.get(track.albumID)?.includes(genre))))
+    const sort = query.sort
+    if (sort === 'artist' || sort === 'album') rows.sort((a, b) => this.compareTitles(a[sort] ?? '', b[sort] ?? ''))
+    if (sort === 'plays') rows.sort((a, b) => a.playCount - b.playCount)
+    if (sort === 'added') rows.sort((a, b) => (a.addedAt ?? 0) - (b.addedAt ?? 0))
+    return query.descending ? rows.reverse() : rows
+  }
+
+  album(id: string) { return this.albumPages.get(id) }
+  artist(id: string) { return this.artistPages.get(id) }
+  playlist(id: string) { return this.playlistPages.get(id) }
+  hidden() {
+    const { artists, albums, tracks } = this.hiddenItems
+    return { artists, albums, tracks }
+  }
+  track(id: string) { return this.exactTracks.get(id) }
+  canPlay(id: string) { return this.playableTrackIDs.has(id) }
+  copies(id: string, mode: 'play' | 'rate' | 'artist' | 'album') {
+    const ids = { play: this.playableTrackIDs, rate: this.ratingTrackIDs, artist: this.artistCopies, album: this.albumCopies }
+    return (ids[mode].get(id) ?? [id]).flatMap(copy => {
+      const media = this.media.get(copy)
+      return media ? [media] : []
+    })
+  }
+
+  search(text: string): SearchResults {
+    const query = this.rules<string>({ fold: text })
+    const matches = <T extends { id: string }>(rows: T[]) =>
+      query ? rows.filter(row => this.folded[row.id]?.includes(query)) : []
+    return {
+      artists: matches(this.artistRows), albums: matches(this.albumRows),
+      tracks: matches(this.trackRows), playlists: matches(this.playlistRows),
+    }
+  }
+}
+
+function lexical(a: string, b: string) {
+  return Number(a > b) - Number(a < b)
+}

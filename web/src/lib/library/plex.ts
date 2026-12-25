@@ -1,0 +1,394 @@
+export interface PlexItem {
+  key: string
+  ratingKey?: string
+  title?: string
+  type?: string
+  parentTitle?: string
+  grandparentTitle?: string
+  originalTitle?: string
+  parentRatingKey?: string
+  grandparentRatingKey?: string
+  librarySectionID?: number
+  year?: number
+  leafCount?: number
+  userRating?: number
+  duration?: number
+  index?: number
+  parentIndex?: number
+  viewCount?: number
+  addedAt?: number
+  thumb?: string
+  parentThumb?: string
+  grandparentThumb?: string
+  art?: string
+  summary?: string
+  composite?: string
+  smart?: boolean
+  playlistType?: string
+  playlistItemID?: string | number
+  Genre?: { tag: string }[]
+  Media?: { container?: string; Part?: { key?: string; file?: string; Stream?: PlexStream[] }[] }[]
+}
+
+interface PlexStream {
+  key?: string
+  streamType: number
+  format?: string
+  provider?: string
+  selected?: boolean
+}
+
+interface MediaContainer {
+  size: number
+  totalSize?: number
+  offset?: number
+  Metadata?: PlexItem[]
+  Directory?: PlexItem[]
+}
+
+export interface Connection {
+  uri: string
+  local: boolean
+  relay?: boolean
+}
+
+export interface Resource {
+  name: string
+  clientIdentifier: string
+  provides: string
+  accessToken?: string
+  connections: Connection[]
+}
+
+export interface Account {
+  id: string
+  name: string
+}
+
+interface Pin {
+  id: number
+  code: string
+  expiresAt?: string
+  authToken?: string
+}
+
+export const product = 'Ensemble'
+export const identifier = 'com.plexapp.plugins.library'
+const plexTV = 'https://plex.tv'
+const pageSize = 500
+const serverUnavailable = 'This Plex server can’t be reached.'
+
+export class LibraryError extends Error {}
+
+export class PlexError extends LibraryError {
+  readonly status: number
+
+  constructor(status: number) {
+    super(status === 401 || status === 403 ? 'Plex denied access.' : 'Plex couldn’t complete the request.')
+    this.status = status
+  }
+}
+
+export function safeLabel(value: string | undefined, fallback: string) {
+  const label = value?.trim()
+  return label && !/[@:/]|(?:\d{1,3}\.){3}\d{1,3}|\b[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b/i.test(label)
+    ? label : fallback
+}
+
+export function serverPath(path: string | undefined): path is string {
+  return !!path && /^\/(?!\/)[^\\\u0000-\u0020]*$/.test(path)
+}
+
+export function secureOrigin(uri: string): string | undefined {
+  try {
+    const url = new URL(uri)
+    if (url.protocol === 'https:' && url.hostname.endsWith('.plex.direct') && !url.username && !url.password) {
+      return url.origin
+    }
+  } catch {
+    return undefined
+  }
+}
+
+export async function selectAddress(
+  connections: Connection[],
+  probe: (origin: string, signal: AbortSignal) => Promise<void>,
+  graceMs = 350,
+): Promise<string> {
+  const ranked = new Map<string, number>()
+  for (const connection of connections) {
+    const origin = secureOrigin(connection.uri)
+    if (!origin) continue
+    const rank = connection.relay ? 2 : connection.local ? 0 : 1
+    ranked.set(origin, Math.min(rank, ranked.get(origin) ?? rank))
+  }
+  if (!ranked.size) throw new LibraryError(serverUnavailable)
+
+  const controller = new AbortController()
+  try {
+    return await new Promise<string>((resolve, reject) => {
+      let remaining = ranked.size
+      let best: { origin: string; rank: number } | undefined
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const pending = [...ranked.values()]
+      const finish = () => {
+        clearTimeout(timer)
+        if (best) resolve(best.origin)
+        else reject(new LibraryError(serverUnavailable))
+      }
+      for (const [origin, rank] of ranked) {
+        void Promise.resolve().then(() => probe(origin, controller.signal)).then(() => {
+          if (!best || rank < best.rank) best = { origin, rank }
+          timer ??= setTimeout(finish, graceMs)
+        }, () => {}).finally(() => {
+          pending.splice(pending.indexOf(rank), 1)
+          if (--remaining === 0 || (best && pending.every(rank => rank >= best!.rank))) finish()
+        })
+      }
+    })
+  } finally {
+    controller.abort()
+  }
+}
+
+export class PlexAccount {
+  readonly clientID: string
+
+  constructor(clientID: string) {
+    this.clientID = clientID
+  }
+
+  headers(token?: string, accept = 'application/json') {
+    return {
+      Accept: accept,
+      'X-Plex-Client-Identifier': this.clientID,
+      'X-Plex-Product': product,
+      'X-Plex-Version': '1.0',
+      'X-Plex-Platform': 'Web',
+      'X-Plex-Device': 'Browser',
+      'X-Plex-Device-Name': product,
+      ...(token ? { 'X-Plex-Token': token } : {}),
+    }
+  }
+
+  async send(url: URL, token?: string, options: RequestInit = {}) {
+    const { headers, signal, ...init } = options
+    let response: Response
+    try {
+      response = await fetch(url, {
+        ...init, headers: { ...this.headers(token), ...headers },
+        redirect: 'error', referrerPolicy: 'no-referrer', credentials: 'omit', cache: 'no-store',
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
+      })
+    } catch {
+      throw new PlexError(0)
+    }
+    if (!response.ok) throw new PlexError(response.status)
+    return response
+  }
+
+  private async accountRequest<T>(path: string, token?: string, options?: RequestInit): Promise<T> {
+    return (await this.send(new URL(path, plexTV), token, options)).json()
+  }
+
+  async openPin() {
+    const pin = await this.accountRequest<Pin>('/api/v2/pins', undefined, {
+      method: 'POST', body: new URLSearchParams({ strong: 'true' }),
+      headers: { 'X-Plex-Provides': 'controller' },
+    })
+    if (!Number.isSafeInteger(pin.id) || !pin.code) throw new Error('Plex couldn’t start sign-in.')
+    const query = new URLSearchParams({ clientID: this.clientID, code: pin.code, 'context[device][product]': product })
+    return { pin, link: 'https://app.plex.tv/auth#?' + query }
+  }
+
+  async finishPin(pin: Pin, signal: AbortSignal) {
+    const expires = Math.min(Date.parse(pin.expiresAt ?? '') || Infinity, Date.now() + 300_000)
+    while (!signal.aborted && Date.now() < expires) {
+      const reply = await this.accountRequest<Pin>(`/api/v2/pins/${pin.id}`, undefined, { signal })
+      if (reply.authToken) return reply.authToken
+      await new Promise(resolve => setTimeout(resolve, 1500))
+    }
+    throw new Error(signal.aborted ? 'Plex sign-in was canceled.' : 'Plex sign-in expired. Start again.')
+  }
+
+  async identify(token: string, signal?: AbortSignal): Promise<Account> {
+    const user = await this.accountRequest<{ uuid: string; username?: string; title?: string }>('/api/v2/user', token, { signal })
+    if (!validScope(user.uuid)) throw new Error('Plex couldn’t identify this account.')
+    return { id: user.uuid, name: safeLabel(user.title, safeLabel(user.username, 'Plex Account')) }
+  }
+
+  async servers(token: string, signal: AbortSignal) {
+    const resources = await this.accountRequest<Resource[]>(
+      '/api/v2/resources?includeHttps=1&includeRelay=1&includeIPv6=1', token, { signal },
+    )
+    if (!Array.isArray(resources)) throw new Error('Plex couldn’t list servers.')
+    const servers = resources.filter(resource => typeof resource?.provides === 'string'
+      && resource.provides.split(',').includes('server') && validScope(resource.clientIdentifier)
+      && Array.isArray(resource.connections))
+    return servers.map(server => new PlexServer(this, server, server.accessToken || token, signal))
+  }
+}
+
+export const validScope = (value: unknown): value is string => typeof value === 'string' && /^[\w-]+$/.test(value)
+export const itemID = (item: PlexItem) => typeof item.ratingKey === 'string' && item.ratingKey.trim() === item.ratingKey
+  ? item.ratingKey : undefined
+export const itemPath = (item: PlexItem) => serverPath(item.key) ? item.key : undefined
+
+export class PlexServer {
+  origin?: string
+  onAddress?: (origin?: string) => void
+  private pending?: Promise<string>
+
+  private readonly client: PlexAccount
+  readonly resource: Resource
+  private readonly token: string
+  private readonly signal: AbortSignal
+
+  constructor(client: PlexAccount, resource: Resource, token: string, signal: AbortSignal) {
+    this.client = client
+    this.resource = resource
+    this.token = token
+    this.signal = signal
+  }
+
+  get id() { return this.resource.clientIdentifier }
+  get name() { return safeLabel(this.resource.name, 'Plex Server') }
+
+  disconnect() {
+    this.origin = undefined
+    this.pending = undefined
+    this.onAddress?.()
+  }
+
+  connect(exclude?: string) {
+    if (this.origin) return Promise.resolve(this.origin)
+    if (this.pending) return this.pending
+    const connections = this.resource.connections.filter(connection => secureOrigin(connection?.uri) !== exclude)
+    const pending = selectAddress(connections, async (origin, signal) => {
+      const response = await this.client.send(new URL('/library/sections', origin), this.token,
+        { signal: AbortSignal.any([this.signal, signal]) })
+      whole(unpack(await response.json()))
+    }).then(origin => {
+      if (this.pending === pending) {
+        this.origin = origin
+        this.onAddress?.(origin)
+      }
+      return origin
+    }).finally(() => {
+      if (this.pending === pending) this.pending = undefined
+    })
+    this.pending = pending
+    return pending
+  }
+
+  async request(path: string, query: Record<string, string> = {}, options: { method?: string; accept?: string; retry?: boolean } = {}) {
+    if (!serverPath(path)) throw new Error('Plex returned an invalid media path.')
+    const send = (origin: string) => {
+      const url = new URL(path, origin)
+      for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value)
+      return this.client.send(url, this.token, {
+        signal: this.signal, method: options.method, headers: { Accept: options.accept ?? 'application/json' },
+      })
+    }
+    const origin = await this.connect()
+    try {
+      return await send(origin)
+    } catch (error) {
+      if (this.signal.aborted || !(error instanceof PlexError)
+        || (error.status > 0 && error.status < 500 && error.status !== 401 && error.status !== 403)) throw error
+      if (this.origin === origin) this.disconnect()
+      if (options.retry === false) throw error
+      const replacement = await this.connect(origin).catch(() => {
+        if (this.signal.aborted) throw error
+        return this.connect()
+      })
+      return send(replacement)
+    }
+  }
+
+  async container(path: string, query?: Record<string, string>) {
+    return unpack(await (await this.request(path, query)).json())
+  }
+
+  url(origin: string, path: string, query: Record<string, string> = {}) {
+    if (!serverPath(path) || !this.resource.connections.some(connection => secureOrigin(connection?.uri) === origin)) {
+      throw new Error('Plex returned an invalid media path.')
+    }
+    const url = new URL(path, origin)
+    for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value)
+    url.searchParams.set('X-Plex-Token', this.token)
+    url.searchParams.set('X-Plex-Client-Identifier', this.client.clientID)
+    return url.toString()
+  }
+
+  async stream(item: PlexItem) {
+    const origin = await this.connect()
+    const part = item.Media?.[0]?.Part?.[0]
+    const direct = serverPath(part?.key) && part.key.startsWith('/library/parts/')
+      ? { url: this.url(origin, part.key), contentType: contentType(item.Media?.[0]?.container) } : undefined
+    const session = crypto.randomUUID()
+    const nativeURL = this.url(origin, '/music/:/transcode/universal/start.m3u8', {
+      path: '/library/metadata/' + encodeURIComponent(item.ratingKey!), protocol: 'hls',
+      mediaIndex: '0', partIndex: '0', offset: '0', directPlay: '0', directStream: '0', directStreamAudio: '0',
+      hasMDE: '1', musicBitrate: '192', audioBitrate: '192', session, transcodeSessionId: session,
+      'X-Plex-Session-Identifier': session, 'X-Plex-Product': product, 'X-Plex-Platform': 'Web',
+      'X-Plex-Device': 'Browser', 'X-Plex-Device-Name': product,
+      'X-Plex-Client-Profile-Extra': 'add-transcode-target(type=musicProfile&context=streaming&protocol=hls&container=mpegts&audioCodec=aac)',
+    })
+    const url = new URL(nativeURL)
+    url.searchParams.delete('X-Plex-Token')
+    return { direct, hls: { url: url.toString(), headers: { 'X-Plex-Token': this.token }, nativeURL } }
+  }
+}
+
+function contentType(container: string | undefined) {
+  const types: Record<string, string> = { mp3: 'audio/mpeg', flac: 'audio/flac', mp4: 'audio/mp4', m4a: 'audio/mp4',
+    wav: 'audio/wav', aac: 'audio/aac', ogg: 'audio/ogg', opus: 'audio/ogg' }
+  return container ? types[container] : undefined
+}
+
+function unpack(value: { MediaContainer?: MediaContainer }) {
+  const container = value?.MediaContainer
+  if (!container || !Number.isSafeInteger(container.size) || container.size < 0
+    || (container.Directory !== undefined && !Array.isArray(container.Directory))
+    || (container.Metadata !== undefined && !Array.isArray(container.Metadata))
+    || (container.Directory !== undefined && container.Metadata !== undefined)) {
+    throw new Error('Plex returned incomplete library data.')
+  }
+  return container
+}
+
+export function whole(page: MediaContainer) {
+  const items = page.Directory ?? page.Metadata ?? []
+  if (items.length !== page.size || (page.totalSize !== undefined && page.totalSize !== items.length)
+    || (page.offset !== undefined && page.offset !== 0)) throw new Error('Plex returned incomplete library data.')
+  return items
+}
+
+export async function completePages(
+  read: (query: Record<string, string>) => Promise<MediaContainer>,
+  identity: (item: PlexItem) => string | undefined,
+  expectedTotal?: number,
+): Promise<PlexItem[]> {
+  const items: PlexItem[] = []
+  const seen = new Set<string>()
+  let total = expectedTotal
+  do {
+    const page = await read({
+      'X-Plex-Container-Start': String(items.length), 'X-Plex-Container-Size': String(pageSize),
+    })
+    const batch = page.Metadata ?? page.Directory ?? []
+    if (page.size !== batch.length || !Number.isSafeInteger(page.totalSize)
+      || (total !== undefined && page.totalSize !== total)
+      || (page.offset ?? 0) !== items.length || items.length + batch.length > page.totalSize!
+      || (!batch.length && items.length !== page.totalSize)) throw new Error('Plex returned incomplete library data.')
+    total = page.totalSize!
+    for (const item of batch) {
+      const id = item && identity(item)
+      if (!id || seen.has(id)) throw new Error('Plex returned inconsistent library data.')
+      seen.add(id)
+      items.push(item)
+    }
+  } while (items.length < total)
+  return items
+}

@@ -1,0 +1,181 @@
+import { completePages, itemID, itemPath, whole } from './plex'
+import type { PlexItem, PlexServer } from './plex'
+
+export interface Section {
+  key: string
+  serverID: string
+  server: string
+  library: string
+  artists: PlexItem[]
+  albums: PlexItem[]
+  tracks: PlexItem[]
+  genres: PlexItem[]
+}
+
+export interface PlaylistData {
+  key: string
+  serverID: string
+  lists: { item: PlexItem; entries: PlexItem[] }[]
+}
+
+interface Stored {
+  id: string
+  account: string
+  section?: Section
+  playlists?: PlaylistData
+}
+
+const database = 'ensemble-library'
+const catalog = 'catalog'
+
+function success<T>(request: IDBRequest<T>) {
+  return new Promise<T>((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result)
+    request.onerror = () => reject(request.error)
+  })
+}
+
+export class CatalogCache {
+  private database?: Promise<IDBDatabase>
+
+  private open() {
+    return this.database ??= new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(database, 1)
+      request.onupgradeneeded = () => {
+        request.result.createObjectStore(catalog, { keyPath: 'id' }).createIndex('account', 'account')
+      }
+      request.onsuccess = () => {
+        const db = request.result
+        db.onversionchange = () => { db.close(); this.database = undefined }
+        resolve(db)
+      }
+      request.onerror = () => reject(request.error)
+      request.onblocked = () => reject(new Error('Library storage is busy.'))
+    })
+  }
+
+  async read(account: string): Promise<Stored[]> {
+    try {
+      const db = await this.open()
+      return await success(db.transaction(catalog).objectStore(catalog).index('account').getAll(account))
+    } catch {
+      return []
+    }
+  }
+
+  async write(account: string, value: { section: Section } | { playlists: PlaylistData }) {
+    const key = 'section' in value ? value.section.key : value.playlists.key
+    try {
+      const db = await this.open()
+      await this.transaction(db, store => store.put({ ...value, account, id: key }))
+    } catch {
+      this.database = undefined
+    }
+  }
+
+  async clear(account: string) {
+    try {
+      const db = await this.open()
+      await this.transaction(db, store => {
+        const cursor = store.index('account').openKeyCursor(account)
+        cursor.onsuccess = () => {
+          if (!cursor.result) return
+          store.delete(cursor.result.primaryKey)
+          cursor.result.continue()
+        }
+      })
+    } catch {
+      this.database = undefined
+    }
+  }
+
+  private transaction(db: IDBDatabase, write: (store: IDBObjectStore) => void) {
+    return new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction(catalog, 'readwrite')
+      transaction.oncomplete = () => resolve()
+      transaction.onabort = () => reject(transaction.error)
+      write(transaction.objectStore(catalog))
+    })
+  }
+}
+
+const optionalText = (value: unknown) => value == null || typeof value === 'string'
+const optionalNumber = (value: unknown) => value == null || (typeof value === 'number' && Number.isFinite(value)
+  && value >= -2147483648 && value <= 2147483647)
+
+function validMetadata(item: PlexItem) {
+  if (!itemPath(item) || ![
+    item.title, item.parentTitle, item.grandparentTitle, item.originalTitle, item.parentRatingKey, item.grandparentRatingKey,
+    item.thumb, item.parentThumb, item.grandparentThumb, item.art, item.composite,
+  ].every(optionalText) || ![
+    item.year, item.leafCount, item.userRating, item.duration, item.index, item.parentIndex, item.viewCount, item.addedAt,
+  ].every(optionalNumber) || (item.year != null && !Number.isInteger(item.year))) return
+  if (item.Genre != null && (!Array.isArray(item.Genre) || !item.Genre.every(genre => typeof genre?.tag === 'string'))) return
+  if (item.Media != null && (!Array.isArray(item.Media) || !item.Media.every(media => media
+    && (media.Part == null || (Array.isArray(media.Part)
+      && media.Part.every(part => part && optionalText(part.file) && optionalText(part.key))))))) return
+  return itemID(item)
+}
+
+const genreID = (item: PlexItem) => typeof item.title === 'string' && item.title.trim()
+  && typeof item.key === 'string' && item.key.trim() === item.key ? item.key : undefined
+
+export function validSection(section: Section) {
+  return typeof section.key === 'string' && typeof section.serverID === 'string' && typeof section.server === 'string'
+    && typeof section.library === 'string'
+    && [section.artists, section.albums, section.tracks].every(items =>
+      Array.isArray(items) && items.every(item => item && validMetadata(item)))
+    && Array.isArray(section.genres) && section.genres.every(item => item && genreID(item))
+}
+
+export function validPlaylists(data: PlaylistData) {
+  return typeof data.key === 'string' && typeof data.serverID === 'string' && Array.isArray(data.lists)
+    && data.lists.every(list => list?.item && validMetadata(list.item)
+      && Array.isArray(list.entries) && list.entries.every(item => item && validMetadata(item)))
+}
+
+export async function replaceSection(
+  server: PlexServer,
+  source: Pick<Section, 'key' | 'serverID' | 'server' | 'library'>,
+  sectionID: string,
+  commit: (section: Section) => Promise<void>,
+) {
+  const base = '/library/sections/' + encodeURIComponent(sectionID)
+  const types = { '8': 'artist', '9': 'album', '10': 'track' } as const
+  const media = (type: keyof typeof types) => completePages(params => server.container(base + '/all', {
+    ...params, type, ...(type === '8' ? {} : { includeMedia: '1', includeElements: 'Media' }),
+  }), item => {
+    if ((item.type && item.type !== types[type]) || (type === '8' && typeof item.title !== 'string')) return
+    return validMetadata(item)
+  })
+  const [artists, albums, tracks, genres] = await Promise.all([
+    media('8'), media('9'), media('10'), completePages(params => server.container(base + '/genre', params), genreID),
+  ])
+  await commit({ ...source, artists, albums, tracks, genres })
+}
+
+export async function loadPlaylists(server: PlexServer, key: string): Promise<PlaylistData> {
+  const playlists = whole(await server.container('/playlists', { playlistType: 'audio' }))
+  const ids = new Set<string>()
+  const lists: PlaylistData['lists'] = []
+  for (const item of playlists) {
+    const id = item && validMetadata(item)
+    if (!id || typeof item.title !== 'string' || ids.has(id)) throw new Error('Plex returned inconsistent playlists.')
+    ids.add(id)
+    if (item.playlistType && item.playlistType !== 'audio') continue
+    const entries = whole(await server.container(`/playlists/${encodeURIComponent(id)}/items`))
+    const entryIDs = new Set<string>()
+    for (const entry of entries) {
+      const entryID = entry?.playlistItemID == null ? undefined : String(entry.playlistItemID)
+      if (!entry || !validMetadata(entry) || (entryID && entryIDs.has(entryID))) {
+        throw new Error('Plex returned incomplete playlist items.')
+      }
+      if (entryID) entryIDs.add(entryID)
+    }
+    if (typeof item.leafCount === 'number' && item.leafCount !== entries.length) {
+      throw new Error('Plex returned incomplete playlist items.')
+    }
+    lists.push({ item, entries })
+  }
+  return { key, serverID: server.id, lists }
+}

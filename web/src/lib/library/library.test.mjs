@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+import test from 'node:test'
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === './plex' && context.parentURL?.endsWith('/library/cache.ts')) {
+      return nextResolve('./plex.ts', context)
+    }
+    return nextResolve(specifier, context)
+  },
+})
+
+const { replaceSection } = await import('./cache.ts')
+const { selectAddress } = await import('./plex.ts')
+
+test('a truncated track page leaves the entire previous section in the cache', async () => {
+  const source = { key: 'plex:account:server:1', serverID: 'server', server: 'Music', library: 'Library' }
+  const old = { ...source, artists: [], albums: [], tracks: [{ key: '/library/metadata/3', ratingKey: '3' }], genres: [] }
+  const cache = new Map([[source.key, old]])
+  let incomplete = true
+  const server = {
+    async container(path, query) {
+      if (query.type !== '10') return { offset: 0, size: 0, totalSize: 0 }
+      const offset = Number(query['X-Plex-Container-Start'])
+      if (offset === 0) return {
+        offset, size: 1, totalSize: 2, Metadata: [{ key: '/library/metadata/4', ratingKey: '4' }],
+      }
+      return incomplete ? { offset, size: 0, totalSize: 2 } : {
+        offset, size: 1, totalSize: 2, Metadata: [{ key: '/library/metadata/5', ratingKey: '5' }],
+      }
+    },
+  }
+  const commit = async section => { cache.set(section.key, section) }
+  await assert.rejects(replaceSection(server, source, '1', commit), /incomplete/)
+  assert.equal(cache.get(source.key), old)
+  incomplete = false
+  await replaceSection(server, source, '1', commit)
+  assert.deepEqual(cache.get(source.key).tracks.map(track => track.ratingKey), ['4', '5'])
+})
+
+test('starts every eligible route together and prefers a better reply within the grace period', async () => {
+  const home = 'https://home.plex.direct'
+  const remote = 'https://remote.plex.direct'
+  const relay = 'https://relay.plex.direct'
+  const addresses = [
+    { uri: home, local: true }, { uri: remote, local: false }, { uri: relay, relay: true },
+    { uri: 'http://home.plex.direct', local: true }, { uri: 'https://remote.plex.direct.example', local: true },
+    { uri: 'https://name@home.plex.direct', local: true },
+  ]
+  const probes = new Map()
+  const chosen = selectAddress(addresses, origin => new Promise(resolve => probes.set(origin, resolve)), 100)
+  await Promise.resolve()
+  assert.deepEqual([...probes.keys()], [home, remote, relay])
+  probes.get(relay)()
+  probes.get(remote)()
+  probes.get(home)()
+  assert.equal(await chosen, home)
+})
+
+test('returns the responsive remote route after a short grace period and aborts the remaining probe', async () => {
+  const home = 'https://home.plex.direct'
+  const remote = 'https://remote.plex.direct'
+  let canceled = false
+  const chosen = await selectAddress([{ uri: home, local: true }, { uri: remote, local: false }], (origin, signal) => {
+    if (origin === remote) return Promise.resolve()
+    return new Promise((_, reject) => {
+      signal.addEventListener('abort', () => { canceled = true; reject(signal.reason) }, { once: true })
+    })
+  }, 5)
+  assert.equal(chosen, remote)
+  assert.equal(canceled, true)
+})

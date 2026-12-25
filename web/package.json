@@ -5,8 +5,8 @@
   "scripts": {
     "dev": "vite --host localhost --port 4173 --strictPort",
     "build": "svelte-check --tsconfig ./tsconfig.json && vite build",
-    "test": "node --test 'src/**/*.test.mjs'",
-    "preview": "vite preview --host localhost --port 4173 --strictPort"
+    "preview": "vite preview --host localhost --port 4173 --strictPort",
+    "test": "node --test 'src/**/*.test.mjs'"
   },
   "dependencies": {
     "@bjorn3/browser_wasi_shim": "0.4.2",
