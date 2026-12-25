@@ -34,7 +34,7 @@ const initial: LibraryState = { phase: 'opening', sources: [], revision: 0 }
 const isWholeByTitle = (query: ListQuery<AlbumSort | TrackSort>) =>
   query.sort === 'title' && !query.descending && !query.genre && !query.favoritesOnly
 
-class LibraryWorker {
+export class LibraryWorker {
   private session?: Session
   private lifetime = new AbortController()
   private generation = 0
@@ -613,43 +613,11 @@ const port = self as unknown as {
   onmessage: (event: MessageEvent) => void
 }
 const library = new LibraryWorker(event => port.postMessage(event))
-const operations = {
-  initialize: library.initialize.bind(library),
-  signIn: library.signIn.bind(library),
-  cancelSignIn: library.cancelSignIn.bind(library),
-  signOut: library.signOut.bind(library),
-  followSession: library.followSession.bind(library),
-  refresh: library.refresh.bind(library),
-  networkChanged: library.networkChanged.bind(library),
-  setSourceEnabled: library.setSourceEnabled.bind(library),
-  setHidden: library.setHidden.bind(library),
-  activateCloud: library.activateCloud.bind(library),
-  applyCloud: library.applyCloud.bind(library),
-  cloudSettings: library.cloudSettings.bind(library),
-  sharedSongs: library.sharedSongs.bind(library),
-  albums: library.albums.bind(library),
-  artists: library.artists.bind(library),
-  tracks: library.tracks.bind(library),
-  genres: library.genres.bind(library),
-  playlists: library.listPlaylists.bind(library),
-  hidden: library.hidden.bind(library),
-  search: library.search.bind(library),
-  album: library.album.bind(library),
-  artist: library.artist.bind(library),
-  playlist: library.playlist.bind(library),
-  lyrics: library.lyrics.bind(library),
-  setFavorite: library.setFavorite.bind(library),
-  playable: library.playable.bind(library),
-  report: library.report.bind(library),
-  scrobble: library.scrobble.bind(library),
-}
 
-export type Operations = typeof operations
-
-port.onmessage = async ({ data }: MessageEvent<{ id: number; method: keyof Operations; args: never[] }>) => {
+port.onmessage = async ({ data }: MessageEvent<{ id: number; method: keyof LibraryWorker; args: never[] }>) => {
   const { id, method, args } = data
   try {
-    const result = await (operations[method] as (...args: never[]) => unknown)(...args)
+    const result = await (library[method] as (...args: never[]) => unknown).apply(library, args)
     port.postMessage({ id, result })
   } catch (error) {
     const message = error instanceof LibraryError ? error.message : 'The library couldn’t complete this request.'

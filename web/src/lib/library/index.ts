@@ -1,6 +1,6 @@
 import type { LibraryState, PlexSignIn } from '../contract'
 import type { BrowserLibrary, LibraryPreferences } from './preferences'
-import type { Bootstrap, Operations, Session, WorkerEvent } from './worker'
+import type { Bootstrap, LibraryWorker, Session, WorkerEvent } from './worker'
 
 const storage = {
   client: 'ensemble.plex.client',
@@ -42,14 +42,14 @@ export function createLibrary(): BrowserLibrary {
   let sequence = 0
   let failed = false
 
-  function request<K extends keyof Operations>(method: K, ...args: Parameters<Operations[K]>) {
-    return new Promise<Awaited<ReturnType<Operations[K]>>>((resolve, reject) => {
+  function request<K extends keyof LibraryWorker>(method: K, ...args: Parameters<LibraryWorker[K]>) {
+    return new Promise<Awaited<ReturnType<LibraryWorker[K]>>>((resolve, reject) => {
       if (failed) {
         reject(new Error('The library worker stopped. Reload the page to try again.'))
         return
       }
       const id = ++sequence
-      replies.set(id, { resolve: value => resolve(value as Awaited<ReturnType<Operations[K]>>), reject })
+      replies.set(id, { resolve: value => resolve(value as Awaited<ReturnType<LibraryWorker[K]>>), reject })
       worker.postMessage({ id, method, args })
     })
   }
@@ -173,7 +173,7 @@ export function createLibrary(): BrowserLibrary {
     artists: () => request('artists'),
     tracks: query => request('tracks', query),
     genres: () => request('genres'),
-    playlists: () => request('playlists'),
+    playlists: () => request('listPlaylists'),
     hidden: () => request('hidden'),
     search: text => request('search', text),
     album: id => request('album', id),
