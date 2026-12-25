@@ -315,33 +315,22 @@ public final class OfflineDownloadTargetRepository: OfflineDownloadTargetReposit
     }
 
     public func replaceMemberships(targetKey: String, keyedReferences: [String: OfflineTrackReference]) async throws {
-        let trackReferences = keyedReferences
         try await coreDataStack.performBackgroundContext { context in
-            // Use merge-by-property policy to handle concurrent writes from
-            // different targets referencing the same CDTrack objects.
-            context.mergePolicy = NSMergeByPropertyObjectTrumpMergePolicy
-
             do {
                 try self.performReplaceMemberships(
                     targetKey: targetKey,
-                    trackReferences: trackReferences,
+                    trackReferences: keyedReferences,
                     context: context
                 )
             } catch let error as NSError where error.domain == NSCocoaErrorDomain
                 && (error.code == NSManagedObjectMergeError || error.code == NSManagedObjectConstraintMergeError) {
                 // Single retry on merge conflict
                 context.rollback()
-                do {
-                    try self.performReplaceMemberships(
-                        targetKey: targetKey,
-                        trackReferences: trackReferences,
-                        context: context
-                    )
-                } catch {
-                    throw error
-                }
-            } catch {
-                throw error
+                try self.performReplaceMemberships(
+                    targetKey: targetKey,
+                    trackReferences: keyedReferences,
+                    context: context
+                )
             }
         }
     }
