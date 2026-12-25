@@ -418,7 +418,6 @@ public final class HomeViewModel {
                     preservesAuthoritativeEmptySourceSnapshot: preservesAuthoritativeEmptySourceSnapshot,
                     hiddenMedia: hiddenMediaStore.snapshot
                 )))
-                EnsembleStartupTiming.logTTFMP(milestone: "Cached hubs visible (\(hubs.count) hubs)")
             } else {
                 appReadinessCoordinator?.updateCachedFeedReadiness(hasContent: false)
                 clearHubContentIfUnavailableSourcesAreSettled()

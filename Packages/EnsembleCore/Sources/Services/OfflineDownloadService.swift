@@ -1504,8 +1504,7 @@ public final class OfflineDownloadService {
                 // Claim a single pending download (atomic, sets status to .downloading)
                 retryDeadlines = retryDeadlines.filter { $0.value > Date() }
                 guard let nextDownload = try await downloadManager.fetchNextPendingDownload(excluding: Set(retryDeadlines.keys)) else {
-                    let pendingCount = (try? await downloadManager.countPendingDownloads()) ?? -1
-                    EnsembleLogger.debug("📥 Worker exit: no pending download (pendingCount=\(pendingCount), didProcess=\(didProcess))")
+                    EnsembleLogger.debug("📥 Worker exit: no pending download (didProcess=\(didProcess))")
                     return didProcess
                 }
 
@@ -1769,7 +1768,6 @@ public final class OfflineDownloadService {
     }
 
     private func reconcileCompletedDownloadArtifacts(_ snapshot: DownloadVerificationCache.Snapshot) async throws {
-        let startedAt = ProcessInfo.processInfo.systemUptime
         let completed = try await downloadManager.fetchCompletedDownloads()
         let candidates = completed.compactMap { download -> (DownloadTransferContext, String, DownloadFileStamp)? in
             guard let track = download.track, let source = track.sourceCompositeKey,
@@ -1797,9 +1795,6 @@ public final class OfflineDownloadService {
         for (ctx, filename, stamp) in candidates {
             await enqueueArtifactReconciliation(ctx: ctx, filename: filename, stamp: stamp)
         }
-        EnsembleLogger.debug(
-            "[Performance] downloadArtifactEnqueue completed=\(completed.count) candidates=\(candidates.count) elapsedMs=\(Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1_000))"
-        )
     }
 
     /// Scan all completed downloads for truncated audio files and mark them as failed.
@@ -1807,7 +1802,6 @@ public final class OfflineDownloadService {
     /// that passed the basic HTML/empty payload checks but have significantly shorter audio
     /// duration than expected (e.g. interrupted network transfer that closed cleanly).
     private func scanForTruncatedDownloads(_ snapshot: DownloadVerificationCache.Snapshot) async throws {
-        let startedAt = ProcessInfo.processInfo.systemUptime
         let completed = try await downloadManager.fetchCompletedDownloads()
         let candidates = completed.compactMap { download -> TruncationScanCandidate? in
             guard let filename = download.filePath, let stamp = snapshot.files[filename], let track = download.track,
@@ -1820,9 +1814,6 @@ public final class OfflineDownloadService {
         }
 
         let truncatedDownloads = await Self.findTruncatedDownloads(candidates, cache: verificationCache)
-        EnsembleLogger.debug(
-            "[Performance] downloadTruncationScan completed=\(completed.count) candidates=\(candidates.count) truncated=\(truncatedDownloads.count) elapsedMs=\(Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1_000))"
-        )
 
         for result in truncatedDownloads {
             EnsembleLogger.debug(
@@ -2134,27 +2125,19 @@ public final class OfflineDownloadService {
         }
 
         let runStartedAt = Date()
-        let startedAt = ProcessInfo.processInfo.systemUptime
         do {
             let snapshot = try await verificationCache.inspect()
             guard force || !snapshot.recentlyHealed else { return }
             try await downloadManager.repairDownloads(
                 files: snapshot.files, verified: snapshot.verified.mapValues(\.stamp))
-            let repairFinishedAt = ProcessInfo.processInfo.systemUptime
             try await scanForTruncatedDownloads(snapshot)
-            let scanFinishedAt = ProcessInfo.processInfo.systemUptime
             let removedCount = try await cleanupCoordinator.removeOrphanedCompletedDownloads()
-            let cleanupFinishedAt = ProcessInfo.processInfo.systemUptime
             try await reconcileCompletedDownloadArtifacts(snapshot)
             await verificationCache.finish(snapshot)
             lastHealingSummary = OfflineDownloadHealingSummary(
                 ranAt: runStartedAt,
                 orphanedCompletedDownloadsRemoved: removedCount,
                 errorDescription: nil
-            )
-            let finishedAt = ProcessInfo.processInfo.systemUptime
-            EnsembleLogger.debug(
-                "[Performance] downloadHealing repairMs=\(Int((repairFinishedAt - startedAt) * 1_000)) scanMs=\(Int((scanFinishedAt - repairFinishedAt) * 1_000)) cleanupMs=\(Int((cleanupFinishedAt - scanFinishedAt) * 1_000)) enqueueMs=\(Int((finishedAt - cleanupFinishedAt) * 1_000)) elapsedMs=\(Int((finishedAt - startedAt) * 1_000))"
             )
         } catch {
             lastHealingSummary = OfflineDownloadHealingSummary(

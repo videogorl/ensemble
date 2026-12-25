@@ -659,13 +659,9 @@ public final class LibraryViewModel {
             // Domain model structs (Artist, Album, Track, Genre) are value types
             // and safe to pass across threads.
             let contentChange = syncCoordinator.lastContentChange
-            let mappingStartedAt = ProcessInfo.processInfo.systemUptime
             let result = try await Self.fetchAndMapInBackground(
                 coreDataStack: Self.coreDataStack(for: libraryRepository),
                 sourceCompositeKeys: browseSourceKeys
-            )
-            EnsembleLogger.debug(
-                "[Performance] libraryMap generation=\(generation) artists=\(result.artists.count) albums=\(result.albums.count) tracks=\(result.tracks.count) genres=\(result.genres.count) elapsedMs=\(Int((ProcessInfo.processInfo.systemUptime - mappingStartedAt) * 1_000))"
             )
             guard generation == loadGeneration else { return }
 
@@ -934,7 +930,6 @@ public final class LibraryViewModel {
     
     /// Refresh from server (incremental sync) if online, otherwise load from cache
     public func refreshFromServer() async {
-        EnsembleLogger.debug("🔄 LibraryViewModel.refreshFromServer() called")
 
         if syncCoordinator.isOffline {
             EnsembleLogger.debug("📴 Offline - loading from cache only")

@@ -398,7 +398,7 @@ public final class SyncCoordinator {
                     if let lastSyncDate {
                         return await self.syncIncrementalSource(
                             registration, source: source, lastSyncDate: lastSyncDate,
-                            shouldSyncPlaylists: shouldSyncPlaylists, logTimings: false, cacheArtworkAfterSync: false,
+                            shouldSyncPlaylists: shouldSyncPlaylists, cacheArtworkAfterSync: false,
                             libraryCommitted: libraryCommitted, playlistsCommitted: playlistsCommitted
                         )
                     }
@@ -1781,17 +1781,11 @@ public final class SyncCoordinator {
     ///   - track: The track to stream
     ///   - quality: Streaming quality preference (default: original)
     public func getStreamURL(for track: Track, quality: StreamingQuality = .original) async throws -> StreamResolution {
-        EnsembleLogger.debug("🔍 Getting stream URL for track: \(track.title) [quality: \(quality.rawValue)]")
-        EnsembleLogger.debug("🔍 Track sourceKey: \(track.sourceCompositeKey ?? "nil")")
-        EnsembleLogger.debug("🔍 Track streamKey: \(track.streamKey ?? "nil")")
-        EnsembleLogger.debug("🔍 Available providers: \(syncProviders.keys.joined(separator: ", "))")
-
-        let (provider, resolution) = try await resolveTrackCapability(
+        let provider = try await resolveTrackCapability(
             for: track,
             capability: "streaming",
             as: MusicSourcePlaybackResolving.self
         )
-        logStreamProviderResolution(resolution)
         return try await provider.getStreamURL(
             for: track.id,
             trackStreamKey: track.streamKey,
@@ -1811,7 +1805,7 @@ public final class SyncCoordinator {
         startTime: TimeInterval = 0,
         forceTranscode: Bool = false
     ) async throws -> StreamDecision {
-        let (provider, _) = try await resolveTrackCapability(
+        let provider = try await resolveTrackCapability(
             for: track,
             capability: "streaming",
             as: MusicSourceTwoPhasePlaybackResolving.self
@@ -1831,7 +1825,7 @@ public final class SyncCoordinator {
     /// This is a lightweight operation (no network calls) using the canonical client's
     /// current endpoint and credentials.
     public func assembleStreamResolution(for track: Track, from decision: StreamDecision) async throws -> StreamResolution {
-        let (provider, _) = try await resolveTrackCapability(
+        let provider = try await resolveTrackCapability(
             for: track,
             capability: "streaming",
             as: MusicSourceTwoPhasePlaybackResolving.self
@@ -1843,7 +1837,7 @@ public final class SyncCoordinator {
     /// Routes through the provider's dedicated download path which avoids the unnecessary
     /// HTTP roundtrip that the streaming path requires for AVPlayer session warmup.
     public func getDownloadURL(for track: Track, quality: StreamingQuality = .original) async throws -> URL {
-        let (provider, _) = try await resolveTrackCapability(
+        let provider = try await resolveTrackCapability(
             for: track,
             capability: "downloads",
             as: MusicSourceTwoPhasePlaybackResolving.self
@@ -2526,7 +2520,7 @@ public final class SyncCoordinator {
         for track: Track,
         capability: String,
         as _: Capability.Type
-    ) async throws -> (Capability, SyncProviderResolver.ProviderResolution) {
+    ) async throws -> Capability {
         guard let sourceKey = resolvedTrackSourceCompositeKey(for: track) else {
             throw MusicSourceRoutingError.invalidSourceKey(track.sourceCompositeKey)
         }
@@ -2535,40 +2529,7 @@ public final class SyncCoordinator {
             name: capability,
             as: Capability.self
         )
-        let resolvedSourceKey = match.provider.sourceIdentifier.compositeKey
-        return (
-            match.capability,
-            SyncProviderResolver.ProviderResolution(
-                sourceKey: resolvedSourceKey,
-                provider: match.provider,
-                usedServerScope: resolvedSourceKey != sourceKey
-            )
-        )
-    }
-
-    private func logStreamProviderResolution(_ resolution: SyncProviderResolver.ProviderResolution) {
-        guard !resolution.usedServerScope else {
-            EnsembleLogger.debug("🔍 Using provider for server-scoped source")
-            return
-        }
-
-        guard let sourceKey = resolution.sourceKey else {
-            EnsembleLogger.debug("🔍 Using provider without source key")
-            return
-        }
-
-        guard let identity = MediaSourceIdentity.parse(sourceKey),
-              let libraryId = identity.libraryId else {
-            EnsembleLogger.debug("🔍 Using provider for sourceKey: \(sourceKey)")
-            return
-        }
-
-        if let account = accountManager.plexAccounts.first(where: { $0.id == identity.accountId }),
-           let server = account.servers.first(where: { $0.id == identity.serverId }) {
-            EnsembleLogger.debug("🔍 Using provider for server: \(server.name) (ID: \(identity.serverId), Library: \(libraryId))")
-        } else {
-            EnsembleLogger.debug("🔍 Using provider for sourceKey: \(sourceKey)")
-        }
+        return match.capability
     }
 
     /// Refresh playlists for a specific server after a mutation so CoreData stays in sync.
@@ -3468,7 +3429,6 @@ private extension SyncCoordinator {
                     source: source,
                     lastSyncDate: lastSyncDate,
                     shouldSyncPlaylists: shouldSyncPlaylists,
-                    logTimings: false,
                     cacheArtworkAfterSync: false
                 )
             }
@@ -3505,7 +3465,6 @@ private extension SyncCoordinator {
                 source: source,
                 lastSyncDate: lastSyncDate,
                 shouldSyncPlaylists: true,
-                logTimings: true,
                 cacheArtworkAfterSync: true
             )
         }
@@ -3815,7 +3774,6 @@ private extension SyncCoordinator {
         source: MusicSourceIdentifier,
         lastSyncDate: Date,
         shouldSyncPlaylists: Bool,
-        logTimings: Bool,
         cacheArtworkAfterSync: Bool,
         libraryCommitted: ((LibrarySyncResult) async -> Void)? = nil,
         playlistsCommitted: ((PlaylistSyncResult) async -> Void)? = nil
@@ -3826,7 +3784,6 @@ private extension SyncCoordinator {
         }
         defer { finishSourcePersistenceWork(sourceWork.lease) }
 
-        let overallStart = CFAbsoluteTimeGetCurrent()
         let currentConnectionState = sourceStatuses[source]?.connectionState ?? .unknown
         let previousStatus = sourceStatuses[source]
         var libraryResult: LibrarySyncResult?
@@ -3857,7 +3814,6 @@ private extension SyncCoordinator {
                 return staleSourceOutcome(for: source)
             }
 
-            let playlistPhaseStart = CFAbsoluteTimeGetCurrent()
             try RefreshExecution.checkCancellation()
             if let libraryResult { await libraryCommitted?(libraryResult) }
             try RefreshExecution.checkCancellation()
@@ -3871,12 +3827,6 @@ private extension SyncCoordinator {
             )
             guard isSourcePersistenceWorkCurrent(sourceWork, for: source) else {
                 return staleSourceOutcome(for: source)
-            }
-
-            if logTimings, playlistResult != nil {
-                EnsembleLogger.debug(
-                    "⏱️ SyncCoordinator: playlist phase took \(String(format: "%.2f", CFAbsoluteTimeGetCurrent() - playlistPhaseStart))s"
-                )
             }
 
             await processArtworkInvalidations()
@@ -3897,12 +3847,6 @@ private extension SyncCoordinator {
             if let playlistResult {
                 if let playlistsCommitted { await playlistsCommitted(playlistResult) }
                 else { notifyPlaylistRefreshCompleted(serverSourceKey: MediaSourceIdentity.serverSourceKey(for: source)) }
-            }
-
-            if logTimings {
-                EnsembleLogger.debug(
-                    "⏱️ SyncCoordinator: incremental sync total \(String(format: "%.2f", CFAbsoluteTimeGetCurrent() - overallStart))s for \(source.compositeKey)"
-                )
             }
 
             return await completeSourceSync(

@@ -121,10 +121,6 @@ public final class PlexWebSocketCoordinator {
     private var activeLibrarySyncs: [String: UUID] = [:]
     private var lastLibrarySyncCompletion: [String: Date] = [:]
 
-    // Debounce settings-changed events per server to coalesce rapid bursts
-    private let pendingSettingsUpdates = DebouncedTaskRegistry<String>()
-    private let settingsUpdateDebounce: TimeInterval = 5.0
-
     public init(
         accountManager: AccountManager,
         networkMonitor: NetworkMonitor,
@@ -182,7 +178,6 @@ public final class PlexWebSocketCoordinator {
         lastLibrarySyncCompletion.removeAll()
         pendingPlaylistUpdates.cancelAll()
         pendingDownloadCompletions.cancelAll()
-        pendingSettingsUpdates.cancelAll()
     }
 
     // MARK: - Connection Management
@@ -342,7 +337,6 @@ public final class PlexWebSocketCoordinator {
         lastLibrarySyncCompletion = lastLibrarySyncCompletion.filter { !$0.key.hasPrefix("\(serverKey):") }
         pendingPlaylistUpdates.cancel(key: serverKey)
         pendingDownloadCompletions.cancel(key: serverKey)
-        pendingSettingsUpdates.cancel(key: serverKey)
         serverScanProgress.removeValue(forKey: serverKey)
     }
 
@@ -434,8 +428,7 @@ public final class PlexWebSocketCoordinator {
             await onServerOffline?(serverKey)
 
         case .settingsUpdate:
-            // Server settings changed — debounce to coalesce rapid bursts (e.g. 5 events in 3s)
-            debouncedSettingsUpdate(serverKey: serverKey)
+            break
 
         case .connectionHealthy:
             // Reset health check TTL — no need to probe this server
@@ -495,14 +488,6 @@ public final class PlexWebSocketCoordinator {
             if let onPlaylistUpdate = self?.onPlaylistUpdate {
                 await onPlaylistUpdate(serverKey)
             }
-        }
-    }
-
-    /// Debounce settings-changed events to avoid processing rapid bursts.
-    /// Only logs once per server within the debounce window.
-    private func debouncedSettingsUpdate(serverKey: String) {
-        pendingSettingsUpdates.schedule(key: serverKey, delay: settingsUpdateDebounce) {
-            EnsembleLogger.debug("🔌 WebSocketCoordinator: Settings changed for \(serverKey) (debounced)")
         }
     }
 
