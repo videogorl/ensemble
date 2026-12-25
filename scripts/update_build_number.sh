@@ -29,9 +29,10 @@ else
   HHMM="$(TZ="$TZ_REGION" date +"%H%M")"
 
   # Extract digits only from commit hash (remove hex letters a-f), take first 4
-  COMMIT="$(git -C "$SRCROOT" rev-parse HEAD 2>/dev/null | tr -d 'a-f' | cut -c1-4 || echo "0000")"
+  COMMIT_SHA="$(git -C "$SRCROOT" rev-parse HEAD 2>/dev/null || true)"
+  COMMIT="$(printf '%s' "$COMMIT_SHA" | tr -d 'a-f' | cut -c1-4)"
 
-  BUILD_NUMBER="${DAY}${HHMM}.${COMMIT}"
+  BUILD_NUMBER="${DAY}${HHMM}.${COMMIT:-0000}"
   echo "$BUILD_NUMBER" > "$STAMP_FILE"
 fi
 

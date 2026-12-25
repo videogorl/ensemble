@@ -6,11 +6,13 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 PACKAGE_PATH="$REPO_ROOT/Packages/EnsembleCore"
 WARNING_BUDGET="${ENSEMBLE_CORE_WARNING_BUDGET:-0}"
 LOG_PATH="${TMPDIR:-/tmp}/ensemble-core-warning-budget.log"
+SCRATCH_PATH="$(mktemp -d "${TMPDIR:-/tmp}/ensemble-core-warnings.XXXXXX")"
+trap 'rm -rf "$SCRATCH_PATH"' EXIT
 
 cd "$REPO_ROOT"
 
 echo "[warnings] swift build --package-path $PACKAGE_PATH"
-swift build --package-path "$PACKAGE_PATH" 2>&1 | tee "$LOG_PATH"
+swift build --package-path "$PACKAGE_PATH" --scratch-path "$SCRATCH_PATH" 2>&1 | tee "$LOG_PATH"
 
 WARNING_COUNT="$(python3 - "$LOG_PATH" <<'PY'
 from pathlib import Path
