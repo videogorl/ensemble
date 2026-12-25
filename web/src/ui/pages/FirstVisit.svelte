@@ -23,9 +23,9 @@
       plexWindow?.location.replace(started.link)
       await started.finished
     } catch {
-      plexWindow?.close()
       if (!cancelled) problem = 'Signing in to Plex didn’t work. Try again.'
     } finally {
+      plexWindow?.close()
       signIn = undefined
       starting = false
     }
