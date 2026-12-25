@@ -302,7 +302,8 @@ transcoder to produce MP3 or AAC.
    settings conflict rules, then split the ranking in `MergedAssetResolver` from its fetching. The apps behave the same.
 2. **Shrink the download.** Done: 14.9 MB to 2.5 MB, with merge results unchanged (section 4.2). Left for the web app:
    - Text matching follows the device's language, which only matters for Turkish and Azeri. A browser has no such setting
-     in WebAssembly, so the web app must set `EnsembleText.$localeIdentifier` around every call into the rules.
+     in WebAssembly, so the web app must set `EnsembleText.$localeIdentifier` around every call into the rules,
+     including inside detached tasks, which do not inherit it.
    - Names sort with Apple's localized order in the apps and plain text order in WebAssembly. The web must sort what it
      shows with `Intl.Collator`.
    - `Track.platformUnplayableReason` chooses its platform with `#if os(tvOS)`. The web needs to pass in what it can play,

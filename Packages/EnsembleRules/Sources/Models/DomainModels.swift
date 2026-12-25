@@ -179,27 +179,10 @@ public struct Track: Identifiable, Hashable, Sendable, Codable {
         }
         let decodedPath = components.path
         let path = decodedPath.isEmpty ? rawPath : decodedPath
-        if path.hasPrefix("http://") || path.hasPrefix("https://") {
-            return URL(string: path)?.deletingPathExtension().lastPathComponent.nonEmpty
-        }
-        let absolutePath: String
-        if path.hasPrefix("/") {
-            absolutePath = path
-        } else {
-            var parts: [Substring] = []
-            for part in path.split(separator: "/") {
-                switch part {
-                case ".": break
-                case "..": if !parts.isEmpty { parts.removeLast() }
-                default: parts.append(part)
-                }
-            }
-            guard !parts.isEmpty else { return nil }
-            absolutePath = "/" + parts.joined(separator: "/")
-        }
+        guard let fileName = path.split(separator: "/").last, fileName != ".", fileName != ".." else { return nil }
         components.scheme = "file"
         components.host = ""
-        components.path = absolutePath
+        components.path = "/" + fileName
         return components.url?.deletingPathExtension().lastPathComponent.nonEmpty
     }
 }

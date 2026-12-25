@@ -17,8 +17,8 @@ public enum EnsembleText {
     }
 
     private static func isTurkic(_ localeIdentifier: String) -> Bool {
-        let language = localeIdentifier.prefix(while: { $0 != "-" && $0 != "_" && $0 != "@" }).lowercased()
-        return language == "tr" || language == "az"
+        let identifier = localeIdentifier.lowercased()
+        return identifier.hasPrefix("tr") || identifier.hasPrefix("az")
     }
 
     public static func folded(_ value: String) -> String {
