@@ -246,6 +246,10 @@ h1:focus {
   letter-spacing: -0.01em;
 }
 
+.section-title.first {
+  margin-top: 6px;
+}
+
 @media (hover: hover) {
   .icon-button:hover:not(:disabled) {
     background: var(--fill);

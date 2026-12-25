@@ -33,9 +33,3 @@
     <Message icon={Heart} title="No favorites yet" detail="Click the heart on a song to keep it here." />
   {/snippet}
 </Loadable>
-
-<style>
-  .first {
-    margin-top: 6px;
-  }
-</style>
