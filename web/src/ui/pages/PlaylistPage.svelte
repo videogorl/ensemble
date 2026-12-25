@@ -19,7 +19,6 @@
   const page = app.load((library) => library.playlist(id))
   let addingSongs = $state(false)
 
-  const isEditable = (playlist: PlaylistRow) => playlist.kind === 'shared' && playlist.canEdit
   const describe = ({ trackCount, durationSeconds, kind }: PlaylistRow) =>
     [
       kind === 'smart' && 'Smart playlist',
@@ -58,7 +57,7 @@
             onplay={() => app.play(tracks)}
             onshuffle={() => app.shuffle(tracks)}
           >
-            {#if isEditable(playlist)}
+            {#if playlist.canEdit}
               <button class="pill" onclick={() => (addingSongs = true)}><Plus size={16} /><span class="add-label">Add Songs</span></button>
             {/if}
           </PlayActions>
@@ -68,7 +67,7 @@
         <TrackList
           {tracks}
           entryIDs={entries.map((entry) => entry.entryID)}
-          playlist={isEditable(playlist)
+          playlist={playlist.canEdit
             ? { title: playlist.title, remove: (entryID) => void remove(playlist, entryID) }
             : undefined}
         />
@@ -76,9 +75,9 @@
         <Message
           icon={ListMusic}
           title="No songs yet"
-          detail={isEditable(playlist) ? 'Add the first one and it shows up for both of you.' : undefined}
+          detail={playlist.canEdit ? 'Add the first one and it shows up for both of you.' : undefined}
         >
-          {#if isEditable(playlist)}
+          {#if playlist.canEdit}
             <button class="pill" onclick={() => (addingSongs = true)}><Plus size={16} />Add Songs</button>
           {/if}
         </Message>

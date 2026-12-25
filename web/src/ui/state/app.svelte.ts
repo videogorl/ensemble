@@ -75,7 +75,7 @@ class AppModel {
   }
 
   get editablePlaylists() {
-    return (this.playlists.value ?? []).filter((playlist) => playlist.kind === 'shared' && playlist.canEdit)
+    return (this.playlists.value ?? []).filter((playlist) => playlist.canEdit)
   }
 
   load<Value>(read: (library: Services['library']) => Promise<Value>) {
