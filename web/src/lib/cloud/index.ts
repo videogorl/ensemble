@@ -117,15 +117,9 @@ export function createCloud(library: BrowserLibrary): Cloud {
   }
 
   function leaveAccount() {
-    const previous = account
     epoch++
     adoption = undefined
     account = undefined
-    if (previous) {
-      previous.settings.cache.pending = {}
-      void previous.save()
-    }
-    if (restoreKey) saveLocal(restoreKey)
     saveLocal(restoredAccentKey)
     void library.cloud.activate().catch(() => {})
     if (config) publish({ phase: 'signedOut', accent: browserAccent, problem: undefined })
@@ -311,6 +305,11 @@ export function createCloud(library: BrowserLibrary): Cloud {
     },
     async signOut() {
       finishAuth(new Error('iCloud signed out.'))
+      if (restoreKey) saveLocal(restoreKey)
+      if (account) {
+        account.settings.cache.pending = {}
+        void account.save()
+      }
       leaveAccount()
       try { container?.signOut() } catch { throw new Error('iCloud couldn’t sign out. Try again.') }
     },

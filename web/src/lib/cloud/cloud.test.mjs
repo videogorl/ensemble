@@ -20,6 +20,7 @@ registerHooks({
 const { SettingsSync, names } = await import('./settings.ts')
 const { PlaylistSync } = await import('./playlists.ts')
 const { accountCache } = await import('./cache.ts')
+const { opaqueKey } = await import('./transport.ts')
 
 const record = (name, payload, tag, additional = {}) => ({
   recordName: name, recordType: 'SyncedSetting', recordChangeTag: tag,
@@ -189,6 +190,21 @@ test('an account switch during a CloudKit read leaves settings and playlists unt
   assert.equal(changes, 0)
 })
 
+function installGlobals(t, globals) {
+  for (const [key, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, key, { value, configurable: true })
+    t.after(() => { delete globalThis[key] })
+  }
+}
+
+function installBrowser(t, container) {
+  const node = () => ({ setAttribute() {}, append() {}, addEventListener() {}, showModal() {}, close() {}, querySelector() {} })
+  installGlobals(t, {
+    window: { addEventListener() {}, CloudKit: { configure() {}, getDefaultContainer: () => container } },
+    document: { createElement: node, body: node() },
+  })
+}
+
 test('failure of a superseded iCloud sign-in leaves the newer account active', async t => {
   const { createCloud } = await import('./index.ts')
   const first = Promise.withResolvers()
@@ -196,7 +212,6 @@ test('failure of a superseded iCloud sign-in leaves the newer account active', a
   let signing = Promise.withResolvers()
   const never = new Promise(() => {})
   let owner = 'first'
-  const node = () => ({ setAttribute() {}, append() {}, addEventListener() {}, showModal() {}, querySelector() {} })
   const container = {
     async setUpAuth() { return { userRecordName: 'first' } },
     async fetchCurrentUserIdentity() { return { userRecordName: owner } },
@@ -205,14 +220,7 @@ test('failure of a superseded iCloud sign-in leaves the newer account active', a
     privateCloudDatabase: noZones,
     sharedCloudDatabase: noZones,
   }
-  const globals = {
-    window: { addEventListener() {}, CloudKit: { configure() {}, getDefaultContainer: () => container } },
-    document: { createElement: node, body: node() },
-  }
-  for (const [key, value] of Object.entries(globals)) {
-    Object.defineProperty(globalThis, key, { value, configurable: true })
-    t.after(() => { delete globalThis[key] })
-  }
+  installBrowser(t, container)
   let projections = 0
   const cloud = createCloud({ cloud: {
     subscribeEdits() {},
@@ -306,10 +314,7 @@ function sharedBrowserStorage() {
 }
 
 test('a tab saving its older snapshot keeps pending edits and retries another tab stored', async t => {
-  for (const [key, value] of Object.entries(sharedBrowserStorage())) {
-    Object.defineProperty(globalThis, key, { value, configurable: true })
-    t.after(() => { delete globalThis[key] })
-  }
+  installGlobals(t, sharedBrowserStorage())
   const resolve = async changes => changes.map(({ local, server }) => ({
     value: { payload: [server?.payload, local?.payload].filter(Boolean).join('+') },
   }))
@@ -339,6 +344,44 @@ test('a tab saving its older snapshot keeps pending edits and retries another ta
   await first.adoptPending()
   assert.deepEqual(first.value.settings.pending, {})
   assert.deepEqual(first.value.additions, { selection: retry })
+})
+
+test('a failed account check keeps unsent edits and signing out discards them', async t => {
+  const { createCloud } = await import('./index.ts')
+  installGlobals(t, sharedBrowserStorage())
+  const never = new Promise(() => {})
+  let offline = true
+  installBrowser(t, {
+    async setUpAuth() { return { userRecordName: 'owner' } },
+    async fetchCurrentUserIdentity() {
+      if (offline) throw new Error('Offline')
+      return { userRecordName: 'owner' }
+    },
+    whenUserSignsIn: () => never,
+    whenUserSignsOut: () => never,
+    signOut() {},
+    privateCloudDatabase: noZones,
+    sharedCloudDatabase: noZones,
+  })
+  const key = await opaqueKey('iCloud.test', 'development', 'owner')
+  const stored = async () => (await accountCache().open(key)).value.settings.pending
+  const seeded = await accountCache().open(key)
+  const edit = { name: names.accent, value: { payload: 'pink', modifiedAt: 1 } }
+  seeded.value.settings.pending.edit = edit
+  await seeded.save()
+  const library = { cloud: { subscribeEdits() {}, async activate() {}, async apply() {}, settings: () => never } }
+
+  await assert.rejects(createCloud(library).signIn())
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.deepEqual(await stored(), { edit })
+
+  offline = false
+  library.cloud.settings = async () => []
+  const cloud = createCloud(library)
+  await cloud.signIn()
+  await cloud.signOut()
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.deepEqual(await stored(), {})
 })
 
 test('a share link is accepted only after iCloud identifies a playlist', async () => {
