@@ -179,7 +179,27 @@ official Swift 6.4.4 WebAssembly SDK and run in Node 26, not in a browser.
 - Accepted differences: Tangut and Todhri titles index under their own letter instead of `#`, and full-width `ＥＰ` counts
   as an EP. Some songs with no title that were called `Unknown Track`, `/` or a folder name now get their file name.
   Paths like `.` have no file name, so those songs become `Unknown Track`.
-- Not tested: a real browser, the cost of calls between JavaScript and Swift, or the artwork and bio cascade.
+- Not tested: the artwork and bio cascade.
+
+Browser test (`web/`), 2026-12-24, against real accounts and CloudKit's development environment:
+
+| Question | Chromium 159 (Ardia) | Safari |
+|---|---|---|
+| Load the rules and merge | Pass: 19,354 tracks in 59 ms, 240 ms with JSON in and out | Not run |
+| Plex sign-in, servers, paging | Pass: 3 of 3 servers, 1,569 albums | Not run: needs Plex approval |
+| Direct file and HLS playback | Pass: about 1 second each to start | Not run |
+| iCloud sign-in | Failed: "Failed to verify your identity" | Pass |
+| Read `EnsembleSettings` | Not run | Pass: the bytes field arrives as base64 and the Swift types decode it |
+| Change a setting and restore it | Not run | Pass, with change tags |
+| Edit a Shared Playlist owned by someone else | Not run | Not run: the test account has none in development |
+
+What the first release must handle:
+
+- Loading every library took 99 seconds, mostly 30-second timeouts on home addresses the browser can't reach. Try the
+  addresses at the same time and keep the first that answers.
+- 26 albums have no title in Plex. The apps' fallback names need to be shared.
+- An API token limited to `localhost` was refused. The local test uses a token open to any origin. Check that a token
+  limited to `https://ensemble.videogorl.app` works before release.
 
 ### 4.3 Rejected: a TypeScript port
 
