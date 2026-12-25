@@ -176,7 +176,7 @@ final class ReelAudioTests: XCTestCase {
     func testThePlayingQueueTakesOverFromTheReel() async {
         let rig = rig(queuePlaying: true)
         openReel(rig)
-        rig.controller.show(track("a"))
+        rig.controller.show([track("a")])
         await settle()
         XCTAssertEqual(rig.players().count, 1)
 
@@ -190,7 +190,7 @@ final class ReelAudioTests: XCTestCase {
         XCTAssertEqual(rig.players().first?.stopped, true, "the clip stops")
         XCTAssertEqual(rig.session.ended, [false], "the reel lets go of the session at once, leaving the queue's category")
 
-        rig.controller.show(track("b"))
+        rig.controller.show([track("b")])
         await settle()
         XCTAssertEqual(rig.players().count, 1, "no new clip starts")
         await rig.controller.end()
@@ -201,7 +201,7 @@ final class ReelAudioTests: XCTestCase {
     func testAnythingUnusualSilencesTheReelAndGivesUpTheResume() async {
         let rig = rig(queuePlaying: true)
         openReel(rig)
-        rig.controller.show(track("a"))
+        rig.controller.show([track("a")])
         await settle()
         rig.session.onDisturbed?()  // an interruption beginning or a route change
         await settle()
@@ -209,7 +209,7 @@ final class ReelAudioTests: XCTestCase {
         XCTAssertEqual(rig.players().first?.stopped, true)
         XCTAssertEqual(rig.session.ended, [false], "the audio session is let go of, not restored")
 
-        rig.controller.show(track("b"))
+        rig.controller.show([track("b")])
         await settle()
         XCTAssertEqual(rig.players().count, 1, "no new clip")
         await rig.controller.end()
@@ -233,7 +233,7 @@ final class ReelAudioTests: XCTestCase {
         // MusicKit publishing `playing` for a moment after the reel's own pause, with the claim still live.
         let blip = rig(queuePlaying: true)
         openReel(blip)
-        blip.controller.show(track("a"))
+        blip.controller.show([track("a")])
         await settle()
         blip.host.emit(.playing)
         blip.host.emit(.paused)
@@ -266,7 +266,7 @@ final class ReelAudioTests: XCTestCase {
     func testBackgroundingEndsTheAudioResumesTheQueueAndAwaitsATap() async {
         let r = rig(queuePlaying: true)
         openReel(r)
-        r.controller.show(track("a"))
+        r.controller.show([track("a")])
         await settle()
         r.controller.backgrounded()
         XCTAssertEqual(r.players().first?.stopped, true, "the clip stops before the queue is handed back, with no fade")
@@ -276,7 +276,7 @@ final class ReelAudioTests: XCTestCase {
         XCTAssertEqual(r.host.ended, [true], "the queue carries on")
         XCTAssertEqual(r.session.ended, [false], "the resumed queue configures the session itself")
 
-        r.controller.show(track("b"))
+        r.controller.show([track("b")])
         await settle()
         XCTAssertEqual(r.players().count, 1, "no clip starts before the tap")
         r.controller.toggleMute()
@@ -299,7 +299,7 @@ final class ReelAudioTests: XCTestCase {
         // Opened and closed without a tap: the queue and the session are never touched.
         let untouched = rig(queuePlaying: true)
         untouched.controller.begin()
-        untouched.controller.show(track("a"))
+        untouched.controller.show([track("a")])
         await settle()
         XCTAssertTrue(untouched.controller.awaitsTap)
         XCTAssertEqual(untouched.host.began, 0, "the queue is not paused")
@@ -313,7 +313,7 @@ final class ReelAudioTests: XCTestCase {
         // The tap does what opening over a quiet queue does, then plays over the switch.
         let tapped = rig(queuePlaying: true)
         tapped.controller.begin()
-        tapped.controller.show(track("a"))
+        tapped.controller.show([track("a")])
         tapped.controller.toggleMute()
         await settle()
         XCTAssertFalse(tapped.controller.awaitsTap)
@@ -354,7 +354,7 @@ final class ReelAudioTests: XCTestCase {
             let r = rig(state: state)
             r.host.heldByOther = heldByOther
             r.controller.begin()
-            r.controller.show(track("a"))
+            r.controller.show([track("a")])
             await settle()
             XCTAssertEqual(!r.controller.awaitsTap, soundsAtOpen, name)
             XCTAssertEqual(r.session.began, soundsAtOpen ? 1 : 0, "\(name): the session starts only with sound")
@@ -371,7 +371,7 @@ final class ReelAudioTests: XCTestCase {
     func testAClaimTakenWithoutAStateChangeStillSilencesTheReel() async {
         let r = rig(queuePlaying: true)
         openReel(r)
-        r.controller.show(track("a"))
+        r.controller.show([track("a")])
         await settle()
         r.host.revoke()  // a lock-screen Pause: the queue is already paused, so no new state is published
         XCTAssertFalse(r.controller.canPlaySound, "the reel hears of it at once")
@@ -386,7 +386,7 @@ final class ReelAudioTests: XCTestCase {
         // (before the clip has even loaded) still resumes the queue.
         let r = rig(queuePlaying: true, slowStart: true)
         openReel(r)
-        r.controller.show(track("a"))
+        r.controller.show([track("a")])
         r.host.emit(.playing)
         await settle()
         XCTAssertTrue(r.controller.canPlaySound, "a published state is not a takeover")
@@ -397,7 +397,7 @@ final class ReelAudioTests: XCTestCase {
     func testNothingPlaysAfterTheReelIsTornDownMidLoad() async {
         let rig = rig(queuePlaying: false, slowStart: true)
         rig.controller.begin()
-        rig.controller.show(track("a"))
+        rig.controller.show([track("a")])
         await settle()
         XCTAssertEqual(rig.players().count, 1, "the clip is still loading")
         await rig.controller.end()
@@ -413,7 +413,7 @@ final class ReelAudioTests: XCTestCase {
         rig.controller.begin()
         XCTAssertFalse(rig.controller.isMuted)
         XCTAssertEqual(rig.session.overrides, 0, "the silent switch is obeyed at first")
-        rig.controller.show(track("a"))
+        rig.controller.show([track("a")])
         await settle()
         XCTAssertEqual(rig.players().first?.volume, 1)
 
@@ -450,7 +450,7 @@ final class ReelAudioTests: XCTestCase {
     func testVolumeUpUnmutesAndPlaysThroughTheSilentSwitch() async {
         let rig = rig(queuePlaying: false)
         rig.controller.begin()
-        rig.controller.show(track("a"))
+        rig.controller.show([track("a")])
         await settle()
         rig.controller.toggleMute()
         rig.session.onVolumeUp?()
@@ -465,12 +465,12 @@ final class ReelAudioTests: XCTestCase {
     func testPagesCrossFadeAndTheSameSongKeepsPlaying() async {
         let rig = rig(queuePlaying: false)
         rig.controller.begin()
-        rig.controller.show(track("a"))
+        rig.controller.show([track("a")])
         await settle()
-        rig.controller.show(track("a"))
+        rig.controller.show([track("a")])
         await settle()
         XCTAssertEqual(rig.players().count, 1, "the same song on the next page is not restarted")
-        rig.controller.show(track("b"))
+        rig.controller.show([track("b")])
         await settle()
         XCTAssertEqual(rig.players().count, 2)
         XCTAssertEqual(rig.players()[0].volume, 0)
@@ -481,9 +481,9 @@ final class ReelAudioTests: XCTestCase {
     func testAClipThatCannotBeResolvedLeavesTheReelQuiet() async {
         let rig = rig(queuePlaying: false, known: ["a"])
         rig.controller.begin()
-        rig.controller.show(track("a"))
+        rig.controller.show([track("a")])
         await settle()
-        rig.controller.show(track("missing"))
+        rig.controller.show([track("missing")])
         await settle()
         XCTAssertEqual(rig.controller.summary.clipsAttempted, 2)
         XCTAssertEqual(rig.controller.summary.clipsPlayed, 1)
@@ -495,7 +495,7 @@ final class ReelAudioTests: XCTestCase {
     func testHoldingPausesTheClipAndReleasingResumesIt() async {
         let rig = rig(queuePlaying: false)
         rig.controller.begin()
-        rig.controller.show(track("a"))
+        rig.controller.show([track("a")])
         await settle()
         rig.controller.setHolding(true)
         XCTAssertEqual(rig.players().first?.paused, true)
@@ -506,11 +506,11 @@ final class ReelAudioTests: XCTestCase {
     func testInactivePausesTheClipAndActiveResumesIt() async {
         let rig = rig(queuePlaying: false)
         rig.controller.begin()
-        rig.controller.show(track("a"))
+        rig.controller.show([track("a")])
         await settle()
         rig.controller.setSuspended(true)
         XCTAssertEqual(rig.players().first?.paused, true)
-        rig.controller.show(track("b"))
+        rig.controller.show([track("b")])
         await settle()
         XCTAssertEqual(rig.players().last?.paused, true, "a clip that starts while inactive waits")
         rig.controller.setSuspended(false)

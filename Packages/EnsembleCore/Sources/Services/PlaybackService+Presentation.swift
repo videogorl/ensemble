@@ -1,21 +1,8 @@
 import AVFoundation
-import Combine
 import EnsembleAPI
 import EnsemblePersistence
-import EnsembleSiriShared
 import Foundation
 import EnsembleDomain
-import MediaPlayer
-import Nuke
-#if canImport(QuartzCore)
-    import QuartzCore
-#endif
-#if canImport(UIKit)
-    import UIKit
-#endif
-#if os(macOS)
-    import AppKit
-#endif
 
 // Playback time, presentation latency, waveform, visualizer, and instrumental mode.
 extension PlaybackService {
@@ -54,7 +41,6 @@ extension PlaybackService {
         EnsembleLogger.debug("🎵 Generating waveform for track: \(trackIdentity)")
         let track = currentTrack.flatMap { $0.playbackIdentity == trackIdentity ? $0 : nil }
 
-        // Generate fallback waveform immediately for instant feedback
         let fallbackWaveform = generateFallbackWaveform(for: trackIdentity)
         Task { @MainActor in
             guard self.waveformRevision == revision else { return }
@@ -74,12 +60,10 @@ extension PlaybackService {
         // Try to fetch real waveform data from Plex server asynchronously (if sonic analysis has been performed)
         Task { @MainActor in
             do {
-                // Attempt to fetch loudness timeline from Plex using correct endpoint
                 if let timeline = try await apiClient.getLoudnessTimeline(forStreamId: streamId, subsample: 128),
                     let loudness = timeline.loudness,
                     !loudness.isEmpty
                 {
-                    // Normalize loudness values to 0.0-1.0 range for visualization
                     guard self.waveformRevision == revision else { return }
                     let normalizedHeights = self.normalizeLoudnessData(loudness)
                     self.waveformHeights = normalizedHeights
@@ -98,7 +82,6 @@ extension PlaybackService {
     func normalizeLoudnessData(_ loudness: [Double]) -> [Double] {
         guard !loudness.isEmpty else { return [] }
 
-        // Find min and max loudness values
         let minLoudness = loudness.min() ?? 0
         let maxLoudness = loudness.max() ?? 1
         let range = maxLoudness - minLoudness
@@ -108,7 +91,6 @@ extension PlaybackService {
             return Array(repeating: 0.6, count: loudness.count)
         }
 
-        // Normalize to 0.0-1.0 first
         let normalized = loudness.map { ($0 - minLoudness) / range }
 
         // Apply contrast enhancement using power curve
@@ -131,7 +113,6 @@ extension PlaybackService {
             return Double(seed >> 32) / Double(UInt32.max)
         }
 
-        // Generate ~120 samples for detail
         let count = 120
         var heights: [Double] = []
 
@@ -139,7 +120,6 @@ extension PlaybackService {
         for i in 0 ..< count {
             let progress = Double(i) / Double(count)
 
-            // Create multiple peaks throughout the track with more variation
             let primaryWave = sin(progress * .pi) // Main envelope
             let secondaryWave = sin(progress * .pi * 4.5) * 0.5 // Add variation
             let tertiaryWave = sin(progress * .pi * 12) * 0.3 // Add micro variation

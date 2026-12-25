@@ -54,8 +54,6 @@ final class PlaybackLaunchCoordinatorTests: XCTestCase {
             URLRequest(url: URL(string: "https://example.test/start.mp3")!),
             metadata: PlaybackSourceMetadata(
                 trackId: track.playbackIdentity,
-                ratingKey: track.id,
-                estimatedContentLength: nil,
                 duration: track.duration,
                 startTime: 42,
                 isSeekable: false,
@@ -118,8 +116,6 @@ final class PlaybackLaunchCoordinatorTests: XCTestCase {
             URLRequest(url: URL(string: "https://example.test/start.mp3")!),
             metadata: PlaybackSourceMetadata(
                 trackId: track.playbackIdentity,
-                ratingKey: track.id,
-                estimatedContentLength: nil,
                 duration: track.duration,
                 startTime: 42,
                 isSeekable: false,
@@ -127,7 +123,7 @@ final class PlaybackLaunchCoordinatorTests: XCTestCase {
             )
         )
         let cachedSource = PlaybackSource.cachedFile(
-            URL(fileURLWithPath: "/tmp/seek.mp3"), origin: .streamCache
+            URL(fileURLWithPath: "/tmp/seek.mp3")
         )
         for source in [streamingSource, cachedSource] {
             for shouldStartPlayback in [false, true] {

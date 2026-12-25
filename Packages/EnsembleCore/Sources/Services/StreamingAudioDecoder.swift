@@ -30,7 +30,6 @@ final class StreamingAudioDecoder {
         let packetDescriptions: [AudioStreamPacketDescription]?
     }
     private var pendingPacketBatches: [RawPacketBatch] = []
-    private var pendingInputBuffers: [AVAudioBuffer] = []
     private var hasReportedFirstPacket = false
     private var hasReportedFirstPCM = false
     /// The converter rejected at least one packet; that packet's audio is missing from the output.
@@ -105,7 +104,6 @@ final class StreamingAudioDecoder {
         }
         configureConverterIfPossible()
         drainPendingPacketBatches()
-        drainPendingInputBuffers()
     }
 
     private func handleProperty(_ propertyID: AudioFileStreamPropertyID) {
@@ -192,7 +190,7 @@ final class StreamingAudioDecoder {
             }) else {
                 continue
             }
-            pendingInputBuffers.append(inputBuffer)
+            decode(inputBuffer)
         }
     }
 
@@ -308,13 +306,6 @@ final class StreamingAudioDecoder {
         buffer.packetCount = AVAudioPacketCount(outputPacketIndex)
         buffer.byteLength = UInt32(targetOffset)
         return buffer
-    }
-
-    private func drainPendingInputBuffers() {
-        while !pendingInputBuffers.isEmpty {
-            let buffer = pendingInputBuffers.removeFirst()
-            decode(buffer)
-        }
     }
 
     private func decode(_ inputBuffer: AVAudioBuffer) {

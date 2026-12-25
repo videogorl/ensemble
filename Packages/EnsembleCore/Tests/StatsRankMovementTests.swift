@@ -76,7 +76,7 @@ extension StatsInsightsTests {
         // Heard last period for a completed play of unknown length: unranked by minutes, but not "new".
         let unknownLength = entry("song:u", seconds: 0, plays: 2)
         let previous = StatsPreviousRanking(StatsSnapshot(
-            period: StatsPeriod(range: .week), interval: nil, totalSeconds: 60, previousSeconds: nil,
+                period: StatsPeriod(range: .week), interval: nil, totalSeconds: 60,
             songCount: 2, artistCount: 0, buckets: [], songs: [unknownLength, entry("song:k", seconds: 60, plays: 1)],
             artists: [], albums: [], sources: nil, previousInterval: nil, artistNames: ArtistNameResolver(names: [String?]())
         ))
@@ -152,7 +152,7 @@ extension StatsInsightsTests {
     func testAPreviousPeriodOfPlaysWithoutDurationStillHasARanking() {
         let entry = StatsEntry(kind: .song, id: "song:u", title: "U", subtitle: nil, seconds: 0, plays: 1, sourceCompositeKey: "s", trackKey: "u")
         let previous = StatsPreviousRanking(StatsSnapshot(
-            period: StatsPeriod(range: .week), interval: nil, totalSeconds: 0, previousSeconds: nil,
+                period: StatsPeriod(range: .week), interval: nil, totalSeconds: 0,
             songCount: 1, artistCount: 0, buckets: [], songs: [entry], artists: [], albums: [],
             sources: nil, previousInterval: nil, artistNames: ArtistNameResolver(names: [String?]())
         ))

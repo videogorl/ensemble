@@ -1,9 +1,5 @@
 import Foundation
 
-struct PlaybackSettingsChange: Equatable {
-    let streamingQuality: String?
-}
-
 /// Observes playback-related UserDefaults keys and emits only material setting changes.
 final class PlaybackSettingsObserver {
     private let defaults: UserDefaults
@@ -34,8 +30,7 @@ final class PlaybackSettingsObserver {
             queue: .main
         ) { [weak self] _ in
             guard let self else { return }
-            let change = self.pollChanges()
-            if let streamingQuality = change.streamingQuality {
+            if let streamingQuality = self.pollChanges() {
                 streamingQualityChanged(streamingQuality)
             }
         }
@@ -48,16 +43,10 @@ final class PlaybackSettingsObserver {
         observer = nil
     }
 
-    func pollChanges() -> PlaybackSettingsChange {
+    func pollChanges() -> String? {
         let streamingQuality = AudioQualityPreference.storedStreamingQuality(in: defaults)
-        let changedStreamingQuality: String?
-        if streamingQuality != lastObservedStreamingQuality {
-            lastObservedStreamingQuality = streamingQuality
-            changedStreamingQuality = streamingQuality
-        } else {
-            changedStreamingQuality = nil
-        }
-
-        return PlaybackSettingsChange(streamingQuality: changedStreamingQuality)
+        guard streamingQuality != lastObservedStreamingQuality else { return nil }
+        lastObservedStreamingQuality = streamingQuality
+        return streamingQuality
     }
 }

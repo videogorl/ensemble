@@ -659,10 +659,9 @@ public final class DependencyContainer: @unchecked Sendable {
                     network.accountManager.makeAPIClient(accountId: accountId, serverId: serverId)
                 },
                 clearLyricsCache: { ratingKey, sourceCompositeKey in
-                    await playback.lyricsService.clearCache(
-                        forTrackRatingKey: ratingKey,
-                        sourceCompositeKey: sourceCompositeKey
-                    )
+                    await playback.lyricsService.clearCaches(for: [
+                        OfflineTrackReference(trackRatingKey: ratingKey, trackSourceCompositeKey: sourceCompositeKey)
+                    ])
                 },
                 removeDeletedTracksFromPlayback: { trackIDs in
                     playback.playbackService.removeDeletedTracks(trackIDs)

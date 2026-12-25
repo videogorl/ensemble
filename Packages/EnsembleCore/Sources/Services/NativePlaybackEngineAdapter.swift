@@ -69,7 +69,7 @@ final class NativePlaybackEngineAdapter {
         engine.onBufferedProgress = { [weak self] trackID, generation, fraction in
             self?.deliver(.buffered(trackID: trackID, fraction: fraction), generation: generation)
         }
-        engine.onError = { [weak self] error, _, generation in
+        engine.onError = { [weak self] error, generation in
             self?.deliver(.failed(error), generation: generation)
         }
         progressCancellable = engine.currentTimeSubject

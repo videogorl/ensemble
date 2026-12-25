@@ -13,7 +13,6 @@ final class GrowingAudioFile {
     private var availableByteCount: UInt64 = 0
     private var readOffset: UInt64 = 0
     private var terminalError: Error?
-    private var earlyEnd: Error?
     private var reachedEOF = false
     private var writerClosed = false
     private var drainsBeforeError = false
@@ -270,7 +269,6 @@ final class StreamingAudioPipeline: NSObject {
     #if DEBUG
         private var didApplyAutomationNetworkDelay = false
         private var didApplyAutomationDrop = false
-        private var automationDropClockStart: TimeInterval?
     #endif
 
     var cacheURL: URL { configuration.cacheURL }
@@ -446,18 +444,6 @@ final class StreamingAudioPipeline: NSObject {
 
     func cancel() {
         fail(URLError(.cancelled))
-    }
-
-    @discardableResult
-    func read(into buffer: AVAudioPCMBuffer, frameCount: AVAudioFrameCount) throws -> Int {
-        stateLock.lock()
-        let pcmBuffer = self.pcmBuffer
-        stateLock.unlock()
-        guard let pcmBuffer else {
-            buffer.frameLength = min(frameCount, buffer.frameCapacity)
-            return 0
-        }
-        return try pcmBuffer.read(into: buffer, frameCount: frameCount)
     }
 
     var renderProgress: StreamingPCMBuffer.RenderProgress? {
@@ -976,7 +962,6 @@ final class StreamingAudioPipeline: NSObject {
         stateLock.unlock()
         guard shouldFail else { return }
         fail(URLError(.timedOut))
-        task?.cancel()
     }
 
     private func failDownloadStartupIfNeeded() {
@@ -1007,7 +992,6 @@ final class StreamingAudioPipeline: NSObject {
     #endif
 
     #if DEBUG
-        /// Ends the connection once, as a network drop would, after N bytes or N seconds of the track's download.
         private func dropAutomationConnectionIfNeeded(_ sender: URLSessionTask) {
             let environment = ProcessInfo.processInfo.environment
             guard environment["ENSEMBLE_AUTOMATION_MODE"] == "1",
@@ -1016,13 +1000,9 @@ final class StreamingAudioPipeline: NSObject {
                   !target.isEmpty,
                   trackID == target || trackID.hasSuffix("||" + target) else { return }
             let afterBytes = environment["ENSEMBLE_AUTOMATION_STREAM_DROP_AFTER_BYTES"].flatMap(Int64.init) ?? .max
-            let afterSeconds = environment["ENSEMBLE_AUTOMATION_STREAM_DROP_AFTER_SECONDS"].flatMap(Double.init) ?? .infinity
             stateLock.lock()
-            let now = ProcessInfo.processInfo.systemUptime
-            let start = automationDropClockStart ?? now
-            automationDropClockStart = start
             let shouldDrop = !didApplyAutomationDrop && !cancelled && sender === task
-                && (receivedByteCount >= afterBytes || now - start >= afterSeconds)
+            && receivedByteCount >= afterBytes
             if shouldDrop { didApplyAutomationDrop = true }
             stateLock.unlock()
             guard shouldDrop else { return }

@@ -73,26 +73,6 @@ final class PlaybackServiceTests: XCTestCase {
         XCTAssertEqual(time, 2, accuracy: 0.0001)
     }
 
-    func testCurrentPlaybackPositionUsesDurablePlayheadWhenRenderClockIsUnavailable() {
-        let time = AudioPlaybackEngine.resolvedCurrentPlaybackPosition(
-            renderClockPosition: nil,
-            durablePlaybackPosition: 132.4,
-            duration: 274.2
-        )
-
-        XCTAssertEqual(time, 132.4, accuracy: 0.0001)
-    }
-
-    func testCurrentPlaybackPositionClampsDurablePlayheadToDuration() {
-        let time = AudioPlaybackEngine.resolvedCurrentPlaybackPosition(
-            renderClockPosition: nil,
-            durablePlaybackPosition: 288.0,
-            duration: 274.2
-        )
-
-        XCTAssertEqual(time, 274.2, accuracy: 0.0001)
-    }
-
     func testInstrumentalModeUsesLargeRenderSlicesForIsolationHeadroom() {
         XCTAssertEqual(AudioPlaybackEngine.instrumentalIsolationMaxFramesToRender, 8192)
         XCTAssertGreaterThan(AudioPlaybackEngine.instrumentalIsolationPreferredIOBufferDuration, 0.12)
@@ -146,22 +126,10 @@ final class PlaybackServiceTests: XCTestCase {
         let time = AudioPlaybackEngine.resolvedPreparedRouteRecoveryPosition(
             renderClockPosition: nil,
             observedPosition: 116.1,
-            fallbackPosition: 75.3696,
             duration: 249.9
         )
 
         XCTAssertEqual(time, 116.1, accuracy: 0.0001)
-    }
-
-    func testPreparedRouteRecoveryFallsBackWhenObservedTimeIsUnavailable() {
-        let time = AudioPlaybackEngine.resolvedPreparedRouteRecoveryPosition(
-            renderClockPosition: nil,
-            observedPosition: 0.0,
-            fallbackPosition: 75.3696,
-            duration: 249.9
-        )
-
-        XCTAssertEqual(time, 75.3696, accuracy: 0.0001)
     }
 
     func testRestoredPausedSeekTimeTable() {
@@ -1146,40 +1114,6 @@ final class PlaybackServiceTests: XCTestCase {
 
 
 
-    func testAppleMusicResolutionFallsBackToLibraryWhenCatalogRelationshipIsStale() {
-        let matchedLibraryTrack = Track(
-            id: "library-id",
-            key: "apple-library-catalog:stale-catalog-id",
-            title: "Matched",
-            sourceCompositeKey: MusicSourceIdentifier.appleMusic.compositeKey
-        )
-        let libraryOnlyTrack = Track(
-            id: "uploaded-id",
-            key: "apple-library:uploaded-id",
-            title: "Uploaded",
-            sourceCompositeKey: MusicSourceIdentifier.appleMusic.compositeKey
-        )
-
-        XCTAssertEqual(
-            AppleMusicPlaybackResolutionPolicy.libraryFallbackID(
-                for: matchedLibraryTrack,
-                resolvedCatalogIDs: []
-            ),
-            "library-id"
-        )
-        XCTAssertNil(AppleMusicPlaybackResolutionPolicy.libraryFallbackID(
-            for: matchedLibraryTrack,
-            resolvedCatalogIDs: ["stale-catalog-id"]
-        ))
-        XCTAssertEqual(
-            AppleMusicPlaybackResolutionPolicy.libraryFallbackID(
-                for: libraryOnlyTrack,
-                resolvedCatalogIDs: []
-            ),
-            "uploaded-id"
-        )
-    }
-
     func testAppleMusicScanStepsStayWithinTheCurrentTrack() {
         XCTAssertEqual(AppleMusicScanStep.destination(from: 12, duration: 40, direction: .forward), 13)
         XCTAssertEqual(AppleMusicScanStep.destination(from: 12, duration: 40, direction: .backward), 10.75)
@@ -1315,27 +1249,21 @@ final class PlaybackServiceTests: XCTestCase {
         )
 
         XCTAssertTrue(AppleMusicPlaybackItemMatchingPolicy.matches(
-            currentMusicID: "62990350",
             currentTitle: "Daybreak",
             currentArtistName: "MICHAEL HAGGINS",
             currentDuration: 329.52,
-            submittedMusicIDs: ["i.library-daybreak"],
             submittedTrack: libraryTrack
         ))
         XCTAssertFalse(AppleMusicPlaybackItemMatchingPolicy.matches(
-            currentMusicID: "other",
             currentTitle: "Daybreak",
             currentArtistName: "Other Artist",
             currentDuration: 329.52,
-            submittedMusicIDs: ["i.library-daybreak"],
             submittedTrack: libraryTrack
         ))
         XCTAssertFalse(AppleMusicPlaybackItemMatchingPolicy.matches(
-            currentMusicID: "other",
             currentTitle: "Daybreak",
             currentArtistName: "MICHAEL HAGGINS",
             currentDuration: 120,
-            submittedMusicIDs: ["i.library-daybreak"],
             submittedTrack: libraryTrack
         ))
     }
@@ -1379,19 +1307,6 @@ final class PlaybackServiceTests: XCTestCase {
             duration: duration,
             isFinalEntry: true,
             wasPlaying: true
-        ))
-    }
-
-    func testAppleMusicUnexpectedPauseIsNotMistakenForTrackEnd() {
-        XCTAssertTrue(AppleMusicPlaybackEndPolicy.shouldReportUnexpectedPause(
-            wasPlaying: true,
-            isEndSuppressed: false,
-            reachedFinalEntryBoundary: false
-        ))
-        XCTAssertFalse(AppleMusicPlaybackEndPolicy.shouldReportUnexpectedPause(
-            wasPlaying: true,
-            isEndSuppressed: false,
-            reachedFinalEntryBoundary: true
         ))
     }
 
