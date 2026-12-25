@@ -1,5 +1,6 @@
 <script lang="ts" generics="Item extends { id: string }">
   import type { Snippet } from 'svelte'
+  import { MediaQuery } from 'svelte/reactivity'
   import Collection from './Collection.svelte'
 
   interface Props {
@@ -9,24 +10,17 @@
   }
 
   let { items, label, card }: Props = $props()
-
-  const compact = matchMedia('(max-width: 767px)')
-  let isCompact = $state(compact.matches)
-  $effect(() => {
-    const update = () => (isCompact = compact.matches)
-    compact.addEventListener('change', update)
-    return () => compact.removeEventListener('change', update)
-  })
+  const compact = new MediaQuery('(max-width: 767px)')
 </script>
 
 <Collection
   {items}
   {label}
   key={(item) => item.id}
-  minCellWidth={isCompact ? 136 : 160}
+  minCellWidth={compact.current ? 136 : 160}
   columnGap={16}
   rowGap={14}
-  cellHeight={(width) => width + (isCompact ? 70 : 62)}
+  cellHeight={(width) => width + (compact.current ? 70 : 62)}
 >
   {#snippet cell(item, _index, tabindex)}{@render card(item, tabindex)}{/snippet}
 </Collection>
