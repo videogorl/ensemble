@@ -118,9 +118,9 @@ final class AccountManagerAuthPolicyTests: XCTestCase {
     }
 
     func testMalformedLocalAccountPayloadIsPreservedDuringAccountChanges() throws {
-        let keychain = TestKeychain()
         let malformed = #"[{"id":"broken","servers":[]}]"#
         for version in [nil, 2] as [Int?] {
+            let keychain = TestKeychain()
             UserDefaults.standard.set(version, forKey: migrationDefaultsKey)
             try keychain.save(malformed, forKey: KeychainKey.plexAccounts)
             let manager = AccountManager(keychain: keychain)
