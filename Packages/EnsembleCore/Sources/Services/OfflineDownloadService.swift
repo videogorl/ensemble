@@ -1091,6 +1091,7 @@ public final class OfflineDownloadService {
         guard !targets.isEmpty else { return !Task.isCancelled }
 
         defer { startQueueIfNeeded() }
+        var succeeded = true
         for target in targets {
             guard !Task.isCancelled else { return false }
             let refreshProgress = !isAppInBackground
@@ -1103,7 +1104,7 @@ public final class OfflineDownloadService {
                 EnsembleLogger.debug(
                     "Failed reconciling offline target after sync: \(error.localizedDescription)"
                 )
-                return false
+                succeeded = false
             }
         }
         guard !Task.isCancelled else { return false }
@@ -1114,7 +1115,7 @@ public final class OfflineDownloadService {
             }
             await refreshTargetSnapshots()
         }
-        return !Task.isCancelled
+        return succeeded && !Task.isCancelled
     }
 
     public func scheduleSharedPlaylistReconcile() {

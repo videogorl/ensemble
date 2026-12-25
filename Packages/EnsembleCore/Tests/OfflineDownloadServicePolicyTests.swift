@@ -135,6 +135,7 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
         var targets: [CDOfflineDownloadTarget] = []
         var reconciledKeys: [String] = []
         var firstReconcileGate: AsyncStream<Void>?
+        var failingTargetKeys: Set<String> = []
 
         func fetchTargets() async throws -> [CDOfflineDownloadTarget] { targets }
         func fetchTarget(key: String) async throws -> CDOfflineDownloadTarget? { nil }
@@ -158,6 +159,7 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
                 firstReconcileGate = nil
                 for await _ in gate {}
             }
+            if failingTargetKeys.contains(targetKey) { throw CocoaError(.coreData) }
             return referencesByTarget[targetKey] ?? []
         }
         func replaceMemberships(targetKey: String, trackReferences: [OfflineTrackReference]) async throws {}
@@ -681,6 +683,28 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
 
         XCTAssertEqual(repository.reconciledKeys, ["one", "one", "two"])
         withExtendedLifetime(service) {}
+    }
+
+    func testOneFailedTargetDoesNotSkipTheRestOfThePass() async {
+        let stack = CoreDataStack.inMemory()
+        let repository = MockTargetRepository()
+        repository.targets = ["one", "two"].map { server in
+            let target = CDOfflineDownloadTarget(context: stack.viewContext)
+            target.key = server
+            target.kind = CDOfflineDownloadTarget.Kind.playlist.rawValue
+            target.ratingKey = "playlist"
+            target.sourceCompositeKey = "plex:account:\(server)"
+            return target
+        }
+        repository.failingTargetKeys = ["one"]
+        let service = await makeService(targetRepository: repository)
+
+        let succeeded = await service.reconcileAfterRefresh(
+            librarySourceKeys: [], playlistServerSourceKeys: ["plex:account:one", "plex:account:two"]
+        )
+
+        XCTAssertFalse(succeeded)
+        XCTAssertEqual(repository.reconciledKeys, ["one", "two"])
     }
 
     func testDownloadedPlaylistPollingScopesToDistinctPlexServers() {
