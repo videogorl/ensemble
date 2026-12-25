@@ -1411,7 +1411,7 @@ public final class AudioPlaybackEngine {
                 at: nil
             ) { [weak self] in
                 DispatchQueue.main.async {
-                    self?.handleScheduledFileComplete(trackId: entry.trackId, generation: entryGen)
+                    self?.handleSegmentComplete(generation: entryGen)
                 }
             }
         }
@@ -1480,7 +1480,7 @@ public final class AudioPlaybackEngine {
             at: nil
         ) { [weak self] in
             DispatchQueue.main.async {
-                self?.handleScheduledFileComplete(trackId: trackId, generation: myGeneration)
+                self?.handleSegmentComplete(generation: myGeneration)
             }
         }
 
@@ -2580,34 +2580,6 @@ public final class AudioPlaybackEngine {
             PlaybackJourneyLogger.finish("currentTrackEndedAdvanced", trackId: currentTrackId, detail: "streaming queueExhausted")
         }
         onPlaybackComplete?(playbackRequestGeneration)
-    }
-
-    /// Handle completion of a gapless-scheduled file.
-    /// This fires after the scheduled file finishes playing (it was already advanced
-    /// to by handleSegmentComplete). Used for chaining further gapless transitions.
-    private func handleScheduledFileComplete(trackId: String, generation: UInt64) {
-        // Stale check -- if generation doesn't match, this was from a cleared schedule
-        guard generation == scheduleGeneration else {
-            EnsembleLogger.debug("[AudioEngine] Ignoring stale gapless completion for trackId=\(trackId) (gen \(generation) vs current \(scheduleGeneration))")
-            return
-        }
-        guard wasPlaying else {
-            EnsembleLogger.debug("[AudioEngine] Gapless completion ignored — wasPlaying=false, trackId=\(trackId)")
-            return
-        }
-        endScanning()
-        logIfSegmentEndedEarly()
-
-        if let next = scheduledFiles.first {
-            advanceToFirstScheduledFile()
-            onTrackAdvance?(next.trackId, playbackRequestGeneration)
-            updateDurablePlaybackPosition(0)
-        } else {
-            wasPlaying = false
-            stopTimeUpdates()
-            EnsembleLogger.debug("[AudioEngine] All segments complete -- queue exhausted")
-            onPlaybackComplete?(playbackRequestGeneration)
-        }
     }
 
     // MARK: - Encoder Delay Detection

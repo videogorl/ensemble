@@ -494,7 +494,11 @@ final class PlaybackNowPlayingBridge {
         guard let track = state.track else { return [:] }
 
         let effectiveDuration = state.playbackState == .loading ? track.duration : state.duration
-        let sourceScopedTrackID = sourceScopedTrackIdentifier(for: track)
+        let sourceScopedTrackID = SystemMediaReference.sourceScopedIdentifier(
+            kind: .track,
+            id: track.id,
+            sourceCompositeKey: track.sourceCompositeKey
+        )
 
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: track.title,
@@ -615,14 +619,6 @@ final class PlaybackNowPlayingBridge {
             handlerToken.command.removeTarget(handlerToken.token)
         }
         commandHandlerTokens.removeAll()
-    }
-
-    private static func sourceScopedTrackIdentifier(for track: Track) -> String {
-        SystemMediaReference.sourceScopedIdentifier(
-            kind: .track,
-            id: track.id,
-            sourceCompositeKey: track.sourceCompositeKey
-        )
     }
 
     private static func artworkRequestKey(for request: ArtworkRequest, track: Track) -> String {

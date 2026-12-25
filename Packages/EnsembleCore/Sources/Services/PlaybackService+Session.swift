@@ -872,38 +872,8 @@ extension PlaybackService {
         let resolvedQueue = await resolvePlayableQueue(tracks: tracks, preferredStartIndex: index)
         guard revision == playbackRequestRevision, isCurrentPlaybackRequest(context) else { return }
         guard let playableQueue = resolvedQueue else {
-            // Stop any currently playing audio before showing error state
-            await stop()
-            queue = makeQueueItems(
-                tracks: tracks, source: .continuePlaying, playlistOrigins: context.playlistOrigins, ids: context.queueItemIDs
-            )
-            originalQueue = queue
-            currentQueueIndex = index
-            currentTrack = tracks[index]
-            let isDeviceOffline = await MainActor.run {
-                !networkMonitor.networkState.isConnected || syncCoordinator.isOffline
-            }
-            let isCellularStreamingDisabled = await MainActor.run {
-                !isDeviceOffline && !isPlexStreamingAllowedOnCurrentNetwork()
-            }
-            playbackState = .failed(Self.noPlayableTracksMessage(
-                isDeviceOffline: isDeviceOffline,
-                isCellularStreamingDisabled: isCellularStreamingDisabled
-            ))
-            haltWaitsForServer = !isCellularStreamingDisabled
-            let elapsedMs = Int(Date().timeIntervalSince(startedAt) * 1_000)
-            UserJourneyLogger.log(
-                context: "playback",
-                event: "startFailed",
-                details: [
-                    "mode": "play",
-                    "origin": context.origin.rawValue,
-                    "source": context.source.rawValue,
-                    "elapsedMs": "\(elapsedMs)",
-                    "reason": "noPlayableTracks",
-                    "offline": "\(isDeviceOffline)"
-                ]
-            )
+            await failStartWithNoPlayableTracks(
+                tracks, index: index, mode: "play", context: context, startedAt: startedAt)
             return
         }
         let queueTracks = playableQueue.tracks
@@ -989,6 +959,48 @@ extension PlaybackService {
         }
     }
 
+    private func failStartWithNoPlayableTracks(
+        _ tracks: [Track],
+        index: Int,
+        mode: String,
+        context: PlaybackStartContext,
+        startedAt: Date
+    ) async {
+        await stop()
+        queue = makeQueueItems(
+            tracks: tracks, source: .continuePlaying, playlistOrigins: context.playlistOrigins,
+            ids: context.queueItemIDs
+        )
+        originalQueue = queue
+        currentQueueIndex = index
+        currentTrack = tracks[index]
+        let isDeviceOffline = await MainActor.run {
+            !networkMonitor.networkState.isConnected || syncCoordinator.isOffline
+        }
+        let isCellularStreamingDisabled = await MainActor.run {
+            !isDeviceOffline && !isPlexStreamingAllowedOnCurrentNetwork()
+        }
+        playbackState = .failed(
+            Self.noPlayableTracksMessage(
+                isDeviceOffline: isDeviceOffline,
+                isCellularStreamingDisabled: isCellularStreamingDisabled
+            ))
+        haltWaitsForServer = !isCellularStreamingDisabled
+        let elapsedMs = Int(Date().timeIntervalSince(startedAt) * 1_000)
+        UserJourneyLogger.log(
+            context: "playback",
+            event: "startFailed",
+            details: [
+                "mode": mode,
+                "origin": context.origin.rawValue,
+                "source": context.source.rawValue,
+                "elapsedMs": "\(elapsedMs)",
+                "reason": "noPlayableTracks",
+                "offline": "\(isDeviceOffline)",
+            ]
+        )
+    }
+
     public func shufflePlay(tracks: [Track], context: PlaybackStartContext) async {
         guard !tracks.isEmpty, isCurrentPlaybackRequest(context) else { return }
         endScanning()
@@ -1026,37 +1038,8 @@ extension PlaybackService {
         let resolvedQueue = await resolvePlayableQueue(tracks: tracks, preferredStartIndex: 0)
         guard revision == playbackRequestRevision, isCurrentPlaybackRequest(context) else { return }
         guard let playableQueue = resolvedQueue else {
-            await stop()
-            queue = makeQueueItems(
-                tracks: tracks, source: .continuePlaying, playlistOrigins: context.playlistOrigins, ids: context.queueItemIDs
-            )
-            originalQueue = queue
-            currentQueueIndex = 0
-            currentTrack = tracks[0]
-            let isDeviceOffline = await MainActor.run {
-                !networkMonitor.networkState.isConnected || syncCoordinator.isOffline
-            }
-            let isCellularStreamingDisabled = await MainActor.run {
-                !isDeviceOffline && !isPlexStreamingAllowedOnCurrentNetwork()
-            }
-            playbackState = .failed(Self.noPlayableTracksMessage(
-                isDeviceOffline: isDeviceOffline,
-                isCellularStreamingDisabled: isCellularStreamingDisabled
-            ))
-            haltWaitsForServer = !isCellularStreamingDisabled
-            let elapsedMs = Int(Date().timeIntervalSince(startedAt) * 1_000)
-            UserJourneyLogger.log(
-                context: "playback",
-                event: "startFailed",
-                details: [
-                    "mode": "shuffle",
-                    "origin": context.origin.rawValue,
-                    "source": context.source.rawValue,
-                    "elapsedMs": "\(elapsedMs)",
-                    "reason": "noPlayableTracks",
-                    "offline": "\(isDeviceOffline)"
-                ]
-            )
+            await failStartWithNoPlayableTracks(
+                tracks, index: 0, mode: "shuffle", context: context, startedAt: startedAt)
             return
         }
 
