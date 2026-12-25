@@ -119,9 +119,9 @@ export class SettingsSync {
   readonly cache: SettingsCache
   private readonly resolve: Resolve
   private readonly confirm: () => Promise<void>
-  private readonly changed: () => void
+  private readonly changed: () => void | Promise<void>
 
-  constructor(database: Database, cache: SettingsCache, resolve: Resolve, confirm: () => Promise<void>, changed: () => void) {
+  constructor(database: Database, cache: SettingsCache, resolve: Resolve, confirm: () => Promise<void>, changed: () => void | Promise<void>) {
     this.database = database
     this.cache = cache
     this.resolve = resolve
@@ -137,7 +137,7 @@ export class SettingsSync {
       const result = resolutions[index]
       if (result) this.cache.pending[crypto.randomUUID()] = { name, value: result.value }
     }
-    this.changed()
+    await this.changed()
   }
 
   private async mergedPending(name: Name) {

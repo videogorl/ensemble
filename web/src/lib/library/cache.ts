@@ -173,7 +173,7 @@ export function validPlaylists(data: PlaylistData) {
 }
 
 export async function completeMusicSections(server: Pick<PlexServer, 'container'>) {
-  const sections = whole(await server.container('/library/sections'))
+  const sections = whole({ ...await server.container('/library/sections'), Metadata: undefined })
   if (new Set(sections.map(section => section?.key)).size !== sections.length
     || sections.some(section => !validScope(section?.key) || !section.type?.trim() || !section.title?.trim())) {
     throw new Error('Plex returned incomplete library sections.')

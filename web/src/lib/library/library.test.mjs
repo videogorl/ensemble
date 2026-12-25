@@ -79,6 +79,7 @@ test('only a complete section listing can prove that a music library was removed
   assert.deepEqual(await list({ size: 2, Directory: [music, movies] }), [music])
   assert.deepEqual(await list({ size: 0 }), [])
   for (const reply of [
+    { size: 1, Metadata: [movies] },
     { size: 2, Directory: [movies] },
     { size: 1, totalSize: 2, Directory: [movies] },
     { size: 2, Directory: [movies, null] },

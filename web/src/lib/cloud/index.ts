@@ -59,13 +59,13 @@ export function createCloud(library: BrowserLibrary): Cloud {
   async function confirm(active: Account) {
     current(active)
     const user = await container!.fetchCurrentUserIdentity().catch(error => {
-      if (code(error) === 'AUTHENTICATION_REQUIRED' && active === account) leaveAccount()
+      if (code(error) === 'AUTHENTICATION_REQUIRED' && active === account) sessionExpired()
       throw new AccountCheckError('iCloud could not confirm the account.')
     })
     current(active)
     if (user?.userRecordName !== active.owner) {
       if (user?.userRecordName) void useIdentity(user)
-      else leaveAccount()
+      else sessionExpired()
       throw new AccountCheckError('The iCloud account changed.')
     }
   }
@@ -143,16 +143,15 @@ export function createCloud(library: BrowserLibrary): Cloud {
       const { value: stored, save, adoptPending } = await cache.open(key)
       if (ticket !== epoch) return
       const scope = crypto.randomUUID()
-      const onChange = () => { if (active === account) return save() }
       const active: Account = {
         owner, scope, queue: Promise.resolve(), editVersion: 0, accentVersion: 0, save, adoptPending,
         settings: new SettingsSync(
           container!.privateCloudDatabase, stored.settings,
           changes => library.cloud.settings<Awaited<ReturnType<Resolve>>>(scope, changes),
-          () => confirm(active), onChange,
+          () => confirm(active), save,
         ),
         playlists: new PlaylistSync(
-          container!, owner, stored.playlists, () => confirm(active), onChange, stored.additions,
+          container!, owner, stored.playlists, () => confirm(active), save, stored.additions,
         ),
       }
       account = active
@@ -177,13 +176,19 @@ export function createCloud(library: BrowserLibrary): Cloud {
     controls?.close()
   }
 
-  function authFailed(ticket: number) {
-    if (ticket !== epoch) return
+  function endSession(problem: string) {
     initialization = undefined
     leaveAccount()
-    const error = new Error('iCloud sign-in couldn’t finish. Try again.')
-    publish({ problem: error.message })
-    finishAuth(error)
+    publish({ problem })
+    finishAuth(new Error(problem))
+  }
+
+  function authFailed(ticket: number) {
+    if (ticket === epoch) endSession('iCloud sign-in couldn’t finish. Try again.')
+  }
+
+  function sessionExpired() {
+    endSession('Your iCloud session ended. Sign in again.')
   }
 
   function syncFailed(active: Account) {
@@ -250,17 +255,19 @@ export function createCloud(library: BrowserLibrary): Cloud {
     return task
   }
 
-  async function syncEdit(active: Account, edit: () => Promise<void>, editVersion: number, accentVersion: number) {
-    await edit()
-    try {
-      await confirm(active)
-      await active.settings.fetch()
-      await active.settings.flush()
-      current(active)
-      publish({ problem: undefined })
-    } finally {
-      await showAccount(active, editVersion, accentVersion)
-    }
+  async function syncEdit(active: Account, edit: Promise<void>, editVersion: number, accentVersion: number) {
+    await edit
+    await enqueue(active, async () => {
+      try {
+        await confirm(active)
+        await active.settings.fetch()
+        await active.settings.flush()
+        current(active)
+        publish({ problem: undefined })
+      } finally {
+        await showAccount(active, editVersion, accentVersion)
+      }
+    })
   }
 
   if (config) {
@@ -269,14 +276,14 @@ export function createCloud(library: BrowserLibrary): Cloud {
       if (!active || active.scope !== scope) return
       active.editVersion = editVersion
       const accentVersion = active.accentVersion
-      void enqueue(active, () => syncEdit(active, () => active.settings.addLibraryEdit(delta), editVersion, accentVersion))
+      void syncEdit(active, active.settings.addLibraryEdit(delta), editVersion, accentVersion)
         .catch(() => syncFailed(active))
     })
     window.addEventListener('focus', () => {
       const active = account
       if (!active) return
       void enqueue(active, () => refresh(active)).catch(error => {
-        if (active === account && code(error) === 'AUTHENTICATION_REQUIRED') leaveAccount()
+        if (active === account && code(error) === 'AUTHENTICATION_REQUIRED') sessionExpired()
         else syncFailed(active)
       })
     })
@@ -326,7 +333,7 @@ export function createCloud(library: BrowserLibrary): Cloud {
       const editVersion = active.editVersion
       const accentVersion = ++active.accentVersion
       const edit = { [names.accent]: { payload: accent, modifiedAt: Date.now() } }
-      await enqueue(active, () => syncEdit(active, () => active.settings.addEdit(edit), editVersion, accentVersion))
+      await syncEdit(active, active.settings.addEdit(edit), editVersion, accentVersion)
         .catch(() => { syncFailed(active); throw new Error('Your accent is saved here and waiting for iCloud.') })
     },
     async openShareLink(url) {

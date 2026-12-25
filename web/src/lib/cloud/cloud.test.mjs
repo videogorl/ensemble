@@ -346,17 +346,14 @@ test('a tab saving its older snapshot keeps pending edits and retries another ta
   assert.deepEqual(first.value.additions, { selection: retry })
 })
 
-test('a failed account check keeps unsent edits and signing out discards them', async t => {
+test('failed account checks keep unsent edits and signing out discards them', async t => {
   const { createCloud } = await import('./index.ts')
   installGlobals(t, sharedBrowserStorage())
   const never = new Promise(() => {})
-  let offline = true
+  let identify = async () => { throw new Error('Offline') }
   installBrowser(t, {
     async setUpAuth() { return { userRecordName: 'owner' } },
-    async fetchCurrentUserIdentity() {
-      if (offline) throw new Error('Offline')
-      return { userRecordName: 'owner' }
-    },
+    fetchCurrentUserIdentity: () => identify(),
     whenUserSignsIn: () => never,
     whenUserSignsOut: () => never,
     signOut() {},
@@ -375,8 +372,27 @@ test('a failed account check keeps unsent edits and signing out discards them', 
   await new Promise(resolve => setTimeout(resolve, 10))
   assert.deepEqual(await stored(), { edit })
 
-  offline = false
-  library.cloud.settings = async () => []
+  const expired = async () => { throw { serverErrorCode: 'AUTHENTICATION_REQUIRED' } }
+  identify = expired
+  await assert.rejects(createCloud(library).signIn(), /session ended/)
+
+  library.cloud.settings = async (scope, changes) => changes.map(({ local, server }) =>
+    local || server ? { value: local ?? server, write: false } : null)
+  const checking = Promise.withResolvers()
+  const signedIn = async () => ({ userRecordName: 'owner' })
+  identify = signedIn
+  const expiring = createCloud(library)
+  await expiring.signIn()
+  identify = () => checking.promise
+  const saving = assert.rejects(expiring.setAccent('green'), /waiting for iCloud/)
+  await new Promise(resolve => setTimeout(resolve, 10))
+  checking.reject({ serverErrorCode: 'AUTHENTICATION_REQUIRED' })
+  await saving
+  assert.equal(expiring.state.phase, 'signedOut')
+  const payloads = Object.values(await stored()).map(({ value }) => value.payload)
+  assert.deepEqual(payloads.sort(), ['green', 'pink'])
+
+  identify = signedIn
   const cloud = createCloud(library)
   await cloud.signIn()
   await cloud.signOut()

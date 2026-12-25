@@ -1595,3 +1595,11 @@ Evidence: Stats fixture seeding arrives asynchronously; StatsViewModel does not 
 - Impact: VoiceOver users may lose Now Playing's controls during playback, and Device MCP or XCUITest can't drive it.
 - Next step: open Now Playing while playing with VoiceOver's Accessibility Inspector, toggle Aurora and the visualizer
   to find which layer hides the tree.
+
+## Suspected: two web tabs retrying the same Shared Playlist add can lose the newer retry (2026-12-25)
+
+- Evidence: code review of `4662dad1b`, not reproduced. `web/src/lib/cloud/playlists.ts` keys a waiting add by playlist and
+  tracks. If tabs A and B hold the same waiting add, B finishes it, B adds the same songs again and loses the reply,
+  then A finishes the old one, A's save deletes B's newer row.
+- Impact: retrying in B could add those songs twice. It needs two tabs, the same selection twice and a lost reply.
+- Next step: give each add its own ID and delete a stored row only when that ID matches.
