@@ -156,7 +156,7 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
         XCTAssertEqual(viewModel.tracks.map(\.sourceCompositeKey), [sourceKey])
 
         harness.accountManager.setAwaitingCloudSources(false)
-        try await waitForTrackCount(viewModel: viewModel, expectedCount: 0)
+        await waitForTrackCount(viewModel: viewModel, expectedCount: 0)
     }
 
     func testBrowseSnapshotPreservesVisibleTracksUntilEmptySourceStateSettles() async throws {
@@ -173,7 +173,7 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
 
         let viewModel = makeViewModel(harness: harness, appReadinessCoordinator: readiness)
         await viewModel.loadLibrary()
-        try await waitForTrackSnapshot(
+        await waitForTrackSnapshot(
             viewModel: viewModel,
             expectedSourceKeys: [sourceKey],
             isShowingStaleSnapshot: false
@@ -190,7 +190,7 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
         await Task.yield()
         await viewModel.loadLibrary()
 
-        try await waitForTrackSnapshot(
+        await waitForTrackSnapshot(
             viewModel: viewModel,
             expectedSourceKeys: [sourceKey],
             isShowingStaleSnapshot: true
@@ -201,7 +201,7 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
 
         readiness.markBootstrapSettled()
         await viewModel.loadLibrary()
-        try await waitForTrackSnapshot(
+        await waitForTrackSnapshot(
             viewModel: viewModel,
             expectedSourceKeys: [],
             isShowingStaleSnapshot: false
@@ -229,7 +229,7 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
         XCTAssertEqual(viewModel.trackBrowse.snapshot.tracks.compactMap(\.sourceCompositeKey), [sourceKey])
         XCTAssertEqual(viewModel.trackBrowse.snapshot.sections.map(\.letter), ["T"])
 
-        try await waitForTrackSnapshot(
+        await waitForTrackSnapshot(
             viewModel: viewModel,
             expectedSourceKeys: [sourceKey],
             isShowingStaleSnapshot: false
@@ -275,7 +275,7 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
 
         let viewModel = makeViewModel(harness: harness)
         await viewModel.loadLibrary()
-        try await waitForArtistName(viewModel: viewModel, expectedName: "Janelle Mon�e")
+        await waitForArtistName(viewModel: viewModel, expectedName: "Janelle Mon�e")
 
         try await harness.libraryRepository.batchUpsertArtists([
             ArtistUpsertInput(
@@ -291,7 +291,7 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
         ], sourceCompositeKey: sourceKey)
         await viewModel.loadLibrary()
 
-        try await waitForArtistName(viewModel: viewModel, expectedName: "Janelle Monáe")
+        await waitForArtistName(viewModel: viewModel, expectedName: "Janelle Monáe")
     }
 
     func testEmptyArtistsAreExcludedWhenSourceHasAlbumsAndWhenLastAlbumIsHidden() async throws {
@@ -447,14 +447,14 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
         let hiddenMediaStore = HiddenMediaStore(defaults: defaults)
         let viewModel = makeViewModel(harness: harness, hiddenMediaStore: hiddenMediaStore)
         await viewModel.loadLibrary()
-        try await waitForTrackCount(viewModel: viewModel, expectedCount: 2)
+        await waitForTrackCount(viewModel: viewModel, expectedCount: 2)
 
         let identity = HiddenMediaIdentity(kind: .track, itemID: "track-lib-1", sourceCompositeKey: firstSource)
         hiddenMediaStore.setHidden(true, identity: identity)
-        try await waitForTrackCount(viewModel: viewModel, expectedCount: 1)
+        await waitForTrackCount(viewModel: viewModel, expectedCount: 1)
 
         hiddenMediaStore.setHidden(false, identity: identity)
-        try await waitForTrackCount(viewModel: viewModel, expectedCount: 2)
+        await waitForTrackCount(viewModel: viewModel, expectedCount: 2)
     }
 
     func testLoadLibraryFiltersDisabledSourcesWithoutPurgingTheirCache() async throws {
@@ -476,7 +476,7 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
 
         let viewModel = makeViewModel(harness: harness)
         await viewModel.loadLibrary()
-        try await waitForTrackCount(viewModel: viewModel, expectedCount: 1)
+        await waitForTrackCount(viewModel: viewModel, expectedCount: 1)
 
         XCTAssertEqual(
             Set(viewModel.tracks.compactMap(\.sourceCompositeKey)),
@@ -529,7 +529,7 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
             )
         )
 
-        try await waitForTrackCount(viewModel: viewModel, expectedCount: 0)
+        await waitForTrackCount(viewModel: viewModel, expectedCount: 0)
         XCTAssertTrue(viewModel.trackBrowse.snapshot.tracks.isEmpty)
         let cachedTracks = try await harness.libraryRepository.fetchTracks()
         XCTAssertTrue(cachedTracks.isEmpty)
@@ -1200,6 +1200,14 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
     }
 
     func testRemoteLibraryDisableCleansSourceDownloadsAndPreservesEnabledSource() async throws {
+        try await verifyRemoteDisableCleanup(initiallyEnabled: true)
+    }
+
+    func testRemoteDisabledLibraryFlagCleansAlreadyDisabledSourceDownloads() async throws {
+        try await verifyRemoteDisableCleanup(initiallyEnabled: false)
+    }
+
+    private func verifyRemoteDisableCleanup(initiallyEnabled: Bool) async throws {
         let harness = makeHarness()
         let enabledSourceKey = "plex:account-1:server-1:lib-1"
         let disabledSourceKey = "plex:account-1:server-1:lib-2"
@@ -1207,7 +1215,7 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
             makeAccount(
                 libraries: [
                     ("lib-1", "Library One", true),
-                    ("lib-2", "Library Two", true)
+                    ("lib-2", "Library Two", initiallyEnabled)
                 ]
             )
         )
@@ -1234,66 +1242,6 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
         }
         XCTAssertTrue(FileManager.default.fileExists(atPath: keptFileURL.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: removedFileURL.path))
-
-        let result = harness.accountManager.applyLibraryFlags(
-            try makeFlagsData([
-                "account-1:server-1:lib-1": true,
-                "account-1:server-1:lib-2": false
-            ])
-        )
-        XCTAssertEqual(result.disabledSources.map(\.compositeKey), [disabledSourceKey])
-
-        await harness.syncCoordinator.cleanupRemovedSourcesIfPresent(result.disabledSources)
-
-        XCTAssertTrue(FileManager.default.fileExists(atPath: keptFileURL.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: keptSidecarURL.path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: removedFileURL.path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: removedSidecarURL.path))
-        let keptDownloadCount = try await harness.downloadManager.countDownloads(forSourceCompositeKey: enabledSourceKey)
-        let removedDownloadCount = try await harness.downloadManager.countDownloads(forSourceCompositeKey: disabledSourceKey)
-        let targetSourceKeys = Set(try await harness.targetRepository.fetchTargets().compactMap(\.sourceCompositeKey))
-        let cachedSourceKeys = Set(try await harness.libraryRepository.fetchMusicSources().map(\.compositeKey))
-        let trackSourceKeys = Set(try await harness.libraryRepository.fetchTracks().compactMap(\.sourceCompositeKey))
-        XCTAssertEqual(keptDownloadCount, 1)
-        XCTAssertEqual(removedDownloadCount, 0)
-        XCTAssertEqual(targetSourceKeys, [enabledSourceKey])
-        XCTAssertEqual(cachedSourceKeys, [enabledSourceKey])
-        XCTAssertEqual(trackSourceKeys, [enabledSourceKey])
-    }
-
-    func testRemoteDisabledLibraryFlagCleansAlreadyDisabledSourceDownloads() async throws {
-        let harness = makeHarness()
-        let enabledSourceKey = "plex:account-1:server-1:lib-1"
-        let disabledSourceKey = "plex:account-1:server-1:lib-2"
-        harness.accountManager.addPlexAccount(
-            makeAccount(
-                libraries: [
-                    ("lib-1", "Library One", true),
-                    ("lib-2", "Library Two", false)
-                ]
-            )
-        )
-        try await seedSourceAndTrack(repository: harness.libraryRepository, sourceKey: enabledSourceKey)
-        try await seedSourceAndTrack(repository: harness.libraryRepository, sourceKey: disabledSourceKey)
-
-        let keptFileURL = try await seedCompletedOfflineDownloadFile(
-            harness: harness,
-            sourceKey: enabledSourceKey,
-            trackRatingKey: "track-lib-1"
-        )
-        let removedFileURL = try await seedCompletedOfflineDownloadFile(
-            harness: harness,
-            sourceKey: disabledSourceKey,
-            trackRatingKey: "track-lib-2"
-        )
-        let keptSidecarURL = URL(fileURLWithPath: keptFileURL.path + ".freq")
-        let removedSidecarURL = URL(fileURLWithPath: removedFileURL.path + ".freq")
-        defer {
-            try? FileManager.default.removeItem(at: keptFileURL)
-            try? FileManager.default.removeItem(at: keptSidecarURL)
-            try? FileManager.default.removeItem(at: removedFileURL)
-            try? FileManager.default.removeItem(at: removedSidecarURL)
-        }
 
         let result = harness.accountManager.applyLibraryFlags(
             try makeFlagsData([
@@ -1732,12 +1680,7 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
             .appendingPathComponent("cache-cleanup-artwork-\(UUID().uuidString)", isDirectory: true)
         temporaryArtworkDirectories.append(artworkDirectory)
         let artworkDownloadManager = ArtworkDownloadManager(storageDirectory: artworkDirectory)
-        let networkMonitor = NetworkMonitor(
-            defaults: .isolated(),
-            debounceNanoseconds: 1_000,
-            monitorQueue: DispatchQueue(label: "test.library-cache-cleanup.network"),
-            monitorFactory: { SystemNetworkPathMonitor() }
-        )
+        let networkMonitor = NetworkMonitor(defaults: .isolated())
         let syncCoordinator = SyncCoordinator(
             accountManager: accountManager,
             libraryRepository: libraryRepository,
@@ -1832,47 +1775,28 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
         XCTAssertTrue(targets.isEmpty)
     }
 
-    private func waitForTrackCount(viewModel: LibraryViewModel, expectedCount: Int) async throws {
-        let deadline = Date().addingTimeInterval(2)
-        while Date() < deadline {
-            if viewModel.tracks.count == expectedCount {
-                return
-            }
-            try await Task.sleep(nanoseconds: 25_000_000)
+    private func waitForTrackCount(viewModel: LibraryViewModel, expectedCount: Int) async {
+        await waitUntil(timeout: 2) {
+            viewModel.tracks.count == expectedCount
         }
-
-        XCTAssertEqual(viewModel.tracks.count, expectedCount)
     }
 
     private func waitForTrackSnapshot(
         viewModel: LibraryViewModel,
         expectedSourceKeys: [String],
         isShowingStaleSnapshot: Bool
-    ) async throws {
-        let deadline = Date().addingTimeInterval(2)
-        while Date() < deadline {
-            let sourceKeys = viewModel.trackBrowse.snapshot.tracks.compactMap(\.sourceCompositeKey)
-            if sourceKeys == expectedSourceKeys,
-               viewModel.trackBrowse.snapshot.isShowingStaleSnapshot == isShowingStaleSnapshot {
-                return
-            }
-            try await Task.sleep(nanoseconds: 25_000_000)
+    ) async {
+        await waitUntil(timeout: 2) {
+            let snapshot = viewModel.trackBrowse.snapshot
+            return snapshot.tracks.compactMap(\.sourceCompositeKey) == expectedSourceKeys
+                && snapshot.isShowingStaleSnapshot == isShowingStaleSnapshot
         }
-
-        XCTAssertEqual(viewModel.trackBrowse.snapshot.tracks.compactMap(\.sourceCompositeKey), expectedSourceKeys)
-        XCTAssertEqual(viewModel.trackBrowse.snapshot.isShowingStaleSnapshot, isShowingStaleSnapshot)
     }
 
-    private func waitForArtistName(viewModel: LibraryViewModel, expectedName: String) async throws {
-        let deadline = Date().addingTimeInterval(2)
-        while Date() < deadline {
-            if viewModel.artistBrowse.snapshot.displayArtists.first?.name == expectedName {
-                return
-            }
-            try await Task.sleep(nanoseconds: 25_000_000)
+    private func waitForArtistName(viewModel: LibraryViewModel, expectedName: String) async {
+        await waitUntil(timeout: 2) {
+            viewModel.artistBrowse.snapshot.displayArtists.first?.name == expectedName
         }
-
-        XCTAssertEqual(viewModel.artistBrowse.snapshot.displayArtists.first?.name, expectedName)
     }
 
     private func makeViewModel(
@@ -1929,39 +1853,6 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
         try JSONEncoder().encode(flags)
     }
 
-    private func seedSourceAndTrack(repository: LibraryRepository, sourceKey: String) async throws {
-        let parts = sourceKey.split(separator: ":").map(String.init)
-        XCTAssertEqual(parts.count, 4)
-        _ = try await repository.upsertMusicSource(
-            compositeKey: sourceKey,
-            type: parts[0],
-            accountId: parts[1],
-            serverId: parts[2],
-            libraryId: parts[3],
-            displayName: "Library \(parts[3])",
-            accountName: "Felicity"
-        )
-
-        _ = try await repository.upsertTrack(
-            ratingKey: "track-\(parts[3])",
-            key: "track-\(parts[3])",
-            title: "Track \(parts[3])",
-            artistName: nil,
-            albumName: nil,
-            albumRatingKey: nil,
-            trackNumber: nil,
-            discNumber: nil,
-            duration: 120_000,
-            thumbPath: nil,
-            streamKey: nil,
-            dateAdded: nil,
-            dateModified: nil,
-            lastPlayed: nil,
-            rating: nil,
-            playCount: nil,
-            sourceCompositeKey: sourceKey
-        )
-    }
 
     private func makeAlbumInput(thumbPath: String) -> AlbumUpsertInput {
         AlbumUpsertInput(
@@ -1982,12 +1873,7 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
         )
     }
 
-    private func seedOfflineDownload(harness: Harness, sourceKey: String, trackRatingKey: String) async throws {
-        _ = try await harness.downloadManager.createDownload(
-            forTrackRatingKey: trackRatingKey,
-            sourceCompositeKey: sourceKey,
-            quality: "high"
-        )
+    private func seedTarget(harness: Harness, sourceKey: String, trackRatingKey: String) async throws {
         _ = try await harness.targetRepository.upsertTarget(
             key: "library:\(sourceKey)",
             kind: .library,
@@ -2001,6 +1887,15 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
                 OfflineTrackReference(trackRatingKey: trackRatingKey, trackSourceCompositeKey: sourceKey)
             ]
         )
+    }
+
+    private func seedOfflineDownload(harness: Harness, sourceKey: String, trackRatingKey: String) async throws {
+        _ = try await harness.downloadManager.createDownload(
+            forTrackRatingKey: trackRatingKey,
+            sourceCompositeKey: sourceKey,
+            quality: "high"
+        )
+        try await seedTarget(harness: harness, sourceKey: sourceKey, trackRatingKey: trackRatingKey)
     }
 
     private func seedCompletedOfflineDownloadFile(
@@ -2024,19 +1919,7 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
             fileSize: 5,
             quality: "high"
         )
-        _ = try await harness.targetRepository.upsertTarget(
-            key: "library:\(sourceKey)",
-            kind: .library,
-            ratingKey: nil,
-            sourceCompositeKey: sourceKey,
-            displayName: "Library"
-        )
-        try await harness.targetRepository.replaceMemberships(
-            targetKey: "library:\(sourceKey)",
-            trackReferences: [
-                OfflineTrackReference(trackRatingKey: trackRatingKey, trackSourceCompositeKey: sourceKey)
-            ]
-        )
+        try await seedTarget(harness: harness, sourceKey: sourceKey, trackRatingKey: trackRatingKey)
         return fileURL
     }
 }

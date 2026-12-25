@@ -52,26 +52,7 @@ final class SyncCoordinatorNetworkHealthTests: XCTestCase {
 
         func fetchPlaylistBodies(for headers: [PlaylistUpsertInput]) async throws -> [PlaylistEntry] { [] }
 
-        func getStreamURL(
-            for trackRatingKey: String,
-            trackStreamKey: String?,
-            quality: StreamingQuality,
-            metadataDurationSeconds: Double?
-        ) async throws -> StreamResolution {
-            throw MockError.unimplemented
-        }
-
         func getArtworkURL(path: String?, size: Int) async throws -> URL? { nil }
-        func rateTrack(ratingKey: String, rating: Int?) async throws {}
-        func reportTimeline(ratingKey: String, key: String, state: String, time: Int, duration: Int) async throws {}
-        func scrobble(ratingKey: String) async throws {}
-        func getAlbumTracks(albumKey: String) async throws -> [Track] { [] }
-        func getArtistAlbums(artistKey: String) async throws -> [Album] { [] }
-        func getArtistTracks(artistKey: String) async throws -> [Track] { [] }
-    }
-
-    private enum MockError: Error {
-        case unimplemented
     }
 
     private func makeCoordinator(initialState: NetworkState? = nil) -> (SyncCoordinator, NetworkMonitor) {
@@ -130,7 +111,6 @@ final class SyncCoordinatorNetworkHealthTests: XCTestCase {
             (.online(.cellular), false),
             (.online(.wifi), nil),
             (.limited, true),
-            // End online: NetworkMonitor persists its last state for the next launch.
             (.online(.wifi), false),
         ]
         for row in rows {

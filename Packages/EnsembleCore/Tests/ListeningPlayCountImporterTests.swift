@@ -203,7 +203,5 @@ private final class FakeCountSource: MusicSourceConnector, MusicSourcePlayCountR
     func fetchLibrary(plan: LibrarySyncPlan) async throws -> LibraryBatch { fatalError("unused") }
     func fetchPlaylistHeaders() async throws -> PlaylistHeaderList { fatalError("unused") }
     func fetchPlaylistBodies(for headers: [PlaylistUpsertInput]) async throws -> [PlaylistEntry] { fatalError("unused") }
-    func getHomeHubs(limit: Int) async throws -> [Hub] { [] }
-    func getHomeHubResult(limit: Int) async throws -> MusicSourceHubFetchResult { fatalError("unused") }
     func getArtworkURL(path: String?, size: Int) async throws -> URL? { nil }
 }

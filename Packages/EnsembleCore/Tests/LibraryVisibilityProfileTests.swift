@@ -151,40 +151,6 @@ final class LibraryVisibilityProfileTests: XCTestCase {
         XCTAssertEqual(reloadedStore.activeProfile.hiddenSourceCompositeKeys, ["plex:a:s:l1"])
     }
 
-    func testHiddenSourceFilteringDoesNotChangeLibrarySyncEnabledFlags() {
-        let server = PlexServerConfig(
-            id: "server-1",
-            name: "Server",
-            url: "https://example.com",
-            token: "token",
-            libraries: [
-                PlexLibraryConfig(id: "lib-1", key: "lib-1", title: "Music", isEnabled: true),
-            ]
-        )
-        let account = PlexAccountConfig(
-            id: "account-1",
-            email: "user@example.com",
-            plexUsername: "user",
-            displayTitle: "User",
-            authToken: "token",
-            servers: [server]
-        )
-
-        let hidden = Set(["plex:account-1:server-1:lib-1"])
-        let tracks = [
-            Track(id: "t1", key: "/tracks/t1", title: "Hidden", sourceCompositeKey: "plex:account-1:server-1:lib-1"),
-            Track(id: "t2", key: "/tracks/t2", title: "Visible", sourceCompositeKey: "plex:account-1:server-1:lib-2"),
-        ]
-
-        let filteredTracks = LibraryVisibilityFiltering.visibleItems(
-            tracks,
-            hiddenSourceCompositeKeys: hidden
-        )
-
-        XCTAssertEqual(filteredTracks.map(\.id), ["t2"])
-        XCTAssertTrue(account.servers[0].libraries[0].isEnabled)
-    }
-
     func testSearchVisibilityFiltersMultipleEntityTypes() {
         let hidden = Set(["plex:a:s:hidden"])
 

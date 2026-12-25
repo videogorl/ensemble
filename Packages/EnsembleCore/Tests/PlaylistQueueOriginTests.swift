@@ -157,17 +157,6 @@ final class PlaylistQueueOriginTests: XCTestCase {
         func getArtworkURL(path: String?, size: Int) async throws -> URL? { nil }
     }
 
-    private final class NoPendingMutations: PendingMutationRepositoryProtocol, @unchecked Sendable {
-        func fetchPendingMutations() async throws -> [CDPendingMutation] { [] }
-        func fetchAllMutations() async throws -> [CDPendingMutation] { [] }
-        func enqueueMutation(id: String, type: CDPendingMutation.MutationType, payload: Data, sourceCompositeKey: String?) async throws {}
-        func incrementRetryCount(id: String) async throws {}
-        func markFailed(id: String) async throws {}
-        func resetToRetry(id: String) async throws {}
-        func deleteMutation(id: String) async throws {}
-        func deleteAllMutations() async throws {}
-        func countPendingMutations() async throws -> Int { 0 }
-    }
 
     private func makeRemovalFixture() async throws -> (
         coordinator: MutationCoordinator,
@@ -192,7 +181,7 @@ final class PlaylistQueueOriginTests: XCTestCase {
         sync.setSyncProvidersForTesting([provider.sourceIdentifier.compositeKey: provider])
         sync.refreshServerPlaylistsHandlerForTesting = { _ in }
         let coordinator = MutationCoordinator(
-            repository: NoPendingMutations(),
+            repository: EmptyPendingMutationRepository(),
             coreDataStack: stack,
             toastCenter: ToastCenter(),
             networkMonitor: networkMonitor,

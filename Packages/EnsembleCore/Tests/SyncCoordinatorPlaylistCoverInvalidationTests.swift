@@ -32,11 +32,6 @@ final class SyncCoordinatorPlaylistCoverInvalidationTests: XCTestCase {
         func renamePlaylist(_ playlistID: String, title: String) async throws {}
         func deletePlaylist(_ playlistID: String) async throws {}
         func replacePlaylistContents(_ playlistID: String, tracks: [Track]) async throws {}
-        func editPlaylistItems(
-            _ playlistID: String,
-            originalItems: [PlaylistItem],
-            editedItems: [PlaylistItem]
-        ) async throws {}
 
         func fetchLibrary(plan: LibrarySyncPlan) async throws -> LibraryBatch { LibraryBatch(queryStartedAt: Date()) }
 

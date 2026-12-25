@@ -4,8 +4,6 @@ import XCTest
 
 final class DisplayPlaylistGroupingTests: XCTestCase {
     func testAppleMusicOpaqueAddFailureConvergesEquivalentRecordingAcrossCatalogAliases() {
-        let requestedCatalogID = "6793692936"
-        let libraryCatalogID = "6793013038"
         let requested = AppleMusicLibraryRecording(
             isrc: "USRC12600001",
             title: "The Wolf",
@@ -19,7 +17,6 @@ final class DisplayPlaylistGroupingTests: XCTestCase {
             duration: 179.096
         )
 
-        XCTAssertNotEqual(requestedCatalogID, libraryCatalogID)
         XCTAssertTrue(AppleMusicLibraryAddPolicy.containsEquivalentRecording(
             requested: requested,
             libraryCandidates: [libraryCandidate]

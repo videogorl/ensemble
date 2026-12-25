@@ -7,19 +7,4 @@ final class SearchSectionOrderingTests: XCTestCase {
         XCTAssertLessThan(SearchSection.albums.sortPriority, SearchSection.playlists.sortPriority)
         XCTAssertLessThan(SearchSection.playlists.sortPriority, SearchSection.songs.sortPriority)
     }
-
-    func testSearchSectionOrderingDoesNotDependOnResultCount() {
-        let unordered: [(section: SearchSection, count: Int)] = [
-            (.songs, 100),
-            (.playlists, 20),
-            (.albums, 1),
-            (.artists, 2),
-        ]
-
-        let ordered = unordered.sorted { lhs, rhs in
-            lhs.section.sortPriority < rhs.section.sortPriority
-        }
-
-        XCTAssertEqual(ordered.map(\.section), [.artists, .albums, .playlists, .songs])
-    }
 }

@@ -27,14 +27,7 @@ final class DownloadTransferExecutorTests: XCTestCase {
     }
 
     private final class DownloadManagerMock: DownloadManagerProtocol, @unchecked Sendable {
-        struct CompletionCall {
-            let downloadID: NSManagedObjectID
-            let filePath: String
-            let fileSize: Int64
-            let quality: String?
-        }
-
-        var completionCalls: [CompletionCall] = []
+        var completedQualities: [String?] = []
         var completionError: Error?
         private let stack = CoreDataStack.inMemory()
         var createdDownload: CDDownload?
@@ -61,14 +54,7 @@ final class DownloadTransferExecutorTests: XCTestCase {
         func updateDownloads(withStatuses statuses: [CDDownload.Status], to status: CDDownload.Status) async throws {}
         func completeDownload(_ downloadId: NSManagedObjectID, filePath: String, fileSize: Int64, quality: String?) async throws {
             if let completionError { throw completionError }
-            completionCalls.append(
-                CompletionCall(
-                    downloadID: downloadId,
-                    filePath: filePath,
-                    fileSize: fileSize,
-                    quality: quality
-                )
-            )
+            completedQualities.append(quality)
         }
         func failDownload(_ downloadId: NSManagedObjectID, error: String) async throws {}
         func deleteDownload(forTrackRatingKey trackRatingKey: String, sourceCompositeKey: String) async throws {}
@@ -166,8 +152,8 @@ final class DownloadTransferExecutorTests: XCTestCase {
         cleanupURLs.append(destinationURL)
 
         XCTAssertFalse(result.attemptedDirectFallback)
-        XCTAssertEqual(downloadManager.completionCalls.count, 1)
-        XCTAssertEqual(downloadManager.completionCalls.first?.quality, StreamingQuality.original.rawValue)
+        XCTAssertEqual(downloadManager.completedQualities.count, 1)
+        XCTAssertEqual(downloadManager.completedQualities.first ?? nil, StreamingQuality.original.rawValue)
         XCTAssertTrue(FileManager.default.fileExists(atPath: destinationURL.path))
         XCTAssertEqual(completedFileURL, destinationURL)
         XCTAssertEqual(notificationCount, 1)
@@ -218,8 +204,8 @@ final class DownloadTransferExecutorTests: XCTestCase {
         cleanupURLs.append(destinationURL)
 
         XCTAssertFalse(result.attemptedDirectFallback)
-        XCTAssertEqual(downloadManager.completionCalls.count, 1)
-        XCTAssertEqual(downloadManager.completionCalls.first?.quality, StreamingQuality.high.rawValue)
+        XCTAssertEqual(downloadManager.completedQualities.count, 1)
+        XCTAssertEqual(downloadManager.completedQualities.first ?? nil, StreamingQuality.high.rawValue)
         XCTAssertTrue(FileManager.default.fileExists(atPath: destinationURL.path))
     }
 
@@ -265,7 +251,7 @@ final class DownloadTransferExecutorTests: XCTestCase {
         cleanupURLs.append(destinationURL)
 
         XCTAssertTrue(result.persisted)
-        XCTAssertEqual(downloadManager.completionCalls.first?.quality, StreamingQuality.high.rawValue)
+        XCTAssertEqual(downloadManager.completedQualities.first ?? nil, StreamingQuality.high.rawValue)
         XCTAssertEqual(try Data(contentsOf: destinationURL), try Data(contentsOf: artifactURL))
     }
 
@@ -313,8 +299,8 @@ final class DownloadTransferExecutorTests: XCTestCase {
 
             XCTAssertTrue(result.attemptedDirectFallback)
             XCTAssertEqual(fallbackDecisionCalls, empty ? 0 : 1)
-            XCTAssertEqual(downloadManager.completionCalls.count, 1)
-            XCTAssertEqual(downloadManager.completionCalls.first?.quality, StreamingQuality.original.rawValue)
+            XCTAssertEqual(downloadManager.completedQualities.count, 1)
+            XCTAssertEqual(downloadManager.completedQualities.first ?? nil, StreamingQuality.original.rawValue)
             XCTAssertTrue(FileManager.default.fileExists(atPath: destinationURL.path))
         }
     }
@@ -363,7 +349,7 @@ final class DownloadTransferExecutorTests: XCTestCase {
 
             XCTAssertFalse(result.attemptedDirectFallback)
             XCTAssertFalse(result.persisted)
-            XCTAssertTrue(downloadManager.completionCalls.isEmpty)
+            XCTAssertTrue(downloadManager.completedQualities.isEmpty)
             XCTAssertFalse(FileManager.default.fileExists(atPath: destinationURL.path))
             XCTAssertEqual(completionCount, 0)
             XCTAssertEqual(notificationCount, 0)
@@ -453,7 +439,7 @@ final class DownloadTransferExecutorTests: XCTestCase {
                 XCTAssertTrue(error.underlying is DownloadProcessingError, "Expected audio validation rejection")
             }
             XCTAssertEqual(try Data(contentsOf: destination), previous)
-            XCTAssertTrue(manager.completionCalls.isEmpty)
+            XCTAssertTrue(manager.completedQualities.isEmpty)
             XCTAssertFalse(FileManager.default.fileExists(atPath: source.path))
         }
     }
@@ -499,7 +485,7 @@ final class DownloadTransferExecutorTests: XCTestCase {
             }
             XCTAssertEqual(reads, failureAt)
             XCTAssertNoThrow(try AVAudioFile(forReading: destination))
-            XCTAssertTrue(manager.completionCalls.isEmpty)
+            XCTAssertTrue(manager.completedQualities.isEmpty)
             if usePlaybackCache { XCTAssertNoThrow(try AVAudioFile(forReading: source)) }
         }
     }
@@ -507,10 +493,7 @@ final class DownloadTransferExecutorTests: XCTestCase {
     private func makeContext(
         trackRatingKey: String,
         quality: String,
-        duration: Int64 = 5_000,
-        trackThumbPath: String? = nil,
-        albumRatingKey: String? = nil,
-        albumThumbPath: String? = nil
+        duration: Int64 = 5_000
     ) -> DownloadTransferContext {
         let download = CDDownload(context: stack.viewContext)
         let objectID = download.objectID
@@ -528,9 +511,9 @@ final class DownloadTransferExecutorTests: XCTestCase {
                 sourceCompositeKey: "library:account:server:source"
             ),
             safeSourceKey: "library_account_server_source",
-            trackThumbPath: trackThumbPath,
-            albumRatingKey: albumRatingKey,
-            albumThumbPath: albumThumbPath
+            trackThumbPath: nil,
+            albumRatingKey: nil,
+            albumThumbPath: nil
         )
     }
 

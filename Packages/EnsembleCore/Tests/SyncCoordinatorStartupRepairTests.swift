@@ -16,7 +16,6 @@ final class SyncCoordinatorStartupRepairTests: XCTestCase {
         let sourceIdentifier: MusicSourceIdentifier
         private(set) var fullLibrarySyncCount = 0
         private(set) var incrementalLibrarySyncCount = 0
-        var onFullLibrarySync: (() -> Void)?
         var onIncrementalLibrarySync: (() -> Void)?
 
         init(sourceIdentifier: MusicSourceIdentifier) {
@@ -26,7 +25,6 @@ final class SyncCoordinatorStartupRepairTests: XCTestCase {
         func fetchLibrary(plan: LibrarySyncPlan) async throws -> LibraryBatch {
             if plan.since == nil {
                 fullLibrarySyncCount += 1
-                onFullLibrarySync?()
                 return .writing(albums: 10, tracks: 50, genres: 5)
             }
             incrementalLibrarySyncCount += 1
@@ -36,26 +34,7 @@ final class SyncCoordinatorStartupRepairTests: XCTestCase {
 
         func fetchPlaylistHeaders() async throws -> PlaylistHeaderList { PlaylistHeaderList(headers: [], inventory: nil, queryStartedAt: Date()) }
         func fetchPlaylistBodies(for headers: [PlaylistUpsertInput]) async throws -> [PlaylistEntry] { [] }
-        func getStreamURL(
-            for trackRatingKey: String,
-            trackStreamKey: String?,
-            quality: StreamingQuality,
-            metadataDurationSeconds: Double?
-        ) async throws -> StreamResolution {
-            throw MockError.unimplemented
-        }
-
         func getArtworkURL(path: String?, size: Int) async throws -> URL? { nil }
-        func rateTrack(ratingKey: String, rating: Int?) async throws {}
-        func reportTimeline(ratingKey: String, key: String, state: String, time: Int, duration: Int) async throws {}
-        func scrobble(ratingKey: String) async throws {}
-        func getAlbumTracks(albumKey: String) async throws -> [Track] { [] }
-        func getArtistAlbums(artistKey: String) async throws -> [Album] { [] }
-        func getArtistTracks(artistKey: String) async throws -> [Track] { [] }
-    }
-
-    private enum MockError: Error {
-        case unimplemented
     }
 
     func testRepairHeuristicTriggersForSparseGenreMetadata() {
@@ -70,9 +49,10 @@ final class SyncCoordinatorStartupRepairTests: XCTestCase {
         XCTAssertTrue(SyncCoordinator.shouldRepairSparseGenreMetadata(stats))
     }
 
-    func testStartupSyncForcesFullSyncWhenGenreMetadataIsSparse() async throws {
-        let stack = CoreDataStack.inMemory()
-        let libraryRepository = LibraryRepository(coreDataStack: stack)
+    private func makeCoordinator(
+        libraryRepository: LibraryRepository,
+        syncCursorRepository: SyncCursorRepositoryProtocol? = nil
+    ) -> SyncCoordinator {
         let playlistRepository = EmptyPlaylistRepository()
         let artworkManager = EmptyArtworkDownloadManager()
         let accountManager = AccountManager(keychain: TestKeychain())
@@ -102,14 +82,21 @@ final class SyncCoordinatorStartupRepairTests: XCTestCase {
             monitorFactory: { SystemNetworkPathMonitor() }
         )
         let serverHealthChecker = ServerHealthChecker(accountManager: accountManager, networkMonitor: networkMonitor)
-        let coordinator = SyncCoordinator(
+        return SyncCoordinator(
             accountManager: accountManager,
             libraryRepository: libraryRepository,
             playlistRepository: playlistRepository,
+            syncCursorRepository: syncCursorRepository,
             artworkDownloadManager: artworkManager,
             networkMonitor: networkMonitor,
             serverHealthChecker: serverHealthChecker
         )
+    }
+
+    func testStartupSyncForcesFullSyncWhenGenreMetadataIsSparse() async throws {
+        let stack = CoreDataStack.inMemory()
+        let libraryRepository = LibraryRepository(coreDataStack: stack)
+        let coordinator = makeCoordinator(libraryRepository: libraryRepository)
         coordinator.healthCheckRunnerForTesting = { _, _ in
             ServerHealthChecker.CheckSummary(checkedCount: 1, skippedCount: 0)
         }
@@ -209,43 +196,9 @@ final class SyncCoordinatorStartupRepairTests: XCTestCase {
         let stack = CoreDataStack.inMemory()
         let libraryRepository = LibraryRepository(coreDataStack: stack)
         let syncCursorRepository = SyncCursorRepository(coreDataStack: stack)
-        let playlistRepository = EmptyPlaylistRepository()
-        let artworkManager = EmptyArtworkDownloadManager()
-        let accountManager = AccountManager(keychain: TestKeychain())
-        accountManager.addPlexAccount(
-            PlexAccountConfig(
-                id: "account-1",
-                displayTitle: "tester",
-                authToken: "auth",
-                servers: [
-                    PlexServerConfig(
-                        id: "server-1",
-                        name: "Server",
-                        url: "https://example.com",
-                        token: "token",
-                        libraries: [
-                            PlexLibraryConfig(id: "lib-1", key: "1", title: "Music", isEnabled: true)
-                        ]
-                    )
-                ]
-            )
-        )
-
-        let networkMonitor = NetworkMonitor(
-            defaults: .isolated(),
-            debounceNanoseconds: 1_000,
-            monitorQueue: DispatchQueue(label: "test.network.monitor"),
-            monitorFactory: { SystemNetworkPathMonitor() }
-        )
-        let serverHealthChecker = ServerHealthChecker(accountManager: accountManager, networkMonitor: networkMonitor)
-        let coordinator = SyncCoordinator(
-            accountManager: accountManager,
+        let coordinator = makeCoordinator(
             libraryRepository: libraryRepository,
-            playlistRepository: playlistRepository,
-            syncCursorRepository: syncCursorRepository,
-            artworkDownloadManager: artworkManager,
-            networkMonitor: networkMonitor,
-            serverHealthChecker: serverHealthChecker
+            syncCursorRepository: syncCursorRepository
         )
 
         var healthChecksCompleted = false

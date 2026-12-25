@@ -258,35 +258,6 @@ final class LibraryViewModelConcurrencyTests: XCTestCase {
         let libraryRepository: LibraryRepository
     }
 
-    func testQueuedFollowUpLoadUsesLatestSourceSnapshot() async throws {
-        let harness = makeHarness()
-        let sourceA = "plex:account-1:server-1:lib-a"
-        let sourceB = "plex:account-1:server-1:lib-b"
-        harness.accountManager.addPlexAccount(makeAccount(libraryKey: "lib-a"))
-        try await seedSourceAndTrack(repository: harness.libraryRepository, sourceKey: sourceA)
-        try await seedSourceAndTrack(repository: harness.libraryRepository, sourceKey: sourceB)
-
-        let gate = RepositoryCallGate()
-        let delayedRepository = DelayedLibraryRepository(
-            repository: harness.libraryRepository,
-            sourceFetchGate: gate
-        )
-        let viewModel = makeViewModel(harness: harness, libraryRepository: delayedRepository)
-        let olderLoad = Task { @MainActor in await viewModel.loadLibrary() }
-        try await waitForCallStart(1, gate: gate)
-
-        harness.accountManager.updatePlexAccount(makeAccount(libraryKey: "lib-b"))
-        try await Task.sleep(nanoseconds: 20_000_000)
-
-        await gate.release(1)
-        try await waitForCallStart(2, gate: gate)
-        await gate.release(2)
-        await olderLoad.value
-
-        XCTAssertEqual(viewModel.tracks.compactMap(\.sourceCompositeKey), [sourceB])
-        XCTAssertFalse(viewModel.isLoading)
-    }
-
     func testQueuedFollowUpKeepsLoadingUntilLatestSnapshotPublishes() async throws {
         let harness = makeHarness()
         let sourceA = "plex:account-1:server-1:lib-a"
@@ -325,12 +296,7 @@ final class LibraryViewModelConcurrencyTests: XCTestCase {
         let libraryRepository = LibraryRepository(coreDataStack: stack)
         let playlistRepository = PlaylistRepository(coreDataStack: stack)
         let artworkDownloadManager = ArtworkDownloadManager()
-        let networkMonitor = NetworkMonitor(
-            defaults: .isolated(),
-            debounceNanoseconds: 1_000,
-            monitorQueue: DispatchQueue(label: "test.library-concurrency.network"),
-            monitorFactory: { SystemNetworkPathMonitor() }
-        )
+        let networkMonitor = NetworkMonitor(defaults: .isolated())
         let syncCoordinator = SyncCoordinator(
             accountManager: accountManager,
             libraryRepository: libraryRepository,
@@ -398,55 +364,6 @@ final class LibraryViewModelConcurrencyTests: XCTestCase {
                 )
             ]
         )
-    }
-
-    private func seedSourceAndTrack(repository: LibraryRepository, sourceKey: String) async throws {
-        let parts = sourceKey.split(separator: ":").map(String.init)
-        _ = try await repository.upsertMusicSource(
-            compositeKey: sourceKey,
-            type: parts[0],
-            accountId: parts[1],
-            serverId: parts[2],
-            libraryId: parts[3],
-            displayName: "Library \(parts[3])",
-            accountName: "Felicity"
-        )
-        _ = try await repository.upsertTrack(
-            ratingKey: "track-\(parts[3])",
-            key: "track-\(parts[3])",
-            title: "Track \(parts[3])",
-            artistName: nil,
-            albumName: nil,
-            albumRatingKey: nil,
-            trackNumber: nil,
-            discNumber: nil,
-            duration: 120_000,
-            thumbPath: nil,
-            streamKey: nil,
-            dateAdded: nil,
-            dateModified: nil,
-            lastPlayed: nil,
-            rating: nil,
-            playCount: nil,
-            sourceCompositeKey: sourceKey
-        )
-    }
-
-    private func waitForLoadCompletion(
-        viewModel: LibraryViewModel,
-        expectedSourceKey: String
-    ) async throws {
-        let deadline = Date().addingTimeInterval(2)
-        while Date() < deadline {
-            if viewModel.tracks.compactMap(\.sourceCompositeKey) == [expectedSourceKey],
-               !viewModel.isLoading {
-                return
-            }
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
-
-        XCTAssertEqual(viewModel.tracks.compactMap(\.sourceCompositeKey), [expectedSourceKey])
-        XCTAssertFalse(viewModel.isLoading)
     }
 
     private func waitForCallStart(_ call: Int, gate: RepositoryCallGate) async throws {

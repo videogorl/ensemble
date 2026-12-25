@@ -7,7 +7,6 @@ final class MockMusicCatalogSearcher: MusicCatalogSearching, @unchecked Sendable
     var songResults: [String: URL] = [:]
     var albumResults: [String: URL] = [:]
     var searchSongsCallCount = 0
-    var searchAlbumsCallCount = 0
     var shouldThrow = false
 
     func searchSongs(query: String) async throws -> URL? {
@@ -17,7 +16,6 @@ final class MockMusicCatalogSearcher: MusicCatalogSearching, @unchecked Sendable
     }
 
     func searchAlbums(query: String) async throws -> URL? {
-        searchAlbumsCallCount += 1
         if shouldThrow { throw URLError(.notConnectedToInternet) }
         return albumResults[query]
     }
@@ -79,7 +77,6 @@ final class SongLinkServiceTests: XCTestCase {
 
         service = SongLinkService(searcher: searcher, urlSession: session)
 
-        // Reset protocol state
         MockSongLinkURLProtocol.responseData = nil
         MockSongLinkURLProtocol.responseStatusCode = 200
         MockSongLinkURLProtocol.shouldFail = false
@@ -88,7 +85,6 @@ final class SongLinkServiceTests: XCTestCase {
     // MARK: - Track Link Resolution
 
     func testResolveTrackLink_fullChain() async {
-        // Apple Music returns a URL, song.link resolves it
         let appleMusicURL = URL(string: "https://music.apple.com/us/song/1234")!
         searcher.songResults["Artist Track Title"] = appleMusicURL
 
@@ -102,7 +98,6 @@ final class SongLinkServiceTests: XCTestCase {
     }
 
     func testResolveTrackLink_fallsBackToAppleMusicURL() async {
-        // Apple Music returns URL, but song.link fails
         let appleMusicURL = URL(string: "https://music.apple.com/us/song/1234")!
         searcher.songResults["Artist Track Title"] = appleMusicURL
         MockSongLinkURLProtocol.shouldFail = true
@@ -112,7 +107,6 @@ final class SongLinkServiceTests: XCTestCase {
     }
 
     func testResolveTrackLink_returnsNilWhenNoAppleMusicMatch() async {
-        // No Apple Music match — searcher returns nil
         let result = await service.resolveTrackLink(title: "Obscure Track", artist: "Unknown")
         XCTAssertNil(result)
     }
@@ -155,21 +149,17 @@ final class SongLinkServiceTests: XCTestCase {
         searcher.songResults["Artist Title"] = appleMusicURL
         MockSongLinkURLProtocol.shouldFail = true
 
-        // First call — queries MusicKit
         _ = await service.resolveTrackLink(title: "Title", artist: "Artist")
         XCTAssertEqual(searcher.searchSongsCallCount, 1)
 
-        // Second call — cache hit, should NOT query MusicKit again
         _ = await service.resolveTrackLink(title: "Title", artist: "Artist")
         XCTAssertEqual(searcher.searchSongsCallCount, 1)
     }
 
     func testNegativeCache_doesNotReQueryFailedLookups() async {
-        // First call fails (no Apple Music match)
         _ = await service.resolveTrackLink(title: "Obscure", artist: "Unknown")
         XCTAssertEqual(searcher.searchSongsCallCount, 1)
 
-        // Second call should use negative cache
         _ = await service.resolveTrackLink(title: "Obscure", artist: "Unknown")
         XCTAssertEqual(searcher.searchSongsCallCount, 1)
     }

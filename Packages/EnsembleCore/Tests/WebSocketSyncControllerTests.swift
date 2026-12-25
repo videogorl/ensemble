@@ -186,20 +186,5 @@ private final class MockWebSocketProvider: MusicSourceConnector, @unchecked Send
         headers.map { PlaylistEntry(header: $0, body: []) }
     }
 
-    func getStreamURL(
-        for trackRatingKey: String,
-        trackStreamKey: String?,
-        quality: StreamingQuality,
-        metadataDurationSeconds: Double?
-    ) async throws -> StreamResolution {
-        throw PlexAPIError.noServerSelected
-    }
-
     func getArtworkURL(path: String?, size: Int) async throws -> URL? { nil }
-    func rateTrack(ratingKey: String, rating: Int?) async throws {}
-    func reportTimeline(ratingKey: String, key: String, state: String, time: Int, duration: Int) async throws {}
-    func scrobble(ratingKey: String) async throws {}
-    func getAlbumTracks(albumKey: String) async throws -> [Track] { [] }
-    func getArtistAlbums(artistKey: String) async throws -> [Album] { [] }
-    func getArtistTracks(artistKey: String) async throws -> [Track] { [] }
 }
