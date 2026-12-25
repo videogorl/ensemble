@@ -8,6 +8,10 @@ public enum SiriSharedConstants {
 
 /// Normalizes spoken Siri phrases and indexed media titles into comparable strings.
 public enum SiriPhraseNormalizer {
+    private static let nonLatinText = try? NSRegularExpression(
+        pattern: #"[\p{L}\p{M}\p{N}&&[^\p{sc=Latin}\p{sc=Common}\p{sc=Inherited}]]"#
+    )
+
     public static let appNameSuffixes = [" ensemble music", " ensemble"]
     public static let trailingConnectorWords: Set<String> = ["on", "in", "using", "with"]
     public static let leadingMediaTypePrefixes = [
@@ -29,11 +33,20 @@ public enum SiriPhraseNormalizer {
     /// Applies only case, diacritic, punctuation, and whitespace normalization.
     /// Apostrophes vanish ("don't" and "dont" agree) and "&" reads as "and", so a title and what Siri heard compare equal.
     public static func basic(_ raw: String) -> String {
-        raw
+        let folded =
+            raw
             .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
             .replacingOccurrences(of: "['\u{2018}\u{2019}\u{02BC}`]", with: "", options: .regularExpression)
             .replacingOccurrences(of: "&", with: " and ")
-            .replacingOccurrences(of: "[^a-zA-Z0-9 ]", with: " ", options: .regularExpression)
+        let includesNonLatinText =
+            nonLatinText?.firstMatch(
+                in: raw,
+                range: NSRange(raw.startIndex..., in: raw)
+            ) != nil
+        let separators = includesNonLatinText ? #"[^\p{L}\p{M}\p{N} ]"# : "[^a-zA-Z0-9 ]"
+        return
+            folded
+            .replacingOccurrences(of: separators, with: " ", options: .regularExpression)
             .components(separatedBy: .whitespacesAndNewlines)
             .filter { !$0.isEmpty }
             .joined(separator: " ")

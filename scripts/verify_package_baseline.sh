@@ -16,6 +16,12 @@ declare -a PACKAGES=(
   "Packages/EnsembleCore"
   "Packages/EnsembleAPI"
   "Packages/EnsembleUI"
+  "Packages/EnsembleCloud"
+  "Packages/EnsembleDomain"
+  "Packages/EnsemblePlex"
+  "Packages/EnsembleSiriShared"
+  "Packages/EnsembleSupport"
+  "Packages/EnsembleWatchCore"
 )
 
 declare -a FAILURES=()

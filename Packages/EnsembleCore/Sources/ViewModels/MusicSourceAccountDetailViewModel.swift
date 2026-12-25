@@ -289,7 +289,10 @@ public final class MusicSourceAccountDetailViewModel {
         }
         let serverIDs = account.servers.map(\.id)
 
-        accountManager.removePlexAccount(id: account.id)
+        guard accountManager.removePlexAccount(id: account.id) else {
+            error = "The account couldn’t be removed from the Keychain. Unlock your device and try again."
+            return false
+        }
         syncCoordinator.refreshProviders()
 
         var cleanupSucceeded = true

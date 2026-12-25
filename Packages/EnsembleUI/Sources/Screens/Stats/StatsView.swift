@@ -56,6 +56,8 @@ public struct StatsView: View {
     #endif
 
     public var body: some View {
+        let sourceLabels = Dictionary(
+            uniqueKeysWithValues: StatsSourceMenu.sources(in: deps).map { ($0.key, $0.label) })
         ZStack(alignment: .top) {
             StatsHeroBackdrop()
                 .allowsHitTesting(false)
@@ -92,16 +94,12 @@ public struct StatsView: View {
         .sheet(isPresented: $showsAbout) { StatsAboutSheet() }
         .modifier(HighlightsPresentation(session: $highlights))
         #endif
-        .task {
-            viewModel.sourceLabels = Dictionary(uniqueKeysWithValues: StatsSourceMenu.sources(in: deps).map { ($0.key, $0.label) })
+        .task(id: sourceLabels) {
+            viewModel.sourceLabels = sourceLabels
             await viewModel.reloadIfNeeded(includingInsights: true)
         }
         .onChange(of: viewModel.hiddenSnapshot) {
             Task { await viewModel.reload() }
-        }
-        // Enabling, disabling, adding, removing or hiding a source, by profile or Focus (on iPad or Mac, Settings can be beside this screen).
-        .onChange(of: deps.statsSourceKeys()) {
-            Task { await viewModel.reloadIfNeeded(includingInsights: true) }
         }
         .task(id: itemsKey) { await loadItems() }
         .modifier(AppleMusicReplayLoading(viewModel: viewModel, replay: $replay))

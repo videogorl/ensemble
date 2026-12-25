@@ -771,24 +771,26 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
 
     private static func loadRemoteOutcomesIfNeeded(in directory: URL) {
         let directoryPath = directory.standardizedFileURL.path
-        guard loadedRemoteOutcomeDirectories.insert(directoryPath).inserted else { return }
-        guard let urls = try? FileManager.default.contentsOfDirectory(
+        guard !loadedRemoteOutcomeDirectories.contains(directoryPath),
+            let urls = try? FileManager.default.contentsOfDirectory(
             at: directory,
             includingPropertiesForKeys: nil,
             options: [.skipsHiddenFiles]
         ) else { return }
+        loadedRemoteOutcomeDirectories.insert(directoryPath)
 
         let decoder = JSONDecoder()
         for url in urls {
             let name = url.lastPathComponent
+            let key = directory.appendingPathComponent(name).path
             if name.hasSuffix(".remote.json"),
                let data = try? Data(contentsOf: url),
                let outcome = try? decoder.decode(RemoteOutcome.self, from: data) {
-                remoteOutcomes[url.path] = outcome
+                remoteOutcomes[key] = outcome
             } else if name.hasSuffix("_remote-source.json"),
                       let data = try? Data(contentsOf: url),
                       let outcome = try? decoder.decode(SourceRemoteOutcome.self, from: data) {
-                sourceRemoteOutcomes[url.path] = outcome
+                sourceRemoteOutcomes[key] = outcome
             }
         }
     }

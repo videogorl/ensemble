@@ -301,7 +301,8 @@ struct NowPlayingBar: View {
             )
         case .addToRecentPlaylist:
             PlaylistActionPresentationHost.addToRecentPlaylist(
-                [track], target: lastPlaylistQuickTarget, nowPlayingVM: viewModel)
+                [track], target: lastPlaylistQuickTarget, nowPlayingVM: viewModel, toastCenter: deps.toastCenter
+            )
         case .addToLibrary: Task { await viewModel.addTrackToLibrary(track) }
         case .goToAlbum:
             if let destination = NavigationCoordinator.Destination.album(for: track) { open(destination) }

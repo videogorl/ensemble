@@ -107,12 +107,12 @@ extension MutationCoordinator {
             throw PlaylistMutationError.emptySelection
         }
 
-        let outcome = try await enqueuePlaylistAddOptimistically(tracks, playlist: playlist)
+        let (outcome, count) = try await enqueuePlaylistAddWithCount(tracks, playlist: playlist)
         return (
             outcome: outcome,
             toast: optimisticAddToast(
                 playlist: playlist,
-                addedCount: tracks.count,
+                addedCount: count,
                 outcome: outcome,
                 openPlaylist: openPlaylist
             )
@@ -269,9 +269,9 @@ extension MutationCoordinator {
         return (
             outcome: outcome,
             successToast: ToastPayload(
-                style: .success,
-                iconSystemName: PlaylistIcon.success,
-                title: "Deleted \(playlist.title)",
+                style: outcome == .queued ? .info : .success,
+                iconSystemName: outcome == .queued ? PlaylistIcon.queued : PlaylistIcon.success,
+                title: outcome == .queued ? "Delete queued — will sync when online" : "Deleted \(playlist.title)",
                 dedupeKey: dedupeKey(scope: scope, action: "delete", state: "success", playlistID: playlist.sourceScopedID)
             )
         )

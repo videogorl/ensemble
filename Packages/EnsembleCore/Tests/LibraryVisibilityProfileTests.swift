@@ -115,6 +115,24 @@ final class LibraryVisibilityProfileTests: XCTestCase {
         XCTAssertTrue(store.isFocusFilterEnabled)
     }
 
+    func testUnreadableProfilesAreSetAsideAndNewChangesPersist() throws {
+        let suiteName = "LibraryVisibilityProfileTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let profilesKey = "library_visibility_profiles_v1"
+        let activeProfileKey = "library_visibility_active_profile_id_v1"
+        let unknownProfiles = Data(#"[{"id":"future","name":"Future"}]"#.utf8)
+        defaults.set(unknownProfiles, forKey: profilesKey)
+        defaults.set("future", forKey: activeProfileKey)
+
+        let store = LibraryVisibilityStore(userDefaults: defaults)
+        store.setSourceVisibility(sourceCompositeKey: "plex:a:s:l", isVisible: false)
+
+        let relaunched = LibraryVisibilityStore(userDefaults: defaults)
+        XCTAssertEqual(relaunched.hiddenSourceCompositeKeys, ["plex:a:s:l"])
+        XCTAssertEqual(defaults.data(forKey: profilesKey + "_unreadable"), unknownProfiles)
+    }
+
     func testStorePersistsActiveProfileAndHiddenSources() {
         let suiteName = "LibraryVisibilityProfileTests.\(UUID().uuidString)"
         guard let userDefaults = UserDefaults(suiteName: suiteName) else {

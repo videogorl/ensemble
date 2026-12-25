@@ -5,11 +5,13 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 WARNING_BUDGET="${ENSEMBLE_CORE_WARNING_BUDGET:-0}"
 LOG_PATH="${TMPDIR:-/tmp}/ensemble-core-warning-budget.log"
+SCRATCH_PATH="$(mktemp -d "${TMPDIR:-/tmp}/ensemble-core-warnings.XXXXXX")"
+trap 'rm -rf "$SCRATCH_PATH"' EXIT
 
 cd "$REPO_ROOT"
 
 echo "[warnings] package_test.py --build EnsembleCore"
-python3 "$SCRIPT_DIR/package_test.py" --build EnsembleCore 2>&1 | tee "$LOG_PATH"
+python3 "$SCRIPT_DIR/package_test.py" --build EnsembleCore --scratch-path "$SCRATCH_PATH" 2>&1 | tee "$LOG_PATH"
 
 WARNING_COUNT="$(python3 - "$LOG_PATH" <<'PY'
 from pathlib import Path

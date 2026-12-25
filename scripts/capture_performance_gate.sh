@@ -11,10 +11,10 @@ BUNDLE_ID="com.videogorl.ensemble"
 APP_NAME="Ensemble"
 OUTPUT_DIR="${TMPDIR:-/tmp}/ensemble-performance-gate-$(date +%Y%m%d-%H%M%S)"
 DERIVED_DATA_PATH=""
-DESTINATION="platform=iOS Simulator,name=iPhone 17 Pro"
+DESTINATION=""
 DEVICE_SELECTOR="iPhone 17 Pro"
 PLATFORM="simulator"
-SIMULATOR_UDID="booted"
+SIMULATOR_UDID=""
 ATTACH_NAME="Ensemble"
 FLOW_ARG="root,detail,now-playing,artists,playlists,mini-player,feed-launch,feed-refresh,downloads-queue"
 TEMPLATE_ARG="Time Profiler,SwiftUI"
@@ -74,8 +74,8 @@ Options:
   --device NAME_OR_UDID      xctrace device selector. Defaults to iPhone 17 Pro simulator.
   --platform simulator|device
                              Select launch/install commands. Defaults to simulator.
-  --simulator-udid UDID      simctl target when --platform simulator. Defaults to booted.
-  --destination DEST         xcodebuild destination. Defaults to iPhone 17 Pro simulator.
+  --simulator-udid UDID      Select a specific booted simulator for install, launch, and recording.
+  --destination DEST         xcodebuild destination. Defaults to the selected simulator.
   --bundle-id BUNDLE_ID      App bundle identifier. Defaults to com.videogorl.ensemble.
   --attach NAME_OR_PID       Process name or PID for non-launch flows. Defaults to Ensemble.
   --derived-data PATH        DerivedData path. Defaults to <output>/DerivedData.
@@ -93,7 +93,7 @@ Examples:
     --flows root,detail,now-playing --templates "Time Profiler,SwiftUI"
 
   scripts/capture_performance_gate.sh --platform simulator \
-    --simulator-udid booted --device "iPhone 17 Pro" --flows feed-launch
+    --device "iPhone 17 Pro" --flows feed-launch
 
 Notes:
   - Device feed-launch uses xctrace to launch the bundle. With --no-launch it
@@ -178,6 +178,32 @@ ensure_tools() {
   command -v xcrun >/dev/null 2>&1 || die "xcrun is required"
   command -v xcodebuild >/dev/null 2>&1 || die "xcodebuild is required"
   command -v python3 >/dev/null 2>&1 || die "python3 is required for JSON metrics"
+}
+
+select_simulator() {
+  local selector="${SIMULATOR_UDID:-$DEVICE_SELECTOR}"
+  if [[ "$selector" == booted ]]; then
+    selector="$DEVICE_SELECTOR"
+  fi
+  SIMULATOR_UDID="$(
+    xcrun simctl list devices booted -j | python3 -c '
+import json
+import sys
+
+selector = sys.argv[1]
+matches = [
+    device["udid"]
+    for devices in json.load(sys.stdin)["devices"].values()
+    for device in devices
+    if device["state"] == "Booted" and selector in (device["name"], device["udid"])
+]
+if len(matches) != 1:
+    sys.exit(f"Expected one booted simulator matching {selector!r}; found {len(matches)}.")
+print(matches[0])
+' "$selector"
+  )" || die "Select a booted simulator with --simulator-udid UDID."
+  DEVICE_SELECTOR="$SIMULATOR_UDID"
+  DESTINATION="${DESTINATION:-platform=iOS Simulator,id=$SIMULATOR_UDID}"
 }
 
 build_app() {
@@ -688,6 +714,11 @@ esac
 
 normalize_flows
 ensure_tools
+if [[ "$PLATFORM" == simulator ]]; then
+  select_simulator
+else
+  DESTINATION="${DESTINATION:-platform=iOS Simulator,name=iPhone 17 Pro}"
+fi
 
 DERIVED_DATA_PATH="${DERIVED_DATA_PATH:-$OUTPUT_DIR/DerivedData}"
 mkdir -p "$OUTPUT_DIR/traces" "$OUTPUT_DIR/exports" "$OUTPUT_DIR/metrics" "$OUTPUT_DIR/logs"

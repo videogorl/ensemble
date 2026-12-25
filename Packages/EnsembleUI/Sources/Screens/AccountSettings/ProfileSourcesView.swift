@@ -39,7 +39,18 @@ struct ProfileSourcesView: View {
                 if let account = accountToDelete {
                     let sourceIds = allSources(for: account)
                     let serverIds = account.servers.map(\.id)
-                    accountManager.removePlexAccount(id: account.id)
+                    accountToDelete = nil
+                    guard accountManager.removePlexAccount(id: account.id) else {
+                        dependencies.toastCenter.show(
+                            ToastPayload(
+                                style: .error,
+                                iconSystemName: EnsembleDesign.Icon.error,
+                                title: "Couldn’t Remove Account",
+                                message: "Unlock your device and try again."
+                            )
+                        )
+                        return
+                    }
                     syncCoordinator.refreshProviders()
 
                     Task {
@@ -62,8 +73,6 @@ struct ProfileSourcesView: View {
                             )
                         }
                     }
-
-                    accountToDelete = nil
                 }
             }
         } message: {
@@ -230,23 +239,9 @@ struct ProfileSourcesView: View {
         }
     }
 
-    private func preferredAccountSubtitle(for account: PlexAccountConfig) -> String {
-        let trimmedEmail = account.email?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let trimmedEmail, !trimmedEmail.isEmpty {
-            return trimmedEmail
-        }
-
-        let trimmedUsername = account.plexUsername?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let trimmedUsername, !trimmedUsername.isEmpty {
-            return trimmedUsername
-        }
-
-        return "Plex Account"
-    }
-
     private func displayAccountIdentifier(for account: PlexAccountConfig) -> String {
         DemoModeRedaction.accountIdentifier(
-            preferredAccountSubtitle(for: account),
+            account.accountIdentifier,
             isEnabled: settingsManager.demoModeEnabled
         )
     }

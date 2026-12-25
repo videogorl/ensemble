@@ -317,6 +317,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
     @State private var resolvedHeaderBlurCacheKey: String?
     @State private var headerArtworkRetryToken = 0
     @State private var showFilterSheet = false
+    @State private var isRetryingTrackLoad = false
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
     @State private var libraryItemInfoRequest: LibraryItemInfoRequest?
     @State private var lastPlaylistQuickTarget: Playlist?
@@ -609,7 +610,8 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                             PlaylistActionPresentationHost.addToRecentPlaylist(
                                 viewModel.filteredTracks,
                                 target: lastPlaylistQuickTarget,
-                                nowPlayingVM: nowPlayingVM
+                                nowPlayingVM: nowPlayingVM,
+                                toastCenter: deps.toastCenter
                             )
                         } label: {
                             MediaActionLabel(kind: .addToRecentPlaylist(recentPlaylistTitle))
@@ -1608,12 +1610,29 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
 
     @ViewBuilder
     private var emptyStateFooter: some View {
-        if viewModel.isLoading || !viewModel.hasLoadedTracks {
+        if viewModel.isLoading || !viewModel.hasLoadedTracks || isRetryingTrackLoad {
             EnsembleStateScaffold(
                 kind: .loading,
                 title: "Loading songs…",
                 presentation: .compactFooter
             )
+        } else if viewModel.tracks.isEmpty, let error = viewModel.error {
+            EnsembleStateScaffold(
+                kind: .error,
+                title: "Failed to load tracks",
+                message: error,
+                presentation: .compactFooter
+            ) {
+                Button("Retry") {
+                    guard !isRetryingTrackLoad else { return }
+                    isRetryingTrackLoad = true
+                    Task {
+                        defer { isRetryingTrackLoad = false }
+                        await viewModel.loadTracks()
+                    }
+                }
+                .buttonStyle(.bordered)
+            }
         } else if isPlaylistPage, viewModel.tracks.isEmpty {
             EnsembleStateScaffold(
                 kind: .empty,
@@ -1677,7 +1696,8 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 presentPlaylistPicker(with: [track], title: "Add to Playlist")
             },
             onAddToRecentPlaylist: { track in
-                PlaylistActionPresentationHost.addToRecentPlaylist([track], nowPlayingVM: nowPlayingVM)
+                PlaylistActionPresentationHost.addToRecentPlaylist(
+                    [track], nowPlayingVM: nowPlayingVM, toastCenter: deps.toastCenter)
             },
             onSetRating: { await nowPlayingVM.setTrackRating($1, for: $0) },
             onGoToAlbum: isAlbum ? nil : { track in
@@ -1850,9 +1870,10 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
 
     private var tableFooterRevision: String {
         [
-            viewModel.isLoading ? "loading" : "idle",
+            viewModel.isLoading || isRetryingTrackLoad ? "loading" : "idle",
             viewModel.hasLoadedTracks ? "loaded" : "unloaded",
             viewModel.tracks.isEmpty ? "empty" : "tracks",
+            viewModel.tracks.isEmpty ? (viewModel.error ?? "") : "",
             viewModel.filteredTracks.isEmpty ? "filtered-empty" : "filtered-tracks",
             canAddSongsToPlaylist ? "can-add" : "no-add",
             configuration.footerRevision ?? "none"

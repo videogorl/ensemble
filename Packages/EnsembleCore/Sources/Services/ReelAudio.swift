@@ -3,6 +3,7 @@ import AVFoundation
 import Foundation
 import Observation
 #if os(iOS)
+import EnsembleSupport
 import MusicKit
 #endif
 
@@ -716,19 +717,12 @@ final class ReelAudioSession: ReelAudioSessionManaging {
         defer { AudioServicesDisposeSystemSoundID(soundID) }
         let clock = ContinuousClock()
         let start = clock.now
-        let finished = await withTaskGroup(of: Bool.self) { group in
-            group.addTask { await withCheckedContinuation { continuation in
-                AudioServicesPlaySystemSoundWithCompletion(soundID) { continuation.resume(returning: true) }
-            } }
-            group.addTask {
-                try? await Task.sleep(for: .seconds(1))
-                return false
-            }
-            let first = await group.next() ?? false
-            group.cancelAll()
-            return first
-        }
-        guard finished else { return nil }
+        let (completion, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        let timeout = Debouncer(delay: .seconds(1), clock: clock)
+        timeout.schedule { continuation.finish() }
+        defer { timeout.cancel() }
+        AudioServicesPlaySystemSoundWithCompletion(soundID) { continuation.yield(()) }
+        guard await completion.first(where: { _ in true }) != nil else { return nil }
         let elapsed = start.duration(to: clock.now).components
         let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
         let silent = seconds < Self.silentSoundLength / 2

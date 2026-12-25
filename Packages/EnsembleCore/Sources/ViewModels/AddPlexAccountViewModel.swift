@@ -237,7 +237,11 @@ public final class AddPlexAccountViewModel {
             servers: serverConfigs
         )
 
-        accountManager.addPlexAccount(account)
+        guard accountManager.addPlexAccount(account) else {
+            error = "Couldn’t save this account to the Keychain. Unlock your device and try again."
+            return
+        }
+        error = nil
         
         // Refresh sync providers to include the new account
         if let refreshProvidersHandlerForTesting {

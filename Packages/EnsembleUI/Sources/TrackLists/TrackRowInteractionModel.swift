@@ -180,19 +180,6 @@ public struct TrackRowInteractionModel {
             ((canToggleHidden?(track) ?? true) && onToggleHidden != nil)
     }
 
-    func hasHandler(for action: TrackSwipeAction) -> Bool {
-        switch action {
-        case .playNext:
-            return onPlayNext != nil
-        case .playLast:
-            return onPlayLast != nil
-        case .addToPlaylist:
-            return onAddToPlaylist != nil
-        case .favoriteToggle:
-            return onSetRating != nil
-        }
-    }
-
     public func resolve(for track: Track, in tracks: [Track] = []) -> ResolvedActions {
         guard track.isLibraryAvailable else {
             return ResolvedActions(
@@ -372,7 +359,10 @@ extension TrackRowInteractionModel {
         if includeArtistNavigation, let navigate {
             goToArtist = { track in
                 guard let artistId = track.artistRatingKey else { return }
-                navigate(.artist(id: artistId, sourceKey: track.sourceCompositeKey))
+                navigate(
+                    track.artistName.map {
+                        .artistNamed(name: $0, fallbackID: artistId, sourceKey: track.sourceCompositeKey)
+                    } ?? .artist(id: artistId, sourceKey: track.sourceCompositeKey))
             }
         } else {
             goToArtist = nil
@@ -394,7 +384,8 @@ extension TrackRowInteractionModel {
                 onAddToPlaylist([track])
             },
             onAddToRecentPlaylist: { track in
-                PlaylistActionPresentationHost.addToRecentPlaylist([track], nowPlayingVM: nowPlayingVM)
+                PlaylistActionPresentationHost.addToRecentPlaylist(
+                    [track], nowPlayingVM: nowPlayingVM, toastCenter: deps.toastCenter)
             },
             onSetRating: { await nowPlayingVM.setTrackRating($1, for: $0) },
             onGoToAlbum: goToAlbum,

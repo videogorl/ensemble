@@ -67,6 +67,12 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
                         ? $0.photo : nil
                 }
         }
+        let updateAdvanceAction = {
+            slideshowController.onAdvance = {
+                guard let reference else { return }
+                advanceSlide(for: reference)
+            }
+        }
         content
             .environment(\.nowPlayingArtistPhoto, activePhoto)
             .environment(\.nowPlayingArtistSlideshow, slideshowController)
@@ -86,15 +92,11 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
                     await loadArtist(for: reference)
                 }
             }
-            .onChange(of: reference, initial: true) { _, currentReference in
-                slideshowController.onAdvance = {
-                    guard let currentReference else { return }
-                    advanceSlide(for: currentReference)
-                }
-            }
-            .onChange(of: reduceMotion) { _, isReduced in
+            .onChange(of: reference, initial: true, updateAdvanceAction)
+            .onChange(of: reduceMotion) {
+                updateAdvanceAction()
                 guard let reference else { return }
-                if isReduced {
+                if reduceMotion {
                     preloadTask?.cancel()
                     preloadTask = nil
                     nextPhoto = nil
@@ -104,7 +106,9 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
                     schedulePreloadNext(for: reference)
                 }
             }
+            .onAppear(perform: updateAdvanceAction)
             .onDisappear {
+                slideshowController.onAdvance = nil
                 preloadTask?.cancel()
                 preloadTask = nil
                 nextPhoto = nil
@@ -588,7 +592,7 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
                 name: slide.photo.name,
                 nameY: frame.nameY,
                 size: size,
-                time: max(0, time - slide.startedAt)
+                time: time
             )
         }
     }

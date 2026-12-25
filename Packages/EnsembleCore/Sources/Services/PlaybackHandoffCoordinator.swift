@@ -331,7 +331,9 @@ struct PlaybackHandoffCoordinator {
         }
 
         state.interruption = .began
-        state.pauseReason = .interruption
+        if playbackState != .paused {
+            state.pauseReason = .interruption
+        }
 
         var actions: [Action] = []
         if playbackState == .playing || playbackState == .buffering {
@@ -382,7 +384,7 @@ struct PlaybackHandoffCoordinator {
             )
         }
 
-        if !shouldResume {
+        if !shouldResume || !state.hasSystemManagedPause {
             state.interruption = .none
         }
 

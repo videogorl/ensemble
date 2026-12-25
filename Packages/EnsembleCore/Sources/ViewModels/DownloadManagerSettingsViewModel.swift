@@ -95,7 +95,7 @@ public final class DownloadManagerSettingsViewModel {
 
     /// True when there are any download targets or downloaded files
     public var hasDownloads: Bool {
-        !items.isEmpty
+        !offlineDownloadService.targets.isEmpty || (sizeEstimates?.actualBytes ?? 0) > 0
     }
 
     /// Remove all download targets, memberships, and files

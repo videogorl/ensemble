@@ -404,10 +404,11 @@ public struct DownloadsView: View {
     }
 
     private func libraryTrackCountText(for library: LibraryDownloadSummary) -> String {
+        let total = "\(library.totalTrackCount) \(trackLabel(for: library.totalTrackCount))"
         if library.downloadedTrackCount > 0 {
-            return "\(library.downloadedTrackCount) of \(library.totalTrackCount) tracks downloaded"
+            return "\(library.downloadedTrackCount) of \(total) downloaded"
         }
-        return "\(library.totalTrackCount) tracks"
+        return total
     }
 
     private func librarySizeText(for library: LibraryDownloadSummary) -> String {
@@ -619,10 +620,6 @@ private struct DownloadedItemRow: View {
         return "0 tracks \u{2022} \(size)"
     }
 
-    private func trackLabel(for count: Int) -> String {
-        count == 1 ? "track" : "tracks"
-    }
-
     private var statusText: String {
         switch item.status {
         case .pending:
@@ -660,6 +657,10 @@ private struct DownloadedItemRow: View {
         )
     }
 
+}
+
+private func trackLabel(for count: Int) -> String {
+    count == 1 ? "track" : "tracks"
 }
 
 /// Shows a spinner + progress bar while a target is being removed

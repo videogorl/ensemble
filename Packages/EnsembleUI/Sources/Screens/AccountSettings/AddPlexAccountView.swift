@@ -168,7 +168,10 @@ public struct AddPlexAccountView: View {
                     ProgressView()
                 }
             }
-            .task { await viewModel.startAuth() }
+            .task {
+                guard viewModel.error == nil else { return }
+                await viewModel.startAuth()
+            }
             #else
             signInButton
             #endif

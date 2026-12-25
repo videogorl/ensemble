@@ -9,11 +9,8 @@ import AppKit
 
 public extension EnsembleDesign {
     enum Performance {
-        /// Legacy and 2 GB-class devices need simpler compositing during dense
-        /// scroll/navigation/Now Playing transitions.
         public static var prefersReducedVisualEffects: Bool {
-            let os = ProcessInfo.processInfo.operatingSystemVersion
-            return os.majorVersion <= 15 || ProcessInfo.processInfo.physicalMemory <= 2_500_000_000
+            ProcessInfo.processInfo.physicalMemory <= 2_500_000_000
         }
     }
 

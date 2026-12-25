@@ -148,8 +148,11 @@ public final class PersistentLogService {
         guard isEnabled, currentSessionURL == nil else { return }
 
         let now = Date()
-        let filename = "session-\(Self.filenameDateFormatter.string(from: now)).log"
-        let fileURL = Self.logsDirectory.appendingPathComponent(filename)
+        let basename = "session-\(Self.filenameDateFormatter.string(from: now))"
+        var fileURL = Self.logsDirectory.appendingPathComponent("\(basename).log")
+        if FileManager.default.fileExists(atPath: fileURL.path) {
+            fileURL = Self.logsDirectory.appendingPathComponent("\(basename)-\(UUID().uuidString).log")
+        }
         currentSessionURL = fileURL
 
         // Build session header
@@ -196,6 +199,7 @@ public final class PersistentLogService {
             return
         }
 
+        let existingIDs = Dictionary(uniqueKeysWithValues: sessions.map { ($0.fileURL, $0.id) })
         let loaded = files
             .filter { $0.pathExtension == "log" }
             .compactMap { url -> LogSession? in
@@ -203,37 +207,51 @@ public final class PersistentLogService {
                       let size = attrs[.size] as? Int64 else {
                     return nil
                 }
-                let date = parseSessionDate(from: url.lastPathComponent)
+                let filename = url.lastPathComponent
+                let fileURL = Self.logsDirectory.appendingPathComponent(filename)
+                let date =
+                    parseSessionDate(from: filename)
                     ?? (attrs[.creationDate] as? Date ?? Date.distantPast)
                 return LogSession(
-                    id: UUID(), date: date,
-                    fileURL: url, fileSize: size
+                    id: existingIDs[fileURL] ?? UUID(), date: date,
+                    fileURL: fileURL, fileSize: size
                 )
             }
-            .sorted { $0.date > $1.date }
+            .sorted {
+                if $0.date != $1.date { return $0.date > $1.date }
+                return $0.fileURL.lastPathComponent > $1.fileURL.lastPathComponent
+            }
 
-        if sessions.map(\.fileURL) != loaded.map(\.fileURL) {
+        if sessions != loaded {
             sessions = loaded
         }
     }
 
     /// Delete a specific session file.
     public func deleteSession(_ session: LogSession) {
-        // If we're deleting the active session, close the handle first
-        if session.fileURL == writer.currentURL {
-            writer.close()
-        }
-        try? FileManager.default.removeItem(at: session.fileURL)
-        loadSessions()
+        deleteSessions(at: [session.fileURL])
     }
 
     /// Delete all session files.
     public func deleteAllSessions() {
-        writer.close()
-        for session in sessions {
-            try? FileManager.default.removeItem(at: session.fileURL)
+        var urls = Set(sessions.map(\.fileURL))
+        if let currentSessionURL { urls.insert(currentSessionURL) }
+        deleteSessions(at: urls)
+    }
+
+    private func deleteSessions(at urls: Set<URL>) {
+        let deletingActiveSession = currentSessionURL.map(urls.contains) ?? false
+        if deletingActiveSession {
+            writer.close()
+            currentSessionURL = nil
+        }
+        for url in urls {
+            try? FileManager.default.removeItem(at: url)
         }
         loadSessions()
+        if deletingActiveSession {
+            startSession()
+        }
     }
 
     // MARK: - Handler Wiring
@@ -301,9 +319,7 @@ public final class PersistentLogService {
 
     /// Parse a session date from a filename like "session-2026-03-26-143000.log"
     private func parseSessionDate(from filename: String) -> Date? {
-        let name = filename
-            .replacingOccurrences(of: "session-", with: "")
-            .replacingOccurrences(of: ".log", with: "")
+        let name = String(filename.dropFirst("session-".count).prefix("yyyy-MM-dd-HHmmss".count))
         return Self.filenameDateFormatter.date(from: name)
     }
 
@@ -350,9 +366,6 @@ private final class LogFileWriter: @unchecked Sendable {
     private var fileHandle: FileHandle?
     private var writeCount = 0
 
-    /// URL of the currently open log file (read on main for deletion checks).
-    private(set) var currentURL: URL?
-
     /// Reusable timestamp formatter (only accessed on the serial queue).
     private let timestampFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -370,7 +383,6 @@ private final class LogFileWriter: @unchecked Sendable {
 
             FileManager.default.createFile(atPath: fileURL.path, contents: nil)
             fileHandle = FileHandle(forWritingAtPath: fileURL.path)
-            currentURL = fileURL
             writeCount = 0
 
             if let data = header.data(using: .utf8) {
@@ -385,7 +397,6 @@ private final class LogFileWriter: @unchecked Sendable {
             fileHandle?.synchronizeFile()
             fileHandle?.closeFile()
             fileHandle = nil
-            currentURL = nil
             writeCount = 0
         }
     }

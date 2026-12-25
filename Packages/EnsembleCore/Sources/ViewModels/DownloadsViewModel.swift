@@ -484,8 +484,8 @@ public final class DownloadsViewModel {
 
     /// Resolves missing artwork thumb paths from library/playlist repositories and updates the published list.
     private func resolveThumbPaths() async {
-        var updated = items
-        let unresolvedItems = updated.filter { $0.thumbPath == nil }
+        let unresolvedItems = items.filter { $0.thumbPath == nil }
+        guard !unresolvedItems.isEmpty else { return }
         let albumReferences = artworkReferences(from: unresolvedItems, kind: .album)
         let artistReferences = artworkReferences(from: unresolvedItems, kind: .artist)
         let playlistReferences = artworkReferences(from: unresolvedItems, kind: .playlist)
@@ -497,6 +497,7 @@ public final class DownloadsViewModel {
         let artistThumbPaths = (try? await artistThumbPathsTask) ?? [:]
         let playlistCompositePaths = (try? await playlistCompositePathsTask) ?? [:]
 
+        var updated = items
         for i in updated.indices where updated[i].thumbPath == nil {
             guard let reference = artworkReference(for: updated[i]) else { continue }
             switch updated[i].kind {

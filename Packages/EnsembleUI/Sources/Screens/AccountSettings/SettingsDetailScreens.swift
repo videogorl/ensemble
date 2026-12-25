@@ -285,7 +285,12 @@ struct PrivacyStorageSettingsView: View {
             EnsembleUtilityRowLabel(
                 iconSystemName: EnsembleDesign.Icon.librarySelections,
                 title: presentation?.libraryName ?? "Other",
-                subtitle: presentation?.serverName,
+                subtitle: presentation.map {
+                    DemoModeRedaction.serverName(
+                        $0.serverName,
+                        isEnabled: settingsManager.demoModeEnabled && $0.capabilities.requiresServerConnection
+                    )
+                },
                 iconColor: EnsembleDesign.Color.primaryText
             )
             Spacer()
@@ -314,8 +319,17 @@ struct PrivacyStorageSettingsView: View {
 
         EnsembleLogger.debug("PrivacyStorageSettingsView: removing all accounts and clearing cached library data (accounts=\(accountCount))")
         let accounts = accountManager.plexAccounts
-        for account in accounts {
-            accountManager.removePlexAccount(id: account.id)
+        for account in accounts where !accountManager.removePlexAccount(id: account.id) {
+            syncCoordinator.refreshProviders()
+            dependencies.toastCenter.show(
+                ToastPayload(
+                    style: .error,
+                    iconSystemName: EnsembleDesign.Icon.error,
+                    title: "Couldn’t Remove Account",
+                    message: "Unlock your device and try again."
+                )
+            )
+            return
         }
         syncCoordinator.refreshProviders()
 

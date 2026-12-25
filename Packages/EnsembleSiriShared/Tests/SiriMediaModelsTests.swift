@@ -73,6 +73,11 @@ final class SiriMediaModelsTests: XCTestCase {
 
         let moodFields = SiriPlaybackIntentFields(searchMoodName: "  Focus  ")
         XCTAssertEqual(moodFields.queryText, "Focus")
+
+        let albumFields = SiriPlaybackIntentFields(searchArtistName: "Björk", searchAlbumName: "Vespertine")
+        XCTAssertEqual(albumFields.queryText, "Vespertine")
+        XCTAssertEqual(albumFields.primaryKind(), .album)
+        XCTAssertEqual(albumFields.artistHint, "Björk")
     }
 
     func testPlaybackIntentFieldsInferPrimaryKindFromHintsAndQuery() {

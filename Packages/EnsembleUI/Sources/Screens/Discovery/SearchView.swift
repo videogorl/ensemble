@@ -574,14 +574,7 @@ public struct SearchView: View {
                 }
                 .buttonStyle(.plain)
                 .contextMenu {
-                    PlaylistActionsContextMenu(
-                        playlist: displayPlaylist.primaryPlaylist,
-                        nowPlayingVM: nowPlayingVM,
-                        onGetInfo: {
-                            libraryItemInfoRequest = .playlist(displayPlaylist.primaryPlaylist)
-                        },
-                        presentPlaylistPicker: { playlistActionRequest = $0 }
-                    )
+                    playlistContextMenu(for: displayPlaylist)
                 }
             }
         }

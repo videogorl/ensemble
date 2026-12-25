@@ -560,10 +560,7 @@ public final class LyricsService {
             }
 
             let bundle = await self.fetchLyrics(for: track)
-            guard !Task.isCancelled else {
-                self.currentLyricsSource = .cancelled
-                return
-            }
+            guard !Task.isCancelled else { return }
 
             self.activeBundle = bundle
             self.publishActiveBundle()
@@ -932,9 +929,16 @@ public final class LyricsService {
                     return LyricsModeResolution(state: .notAvailable, source: .cancelled, isDurable: false)
                 }
                 isDurable = false
+                var fallbackOutcome = cachedOutcome
+                if fallbackOutcome == nil {
+                    fallbackOutcome = await loadPersistentOutcome(
+                        key: key, signature: signature, mode: .chords, allowStaleChordContent: true
+                    )
+                }
                 if let cached = await cachedChordState(
                     forKey: key,
-                    cachedOutcome: cachedOutcome
+                    cachedOutcome: fallbackOutcome,
+                    cacheInMemory: cachedOutcome != nil
                 ) {
                     return LyricsModeResolution(state: cached.0, source: cached.1, isDurable: false)
                 }
@@ -947,7 +951,8 @@ public final class LyricsService {
 
     private func cachedChordState(
         forKey key: String,
-        cachedOutcome: PersistentLyricsOutcome?
+        cachedOutcome: PersistentLyricsOutcome?,
+        cacheInMemory: Bool = true
     ) async -> (LyricsState, LyricsSource)? {
         if let cached = loadCachedState(key: key) {
             return cached.isAvailable ? (cached, .memoryCache) : nil
@@ -955,7 +960,7 @@ public final class LyricsService {
         if case .content(let cachedContent) = cachedOutcome,
            let parsed = Self.parseChordContent(cachedContent), parsed.containsChords {
             let state = LyricsState.available(parsed)
-            setCached(state, forKey: key)
+            if cacheInMemory { setCached(state, forKey: key) }
             EnsembleLogger.debug("Lyrics: loaded chord lyrics from persistent cache after fresh fetch failed (\(parsed.lines.count) lines)")
             return (state, .persistentCache)
         }
@@ -1211,7 +1216,8 @@ public final class LyricsService {
     private func loadPersistentOutcome(
         key: String,
         signature: LyricsStreamSignature,
-        mode: LyricsMode
+        mode: LyricsMode,
+        allowStaleChordContent: Bool = false
     ) async -> PersistentLyricsOutcome? {
         await Task.detached(priority: .utility) {
             let url = Self.persistentCachePath(key: key)
@@ -1220,7 +1226,7 @@ public final class LyricsService {
                   entry.signature == signature else {
                 return nil
             }
-            if mode == .chords,
+            if mode == .chords, !allowStaleChordContent,
                case .content = entry.outcome,
                Date().timeIntervalSince(entry.savedAt) > 24 * 60 * 60 {
                 return nil

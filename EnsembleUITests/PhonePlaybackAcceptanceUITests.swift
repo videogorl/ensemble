@@ -513,11 +513,12 @@ final class PhonePlaybackAcceptanceUITests: XCTestCase {
         XCTAssertEqual(kept?.state, "playing", "Autoplay off stopped the playing track")
         transport("next")
         Thread.sleep(forTimeInterval: 4)
-        let afterNext = read()
-        log("after Next: \(afterNext?.text ?? "nil")")
-        attachText("autoplay-off-after-next", afterNext?.text ?? "nil")
+        let afterNext = try XCTUnwrap(read(), "Playback probe was missing after Next")
+        log("after Next: \(afterNext.text)")
+        attachText("autoplay-off-after-next", afterNext.text)
         // Expected: the queue ends (paused on the last item) since no non-autoplay item follows.
-        XCTAssertTrue(afterNext?.state == "paused" || afterNext?.id != autoTrack.id,
+        XCTAssertTrue(
+            afterNext.state == "paused" || afterNext.id != autoTrack.id,
                       "Next after autoplay off neither ended the queue nor advanced")
     }
 

@@ -222,6 +222,10 @@ public final class ShareService {
                     throw PlexAPIError.invalidURL
                 }
                 let (url, response) = try await URLSession.shared.download(from: streamURL)
+                if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                    try? FileManager.default.removeItem(at: url)
+                    throw PlexAPIError.httpError(statusCode: http.statusCode)
+                }
                 downloadedURL = url
                 responseByteCount = response.expectedContentLength > 0
                     ? Int(response.expectedContentLength)

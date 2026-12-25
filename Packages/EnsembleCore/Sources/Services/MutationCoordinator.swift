@@ -147,6 +147,7 @@ public final class MutationCoordinator {
     private var cancellables = Set<AnyCancellable>()
     private var subscriptions: [StreamSubscription] = []
     private var isDraining = false
+    private var needsAnotherDrain = false
     private var recoveryTask: Task<Void, Never>?
     private var recoveryDelay: TimeInterval = 30
 
@@ -401,6 +402,13 @@ public final class MutationCoordinator {
         _ tracks: [Track],
         playlist: Playlist
     ) async throws -> MutationOutcome {
+        try await enqueuePlaylistAddWithCount(tracks, playlist: playlist).outcome
+    }
+
+    func enqueuePlaylistAddWithCount(
+        _ tracks: [Track],
+        playlist: Playlist
+    ) async throws -> (outcome: MutationOutcome, count: Int) {
         let sourceKey = try requireSourceKey(for: playlist)
         guard playlist.supportsPlaylistTrackAdds else {
             throw PlaylistMutationError.smartPlaylistReadOnly
@@ -411,8 +419,8 @@ public final class MutationCoordinator {
             guard !syncCoordinator.isOffline else {
                 throw MutationError.unavailableOffline("Add to playlist")
             }
-            _ = try await syncCoordinator.addTracksToPlaylist(tracks, playlist: playlist)
-            return .completed
+            let result = try await syncCoordinator.addTracksToPlaylist(tracks, playlist: playlist)
+            return (.completed, result.addedCount)
         }
 
         let payload = try makePlaylistAddPayload(tracks: tracks, playlist: playlist, sourceKey: sourceKey)
@@ -430,10 +438,10 @@ public final class MutationCoordinator {
             Task { @MainActor [weak self] in
                 await self?.drainQueue()
             }
-            return .completed
+            return (.completed, payload.trackReferences.count)
         }
 
-        return .queued
+        return (.queued, payload.trackReferences.count)
     }
 
     /// Rename a playlist. Queues when the source supports delayed mutations.
@@ -706,10 +714,21 @@ public final class MutationCoordinator {
 
     /// Drain queued mutations now (called on app launch when online, or after reconnect)
     public func drainQueue() async {
-        guard !isDraining, networkMonitor.isConnected else { return }
+        guard networkMonitor.isConnected, !Task.isCancelled else { return }
+        guard !isDraining else {
+            needsAnotherDrain = true
+            return
+        }
         isDraining = true
         defer { isDraining = false }
 
+        repeat {
+            needsAnotherDrain = false
+            await drainPendingMutations()
+        } while needsAnotherDrain && networkMonitor.isConnected && !Task.isCancelled
+    }
+
+    private func drainPendingMutations() async {
         do {
             let mutations = try await repository.fetchPendingMutationRecords()
             guard !mutations.isEmpty else { return }

@@ -554,17 +554,19 @@ public actor PlexAPIClient {
             let offsetMs = Self.extractInt(from: line, key: "startOffset")
                 ?? Self.extractInt(from: line, key: "minMs")
             if let ms = offsetMs {
-                let totalSeconds = Double(ms) / 1000.0
-                let minutes = Int(totalSeconds) / 60
-                let seconds = Int(totalSeconds) % 60
-                let centiseconds = Int((totalSeconds - Double(Int(totalSeconds))) * 100)
-                lrcLines.append(String(format: "[%02d:%02d.%02d]%@", minutes, seconds, centiseconds, lineText))
+                lrcLines.append(Self.timedLyricsLine(lineText, milliseconds: ms))
             } else {
                 lrcLines.append(lineText)
             }
         }
 
         return lrcLines.joined(separator: "\n")
+    }
+
+    fileprivate static func timedLyricsLine(_ text: String, milliseconds: Int) -> String {
+        String(
+            format: "[%02d:%02d.%02d]%@", milliseconds / 60_000, milliseconds / 1000 % 60, milliseconds % 1000 / 10,
+            text)
     }
 
     /// Helper to extract an Int from a dictionary value that may be Int or String
@@ -914,11 +916,7 @@ private class LyricsXMLParser: NSObject, XMLParserDelegate {
             guard !lineText.isEmpty else { return }
 
             if let minMs = currentMinMs {
-                let totalSeconds = Double(minMs) / 1000.0
-                let minutes = Int(totalSeconds) / 60
-                let seconds = Int(totalSeconds) % 60
-                let centiseconds = Int((totalSeconds - Double(Int(totalSeconds))) * 100)
-                lrcLines.append(String(format: "[%02d:%02d.%02d]%@", minutes, seconds, centiseconds, lineText))
+                lrcLines.append(PlexAPIClient.timedLyricsLine(lineText, milliseconds: minMs))
             } else {
                 lrcLines.append(lineText)
             }

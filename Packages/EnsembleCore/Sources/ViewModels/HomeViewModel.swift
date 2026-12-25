@@ -408,8 +408,9 @@ public final class HomeViewModel {
 
             if !cachedSnapshot.orderedHubs.isEmpty {
                 appReadinessCoordinator?.updateCachedFeedReadiness(hasContent: true)
-                let availableHubs = await filterHubsForLocalAvailability(cachedSnapshot.orderedHubs)
-                guard generation == contentGeneration, !Task.isCancelled else { return }
+                guard let availableHubs = await filterHubsForLocalAvailability(cachedSnapshot.orderedHubs),
+                    generation == contentGeneration, !Task.isCancelled
+                else { return }
                 unfilteredHubs = availableHubs
                 let sourceConfiguration = accountManager.sourceConfigurationSnapshot
                 hubs = withSharedWithYou(withLocalSections(Self.filterHubsForVisibility(
@@ -549,8 +550,9 @@ public final class HomeViewModel {
         source: String,
         generation: UInt64
     ) async {
-        let availableSnapshot = await filterHubsForLocalAvailability(snapshot)
-        guard generation == contentGeneration, !Task.isCancelled else { return }
+        guard let availableSnapshot = await filterHubsForLocalAvailability(snapshot),
+            generation == contentGeneration, !Task.isCancelled
+        else { return }
         unfilteredHubs = availableSnapshot
         let sourceConfiguration = accountManager.sourceConfigurationSnapshot
         let visibleSnapshot = Self.filterHubsForVisibility(
@@ -748,7 +750,7 @@ public final class HomeViewModel {
         return sourceType.capabilities.retainsHubItemsWithoutLocalCache
     }
 
-    private func filterHubsForLocalAvailability(_ hubs: [Hub]) async -> [Hub] {
+    private func filterHubsForLocalAvailability(_ hubs: [Hub]) async -> [Hub]? {
         do {
             async let albumsByKeyTask = libraryRepository.fetchAlbums(
                 forReferences: Self.sourceScopedReferences(in: hubs, itemType: "album")
@@ -784,7 +786,7 @@ public final class HomeViewModel {
             return filteredHubs
         } catch {
             EnsembleLogger.debug("🏠 Feed local availability filter failed: \(error.localizedDescription)")
-            return []
+            return nil
         }
     }
 
@@ -1042,7 +1044,7 @@ public final class HomeViewModel {
 
     public func resetOrder() {
         EnsembleLogger.debug("[HubOrder] Reset requested for sourceKey=\(HomeHubLoader.feedOrderKey)")
-        hubOrderManager.resetOrder(for: HomeHubLoader.feedOrderKey)
+        hubOrderManager.saveOrder([], for: HomeHubLoader.feedOrderKey)
 
         EnsembleLogger.debug("[HubOrder] Applying default order to \(unfilteredHubs.count) Feed hubs")
         let orderedSnapshot = hubOrderManager.applyDefaultOrder(

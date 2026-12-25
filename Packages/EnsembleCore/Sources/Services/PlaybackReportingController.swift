@@ -75,6 +75,9 @@ final class PlaybackReportingController {
         isNetworkConnected: Bool
     ) {
         guard let track, isNetworkConnected else { return }
+        if time < lastTimelineReportTime {
+            lastTimelineReportTime = time
+        }
         let backoffInterval = currentTimelineBackoffInterval
         guard time - lastTimelineReportTime >= backoffInterval else { return }
 
@@ -91,6 +94,9 @@ final class PlaybackReportingController {
     }
 
     private func scrobbleIfNeeded(track: Track?, time: TimeInterval, duration: TimeInterval) {
+        #if DEBUG && targetEnvironment(simulator)
+        guard !AutomationFixture.isActive else { return }
+        #endif
         guard !hasScrobbled,
               SettingsManager.effectiveScrobblingEnabled(in: defaults),
               let track,

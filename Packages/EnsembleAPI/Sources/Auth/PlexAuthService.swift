@@ -156,8 +156,25 @@ public actor PlexAuthService {
         let startTime = Date()
 
         while Date().timeIntervalSince(startTime) < timeout {
-            if let token = try await checkPIN(pin) {
-                return token
+            try Task.checkCancellation()
+            do {
+                if let token = try await checkPIN(pin) {
+                    try Task.checkCancellation()
+                    return token
+                }
+            } catch {
+                try Task.checkCancellation()
+                switch error {
+                case PlexAuthError.networkError(let underlying):
+                    let transportError = underlying as NSError
+                    guard transportError.domain == NSURLErrorDomain,
+                        transportError.code != NSURLErrorCancelled
+                    else { throw error }
+                case PlexAuthError.invalidResponse:
+                    break
+                default:
+                    throw error
+                }
             }
 
             try await Task.sleep(nanoseconds: UInt64(pollInterval * 1_000_000_000))

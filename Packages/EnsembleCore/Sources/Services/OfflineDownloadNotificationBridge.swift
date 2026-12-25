@@ -42,6 +42,7 @@ final class OfflineDownloadNotificationBridge {
 
             dependencies.refreshViewContext()
             await dependencies.refreshActiveDownloadTrackIdentities()
+            guard !Task.isCancelled else { return }
             dependencies.postDownloadsDidChange()
             self?.pendingNotificationTask = nil
         }

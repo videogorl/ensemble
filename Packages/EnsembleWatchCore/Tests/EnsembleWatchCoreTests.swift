@@ -467,22 +467,88 @@ final class EnsembleWatchCoreTests: XCTestCase {
         let playback = WatchPlaybackController()
         let first = makeTrack(id: "first")
         let second = makeTrack(id: "second")
-        let audioURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).caf")
+        let inserted = makeTrack(id: "inserted")
+        var queue = WatchPlaybackQueue()
+        _ = queue.replace(with: [first, second])
+        let audioURL = try makeSilentAudioFile()
         defer { try? FileManager.default.removeItem(at: audioURL) }
-        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 8_000, channels: 1))
-        let silence = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 800))
-        silence.frameLength = 800
-        try AVAudioFile(forWriting: audioURL, settings: format.settings).write(from: silence)
         let advanced = expectation(description: "Preloaded track became current")
         playback.playbackAdvancedHandler = { track in
-            if track.id == second.id { advanced.fulfill() }
+            XCTAssertEqual(track.id, inserted.id)
+            advanced.fulfill()
         }
+        defer { playback.stop() }
 
         playback.play(track: first, url: audioURL)
         XCTAssertTrue(playback.preload(track: second, url: audioURL))
+        queue.insert([inserted], source: .upNext, playNext: true)
+        let next = try XCTUnwrap(queue.nextTrackForPreload)
+        XCTAssertTrue(playback.reconcilePreload(with: next))
+        XCTAssertTrue(playback.preload(track: next, url: audioURL))
         await fulfillment(of: [advanced], timeout: 3)
-        XCTAssertEqual(playback.currentTrack?.id, "second")
-        playback.stop()
+        XCTAssertEqual(playback.currentTrack?.id, inserted.id)
+    }
+
+    @MainActor
+    func testWatchRepeatOneAndReplayAfterQueueEnds() async throws {
+        let playback = WatchPlaybackController()
+        let first = makeTrack(id: "first")
+        let second = makeTrack(id: "second")
+        var queue = WatchPlaybackQueue()
+        _ = queue.replace(with: [first, second])
+        let audioURL = try makeSilentAudioFile()
+        defer { try? FileManager.default.removeItem(at: audioURL) }
+        defer { playback.stop() }
+
+        playback.play(track: first, url: audioURL)
+        XCTAssertTrue(playback.preload(track: second, url: audioURL))
+        queue.setRepeatMode(.one)
+        XCTAssertEqual(queue.advanceDecision(for: .naturalEnd), .repeatCurrent)
+        XCTAssertEqual(queue.advanceDecision(for: .next), .item(index: 1, wrapped: false))
+        XCTAssertNil(queue.nextTrackForPreload)
+        XCTAssertFalse(playback.reconcilePreload(with: queue.nextTrackForPreload))
+        playback.playbackAdvancedHandler = { _ in XCTFail("Repeat One advanced to another track") }
+
+        let repeated = expectation(description: "Repeat One reloads the exhausted item")
+        let settled = expectation(description: "The last item settles at the start")
+        playback.resumeHandler = {
+            XCTAssertEqual(playback.currentTrack?.id, first.id)
+            XCTAssertEqual(playback.currentTime, 0)
+            repeated.fulfill()
+            playback.play(track: first, url: audioURL)
+        }
+        playback.playbackEndedHandler = {
+            if queue.repeatMode == .one {
+                queue.setRepeatMode(.off)
+                _ = queue.replace(with: [first])
+                playback.restart()
+            } else {
+                XCTAssertEqual(queue.advanceDecision(for: .naturalEnd), .endOfQueue)
+                playback.settleAtStart()
+                settled.fulfill()
+            }
+        }
+        defer {
+            playback.playbackEndedHandler = nil
+            playback.resumeHandler = nil
+        }
+        await fulfillment(of: [repeated, settled], timeout: 3, enforceOrder: true)
+        XCTAssertEqual(playback.status, .paused)
+        XCTAssertEqual(playback.currentTime, 0)
+
+        var resumed = false
+        playback.resumeHandler = { resumed = true }
+        playback.togglePlayPause()
+        XCTAssertTrue(resumed)
+    }
+
+    private func makeSilentAudioFile() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).caf")
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 8_000, channels: 1))
+        let silence = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 800))
+        silence.frameLength = 800
+        try AVAudioFile(forWriting: url, settings: format.settings).write(from: silence)
+        return url
     }
 
     func testWatchPlaybackQueueShufflePreservesEveryTrack() {

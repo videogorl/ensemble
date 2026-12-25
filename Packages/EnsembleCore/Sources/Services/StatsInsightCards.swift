@@ -74,11 +74,15 @@ extension StatsService {
 
     /// "1,234 minutes", for sentences where the number is the subject.
     static func spelledMinutes(_ seconds: TimeInterval) -> String {
-        count(Int((seconds / 60).rounded()), "minute")
+        count(roundedMinutes(seconds), "minute")
     }
 
     static func minuteCount(_ seconds: TimeInterval) -> String {
-        Int((seconds / 60).rounded()).formatted()
+        roundedMinutes(seconds).formatted()
+    }
+
+    private static func roundedMinutes(_ seconds: TimeInterval) -> Int {
+        seconds > 0 ? max(1, Int((seconds / 60).rounded())) : 0
     }
 
     func dayName(_ date: Date) -> String {
@@ -581,7 +585,13 @@ extension StatsService {
             )
             bySong[key] = (bySong[key]?.entry ?? entry, (bySong[key]?.skips ?? 0) + group.listens)
         }
-        let ranked = bySong.values.sorted { $0.skips > $1.skips }.prefix(limit).map { $0 }
+        let ranked = Array(
+            bySong.values.sorted { lhs, rhs in
+                if lhs.skips != rhs.skips { return lhs.skips > rhs.skips }
+                let titleOrder = lhs.entry.title.localizedStandardCompare(rhs.entry.title)
+                if titleOrder != .orderedSame { return titleOrder == .orderedAscending }
+                return lhs.entry.id < rhs.entry.id
+            }.prefix(limit))
         let hidden = await hiddenIDs(ranked.map(\.entry))
         return ranked.filter { !hidden.contains($0.entry.id) }
     }

@@ -13,6 +13,8 @@ struct TVSettingsView: View {
     @State private var counts = LibraryCounts()
     @State private var isSigningIn = false
     @State private var isConfirmingSignOut = false
+    @State private var plexCleanupFailed = false
+    @State private var plexRemovalFailed = false
     @State private var isConnectingAppleMusic = false
     @State private var isConfirmingAppleMusicRemoval = false
     @State private var appleMusicError: String?
@@ -48,6 +50,16 @@ struct TVSettingsView: View {
                     } else {
                         Button("Sign In on This TV") { isSigningIn = true }
                             .accessibilityIdentifier("tv.status.signIn")
+                    }
+                    if plexRemovalFailed {
+                        Text("Couldn’t sign out of Plex. Try again.")
+                            .font(.callout).foregroundStyle(.red)
+                            .accessibilityIdentifier("tv.status.plexRemovalError")
+                    }
+                    if plexCleanupFailed {
+                        Text("Plex signed out, but some synced data could not be cleared from this TV.")
+                            .font(.callout).foregroundStyle(.red)
+                            .accessibilityIdentifier("tv.status.plexCleanupError")
                     }
                 }
                 ForEach(container.accountManager.plexAccounts, id: \.id) { account in
@@ -211,6 +223,7 @@ struct TVSettingsView: View {
     private func signOut() {
         Task {
             container.playbackService.stop()
+            plexRemovalFailed = false
             var failed = false
             var accounts = container.accountManager.plexAccounts
             #if DEBUG
@@ -223,7 +236,10 @@ struct TVSettingsView: View {
                         MusicSourceIdentifier(type: .plex, accountId: account.id, serverId: server.id, libraryId: $0.key)
                     }
                 }
-                container.accountManager.removePlexAccount(id: account.id)
+                guard container.accountManager.removePlexAccount(id: account.id) else {
+                    plexRemovalFailed = true
+                    return
+                }
                 container.syncCoordinator.refreshProviders()
                 for source in sources where await !container.syncCoordinator.cleanupRemovedSource(source) {
                     failed = true
@@ -232,6 +248,7 @@ struct TVSettingsView: View {
                     await container.syncCoordinator.cleanupServerPlaylists(accountId: account.id, serverId: server.id)
                 }
             }
+            plexCleanupFailed = failed
             if failed { TVRoot.logger.error("Sign out: some local data could not be cleared") }
             status = await TVStatus.load(from: container)
             counts = await LibraryCounts.load(from: container)

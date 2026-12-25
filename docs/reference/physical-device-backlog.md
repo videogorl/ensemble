@@ -31,6 +31,26 @@ verified until they run there.
 - Rotate to landscape on Albums and Songs and back. StageFlow should open and the page should return unchanged.
 - Open Hidden with items in it. The cards should match the ones in Albums and Artists.
 
+### Audit bug fixes, `fix/audit-bugs`
+
+Compiled and unit tested only. Nothing here has run in the app.
+
+- Pause, take a call, hang up. Playback should stay paused and the Lock Screen's Next should still work.
+- Turn on instrumental mode just before and just after SmartMix takes over. The song should not go silent.
+- Change streaming quality while paused, then press Play. It should resume in place and survive a brief stall.
+- Switch from the speaker to headphones between two gapless songs, and play a short beat-matched blend.
+- Open a Stats reel with the silent switch on, then off.
+- Ask Siri for an album by an artist, and for a title in a non-Latin script.
+- Add a second Plex account, pin an album and hide a song. Each should reach a second device and stay there.
+- Remove a Plex account and relaunch both devices. It should not come back.
+- Create an empty playlist on Plex. It should appear once with no songs, and other playlists should be unchanged.
+- Shuffle a mood, and swipe the mini player sideways and diagonally. Only the sideways swipe should skip.
+- Apple Watch, needs the paired watch: Play Next and Shuffle mid-song, Repeat One, then press Play after the queue ends,
+  also from the system Now Playing screen. Start a large playlist on the iPhone from the Watch and walk out of range;
+  the controls should come back.
+- Apple TV, needs a TV: click to seek with a finger resting on the remote, and disable a library that has a pinned album.
+  The album should leave Top Shelf.
+
 ### Album opening with merging on, `perf/album-open-candidates-by-year`
 
 - With Merge Albums on, open from Feed or search an album that two libraries

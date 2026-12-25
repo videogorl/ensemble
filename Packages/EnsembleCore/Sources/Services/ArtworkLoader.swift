@@ -194,11 +194,19 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
 
     private actor PersistentArtworkCacheTracker {
         private var inFlight: Set<ArtworkRequest.Identity> = []
+        private var storageGeneration: UInt64 = 0
 
-        func begin(_ identity: ArtworkRequest.Identity) -> Bool {
-            guard !inFlight.contains(identity) else { return false }
-            inFlight.insert(identity)
-            return true
+        func begin(_ identity: ArtworkRequest.Identity) -> UInt64? {
+            guard inFlight.insert(identity).inserted else { return nil }
+            return storageGeneration
+        }
+
+        func invalidateStorage() {
+            storageGeneration &+= 1
+        }
+
+        func isStorageCurrent(_ generation: UInt64) -> Bool {
+            storageGeneration == generation
         }
 
         func finish(_ identity: ArtworkRequest.Identity) {
@@ -410,6 +418,7 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
 
     @MainActor
     public func clearCaches() async throws {
+        await persistentCacheTracker.invalidateStorage()
         try await resetTransientCaches()
         try await artworkDownloadManager.clearArtworkCache()
     }
@@ -662,7 +671,7 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
            minimumPixelDimension < Self.minimumPersistentArtworkWriteDimension {
             return .notAttempted
         }
-        guard await persistentCacheTracker.begin(scopedIdentity) else { return .notAttempted }
+        guard let storageGeneration = await persistentCacheTracker.begin(scopedIdentity) else { return .notAttempted }
 
         guard let sourceCompositeKey = scopedIdentity.sourceCompositeKey,
               let persistenceHandle = await syncCoordinator.beginCurrentSourcePersistenceWork(
@@ -696,7 +705,13 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
                         sourceCompositeKey: scopedIdentity.sourceCompositeKey
                     )
                 )
-                if await urlCache.isCurrent(generation),
+                if !(await persistentCacheTracker.isStorageCurrent(storageGeneration)) {
+                    artworkDownloadManager.deleteArtwork(
+                        ratingKey: scopedIdentity.ratingKey,
+                        type: artworkType,
+                        sourceCompositeKey: scopedIdentity.sourceCompositeKey
+                    )
+                } else if await urlCache.isCurrent(generation),
                    let localPath = try? await artworkDownloadManager.getLocalArtworkPath(
                        ratingKey: scopedIdentity.ratingKey,
                        type: artworkType,
@@ -711,12 +726,6 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
                     )
                     result = .cached(URL(fileURLWithPath: localPath))
                     EnsembleLogger.debug("🎨 ArtworkLoader: Persisted \(scopedIdentity.kind.rawValue) artwork for ratingKey=\(scopedIdentity.ratingKey)")
-                } else {
-                    artworkDownloadManager.deleteArtwork(
-                        ratingKey: scopedIdentity.ratingKey,
-                        type: artworkType,
-                        sourceCompositeKey: scopedIdentity.sourceCompositeKey
-                    )
                 }
             } catch let error as ArtworkDownloadError where error.isRequestDeferred {
                 // A prior response already established the retry window for this exact asset.

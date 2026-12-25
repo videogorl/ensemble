@@ -172,6 +172,7 @@ public final class NavigationCoordinator {
 
     private weak var foregroundWorkScheduler: ForegroundWorkScheduling?
     private var navigationInteractionGeneration = 0
+    private var routeTransitionTasks: [TabItem: Task<Void, Never>] = [:]
     private let navigationInteractionDurationNanoseconds: UInt64
 
     public init(
@@ -311,9 +312,12 @@ public final class NavigationCoordinator {
 
     public func beginRouteTransition(in tab: TabItem, durationNanoseconds: UInt64 = 700_000_000) {
         routeTransitionTabs.insert(tab)
-        Task { @MainActor in
+        routeTransitionTasks[tab]?.cancel()
+        routeTransitionTasks[tab] = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: durationNanoseconds)
-            routeTransitionTabs.remove(tab)
+            guard !Task.isCancelled, let self else { return }
+            self.routeTransitionTabs.remove(tab)
+            self.routeTransitionTasks.removeValue(forKey: tab)
         }
     }
 

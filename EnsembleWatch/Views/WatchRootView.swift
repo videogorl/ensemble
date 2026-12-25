@@ -1478,7 +1478,12 @@ private enum WatchMediaActionTarget: Identifiable {
         var components = URLComponents()
         components.scheme = "https"
         components.host = "ensemble.videogorl.me"
-        components.path = "/media/v1/\(kind == .track ? "song" : kind.rawValue)/\(title)"
+        guard
+            let encodedTitle = title.addingPercentEncoding(
+                withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
+            )
+        else { return nil }
+        components.percentEncodedPath = "/media/v1/\(kind == .track ? "song" : kind.rawValue)/\(encodedTitle)"
         components.queryItems = [
             artistName.map { URLQueryItem(name: "artist", value: $0) },
             albumTitle.map { URLQueryItem(name: "album", value: $0) },
@@ -1730,9 +1735,9 @@ private struct WatchMediaActionButtons: View {
                 } label: {
                     Label("Add to \(recent.title)", systemImage: descriptor.systemImage)
                 }
-            } else if let recent = experience.recentPlaylistTarget,
-                      !recent.isSmart,
-                      targetCanAddToPlaylist(target, with: recent) {
+            } else if experience.playbackTarget == .local,
+                let recent = experience.recentPlaylistTarget(for: target.sourceKeys)
+            {
                 Button {
                     Task {
                         let tracks = await target.loadTracks(in: experience)
@@ -1746,6 +1751,8 @@ private struct WatchMediaActionButtons: View {
             }
         case .favorite:
             if let track = target.trackForFavorite {
+                let isFavorite =
+                    experience.playbackTarget == .remote ? track.isFavorite == true : experience.isFavorite(track)
                 Button {
                     if experience.playbackTarget == .remote {
                         remoteSession.send(
@@ -1759,8 +1766,8 @@ private struct WatchMediaActionButtons: View {
                     didPerform()
                 } label: {
                     Label(
-                        track.isFavorite == true ? "Unfavorite" : descriptor.title,
-                        systemImage: track.isFavorite == true
+                        isFavorite ? "Unfavorite" : descriptor.title,
+                        systemImage: isFavorite
                             ? EnsembleDesign.Icon.favoriteRemove
                             : descriptor.systemImage
                     )
@@ -1874,15 +1881,6 @@ private struct WatchMediaActionButtons: View {
             .first
     }
 
-    private func targetCanAddToPlaylist(
-        _ target: WatchMediaActionTarget,
-        with playlist: EnsemblePlexPlaylistTarget
-    ) -> Bool {
-        target.sourceKeys.contains {
-            $0 == playlist.sourceKey || $0.hasPrefix(playlist.sourceKey + ":")
-        }
-    }
-
     private func isCompatible(_ track: EnsembleTrack, with playlist: EnsemblePlexPlaylistTarget) -> Bool {
         track.sourceKey == playlist.sourceKey || track.sourceKey.hasPrefix(playlist.sourceKey + ":")
     }
@@ -1904,9 +1902,7 @@ private struct WatchPlaylistPicker: View {
 
     var body: some View {
         List {
-            if let recent = experience.recentPlaylistTarget,
-               !recent.isSmart,
-               tracks.contains(where: { isCompatible($0, with: recent) }) {
+            if let recent = experience.recentPlaylistTarget(for: tracks.map(\.sourceKey)) {
                 Section("Recent") {
                     Button {
                         add(to: recent)
@@ -1927,7 +1923,7 @@ private struct WatchPlaylistPicker: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(target.title)
-                                Text(sourceTitle(for: target))
+                                Text(experience.playlistServerTitle(for: target.sourceKey))
                                     .font(.caption2)
                                     .foregroundStyle(EnsembleDesign.Color.secondaryText)
                             }
@@ -1978,10 +1974,6 @@ private struct WatchPlaylistPicker: View {
 
     private func isCompatible(_ track: EnsembleTrack, with target: EnsemblePlexPlaylistTarget) -> Bool {
         track.sourceKey == target.sourceKey || track.sourceKey.hasPrefix(target.sourceKey + ":")
-    }
-
-    private func sourceTitle(for target: EnsemblePlexPlaylistTarget) -> String {
-        target.sourceKey.split(separator: ":").last.map(String.init) ?? target.sourceKey
     }
 
     private var newPlaylistSourceKeys: [String] {
@@ -2077,6 +2069,7 @@ private struct WatchRemotePlaylistPicker: View {
 }
 
 private struct WatchNewPlaylistView: View {
+    @EnvironmentObject private var experience: WatchExperienceModel
     @Environment(\.dismiss) private var dismiss
     let sourceKeys: [String]
     let create: (String, String) async -> Bool
@@ -2092,7 +2085,7 @@ private struct WatchNewPlaylistView: View {
             if sourceKeys.count > 1 {
                 Picker("Source", selection: $selectedSourceKey) {
                     ForEach(sourceKeys, id: \.self) { sourceKey in
-                        Text(sourceTitle(sourceKey)).tag(sourceKey)
+                        Text(experience.playlistServerTitle(for: sourceKey)).tag(sourceKey)
                     }
                 }
             }
@@ -2119,10 +2112,6 @@ private struct WatchNewPlaylistView: View {
 
     private var sourceKey: String? {
         sourceKeys.contains(selectedSourceKey) ? selectedSourceKey : sourceKeys.first
-    }
-
-    private func sourceTitle(_ sourceKey: String) -> String {
-        sourceKey.split(separator: ":").last.map(String.init) ?? sourceKey
     }
 }
 
@@ -3115,10 +3104,7 @@ private struct WatchNowPlayingView: View {
         if experience.playbackTarget == .local {
             return !experience.canPlayNext
         }
-        guard remoteSession.isReachable, let snapshot = remoteSession.snapshot else { return true }
-        return snapshot.currentTrack == nil
-            || snapshot.currentQueueIndex >= snapshot.queueCount - 1
-            || remoteSession.isCommandInFlight
+        return !remoteSession.isReachable || !remoteSession.canPlayNext || remoteSession.isCommandInFlight
     }
 
     private var currentEmptyMessage: String {
