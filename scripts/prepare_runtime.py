@@ -110,9 +110,6 @@ def prepare(args):
     if args.platform == "simulator":
         state["device"] = simulator(args.udid)
         save(state)
-        if state["device"]["state"] == "Shutdown":
-            run("xcrun", "simctl", "boot", args.udid)
-        run("xcrun", "simctl", "bootstatus", args.udid, "-b", timeout=300)
     else:
         state["device"] = device_command(state, "device", "device", "info", "details")
         save(state)
@@ -141,6 +138,9 @@ def prepare(args):
         launch_args += ["-EnsembleAutomationDisableAnimations", "NO"]
     save(state)
     if args.platform == "simulator":
+        if simulator(args.udid)["state"] == "Shutdown":
+            run("xcrun", "simctl", "boot", args.udid)
+        run("xcrun", "simctl", "bootstatus", args.udid, "-b", timeout=300)
         run("xcrun", "simctl", "install", args.udid, str(app), output=directory / "install.txt")
         installed = Path(run("xcrun", "simctl", "get_app_container", args.udid, BUNDLE, "app"))
         state["installed_executable"] = str(installed / info["CFBundleExecutable"])
