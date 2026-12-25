@@ -657,6 +657,28 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
         XCTAssertEqual(fixture.playbackService.lastQueuedTracks.map(\.id), ["track-2", "track-1"])
     }
 
+    func testTrackNameResolutionIgnoresHiddenArtistHintMatch() async throws {
+        let suite = "siri-search-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let hidden = HiddenMediaStore(defaults: defaults)
+        let fixture = try await makeFixture(hiddenMediaStore: hidden)
+        let source = fixture.librarySourceKey
+        try await upsert(
+            fixture.libraryRepository, "hidden-copy", "Shared Song", artist: "Hidden Band", album: "Live",
+            source: source)
+        try await upsert(
+            fixture.libraryRepository, "visible-copy", "Shared Song", artist: "Visible Band", album: "Studio",
+            source: source)
+        hidden.setHidden(true, identity: .init(kind: .track, itemID: "hidden-copy", sourceCompositeKey: source))
+
+        try await fixture.coordinator.executePlayTrack(
+            request: SiriPlaybackRequest(entityID: "unpinned", displayName: "Shared Song", artistHint: "Hidden Band")
+        )
+
+        XCTAssertEqual(fixture.playbackService.lastPlayedTrack?.id, "visible-copy")
+    }
+
     func testSourceLessRequestDoesNotResolveByDirectIDAlone() async throws {
         let fixture = try await makeFixture()
 

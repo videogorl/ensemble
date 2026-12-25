@@ -123,8 +123,9 @@ extension PlaybackService {
 
     /// Generate fallback pseudo-random waveform when Plex data is unavailable
     func generateFallbackWaveform(for ratingKey: String) -> [Double] {
-        // Simple seeded random to make it consistent for the same track
-        var seed = UInt64(truncatingIfNeeded: Int64(ratingKey.hashValue))
+        var seed = ratingKey.utf8.reduce(UInt64(14_695_981_039_346_656_037)) {
+            ($0 ^ UInt64($1)) &* 1_099_511_628_211
+        }
         func nextRandom() -> Double {
             seed = seed &* 6_364_136_223_846_793_005 &+ 1
             return Double(seed >> 32) / Double(UInt32.max)

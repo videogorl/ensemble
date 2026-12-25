@@ -917,6 +917,7 @@ extension PlaybackService {
         }
         let queueTracks = playableQueue.tracks
 
+        cancelSmartShuffleRefinement()
         // Disable shuffle on regular play
         if isShuffleEnabled {
             isShuffleEnabled = false
@@ -1541,6 +1542,7 @@ extension PlaybackService {
         releaseExternalPreview()
         beginSession()
         cancelStreamRecovery()
+        cancelSmartShuffleRefinement()
 
         // Report stopped state to Plex before cleaning up
         if let track = currentTrack {

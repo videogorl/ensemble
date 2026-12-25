@@ -152,17 +152,19 @@ final class PlaybackQueueController {
         originalQueue: [QueueItem],
         currentQueueIndex: inout Int
     ) {
-        let currentItemID = queue.indices.contains(currentQueueIndex)
-            ? queue[currentQueueIndex].id
-            : nil
+        let currentItem = queue.indices.contains(currentQueueIndex) ? queue[currentQueueIndex] : nil
         queue = originalQueue
+        guard let currentItem else { return }
 
         if let restoredIndex = EnsembleQueuePolicy.restoredIndex(
             in: queue,
-            currentIdentity: currentItemID,
+            currentIdentity: currentItem.id,
             identity: { $0.id }
         ) {
             currentQueueIndex = restoredIndex
+        } else {
+            currentQueueIndex = currentItem.source == .autoplay ? queue.count : min(currentQueueIndex, queue.count)
+            queue.insert(currentItem, at: currentQueueIndex)
         }
     }
 

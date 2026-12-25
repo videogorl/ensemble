@@ -425,7 +425,7 @@ public enum SmartMixPlanner {
         }
 
         let duration = Double(beats) * 60 / ((outgoingBPM + incomingBPM) / 2)
-        guard incomingBeats[entry] + duration < incomingDuration else { return nil }
+        guard incomingBeats[entry] <= incomingDuration - 2 * duration else { return nil }
         return Blend(
             style: style,
             duration: duration,

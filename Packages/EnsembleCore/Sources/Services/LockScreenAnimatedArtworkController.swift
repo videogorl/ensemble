@@ -230,10 +230,6 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
         pendingVideoRetries = pendingVideoRetries.filter { $0.value.artworkID == currentArtworkID }
         guard !matchingRetries.isEmpty else { return }
 
-        for entry in matchingRetries {
-            pendingVideoRetries.removeValue(forKey: entry.variantID)
-        }
-
         let cache = self.cache
         let renderer = self.renderer
         let renderGate = self.renderGate
@@ -241,10 +237,7 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
             var encodedAny = false
             for entry in matchingRetries {
                 guard !Task.isCancelled, let self, self.activeArtworkID == currentArtworkID else { return }
-                guard self.isForegroundActive else {
-                    self.pendingVideoRetries[entry.variantID] = entry
-                    continue
-                }
+                guard self.isForegroundActive else { break }
                 let url = await cache.videoURL(
                     artworkID: entry.variantID,
                     label: "\(entry.variant.rawValue) \(entry.variant.width)x\(entry.variant.height)"
@@ -256,10 +249,10 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
                         shouldContinue: { renderGate.withLock { $0.canContinue } }
                     )
                 }
+                guard !Task.isCancelled, self.activeArtworkID == currentArtworkID else { return }
                 if url != nil {
+                    self.pendingVideoRetries.removeValue(forKey: entry.variantID)
                     encodedAny = true
-                } else if self.activeArtworkID == currentArtworkID {
-                    self.pendingVideoRetries[entry.variantID] = entry
                 }
             }
             guard let self else { return }

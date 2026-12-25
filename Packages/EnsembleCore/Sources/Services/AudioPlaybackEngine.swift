@@ -934,6 +934,9 @@ public final class AudioPlaybackEngine {
     /// Wire the isolation effect into the audio graph for the first time.
     /// Requires stopping the engine and rescheduling — only called once.
     private func wireIsolationIntoGraph() throws {
+        if smartMixTransition != nil {
+            cancelSmartMixTransition(continueIncoming: hasPromotedSmartMixTransition)
+        }
         let position = currentTime()
         let wasActive = wasPlaying || activePlayerNode.isPlaying
 
@@ -1896,7 +1899,14 @@ public final class AudioPlaybackEngine {
         // Resume playback if it was active — the gap is imperceptible (microseconds)
         if wasActive {
             if !engine.isRunning {
-                try? engine.start()
+                do {
+                    try engine.start()
+                } catch {
+                    wasPlaying = false
+                    stopTimeUpdates()
+                    onError?(error, nil, playbackRequestGeneration)
+                    return
+                }
                 applyIsolationParameters()
             }
             activePlayerNode.play()

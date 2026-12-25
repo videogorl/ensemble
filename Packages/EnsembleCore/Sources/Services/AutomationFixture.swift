@@ -218,7 +218,6 @@ public enum AutomationFixture {
     public static func seed(into dependencies: DependencyContainer) async {
         guard let variant = name else { return }
         // Nothing may reach a network or a person's accounts.
-        UserDefaults.standard.set(false, forKey: "scrobblingEnabled")
         dependencies.networkMonitor.simulateOffline(true)
         dependencies.accountManager.installFixtureSources(plex: PlexAccountConfig(
             id: "fixture", displayTitle: "Fixture", authToken: "fixture-token",

@@ -15,6 +15,12 @@ public protocol MusicCatalogSearching: Sendable {
 }
 
 #if canImport(MusicKit)
+private enum MusicCatalogAuthorizationError: LocalizedError {
+    case notAuthorized
+
+    var errorDescription: String? { "Ensemble doesn’t have access to Apple Music." }
+}
+
 /// Production implementation using MusicKit's catalog search.
 /// No Apple Music subscription needed — catalog search is free.
 public struct MusicKitCatalogSearcher: MusicCatalogSearching {
@@ -23,7 +29,7 @@ public struct MusicKitCatalogSearcher: MusicCatalogSearching {
     public func searchSongs(query: String) async throws -> URL? {
         // Request MusicKit authorization if not yet granted
         let status = await MusicAuthorization.request()
-        guard status == .authorized else { return nil }
+        guard status == .authorized else { throw MusicCatalogAuthorizationError.notAuthorized }
 
         var request = MusicCatalogSearchRequest(term: query, types: [Song.self])
         request.limit = 1
@@ -33,7 +39,7 @@ public struct MusicKitCatalogSearcher: MusicCatalogSearching {
 
     public func searchAlbums(query: String) async throws -> URL? {
         let status = await MusicAuthorization.request()
-        guard status == .authorized else { return nil }
+        guard status == .authorized else { throw MusicCatalogAuthorizationError.notAuthorized }
 
         var request = MusicCatalogSearchRequest(term: query, types: [MusicKit.Album.self])
         request.limit = 1
@@ -107,7 +113,6 @@ public actor SongLinkService {
             return result
         } catch {
             logger.error("MusicKit search failed for track '\(title)': \(error.localizedDescription)")
-            cache[cacheKey] = nil as URL?
             return nil
         }
     }
@@ -144,7 +149,6 @@ public actor SongLinkService {
             return result
         } catch {
             logger.error("MusicKit search failed for album '\(title)': \(error.localizedDescription)")
-            cache[cacheKey] = nil as URL?
             return nil
         }
     }

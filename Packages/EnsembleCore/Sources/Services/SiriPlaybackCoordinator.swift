@@ -642,11 +642,14 @@ public final class SiriPlaybackCoordinator {
         }
 
         // The raw title lookup and the normalized one, so "Kim & Jessie" is weighed against "Kim and Jessie Live".
+        let hidden = hiddenMediaStore.snapshot
+        let isVisible: @Sendable (CDTrack) -> Bool = { !hidden.isHidden(Track(from: $0)) }
         let candidates = Self.uniqueRows(
-            try await libraryRepository.findTracksByTitle(displayName, sourceCompositeKeys: enabledSourceKeys)
+            try await libraryRepository.findTracksByTitle(displayName, sourceCompositeKeys: enabledSourceKeys).filter(
+                isVisible)
                 + libraryRepository.findTracksByTitle(
                     displayName, sourceCompositeKeys: enabledSourceKeys, limit: 50,
-                    normalizedWords: Self.normalizedWords(displayName), isEligible: { _ in true }
+                    normalizedWords: Self.normalizedWords(displayName), isEligible: isVisible
                 ),
             id: { "\($0.sourceCompositeKey ?? "")||\($0.ratingKey)" }
         )
@@ -671,7 +674,11 @@ public final class SiriPlaybackCoordinator {
         let queryVariants = normalizedQueryVariants(for: request.displayName)
         guard !queryVariants.isEmpty else { return nil }
         let stubs = try await libraryRepository.mapTracks(forSources: enabledSourceKeys, batchSize: 500) { track -> TrackStub? in
-            guard SiriMatchScorer.scoreMatch(queries: queryVariants, candidate: SiriPhraseNormalizer.basic(track.title)) >= 0.66 else {
+            guard
+                SiriMatchScorer.scoreMatch(queries: queryVariants, candidate: SiriPhraseNormalizer.basic(track.title))
+                    >= 0.66,
+                isVisible(track)
+            else {
                 return nil
             }
             return TrackStub(
@@ -766,12 +773,15 @@ public final class SiriPlaybackCoordinator {
             return nil
         }
 
+        let hidden = hiddenMediaStore.snapshot
+        let isVisible: @Sendable (CDAlbum) -> Bool = { !hidden.isHidden(Album(from: $0)) }
         let candidates = preferringArtist(
             Self.uniqueRows(
                 try await libraryRepository.findAlbumsByTitle(displayName, sourceCompositeKeys: enabledSourceKeys)
+                    .filter(isVisible)
                     + libraryRepository.findAlbumsByTitle(
                         displayName, sourceCompositeKeys: enabledSourceKeys, limit: 50,
-                        normalizedWords: Self.normalizedWords(displayName), isEligible: { _ in true }
+                        normalizedWords: Self.normalizedWords(displayName), isEligible: isVisible
                     ),
                 id: { "\($0.sourceCompositeKey ?? "")||\($0.ratingKey)" }
             ),
@@ -790,7 +800,7 @@ public final class SiriPlaybackCoordinator {
             return resolved
         }
 
-        let fuzzyPool = try await libraryRepository.fetchAlbums()
+        let fuzzyPool = try await libraryRepository.fetchAlbums().filter(isVisible)
         let fuzzyMatches = preferringArtist(fuzzyCandidates(
             from: fuzzyPool,
             request: request,
@@ -834,11 +844,14 @@ public final class SiriPlaybackCoordinator {
             return nil
         }
 
+        let hidden = hiddenMediaStore.snapshot
+        let isVisible: @Sendable (CDArtist) -> Bool = { !hidden.isHidden(Artist(from: $0)) }
         let candidates = Self.uniqueRows(
-            try await libraryRepository.findArtistsByName(displayName, sourceCompositeKeys: enabledSourceKeys)
+            try await libraryRepository.findArtistsByName(displayName, sourceCompositeKeys: enabledSourceKeys).filter(
+                isVisible)
                 + libraryRepository.findArtistsByName(
                     displayName, sourceCompositeKeys: enabledSourceKeys, limit: 50,
-                    normalizedWords: Self.normalizedWords(displayName), isEligible: { _ in true }
+                    normalizedWords: Self.normalizedWords(displayName), isEligible: isVisible
                 ),
             id: { "\($0.sourceCompositeKey ?? "")||\($0.ratingKey)" }
         )
@@ -855,7 +868,7 @@ public final class SiriPlaybackCoordinator {
             return resolved
         }
 
-        let fuzzyPool = try await libraryRepository.fetchArtists()
+        let fuzzyPool = try await libraryRepository.fetchArtists().filter(isVisible)
         let fuzzyMatches = fuzzyCandidates(
             from: fuzzyPool,
             request: request,

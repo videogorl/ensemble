@@ -261,6 +261,17 @@ final class PlaybackHandoffCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.state.interruption, .none)
     }
 
+    func testInterruptionDoesNotResumeAUserPausedTrack() {
+        var coordinator = PlaybackHandoffCoordinator()
+        _ = coordinator.handle(.pauseRequested(.user), playbackState: .playing)
+        let began = coordinator.handle(.interruptionBegan(now: Date()), playbackState: .paused)
+        let ended = coordinator.handle(.interruptionEnded(shouldResume: true), playbackState: .paused)
+
+        XCTAssertEqual(began.actions, [])
+        XCTAssertEqual(ended.actions, [])
+        XCTAssertEqual(coordinator.state.pauseReason, .user)
+    }
+
     func testInterruptionEndWithoutResumeMovesBufferingToPausedState() {
         var coordinator = PlaybackHandoffCoordinator()
 
