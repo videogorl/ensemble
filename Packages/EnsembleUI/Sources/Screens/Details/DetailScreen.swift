@@ -51,7 +51,7 @@ struct DetailScreen<Actions: View, Content: View>: View {
         case .trackList:
             surface
                 .collapsingTrackListTitle(title)
-                .artworkBackedToolbarBleed()
+                .toolbarMaterialBleed()
         case .artist:
             surface
                 .navigationTitle("")
@@ -64,7 +64,7 @@ struct DetailScreen<Actions: View, Content: View>: View {
                 isEnabled: UIDevice.current.userInterfaceIdiom == .phone
             )
                 #endif
-                .artworkBackedToolbarBleed(hidesTopScrollEdgeEffect: !showToolbarTitle)
+                .toolbarMaterialBleed(hidesTopScrollEdgeEffect: !showToolbarTitle)
         }
     }
 
@@ -88,8 +88,6 @@ struct DetailScreen<Actions: View, Content: View>: View {
                 preBlurredArtworkCacheKey: backdrop.blurCacheKey,
                 artworkContinuityIdentity: backdrop.continuityIdentity,
                 backgroundHeight: EnsembleScaffold.ArtistDetail.backgroundHeight,
-                darkLegibilityOpacity: EnsembleScaffold.ArtistDetail.darkLegibilityOverlayOpacity,
-                lightLegibilityOpacity: EnsembleScaffold.ArtistDetail.lightLegibilityOverlayOpacity,
                 contentBleedsUnderTopChrome: true,
                 content: content
             )

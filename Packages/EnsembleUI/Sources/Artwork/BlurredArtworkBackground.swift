@@ -9,13 +9,11 @@ public struct BlurredArtworkBackground: View {
     let image: PlatformImage?
     let preBlurredImage: PlatformImage?
     let preBlurredCacheKey: String?
-    let opacity: Double
     let topDimming: Double
     let bottomDimming: Double
     let shouldIgnoreSafeArea: Bool
     let overlayColor: Color
     let animatesImageChanges: Bool
-    let allowsLiveBlurRender: Bool
     let fadesInDelayedImages: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var cachedBlurredImage: PlatformImage?
@@ -34,13 +32,11 @@ public struct BlurredArtworkBackground: View {
         image: PlatformImage?,
         preBlurredImage: PlatformImage? = nil,
         preBlurredCacheKey: String? = nil,
-        opacity: Double = 1.0,
         topDimming: Double = 0.1,
         bottomDimming: Double = 0.5,
         shouldIgnoreSafeArea: Bool = true,
         overlayColor: Color = .black,
         animatesImageChanges: Bool = true,
-        allowsLiveBlurRender: Bool = false,
         fadesInDelayedImages: Bool = false
     ) {
         let sourceIdentity = Self.blurSourceIdentity(
@@ -56,13 +52,11 @@ public struct BlurredArtworkBackground: View {
         self.image = image
         self.preBlurredImage = preBlurredImage
         self.preBlurredCacheKey = preBlurredCacheKey
-        self.opacity = opacity
         self.topDimming = topDimming
         self.bottomDimming = bottomDimming
         self.shouldIgnoreSafeArea = shouldIgnoreSafeArea
         self.overlayColor = overlayColor
         self.animatesImageChanges = animatesImageChanges
-        self.allowsLiveBlurRender = allowsLiveBlurRender
         self.fadesInDelayedImages = fadesInDelayedImages
         self._cachedBlurredImage = State(initialValue: initialCachedImage)
         self._cachedBlurredImageIdentity = State(initialValue: initialCachedImage == nil ? nil : sourceIdentity)
@@ -105,7 +99,7 @@ public struct BlurredArtworkBackground: View {
                         previousImage: previousImage,
                         activeImage: activeImage,
                         size: geometry.size,
-                        opacity: opacity * renderedArtworkOpacity,
+                        opacity: renderedArtworkOpacity,
                         progress: transitionProgress,
                         peakBlur: reduceMotion ? 0 : Self.transitionBlurPeak,
                         startBlur: reduceMotion ? 0 : transitionStartBlur
@@ -254,24 +248,7 @@ public struct BlurredArtworkBackground: View {
             return
         }
 
-        guard allowsLiveBlurRender else {
-            setCachedBlurredImage(nil, identity: sourceIdentity)
-            return
-        }
-
-        let imageIdentity = ObjectIdentifier(image)
-        let sendableImage = SendablePlatformImage(image)
-        let blurred = await Task.detached(priority: .utility) {
-            ArtworkBlurRenderer.blurredImage(from: sendableImage.value)
-                .map(SendablePlatformImage.init)
-        }.value
-
-        guard !Task.isCancelled, ObjectIdentifier(image) == imageIdentity, blurSourceIdentity == sourceIdentity else {
-            return
-        }
-        if let blurred {
-            setCachedBlurredImage(blurred.value, identity: sourceIdentity)
-        }
+        setCachedBlurredImage(nil, identity: sourceIdentity)
     }
 
     @MainActor
@@ -367,14 +344,6 @@ public struct BlurredArtworkBackground: View {
     }
 }
 
-private struct SendablePlatformImage: @unchecked Sendable {
-    let value: PlatformImage
-
-    init(_ value: PlatformImage) {
-        self.value = value
-    }
-}
-
 @Animatable
 private struct BlurredArtworkCrossfade: View {
     @AnimatableIgnored let previousImage: PlatformImage?
@@ -403,18 +372,10 @@ private struct BlurredArtworkCrossfade: View {
     }
 
     private func platformImage(_ image: PlatformImage) -> some View {
-        #if os(macOS)
-        Image(nsImage: image)
+        Image(platformImage: image)
             .resizable()
             .aspectRatio(contentMode: .fill)
             .frame(width: size.width, height: size.height)
             .clipped()
-        #else
-        Image(uiImage: image)
-            .resizable()
-            .aspectRatio(contentMode: .fill)
-            .frame(width: size.width, height: size.height)
-            .clipped()
-        #endif
     }
 }

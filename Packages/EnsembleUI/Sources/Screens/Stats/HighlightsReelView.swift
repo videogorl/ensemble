@@ -109,9 +109,7 @@ enum HighlightsBackdropPlanner {
         case .song: hero = reel.topSong.map { (.songs, $0) }
         case .album: hero = reel.topAlbum.map { (.albums, $0) }
         case .insight(let card):
-            hero = card.featuredEntry.map { entry in
-                (entry.kind == .artist ? .artists : entry.kind == .album ? .albums : .songs, entry)
-            }
+            hero = card.featuredEntry.map { (StatsRankingKind($0.kind), $0) }
         case .byPart(let kind):
             // The leader of the part with the most listening.
             hero = (reel.partTiles[kind] ?? []).filter { $0.entry != nil }.max { $0.part.seconds < $1.part.seconds }?.entry

@@ -96,7 +96,8 @@ struct NativeBrowseSection<Sidebar: View, FallbackDetail: View>: View {
             ArtistsView(libraryVM: viewModels.library, nowPlayingVM: nowPlayingVM,
                         presentationMode: .selectionColumn, selectedArtist: $artist)
         case .genres:
-            GenresView(libraryVM: viewModels.library, nowPlayingVM: nowPlayingVM,
+            GenresView(
+                libraryVM: viewModels.library,
                        presentationMode: .selectionColumn, selectedGenre: $genre)
         case .playlists:
             PlaylistsView(nowPlayingVM: nowPlayingVM, viewModel: viewModels.playlists,

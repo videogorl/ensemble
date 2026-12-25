@@ -4,9 +4,6 @@ import EnsembleDesignTokens
 import EnsembleCore
 import EnsembleDomain
 import SwiftUI
-#if os(macOS)
-import AppKit
-#endif
 
 /// Stable sidebar-only playlist row model so SwiftUI diffing does not depend on
 /// the broader Playlist Hashable/Equatable semantics.

@@ -196,9 +196,6 @@ private func nativeMediaTableMenuHandlers(
 #if canImport(UIKit)
 
 /// Builds native UIKit menu actions for table-backed media rows.
-///
-/// This intentionally covers menus only. Swipe gestures stay owned by
-/// `MediaTrackList` so card and shelf interfaces do not inherit row gestures.
 enum NativeMediaTableActionBuilder {
     static func contextMenu(
         for track: Track,

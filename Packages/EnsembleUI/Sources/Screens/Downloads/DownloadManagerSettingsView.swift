@@ -43,14 +43,12 @@ public struct DownloadManagerSettingsView: View {
                 }
             }
 
-            // Network policy
             Section {
                 Toggle("Allow Downloading on Cellular", isOn: $allowCellularDownloads)
             } footer: {
                 Text("When enabled, downloads will proceed over cellular data. This may use significant data.")
             }
 
-            // Size comparison across quality levels
             if let estimates = viewModel.sizeEstimates {
                 Section {
                     sizeRow(label: "Current on disk", size: estimates.actualBytes)
@@ -77,7 +75,6 @@ public struct DownloadManagerSettingsView: View {
                 }
             }
 
-            // Remove all downloads button
             if viewModel.hasDownloads {
                 Section {
                     Button(role: .destructive) {
@@ -114,7 +111,6 @@ public struct DownloadManagerSettingsView: View {
             await viewModel.refresh()
         }
         .onChange(of: allowCellularDownloads) { _ in
-            // Re-evaluate whether the queue should run based on new network policy
             Task {
                 await deps.offlineDownloadService.reevaluateQueuePolicy()
             }

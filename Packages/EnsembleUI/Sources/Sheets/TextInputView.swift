@@ -22,22 +22,6 @@ struct TextInputView: View {
         placeholder: String,
         initialText: String = "",
         actionTitle: String,
-        onSubmit: @escaping (String) -> Void
-    ) {
-        self.title = title
-        self.message = message
-        self.placeholder = placeholder
-        self.initialText = initialText
-        self.actionTitle = actionTitle
-        self.onSubmit = { text in onSubmit(text) }
-    }
-
-    init(
-        title: String,
-        message: String = "",
-        placeholder: String,
-        initialText: String = "",
-        actionTitle: String,
         onSubmit: @escaping (String) async throws -> Void
     ) {
         self.title = title

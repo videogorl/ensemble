@@ -15,7 +15,6 @@ private struct SendableArtistPlatformImage: @unchecked Sendable {
 
 final class ArtistDetailArtworkContinuityStore {
     var lastImage: PlatformImage?
-    var lastBlurredImage: PlatformImage?
     var lastIdentity: String?
 }
 
@@ -132,22 +131,6 @@ public struct ArtistDetailView: View {
     @State private var favoritedTrackListWidth: CGFloat = 0
     @Environment(\.artistDetailArtworkContinuity) private var artistArtworkContinuity
     @Environment(\.openURL) private var openURL
-
-    public init(
-        artist: Artist,
-        nowPlayingVM: NowPlayingViewModel,
-        dependencies: DependencyContainer,
-        includesHidden: Bool = false,
-        exactSource: Bool = false
-    ) {
-        self.init(
-            displayArtist: .single(artist),
-            nowPlayingVM: nowPlayingVM,
-            dependencies: dependencies,
-            includesHidden: includesHidden,
-            exactSource: exactSource
-        )
-    }
 
     public init(
         displayArtist: DisplayArtist,
@@ -275,14 +258,12 @@ public struct ArtistDetailView: View {
                         }
                     }
 
-                    // About section (quick facts + bio + Wikipedia)
                     if hasAboutContent {
                         aboutSection
                             .padding(.horizontal)
                             .padding(.top, EnsembleScaffold.ArtistDetail.sectionTopPadding)
                     }
 
-                    // Related Artists (only those in user's library)
                     if !viewModel.resolvedSimilarArtists.isEmpty {
                         relatedArtistsSection(artists: viewModel.resolvedSimilarArtists)
                             .padding(.top, EnsembleScaffold.ArtistDetail.sectionTopPadding)
@@ -311,7 +292,6 @@ public struct ArtistDetailView: View {
         return targets.allSatisfy { identities.contains($0.sourceScopedID) }
     }
 
-    /// Toolbar menu with Pin/Unpin action for the artist
     private var artistPinMenuButton: some View {
         let targets = activeArtists
         let isPinned = isArtistPinned
@@ -458,7 +438,6 @@ public struct ArtistDetailView: View {
                     continuityArtworkImage = nil
                     if artistArtworkContinuity.lastIdentity == continuityIdentity {
                         artistArtworkContinuity.lastImage = nil
-                        artistArtworkContinuity.lastBlurredImage = nil
                         artistArtworkContinuity.lastIdentity = nil
                     }
                 } else if isInitialLoad, artistArtworkContinuity.lastIdentity == continuityIdentity {
@@ -504,7 +483,6 @@ public struct ArtistDetailView: View {
         await MainActor.run {
             guard currentArtworkLoadIdentity == loadIdentity else { return }
             blurredArtworkImage = blurredImage
-            artistArtworkContinuity.lastBlurredImage = blurredImage
         }
     }
 
@@ -652,11 +630,6 @@ public struct ArtistDetailView: View {
         )
     }
 
-    /// Counts songs once across merged sources, matching what Play queues.
-    private var detailTrackCount: Int {
-        detailTracks.count
-    }
-
     private var detailFavoritedTracks: [Track] {
         if exactSource {
             return detailSnapshot.favoritedTracks
@@ -766,7 +739,7 @@ public struct ArtistDetailView: View {
                 Text("•")
             }
             if !detailTracks.isEmpty {
-                Text("\(detailTrackCount) song\(detailTrackCount == 1 ? "" : "s")")
+                Text("\(detailTracks.count) song\(detailTracks.count == 1 ? "" : "s")")
             }
         }
         .font(EnsembleDesign.Typography.detailSubtitle)
@@ -888,7 +861,7 @@ public struct ArtistDetailView: View {
                                 Text("•")
                             }
                             if !detailTracks.isEmpty {
-                                Text("\(detailTrackCount) song\(detailTrackCount == 1 ? "" : "s")")
+                                Text("\(detailTracks.count) song\(detailTracks.count == 1 ? "" : "s")")
                             }
                         }
                         .font(EnsembleDesign.Typography.stateMessage)
@@ -918,17 +891,20 @@ public struct ArtistDetailView: View {
                 nowPlayingVM.shufflePlay(tracks: detailTracks)
             }
         ) {
-            // Radio button - queue all shuffled, enable sonically similar
-            Button {
-                nowPlayingVM.enableRadio(tracks: detailTracks)
-            } label: {
-                MediaDetailSurface<EmptyView>.IconActionLabel(systemImage: EnsembleDesign.Icon.radio)
-            }
-            .mediaDetailActionButtonStyle(role: .secondary)
-            #if os(macOS)
-            .help("Artist Radio - Queue all shuffled, enable sonically similar")
-            #endif
+            radioButton
         }
+    }
+
+    private var radioButton: some View {
+        Button {
+            nowPlayingVM.enableRadio(tracks: detailTracks)
+        } label: {
+            MediaDetailSurface<EmptyView>.IconActionLabel(systemImage: EnsembleDesign.Icon.radio)
+        }
+        .mediaDetailActionButtonStyle(role: .secondary)
+        #if os(macOS)
+        .help("Artist Radio - Queue all shuffled, enable sonically similar")
+        #endif
     }
 
     private var wideActionButtons: some View {
@@ -943,15 +919,7 @@ public struct ArtistDetailView: View {
                 nowPlayingVM.shufflePlay(tracks: detailTracks)
             }
         ) {
-            Button {
-                nowPlayingVM.enableRadio(tracks: detailTracks)
-            } label: {
-                MediaDetailSurface<EmptyView>.IconActionLabel(systemImage: EnsembleDesign.Icon.radio)
-            }
-            .mediaDetailActionButtonStyle(role: .secondary)
-            #if os(macOS)
-            .help("Artist Radio - Queue all shuffled, enable sonically similar")
-            #endif
+            radioButton
         }
     }
 
@@ -962,7 +930,6 @@ public struct ArtistDetailView: View {
             ? (viewModel.resolvedSummary ?? displayArtist.summary) : viewModel.resolvedSummary
     }
 
-    /// Whether there's any content to show in the About section
     private var hasAboutContent: Bool {
         let hasFacts = viewModel.artistDetail.map(hasQuickFacts) ?? false
         let hasBio = !(artistSummary?.isEmpty ?? true)
@@ -977,7 +944,6 @@ public struct ArtistDetailView: View {
         VStack(alignment: .leading, spacing: EnsembleScaffold.ArtistDetail.aboutSpacing) {
             EnsembleContentSectionHeader("About \(viewModel.artist.name)")
 
-            // Quick facts
             if let detail = viewModel.artistDetail, hasQuickFacts(detail) {
                 VStack(alignment: .leading, spacing: EnsembleScaffold.UtilityRow.controlSpacing) {
                     if let country = detail.country {
@@ -992,7 +958,6 @@ public struct ArtistDetailView: View {
                 }
             }
 
-            // Description
             if let summary = artistSummary, !summary.isEmpty {
                 LibraryDescriptionSection(
                     summary: summary,
@@ -1001,7 +966,6 @@ public struct ArtistDetailView: View {
                 )
             }
 
-            // Wikipedia link (below description)
             if let url = viewModel.artistDetail?.wikipediaURL {
                 Button {
                     openURL(url)

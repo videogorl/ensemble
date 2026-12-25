@@ -144,7 +144,6 @@ public struct MoodTracksView: View {
 
     // MARK: - Helpers
 
-    /// Generate a deterministic color based on mood name
     private var moodColor: Color {
         EnsembleScaffold.MediaCard.genreColor(for: mood.title)
     }

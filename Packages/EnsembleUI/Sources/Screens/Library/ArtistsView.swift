@@ -1,9 +1,6 @@
 import EnsembleDesignTokens
 import EnsembleCore
 import SwiftUI
-#if canImport(UIKit)
-import UIKit
-#endif
 
 struct ArtistBrowseControls: View {
     @Bindable var libraryVM: LibraryViewModel
@@ -293,15 +290,5 @@ private struct DisplayArtistGrid: View {
                 throw error
             }
         }
-    }
-}
-
-private struct DisplayArtistDetailView: View {
-    let displayArtist: DisplayArtist
-    let nowPlayingVM: NowPlayingViewModel
-    @Environment(DependencyContainer.self) private var dependencies
-
-    var body: some View {
-        ArtistDetailView(displayArtist: displayArtist, nowPlayingVM: nowPlayingVM, dependencies: dependencies)
     }
 }

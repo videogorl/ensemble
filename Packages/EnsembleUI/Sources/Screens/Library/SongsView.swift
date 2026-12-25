@@ -4,8 +4,6 @@ import SwiftUI
 
 #if canImport(UIKit)
     import UIKit
-#elseif canImport(AppKit)
-    import AppKit
 #endif
 
 public struct SongsView: View {
@@ -30,9 +28,9 @@ public struct SongsView: View {
     private var availabilityGeneration: UInt64 { deps.trackAvailabilityResolver.availabilityGeneration }
     private var canShowLargeScreenSongBrowser: Bool {
         #if os(iOS)
-            return UIDevice.current.userInterfaceIdiom != .phone
+        return UIDevice.current.userInterfaceIdiom != .phone
         #else
-            return true
+        return true
         #endif
     }
 
@@ -104,7 +102,7 @@ public struct SongsView: View {
             controls: { songsControls },
             content: {
                 if isStageFlowActive {
-                    landscapeAlbumStageFlowView
+                    albumStageFlowView
                 } else {
                     trackListView
                 }
@@ -160,12 +158,6 @@ public struct SongsView: View {
 
     private var trackSnapshot: TrackBrowseSnapshot {
         trackSnapshotCache.snapshot
-    }
-
-    /// StageFlow carousel for landscape mode. MainTabView owns rotation and
-    /// root chrome; this screen only swaps its content for the active scene.
-    private var landscapeAlbumStageFlowView: some View {
-        albumStageFlowView
     }
 
     private var hasLibraryContent: Bool {

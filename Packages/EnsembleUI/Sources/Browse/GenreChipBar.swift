@@ -94,8 +94,6 @@ public struct GenreChipBar: View {
         self.reservesEmptySpace = reservesEmptySpace
     }
 
-    static let reservedHeight = GenreChipBarLayout.barHeight
-
     /// Whether any genre chips are active (included or excluded)
     private var hasActiveChips: Bool {
         favoriteFilter != nil || !selectedGenres.isEmpty || !excludedGenres.isEmpty
@@ -114,7 +112,7 @@ public struct GenreChipBar: View {
                         .padding(.vertical, GenreChipBarLayout.materialBleed)
                 }
             }
-            .genreChipScrollClipping()
+            .scrollClipDisabled()
             .frame(height: GenreChipBarLayout.barHeight)
             // A narrow list column cuts chips mid-capsule; fading its edges
             // shows the row continues instead of looking clipped.
@@ -322,11 +320,6 @@ private struct GenreChip: View {
 }
 
 private extension View {
-    @ViewBuilder
-    func genreChipScrollClipping() -> some View {
-        scrollClipDisabled()
-    }
-
     @ViewBuilder
     func genreChipMaterial(
         backgroundColor: Color,

@@ -90,7 +90,6 @@ struct TrackDownloadRowView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.chipVertical) {
             HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
-                // Artwork thumbnail
                 ArtworkView(
                     path: row.thumbPath,
                     sourceKey: row.sourceCompositeKey,
@@ -110,7 +109,6 @@ struct TrackDownloadRowView: View {
                     height: EnsembleScaffold.UtilityRow.downloadArtworkDimension
                 )
 
-                // Track title + artist
                 VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.cardTextGap) {
                     Text(row.title)
                         .font(EnsembleDesign.Typography.cardTitle)
@@ -125,7 +123,6 @@ struct TrackDownloadRowView: View {
 
                 Spacer()
 
-                // Status chip or retry button
                 if row.status == .failed {
                     Button(action: onRetry) {
                         Label("Retry", systemImage: EnsembleDesign.Icon.retry)
@@ -138,7 +135,6 @@ struct TrackDownloadRowView: View {
                 }
             }
 
-            // Error message for failed tracks
             if row.status == .failed, let error = row.errorMessage, !error.isEmpty {
                 Text(error)
                     .font(EnsembleDesign.Typography.cardMetadata)
@@ -191,7 +187,6 @@ struct TrackDownloadRowView: View {
         case .completed:
             if row.fileSize > 0 {
                 let size = MediaFormatters.bytes(row.fileSize)
-                // Show stored quality when it differs from the current setting
                 if let suffix = qualitySuffix {
                     return "\(size) · \(suffix)"
                 }

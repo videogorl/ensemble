@@ -72,9 +72,7 @@ public struct SyncSettingsView: View {
         #endif
     }
 
-    private struct StatusPresentation: Identifiable {
-        let id: String
-        let title: String
+    private struct StatusPresentation {
         let symbolName: String
         let status: String
         let detail: String
@@ -114,7 +112,7 @@ public struct SyncSettingsView: View {
         let presentation = profileStatusPresentation
         return VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xs + EnsembleDesign.Spacing.xxs) {
             HStack(alignment: .firstTextBaseline, spacing: EnsembleDesign.Spacing.md) {
-                Label(presentation.title, systemImage: presentation.symbolName)
+                Label(String("Profile"), systemImage: presentation.symbolName)
                     .foregroundColor(EnsembleDesign.Color.primaryText)
                 Spacer()
                 Text(presentation.status)
@@ -196,8 +194,6 @@ public struct SyncSettingsView: View {
         switch status.phase {
         case .unknown:
             return StatusPresentation(
-                id: "profile",
-                title: "Profile",
                 symbolName: EnsembleDesign.Icon.profile,
                 status: "Not Checked",
                 detail: status.detail,
@@ -207,8 +203,6 @@ public struct SyncSettingsView: View {
 
         case .noRecord:
             return StatusPresentation(
-                id: "profile",
-                title: "Profile",
                 symbolName: EnsembleDesign.Icon.profile,
                 status: "No Cloud Record",
                 detail: status.detail,
@@ -218,8 +212,6 @@ public struct SyncSettingsView: View {
 
         case .transport(let transportState):
             return StatusPresentation(
-                id: "profile",
-                title: "Profile",
                 symbolName: EnsembleDesign.Icon.profile,
                 status: profileStatusText(for: transportState, direction: status.direction),
                 detail: status.detail,
@@ -237,8 +229,6 @@ public struct SyncSettingsView: View {
 
         if !syncSettings.isFeatureEnabled(feature) {
             return StatusPresentation(
-                id: feature.id,
-                title: feature.displayName,
                 symbolName: symbolName(for: feature),
                 status: "Off",
                 detail: "Sync is off for this feature on this device.",
@@ -250,8 +240,6 @@ public struct SyncSettingsView: View {
         switch state {
         case .idle:
             return StatusPresentation(
-                id: feature.id,
-                title: feature.displayName,
                 symbolName: symbolName(for: feature),
                 status: activity.flatMap(statusText(for:)) ?? "Ready",
                 detail: activity?.detail ?? "Waiting for a local or iCloud change.",
@@ -261,8 +249,6 @@ public struct SyncSettingsView: View {
 
         case .bootstrapping:
             return StatusPresentation(
-                id: feature.id,
-                title: feature.displayName,
                 symbolName: symbolName(for: feature),
                 status: "Checking iCloud",
                 detail: "Refreshing the latest value from iCloud.",
@@ -272,8 +258,6 @@ public struct SyncSettingsView: View {
 
         case .appliedRemote:
             return StatusPresentation(
-                id: feature.id,
-                title: feature.displayName,
                 symbolName: symbolName(for: feature),
                 status: activity.flatMap(statusText(for:)) ?? "Pulled from iCloud",
                 detail: activity?.detail ?? "Applied the latest value from iCloud.",
@@ -283,8 +267,6 @@ public struct SyncSettingsView: View {
 
         case .seededLocal:
             return StatusPresentation(
-                id: feature.id,
-                title: feature.displayName,
                 symbolName: symbolName(for: feature),
                 status: activity.flatMap(statusText(for:)) ?? "Pushed from This Device",
                 detail: activity?.detail ?? "Uploaded the local value to iCloud.",
@@ -294,8 +276,6 @@ public struct SyncSettingsView: View {
 
         case .waitingForTransport:
             return StatusPresentation(
-                id: feature.id,
-                title: feature.displayName,
                 symbolName: symbolName(for: feature),
                 status: "Waiting for iCloud",
                 detail: "The iCloud key-value store has not delivered this feature yet.",
@@ -305,8 +285,6 @@ public struct SyncSettingsView: View {
 
         case .transportUnavailable:
             return StatusPresentation(
-                id: feature.id,
-                title: feature.displayName,
                 symbolName: symbolName(for: feature),
                 status: "iCloud Unavailable",
                 detail: "This device cannot reach iCloud key-value sync right now.",
@@ -316,8 +294,6 @@ public struct SyncSettingsView: View {
 
         case .error:
             return StatusPresentation(
-                id: feature.id,
-                title: feature.displayName,
                 symbolName: symbolName(for: feature),
                 status: "Error",
                 detail: activity?.detail ?? "Sync hit an error for this feature.",

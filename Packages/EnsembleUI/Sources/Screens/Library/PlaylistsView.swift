@@ -97,7 +97,6 @@ public struct PlaylistsView: View {
     private var isRestoringCloudSources: Bool { deps.accountManager.isAwaitingCloudSources }
     private var demoModeEnabled: Bool { deps.settingsManager.demoModeEnabled }
     @Environment(DependencyContainer.self) private var deps
-    private var settingsManager: SettingsManager { deps.settingsManager }
     private var accountManager: AccountManager { deps.accountManager }
     private var syncCoordinator: SyncCoordinator { deps.syncCoordinator }
     @Environment(MediaSourceActionPresenter.self) private var sourceActionPresenter
@@ -225,7 +224,7 @@ public struct PlaylistsView: View {
             },
             content: {
                 if presentationMode == .compactRoot && isStageFlowActive {
-                    landscapeStageFlowView
+                    stageFlowView
                 } else {
                     rootContent
                 }
@@ -328,8 +327,6 @@ public struct PlaylistsView: View {
                 let next = filteredDisplayedPlaylists(displayPlaylists)
                 updateDisplayedPlaylists(next)
             }
-            // When refresh completes, catch up immediately rather than waiting for the
-            // Combine pipeline's 150ms debounce to produce the next displayPlaylists emission.
             .onChange(of: viewModel.isRefreshingFromServer, initial: true) { _, isRefreshing in
                 guard !isRefreshing else { return }
                 refreshCachedDisplayedPlaylists()
@@ -457,12 +454,6 @@ public struct PlaylistsView: View {
             defer { deps.toastCenter.dismiss(id: creatingToast.id) }
             _ = await viewModel.createPlaylists(title: title, serverSourceKeys: serverSourceKeys)
         }
-    }
-
-    /// StageFlow carousel for landscape mode. MainTabView owns rotation and
-    /// root chrome; this screen only swaps its compact root content.
-    private var landscapeStageFlowView: some View {
-        stageFlowView
     }
 
     private var loadingView: some View {
@@ -688,13 +679,7 @@ public struct PlaylistsView: View {
     }
 
     private var effectivePlaylists: [DisplayPlaylist] {
-        // Filter out display playlists whose only constituent is pending deletion
-        cachedDisplayedPlaylists
-            ?? viewModel.displayPlaylists.filter { dp in
-                !dp.playlists.allSatisfy {
-                    pendingDeletionPlaylistIdentities.contains($0.sourceScopedID)
-                }
-            }
+        cachedDisplayedPlaylists ?? filteredDisplayedPlaylists(viewModel.displayPlaylists)
     }
 
     /// Determines the chip style for a DisplayPlaylist row
@@ -905,18 +890,6 @@ public struct PlaylistDetailView: View {
         self._isEditingPlaylist = State(initialValue: startInEditMode)
         self.startedInEditMode = startInEditMode
         self.initialArtworkImage = initialArtworkImage
-    }
-
-    public init(
-        viewModel: PlaylistDetailViewModel,
-        nowPlayingVM: NowPlayingViewModel,
-        startInEditMode: Bool = false
-    ) {
-        self._viewModel = State(initialValue: viewModel)
-        self.nowPlayingVM = nowPlayingVM
-        self._isEditingPlaylist = State(initialValue: startInEditMode)
-        self.startedInEditMode = startInEditMode
-        self.initialArtworkImage = nil
     }
 
     public var body: some View {
@@ -1244,7 +1217,7 @@ private struct CreatePlaylistView: View {
 
         if serverOptions.count > 1 {
             Section {
-                compactServerSelectionRows
+                serverSelectionRows(cardRows: false)
             } header: {
                 Text("Create On")
             } footer: {
@@ -1285,10 +1258,6 @@ private struct CreatePlaylistView: View {
             #if os(macOS)
             .textFieldStyle(.roundedBorder)
             #endif
-    }
-
-    private var compactServerSelectionRows: some View {
-        serverSelectionRows(cardRows: false)
     }
 
     @ViewBuilder

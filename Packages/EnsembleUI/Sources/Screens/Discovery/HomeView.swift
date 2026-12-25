@@ -85,7 +85,7 @@ public struct HomeView: View {
         #if os(macOS)
         .toolbarMaterialBackground()
         #else
-        .artworkBackedToolbarBleed()
+        .toolbarMaterialBleed()
         #endif
         .task(id: viewModel.hasEnabledLibraries) {
             await viewModel.loadHubsIfNeeded()
@@ -442,15 +442,7 @@ struct HubItemLink: View {
     }
 
     private func handleTrackTap() {
-        let track = item.track ?? Track(
-            id: item.id,
-            key: item.id,
-            title: item.title,
-            artistName: item.subtitle,
-            thumbPath: item.thumbPath,
-            sourceCompositeKey: item.sourceCompositeKey
-        )
-        nowPlayingVM.play(tracks: [track])
+        nowPlayingVM.play(tracks: [resolvedTrack])
     }
 
     // MARK: - Context Menus

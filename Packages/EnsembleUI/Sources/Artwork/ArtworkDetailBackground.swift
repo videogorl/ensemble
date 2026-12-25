@@ -55,8 +55,6 @@ struct ArtworkDetailBackground: View {
         self.lightLegibilityOpacity = lightLegibilityOpacity
         self.usesNavigationContinuity = usesNavigationContinuity
         self.continuityIdentity = continuityIdentity
-        self._continuityImage = State(initialValue: nil)
-        self._continuityBlurredImage = State(initialValue: nil)
     }
 
     var body: some View {
@@ -151,17 +149,13 @@ struct ArtworkDetailBackground: View {
         }
 
         let previousImage = canReuseCurrentIdentity ? (continuityImage ?? continuityStore.lastImage) : nil
-        if previousImage == nil {
-            continuityImage = image
-        } else if previousImage.map(ObjectIdentifier.init) != ObjectIdentifier(image) {
+        if previousImage !== image {
             continuityImage = image
         }
 
         if let preBlurredImage {
             let previousBlurredImage = canReuseCurrentIdentity ? (continuityBlurredImage ?? continuityStore.lastBlurredImage) : nil
-            if previousBlurredImage == nil {
-                continuityBlurredImage = preBlurredImage
-            } else if previousBlurredImage.map(ObjectIdentifier.init) != ObjectIdentifier(preBlurredImage) {
+            if previousBlurredImage !== preBlurredImage {
                 continuityBlurredImage = preBlurredImage
             }
             continuityStore.lastBlurredImage = preBlurredImage

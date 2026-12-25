@@ -104,7 +104,6 @@ public enum ShareActions {
     /// For non-downloaded tracks: shows progress toast, downloads to temp, then presents.
     public static func shareTrackFile(_ track: Track, deps: DependencyContainer) {
         Task { @MainActor in
-            // Show progress toast for non-downloaded tracks
             let isDownloaded = track.localFilePath != nil
             if !isDownloaded {
                 deps.toastCenter.show(
@@ -165,7 +164,6 @@ public enum ShareActions {
             ShareSheetPresenter.present(items: [url])
 
         case .text(let text):
-            // Show a toast indicating we're sharing text instead of a link
             deps.toastCenter.show(
                 ToastPayload(
                     style: .info,

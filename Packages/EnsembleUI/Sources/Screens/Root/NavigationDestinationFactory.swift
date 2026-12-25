@@ -8,7 +8,6 @@ struct NavigationDestinationFactory {
         for tab: TabItem,
         nowPlayingVM: NowPlayingViewModel,
         viewModels: RootScreenModels,
-        mediaNavigationNamespace: Namespace.ID? = nil,
         isMoreRoot: Bool = false,
         isSelectedRoot: Bool = true
     ) -> some View {
@@ -16,7 +15,6 @@ struct NavigationDestinationFactory {
             tab: tab,
             nowPlayingVM: nowPlayingVM,
             viewModels: viewModels,
-            mediaNavigationNamespace: mediaNavigationNamespace,
             isMoreRoot: isMoreRoot,
             isSelectedRoot: isSelectedRoot
         )
@@ -170,7 +168,6 @@ struct NavigationDestinationFactory {
                 tab: tab,
                 nowPlayingVM: nowPlayingVM,
                 viewModels: viewModels,
-                mediaNavigationNamespace: mediaNavigationNamespace,
                 isMoreRoot: false,
                 isSelectedRoot: true
             )
@@ -195,7 +192,7 @@ struct NavigationDestinationFactory {
         case .ranking(let kind):
             StatsRankingView(kind: StatsRankingKind(kind), viewModel: viewModel, nowPlayingVM: nowPlayingVM)
         case .insights:
-            InsightsView(viewModel: viewModel, nowPlayingVM: nowPlayingVM)
+            InsightsView(viewModel: viewModel)
         case .insight(let kind):
             InsightDetailView(kind: kind, viewModel: viewModel, nowPlayingVM: nowPlayingVM)
         case .appleMusicReplay(let replay):
@@ -255,7 +252,6 @@ private struct NavigationTabContentView: View {
     let tab: TabItem
     let nowPlayingVM: NowPlayingViewModel
     let viewModels: RootScreenModels
-    let mediaNavigationNamespace: Namespace.ID?
     let isMoreRoot: Bool
     let isSelectedRoot: Bool
 
@@ -283,7 +279,7 @@ private struct NavigationTabContentView: View {
         case .albums:
             AlbumsView(libraryVM: viewModels.library, nowPlayingVM: nowPlayingVM)
         case .genres:
-            GenresView(libraryVM: viewModels.library, nowPlayingVM: nowPlayingVM)
+            GenresView(libraryVM: viewModels.library)
         case .playlists:
             PlaylistsView(nowPlayingVM: nowPlayingVM, viewModel: viewModels.playlists)
         case .favorites:

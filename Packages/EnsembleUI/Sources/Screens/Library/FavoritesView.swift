@@ -2,12 +2,6 @@ import EnsembleDesignTokens
 import EnsembleCore
 import SwiftUI
 
-#if canImport(UIKit)
-    import UIKit
-#elseif canImport(AppKit)
-    import AppKit
-#endif
-
 /// View showing favorited/loved tracks (rated 4+ stars)
 /// Offline-first hub that displays tracks from CoreData across all servers and libraries
 public struct FavoritesView: View {
@@ -136,19 +130,13 @@ public struct FavoritesView: View {
     }
 
     private var favoritesEmptyRecovery: EnsembleLibraryEmptyStateScaffold.Recovery {
-        if isRestoringCloudSources {
-            return .restoringCloudSources
-        }
-        if !hasAnySources {
-            return .noSources
-        }
-        if isSyncing {
-            return .syncing
-        }
-        if !hasEnabledLibrariesState {
-            return .noEnabledLibraries
-        }
-        return .empty(message: "Rate tracks 4 or 5 stars to add them here")
+        EnsembleLibraryEmptyStateScaffold.recovery(
+            isRestoringCloudSources: isRestoringCloudSources,
+            hasAnySources: hasAnySources,
+            isSyncing: isSyncing,
+            hasEnabledLibraries: hasEnabledLibrariesState,
+            emptyMessage: "Rate tracks 4 or 5 stars to add them here"
+        )
     }
 
     @ViewBuilder

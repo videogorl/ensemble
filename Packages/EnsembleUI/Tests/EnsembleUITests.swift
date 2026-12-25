@@ -1,4 +1,3 @@
-import Combine
 import EnsembleDesignTokens
 import EnsembleDomain
 import SwiftUI
@@ -845,10 +844,7 @@ final class EnsembleUITests: XCTestCase {
         let localArtworkURL = try makeTemporaryPNG()
         defer { try? FileManager.default.removeItem(at: localArtworkURL) }
 
-        let missingArtworkURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString)
-            .appendingPathExtension("png")
-        let artworkLoader = RecordingArtworkLoader(url: missingArtworkURL, localURL: localArtworkURL)
+        let artworkLoader = RecordingArtworkLoader(localURL: localArtworkURL)
         let track = Track(
             id: "track-1",
             key: "/library/metadata/track-1",
@@ -869,7 +865,6 @@ final class EnsembleUITests: XCTestCase {
         let localRequests = await artworkLoader.localRequests
         XCTAssertEqual(localRequests.count, 1)
         XCTAssertEqual(localRequests.first?.minimumPixelDimension, ArtworkSize.thumbnail.requestPixelDimension)
-        XCTAssertEqual(localRequests.first?.allowStaleIdentity, true)
     }
 
     /// A redraw of the shown track before its thumbnail arrives keeps that
@@ -913,7 +908,7 @@ final class EnsembleUITests: XCTestCase {
         let image = try XCTUnwrap(makePlatformImage(from: artworkURL))
         let scheduler = await MainActor.run { RecordingForegroundWorkScheduler() }
 
-        let artworkLoader = RecordingArtworkLoader(url: nil)
+        let artworkLoader = RecordingArtworkLoader()
         let blurredImage = await artworkLoader.blurredImage(
             for: image,
             cacheKey: "test-visible-blur-\(UUID().uuidString)",
@@ -976,7 +971,7 @@ final class EnsembleUITests: XCTestCase {
             isSmart: false,
             sourceCompositeKey: "server/library"
         )
-        let expected = MediaDragPayload.playlist(playlist)
+        let expected = MediaDragPayload.displayPlaylist(.single(playlist))
         let provider = expected.itemProvider()
 
         let decoded = await MediaDragPayload.load(from: [provider])
@@ -1093,15 +1088,12 @@ final class EnsembleUITests: XCTestCase {
         let track = Track(id: "track-1", key: "/tracks/1", title: "Track")
         let expected = MediaDragPayload.track(track)
         let item = try XCTUnwrap(MediaDragPayload.track(track).pasteboardItem())
-        let pasteboard = NSPasteboard(name: NSPasteboard.Name(UUID().uuidString))
-        pasteboard.clearContents()
 
-        XCTAssertTrue(item.types.contains(NSPasteboard.PasteboardType(MediaDragPayload.typeIdentifier)))
-        XCTAssertTrue(item.types.contains(NSPasteboard.PasteboardType(UTType.json.identifier)))
+        let customData = try XCTUnwrap(item.data(forType: NSPasteboard.PasteboardType(MediaDragPayload.typeIdentifier)))
+        let jsonData = try XCTUnwrap(item.data(forType: NSPasteboard.PasteboardType(UTType.json.identifier)))
         XCTAssertFalse(item.types.contains(.string))
-        XCTAssertTrue(pasteboard.writeObjects([item]))
-        XCTAssertTrue(MediaDragPayload.canLoad(from: pasteboard))
-        XCTAssertEqual(MediaDragPayload.load(from: pasteboard), expected)
+        XCTAssertEqual(try JSONDecoder().decode(MediaDragPayload.self, from: customData), expected)
+        XCTAssertEqual(try JSONDecoder().decode(MediaDragPayload.self, from: jsonData), expected)
     }
 
     func testMediaDragPayloadFilePromiseWriterKeepsPayloadAndPromisesFile() throws {
@@ -1326,84 +1318,6 @@ final class EnsembleUITests: XCTestCase {
         )
 
         XCTAssertEqual(resolved.frame, CGRect(x: 184, y: 0, width: 372, height: 800))
-        XCTAssertEqual(resolved.bottomPadding, rootFallback.bottomPadding)
-        XCTAssertEqual(resolved.horizontalOffset, 0)
-        XCTAssertTrue(resolved.showsMiniPlayer)
-    }
-
-    func testRootChromeLayoutUsesVisibleSidebarFallbackWidthWhenFrameIsUnavailable() {
-        let rootFallback = RootChromeLayout(
-            frame: CGRect(x: 0, y: 0, width: 900, height: 800),
-            bottomPadding: TrackListLayoutMetrics.rootMiniPlayerBottomLift(safeAreaBottom: 20),
-            horizontalOffset: 0,
-            showsMiniPlayer: true
-        )
-
-        let resolved = RootChromeLayoutResolver.resolvePadLayout(
-            from: RootChromeLayout(
-                frame: rootFallback.frame,
-                bottomPadding: rootFallback.bottomPadding,
-                horizontalOffset: 0,
-                showsMiniPlayer: true
-            ),
-            rootFallback: rootFallback,
-            sidebarRegistration: .visible(fallbackWidth: 260),
-            rootBounds: rootFallback.frame
-        )
-
-        XCTAssertEqual(resolved.frame, CGRect(x: 260, y: 0, width: 640, height: 800))
-        XCTAssertEqual(resolved.bottomPadding, rootFallback.bottomPadding)
-        XCTAssertEqual(resolved.horizontalOffset, 0)
-        XCTAssertTrue(resolved.showsMiniPlayer)
-    }
-
-    func testRootChromeLayoutUsesRootFallbackWhenSidebarIsHidden() {
-        let rootFallback = RootChromeLayout(
-            frame: CGRect(x: 0, y: 0, width: 900, height: 800),
-            bottomPadding: TrackListLayoutMetrics.rootMiniPlayerBottomLift(safeAreaBottom: 20),
-            horizontalOffset: 0,
-            showsMiniPlayer: true
-        )
-
-        let resolved = RootChromeLayoutResolver.resolvePadLayout(
-            from: RootChromeLayout(
-                frame: CGRect(x: 300, y: 0, width: 600, height: 800),
-                bottomPadding: TrackListLayoutMetrics.detailMiniPlayerBottomLift(safeAreaBottom: 20),
-                horizontalOffset: 0,
-                showsMiniPlayer: true
-            ),
-            rootFallback: rootFallback,
-            sidebarRegistration: .hidden,
-            rootBounds: rootFallback.frame
-        )
-
-        XCTAssertEqual(resolved.frame, rootFallback.frame)
-        XCTAssertEqual(resolved.bottomPadding, rootFallback.bottomPadding)
-        XCTAssertEqual(resolved.horizontalOffset, 0)
-        XCTAssertTrue(resolved.showsMiniPlayer)
-    }
-
-    func testRootChromeLayoutIgnoresResolvedLayoutWhenSidebarIsVisible() {
-        let rootFallback = RootChromeLayout(
-            frame: CGRect(x: 0, y: 0, width: 900, height: 800),
-            bottomPadding: TrackListLayoutMetrics.rootMiniPlayerBottomLift(safeAreaBottom: 20),
-            horizontalOffset: 0,
-            showsMiniPlayer: true
-        )
-
-        let resolved = RootChromeLayoutResolver.resolvePadLayout(
-            from: RootChromeLayout(
-                frame: rootFallback.frame,
-                bottomPadding: rootFallback.bottomPadding,
-                horizontalOffset: 0,
-                showsMiniPlayer: true
-            ),
-            rootFallback: rootFallback,
-            sidebarRegistration: .visible(fallbackWidth: 260),
-            rootBounds: rootFallback.frame
-        )
-
-        XCTAssertEqual(resolved.frame, CGRect(x: 260, y: 0, width: 640, height: 800))
         XCTAssertEqual(resolved.bottomPadding, rootFallback.bottomPadding)
         XCTAssertEqual(resolved.horizontalOffset, 0)
         XCTAssertTrue(resolved.showsMiniPlayer)
@@ -1638,10 +1552,6 @@ final class EnsembleUITests: XCTestCase {
         XCTAssertEqual(trackRows.track(section: 1, row: 0)?.track, thirdTrack)
         XCTAssertNil(trackRows.track(section: 1, row: 1))
         XCTAssertTrue(trackRows.position(ofTrackID: thirdTrack.playbackIdentity)! == (1, 0))
-    }
-
-    func testScrollIndexCompactTrailingPaddingDoesNotOverlapViewportEdge() {
-        XCTAssertGreaterThanOrEqual(EnsembleScaffold.ScrollIndex.compactTrailingPadding, 0)
     }
 
     func testScrollIndexHitStripStaysClearOfTrailingRowActions() {
@@ -2096,7 +2006,7 @@ final class EnsembleUITests: XCTestCase {
     func testMediaMenuCatalogRetainsDisabledModelActionAndReason() throws {
         let availability = MusicItemActionAvailability.readOnly(reason: "This playlist is read-only.")
         let sections = MediaMenuCatalog.sections(
-            for: .playlist(isSmart: false),
+            for: .playlist,
             context: .library,
             availability: MediaMenuAvailability(
                 canRename: true,
@@ -2224,7 +2134,7 @@ final class EnsembleUITests: XCTestCase {
 
     func testMediaMenuCatalogSearchPlaylistIsNonDestructive() {
         let sections = MediaMenuCatalog.sections(
-            for: .playlist(isSmart: false),
+            for: .playlist,
             context: .search,
             availability: .full
         )
@@ -2239,7 +2149,7 @@ final class EnsembleUITests: XCTestCase {
 
     func testMediaMenuCatalogSearchMergedPlaylistIsNonDestructive() {
         let sections = MediaMenuCatalog.sections(
-            for: .mergedPlaylist(isSmart: false),
+            for: .mergedPlaylist,
             context: .search,
             availability: .full
         )
@@ -2254,13 +2164,13 @@ final class EnsembleUITests: XCTestCase {
 
     func testMediaMenuCatalogRetainsSmartPlaylistManagementActionsAsReadOnly() throws {
         let regular = MediaMenuCatalog.sections(
-            for: .playlist(isSmart: false),
+            for: .playlist,
             context: .library,
             availability: .full
         )
         let readOnly = MusicItemActionAvailability.readOnly(reason: "Smart playlists are read-only.")
         let smart = MediaMenuCatalog.sections(
-            for: .playlist(isSmart: true),
+            for: .playlist,
             context: .library,
             availability: MediaMenuAvailability(
                 itemActions: [
@@ -2282,7 +2192,7 @@ final class EnsembleUITests: XCTestCase {
 
     func testMediaMenuCatalogOmitsSmartPlaylistManagementWithoutHandlers() {
         let sections = MediaMenuCatalog.sections(
-            for: .playlist(isSmart: true),
+            for: .playlist,
             context: .library,
             availability: .full
         )
@@ -2298,7 +2208,7 @@ final class EnsembleUITests: XCTestCase {
     func testMediaMenuCatalogRetainsMergedSmartManagementActionsAsReadOnly() throws {
         let readOnly = MusicItemActionAvailability.readOnly(reason: "Smart playlists are read-only.")
         let sections = MediaMenuCatalog.sections(
-            for: .mergedPlaylist(isSmart: true),
+            for: .mergedPlaylist,
             context: .library,
             availability: MediaMenuAvailability(
                 itemActions: [
@@ -2405,7 +2315,7 @@ final class EnsembleUITests: XCTestCase {
 
     func testMediaMenuCatalogPinnedMergedPlaylistAddsUnpinAll() {
         let sections = MediaMenuCatalog.sections(
-            for: .mergedPlaylist(isSmart: false),
+            for: .mergedPlaylist,
             context: .pinned,
             availability: .full
         )
@@ -2763,22 +2673,13 @@ private actor GatedArtworkLoader: ArtworkLoaderProtocol {
 
 private actor RecordingArtworkLoader: ArtworkLoaderProtocol {
     struct LocalRequest: Equatable {
-        let path: String?
-        let sourceKey: String?
-        let ratingKey: String?
         let minimumPixelDimension: Int?
-        let allowStaleIdentity: Bool
     }
 
-    let url: URL?
     let localURL: URL?
     private(set) var localRequests: [LocalRequest] = []
 
-    init(
-        url: URL?,
-        localURL: URL? = nil
-    ) {
-        self.url = url
+    init(localURL: URL? = nil) {
         self.localURL = localURL
     }
 
@@ -2786,17 +2687,8 @@ private actor RecordingArtworkLoader: ArtworkLoaderProtocol {
         _ request: ArtworkRequest,
         policy: ArtworkResolutionPolicy
     ) async -> ArtworkImageResolutionOutcome {
-        let resolvedURL = localURL ?? (policy == .allowRemote ? url : nil)
-        if localURL != nil {
-            localRequests.append(LocalRequest(
-                path: request.path,
-                sourceKey: request.sourceKey,
-                ratingKey: request.ratingKey,
-                minimumPixelDimension: request.tier.rawValue,
-                allowStaleIdentity: true
-            ))
-        }
-        guard let resolvedURL else { return .unavailable(.noArtworkURL) }
+        guard let resolvedURL = localURL else { return .unavailable(.noArtworkURL) }
+        localRequests.append(LocalRequest(minimumPixelDimension: request.tier.rawValue))
         #if canImport(UIKit)
         let image = UIImage(contentsOfFile: resolvedURL.path)
         #else
