@@ -26,14 +26,6 @@ public struct SongsView: View {
     // not on every other download-state change
     private var activeDownloadTrackIdentities: Set<String> { deps.offlineDownloadService.activeDownloadTrackIdentities }
     private var availabilityGeneration: UInt64 { deps.trackAvailabilityResolver.availabilityGeneration }
-    private var canShowLargeScreenSongBrowser: Bool {
-        #if os(iOS)
-            return UIDevice.current.userInterfaceIdiom != .phone
-        #else
-            return true
-        #endif
-    }
-
     private var trackFilterOptions: Binding<FilterOptions> {
         Binding(
             get: { libraryVM.tracksFilterOptions },
@@ -102,7 +94,7 @@ public struct SongsView: View {
             controls: { songsControls },
             content: {
                 if isStageFlowActive {
-                    landscapeAlbumStageFlowView
+                    albumStageFlowView
                 } else {
                     trackListView
                 }
@@ -158,12 +150,6 @@ public struct SongsView: View {
 
     private var trackSnapshot: TrackBrowseSnapshot {
         trackSnapshotCache.snapshot
-    }
-
-    /// StageFlow carousel for landscape mode. MainTabView owns rotation and
-    /// root chrome; this screen only swaps its content for the active scene.
-    private var landscapeAlbumStageFlowView: some View {
-        albumStageFlowView
     }
 
     private var hasLibraryContent: Bool {
@@ -274,7 +260,7 @@ public struct SongsView: View {
     }
 
     private func usesLargeScreenSongBrowser(for size: CGSize) -> Bool {
-        guard canShowLargeScreenSongBrowser else { return false }
+        guard UIDevice.current.userInterfaceIdiom != .phone else { return false }
         return size.width >= EnsembleDesign.Breakpoint.browseSplitMinimumWidth
     }
 

@@ -447,11 +447,11 @@ public struct ToastBannerView: View {
             if toast.showsActivityIndicator {
                 ProgressView()
                     .controlSize(.small)
-                    .tint(iconColor)
+                    .tint(accentColor)
             } else {
                 Image(systemName: toast.iconSystemName)
                     .font(EnsembleDesign.Typography.toastTitle)
-                    .foregroundColor(iconColor)
+                    .foregroundColor(accentColor)
             }
 
             VStack(alignment: .leading, spacing: EnsembleScaffold.Toast.textSpacing) {
@@ -520,10 +520,6 @@ public struct ToastBannerView: View {
     /// Toasts sit at the top of the scene, so they leave upward.
     static func shouldDismiss(for translation: CGSize) -> Bool {
         translation.height <= -30 && abs(translation.height) > abs(translation.width)
-    }
-
-    private var iconColor: Color {
-        accentColor
     }
 
     private var borderColor: Color {

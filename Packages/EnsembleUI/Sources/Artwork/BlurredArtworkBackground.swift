@@ -372,18 +372,10 @@ private struct BlurredArtworkCrossfade: View {
     }
 
     private func platformImage(_ image: PlatformImage) -> some View {
-        #if os(macOS)
-        Image(nsImage: image)
+        Image(platformImage: image)
             .resizable()
             .aspectRatio(contentMode: .fill)
             .frame(width: size.width, height: size.height)
             .clipped()
-        #else
-        Image(uiImage: image)
-            .resizable()
-            .aspectRatio(contentMode: .fill)
-            .frame(width: size.width, height: size.height)
-            .clipped()
-        #endif
     }
 }

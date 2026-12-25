@@ -25,10 +25,6 @@ public struct GenresView: View {
         self.externalSelectedGenre = selectedGenre
     }
 
-    private var filteredGenres: [DisplayGenre] {
-        genreSnapshot.displayGenres
-    }
-
     private var genreFilterOptions: Binding<FilterOptions> {
         Binding(
             get: { libraryVM.genresFilterOptions },
@@ -79,7 +75,7 @@ public struct GenresView: View {
             genreListView
         case .selectionColumn:
             NativeBrowseScrollView {
-                ForEach(filteredGenres) { genre in
+                ForEach(genreSnapshot.displayGenres) { genre in
                     Button { setSelectedGenre(genre) } label: {
                         genreRow(genre)
                             .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
@@ -106,7 +102,7 @@ public struct GenresView: View {
 
     private var genreListView: some View {
         List {
-            ForEach(filteredGenres) { genre in
+            ForEach(genreSnapshot.displayGenres) { genre in
                 Button {
                     openGenrePage(genre)
                 } label: {

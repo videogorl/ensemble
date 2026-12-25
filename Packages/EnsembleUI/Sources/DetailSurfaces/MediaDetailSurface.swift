@@ -143,16 +143,6 @@ extension MediaDetailSurface {
         }
 
         @available(iOS 26, macOS 26, *)
-        var glassForegroundColor: Color {
-            switch self {
-            case .primary:
-                return EnsembleDesign.Color.onAccent
-            case .secondary:
-                return EnsembleDesign.Color.primaryText
-            }
-        }
-
-        @available(iOS 26, macOS 26, *)
         var buttonTint: Color? {
             switch self {
             case .primary:
@@ -203,7 +193,7 @@ extension MediaDetailSurface {
         var body: some View {
             if #available(iOS 26, macOS 26, *) {
                 labelContent
-                    .foregroundColor(isEnabled ? role.glassForegroundColor : EnsembleDesign.Color.primaryText)
+                    .foregroundColor(isEnabled ? role.foregroundColor : EnsembleDesign.Color.primaryText)
             } else {
                 labelContent
                     .background(role.backgroundColor)
@@ -304,7 +294,7 @@ extension MediaDetailSurface {
         var body: some View {
             if #available(iOS 26, macOS 26, *) {
                 content
-                    .foregroundColor(role.glassForegroundColor)
+                    .foregroundColor(role.foregroundColor)
             } else {
                 content
                     .background(role.backgroundColor)

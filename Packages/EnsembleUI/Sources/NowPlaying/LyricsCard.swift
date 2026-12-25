@@ -185,7 +185,7 @@ struct LyricsCard: View {
                            viewModel.instrumentalGapAfterIndices.contains(index) {
                             let isActiveGap = instrumentalProgress != nil
                                 && currentLyricsLineIndex == nil
-                                && isCurrentGap(afterIndex: index)
+                                && lyricsScrollTargetIndex == index
                             let progress = isActiveGap ? (instrumentalProgress ?? 0) : (isPastLine(index: index) ? 1.0 : 0.0)
                             let gapBlur = lineBlurRadius(index: index, isTimed: true)
                             instrumentalIndicator(progress: progress)
@@ -463,16 +463,7 @@ struct LyricsCard: View {
         }
         return index < activeIndex
     }
-
-    /// Whether a gap after the given index is the currently active instrumental gap.
-    /// During gaps, currentLyricsLineIndex is nil but the scroll target tracks the
-    /// underlying active line index from the binary search.
-    private func isCurrentGap(afterIndex index: Int) -> Bool {
-        guard let scrollTarget = lyricsScrollTargetIndex else { return false }
-        return scrollTarget == index
-    }
 }
-
 
 private struct LyricsRetryButton: View {
     let action: () -> Void
@@ -592,7 +583,8 @@ enum ChordLineSegments {
         }
 
         if let chordBreak = lastWhitespaceBreak(in: chordLine, start: start, maxColumns: maxColumns),
-           isLyricSafeBoundary(in: lyric, boundary: chordBreak) {
+            isWordBoundary(in: lyric, boundary: chordBreak)
+        {
             return max(1, chordBreak - start)
         }
 
@@ -625,7 +617,8 @@ enum ChordLineSegments {
         for index in stride(from: end - 1, through: start, by: -1) {
             guard index >= minimumBreak,
                   characters[index].isWhitespace,
-                  isChordSafeBoundary(in: chordLine, boundary: index + 1) else {
+                isWordBoundary(in: chordLine, boundary: index + 1)
+            else {
                 continue
             }
             return index + 1
@@ -635,7 +628,8 @@ enum ChordLineSegments {
         guard extendedEnd > end else { return nil }
         for index in end..<extendedEnd {
             guard characters[index].isWhitespace,
-                  isChordSafeBoundary(in: chordLine, boundary: index + 1) else {
+                isWordBoundary(in: chordLine, boundary: index + 1)
+            else {
                 continue
             }
             return index + 1
@@ -643,13 +637,7 @@ enum ChordLineSegments {
         return nil
     }
 
-    private static func isChordSafeBoundary(in value: String, boundary: Int) -> Bool {
-        guard boundary > 0, boundary < value.count else { return true }
-        let characters = Array(value)
-        return characters[boundary - 1].isWhitespace || characters[boundary].isWhitespace
-    }
-
-    private static func isLyricSafeBoundary(in value: String, boundary: Int) -> Bool {
+    private static func isWordBoundary(in value: String, boundary: Int) -> Bool {
         guard boundary > 0, boundary < value.count else { return true }
         let characters = Array(value)
         return characters[boundary - 1].isWhitespace || characters[boundary].isWhitespace

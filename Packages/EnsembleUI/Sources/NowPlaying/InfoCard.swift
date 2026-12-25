@@ -112,7 +112,7 @@ struct InfoCard: View {
             }
 
             if let dateAdded = currentTrack?.dateAdded {
-                infoRow(label: "Added", value: formatDate(dateAdded))
+                infoRow(label: "Added", value: MediaFormatters.mediumDate(dateAdded))
             }
         }
     }
@@ -190,11 +190,11 @@ struct InfoCard: View {
             }
             .padding(.bottom, EnsembleDesign.Spacing.xs)
 
-            if let serverName = resolveServerName() {
+            if let serverName = sourcePresentation?.serverName {
                 infoRow(label: "Server", value: displayServerName(serverName))
             }
 
-            if let libraryName = resolveLibraryName() {
+            if let libraryName = sourcePresentation?.libraryName {
                 infoRow(label: "Library", value: libraryName)
             }
 
@@ -335,11 +335,6 @@ struct InfoCard: View {
         return parts.isEmpty ? "—" : parts.joined(separator: " ")
     }
 
-    /// Format a date for display
-    private func formatDate(_ date: Date) -> String {
-        MediaFormatters.mediumDate(date)
-    }
-
     private func formatQuality(_ quality: String) -> String {
         switch quality.lowercased() {
         case "original":
@@ -372,29 +367,12 @@ struct InfoCard: View {
         "\(formatQuality(quality)) (\(info.isDownloaded ? "Downloaded" : "Streaming"))"
     }
 
-    /// Extract server key from track's sourceCompositeKey
-    /// Format: "plex:accountId:serverId:libraryId" -> "accountId:serverId"
-    private func extractServerKey(from sourceCompositeKey: String?) -> String? {
-        MediaSourceIdentity.parse(sourceCompositeKey)?.accountServerKey
-    }
-
-    /// Resolve server name from account manager
-    private func resolveServerName() -> String? {
-        sourcePresentation?.serverName
-    }
-
     private func displayServerName(_ serverName: String) -> String {
         DemoModeRedaction.serverName(serverName, isEnabled: settingsManager.demoModeEnabled)
     }
 
     private func displayConnectionInfo(_ connectionInfo: String) -> String {
         DemoModeRedaction.connectionInfo(connectionInfo, isEnabled: settingsManager.demoModeEnabled)
-    }
-
-    /// Resolve library name from the track's sourceCompositeKey
-    /// Format: "plex:accountId:serverId:libraryId" -> find matching library title
-    private func resolveLibraryName() -> String? {
-        sourcePresentation?.libraryName
     }
 
     /// Resolve connection URL and type info
@@ -441,7 +419,7 @@ struct InfoCard: View {
             return ("Connected", EnsembleDesign.Color.success)
         }
 
-        guard let serverKey = extractServerKey(from: currentTrack?.sourceCompositeKey) else {
+        guard let serverKey = MediaSourceIdentity.parse(currentTrack?.sourceCompositeKey)?.accountServerKey else {
             return nil
         }
 

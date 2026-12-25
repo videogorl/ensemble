@@ -58,18 +58,6 @@ public struct MainTabView: View {
         _auroraVisualizationEnabled = State(initialValue: settings.auroraVisualizationEnabled)
     }
 
-    private var libraryVM: LibraryViewModel {
-        viewModels.library
-    }
-
-    private var searchVM: SearchViewModel {
-        viewModels.search
-    }
-
-    private var pinnedVM: PinnedViewModel {
-        viewModels.pinned
-    }
-
     private var showsPhoneAuroraOverlay: Bool {
         #if os(iOS)
         UIDevice.current.userInterfaceIdiom == .phone
@@ -163,8 +151,8 @@ public struct MainTabView: View {
                     reconcileInitialTabSelection()
                     didSetInitialTab = true
                 }
-                async let libraryRefresh: () = libraryVM.loadLibraryIfNeeded()
-                async let pinsLoad: () = pinnedVM.loadPinnedItemsIfNeeded()
+                async let libraryRefresh: () = viewModels.library.loadLibraryIfNeeded()
+                async let pinsLoad: () = viewModels.pinned.loadPinnedItemsIfNeeded()
                 _ = await (libraryRefresh, pinsLoad)
             }
             .onChange(of: settingsManager.settings) {
@@ -218,7 +206,7 @@ public struct MainTabView: View {
             if !navigationCoordinator.pathSnapshot(for: tag).isEmpty {
                 navigationCoordinator.popToRoot(tab: tag)
             } else if tag == .search {
-                searchVM.requestFocus()
+                viewModels.search.requestFocus()
             }
         } else {
             EnsembleLogger.debug(

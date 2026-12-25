@@ -503,7 +503,9 @@ struct InsightRowsList: View {
         if let id = row.entryID {
             Group {
                 if let entry = artwork?.entries[id], let items = artwork?.items {
-                    StatsEntryArtwork(kind: entry.kind.rankingKind, entry: entry, items: items, size: .tiny, dimension: Self.artworkSize)
+                    StatsEntryArtwork(
+                        kind: StatsRankingKind(entry.kind), entry: entry, items: items, size: .tiny,
+                        dimension: Self.artworkSize)
                 } else {
                     RoundedRectangle(cornerRadius: 6, style: .continuous).fill(EnsembleDesign.Color.placeholderArtwork)
                 }
@@ -541,16 +543,6 @@ struct InsightRowsList: View {
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-    }
-}
-
-private extension StatsEntry.Kind {
-    var rankingKind: StatsRankingKind {
-        switch self {
-        case .song: return .songs
-        case .artist: return .artists
-        case .album: return .albums
-        }
     }
 }
 

@@ -224,7 +224,7 @@ public struct PlaylistsView: View {
             },
             content: {
                 if presentationMode == .compactRoot && isStageFlowActive {
-                    landscapeStageFlowView
+                    stageFlowView
                 } else {
                     rootContent
                 }
@@ -456,12 +456,6 @@ public struct PlaylistsView: View {
         }
     }
 
-    /// StageFlow carousel for landscape mode. MainTabView owns rotation and
-    /// root chrome; this screen only swaps its compact root content.
-    private var landscapeStageFlowView: some View {
-        stageFlowView
-    }
-
     private var loadingView: some View {
         List {
             ForEach(0..<8, id: \.self) { _ in
@@ -685,13 +679,7 @@ public struct PlaylistsView: View {
     }
 
     private var effectivePlaylists: [DisplayPlaylist] {
-        // Filter out display playlists whose only constituent is pending deletion
-        cachedDisplayedPlaylists
-            ?? viewModel.displayPlaylists.filter { dp in
-                !dp.playlists.allSatisfy {
-                    pendingDeletionPlaylistIdentities.contains($0.sourceScopedID)
-                }
-            }
+        cachedDisplayedPlaylists ?? filteredDisplayedPlaylists(viewModel.displayPlaylists)
     }
 
     /// Determines the chip style for a DisplayPlaylist row
@@ -1229,7 +1217,7 @@ private struct CreatePlaylistView: View {
 
         if serverOptions.count > 1 {
             Section {
-                compactServerSelectionRows
+                serverSelectionRows(cardRows: false)
             } header: {
                 Text("Create On")
             } footer: {
@@ -1270,10 +1258,6 @@ private struct CreatePlaylistView: View {
             #if os(macOS)
             .textFieldStyle(.roundedBorder)
             #endif
-    }
-
-    private var compactServerSelectionRows: some View {
-        serverSelectionRows(cardRows: false)
     }
 
     @ViewBuilder

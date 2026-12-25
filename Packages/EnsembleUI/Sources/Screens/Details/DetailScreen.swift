@@ -51,7 +51,7 @@ struct DetailScreen<Actions: View, Content: View>: View {
         case .trackList:
             surface
                 .collapsingTrackListTitle(title)
-                .artworkBackedToolbarBleed()
+                .toolbarMaterialBleed()
         case .artist:
             surface
                 .navigationTitle("")
@@ -64,7 +64,7 @@ struct DetailScreen<Actions: View, Content: View>: View {
                 isEnabled: UIDevice.current.userInterfaceIdiom == .phone
             )
                 #endif
-                .artworkBackedToolbarBleed(hidesTopScrollEdgeEffect: !showToolbarTitle)
+                .toolbarMaterialBleed(hidesTopScrollEdgeEffect: !showToolbarTitle)
         }
     }
 

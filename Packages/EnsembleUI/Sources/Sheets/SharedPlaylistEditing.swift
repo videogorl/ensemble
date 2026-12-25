@@ -159,7 +159,7 @@ struct SharedPlaylistEditButtons: View {
                 renameButton
                 #if os(iOS) || os(macOS)
                 Button {
-                    SharedPlaylistShareButton.share(target, deps: deps)
+                    ShareSheetPresenter.prepareCloudPlaylistShare(target: target, deps: deps)
                 } label: {
                     MediaActionLabel(kind: .sharePlaylist(isActive: target.summary.isSharingActive))
                 }
@@ -237,10 +237,6 @@ struct SharedPlaylistShareButton: View {
         .accessibilityLabel(isActive ? "Manage Sharing" : "Share Playlist")
         .accessibilityHint(target.editBlockedReason ?? "")
         .accessibilityIdentifier("cloudPlaylist.detail.shareButton")
-    }
-
-    static func share(_ target: SharedPlaylistActionTarget, deps: DependencyContainer) {
-        ShareSheetPresenter.prepareCloudPlaylistShare(target: target, deps: deps)
     }
 }
 #endif
@@ -326,7 +322,7 @@ struct SharedPlaylistActionsMenu: View {
 
     private func shareAction(_ target: SharedPlaylistActionTarget?) -> (() -> Void)? {
         #if os(iOS) || os(macOS)
-        return target.map { target in { SharedPlaylistShareButton.share(target, deps: deps) } }
+        return target.map { target in { ShareSheetPresenter.prepareCloudPlaylistShare(target: target, deps: deps) } }
         #else
         return nil
         #endif

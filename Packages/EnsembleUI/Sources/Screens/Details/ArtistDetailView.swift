@@ -630,11 +630,6 @@ public struct ArtistDetailView: View {
         )
     }
 
-    /// Counts songs once across merged sources, matching what Play queues.
-    private var detailTrackCount: Int {
-        detailTracks.count
-    }
-
     private var detailFavoritedTracks: [Track] {
         if exactSource {
             return detailSnapshot.favoritedTracks
@@ -744,7 +739,7 @@ public struct ArtistDetailView: View {
                 Text("•")
             }
             if !detailTracks.isEmpty {
-                Text("\(detailTrackCount) song\(detailTrackCount == 1 ? "" : "s")")
+                Text("\(detailTracks.count) song\(detailTracks.count == 1 ? "" : "s")")
             }
         }
         .font(EnsembleDesign.Typography.detailSubtitle)
@@ -866,7 +861,7 @@ public struct ArtistDetailView: View {
                                 Text("•")
                             }
                             if !detailTracks.isEmpty {
-                                Text("\(detailTrackCount) song\(detailTrackCount == 1 ? "" : "s")")
+                                Text("\(detailTracks.count) song\(detailTracks.count == 1 ? "" : "s")")
                             }
                         }
                         .font(EnsembleDesign.Typography.stateMessage)

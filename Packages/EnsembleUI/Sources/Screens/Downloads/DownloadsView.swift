@@ -570,9 +570,9 @@ private struct DownloadedItemRow: View {
 
                 Spacer()
 
-                Text(statusText)
+                Text(item.status.downloadStatusLabel)
                     .font(EnsembleDesign.Typography.rowSecondary)
-                    .foregroundColor(statusColor)
+                    .foregroundColor(item.status.downloadStatusColor)
             }
 
             if item.totalTrackCount > 0 && item.status != .completed {
@@ -604,34 +604,6 @@ private struct DownloadedItemRow: View {
             return "\(item.completedTrackCount) of \(item.totalTrackCount) \(trackLabel(for: item.totalTrackCount)) \u{2022} \(size)"
         }
         return "0 tracks \u{2022} \(size)"
-    }
-
-    private var statusText: String {
-        switch item.status {
-        case .pending:
-            return "Queued"
-        case .downloading:
-            return "Downloading"
-        case .completed:
-            return "Downloaded"
-        case .paused:
-            return "Paused"
-        case .failed:
-            return "Failed"
-        }
-    }
-
-    private var statusColor: Color {
-        switch item.status {
-        case .failed:
-            return EnsembleDesign.Color.destructive
-        case .downloading:
-            return EnsembleDesign.Color.accent
-        case .paused:
-            return EnsembleDesign.Color.warning
-        case .pending, .completed:
-            return EnsembleDesign.Color.secondaryText
-        }
     }
 
     private var artworkIdentity: ArtworkRequest.Identity? {

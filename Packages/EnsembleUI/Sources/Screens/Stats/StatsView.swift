@@ -38,7 +38,6 @@ public struct StatsView: View {
     private var topAlbums: [StatsEntry] { shown(.album, limit: Self.overviewCardCount) }
 
     private var itemsKey: String { "\(viewModel.revision)|\(viewModel.insightsRevision)" }
-    private var currentItems: StatsLibraryItems { items }
 
     #if !os(tvOS)
     /// The reel for what is on screen, once its artwork rows are resolved (so hidden media is known).
@@ -251,7 +250,7 @@ public struct StatsView: View {
     @ViewBuilder
     private func artistCard(rank: Int, entry: StatsEntry) -> some View {
         let card = MediaCard(title: entry.title, subtitle: StatsFormat.minutes(entry.seconds), shape: .circle) { size in
-            StatsEntryArtwork(kind: .artists, entry: entry, items: currentItems, size: size)
+            StatsEntryArtwork(kind: .artists, entry: entry, items: items, size: size)
         }
         .overlay(alignment: .topLeading) {
             RankBadge(rank: rank, movement: movement(entry, rank), period: viewModel.period)
@@ -260,7 +259,7 @@ public struct StatsView: View {
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(StatsIdentifiers.row(.artists, rank: rank))
 
-        if let artist = currentItems.artists[entry.id] {
+        if let artist = items.artists[entry.id] {
             navigationCoordinator.routeLink(to: .artistDetail(artist)) { card }
                 .buttonStyle(.plain)
         } else {
@@ -286,14 +285,14 @@ public struct StatsView: View {
     }
 
     private func songRow(rank: Int, entry: StatsEntry) -> some View {
-        let track = currentItems.tracks[entry.id]
+        let track = items.tracks[entry.id]
         return Button {
             let queue = songQueue
             guard let track, let index = queue.firstIndex(where: { $0.id == track.id }) else { return }
             nowPlayingVM.play(tracks: queue, startingAt: index)
         } label: {
             StatsRankedRowLabel(
-                rank: rank, entry: entry, items: currentItems, movement: movement(entry, rank), period: viewModel.period,
+                rank: rank, entry: entry, items: items, movement: movement(entry, rank), period: viewModel.period,
                 subtitle: "\(entry.subtitle ?? StatsService.unknownArtistName) · \(StatsFormat.minutes(entry.seconds))"
             )
         }
@@ -318,7 +317,7 @@ public struct StatsView: View {
             subtitle: entry.subtitle ?? StatsService.unknownArtistName,
             metadata: StatsFormat.minutes(entry.seconds)
         ) { size in
-            StatsEntryArtwork(kind: .albums, entry: entry, items: currentItems, size: size)
+            StatsEntryArtwork(kind: .albums, entry: entry, items: items, size: size)
         }
         .overlay(alignment: .topLeading) {
             RankBadge(rank: rank, movement: movement(entry, rank), period: viewModel.period)
@@ -327,7 +326,8 @@ public struct StatsView: View {
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(StatsIdentifiers.row(.albums, rank: rank))
 
-        if let track = currentItems.tracks[entry.id], let destination = NavigationCoordinator.Destination.albumPage(of: track) {
+        if let track = items.tracks[entry.id], let destination = NavigationCoordinator.Destination.albumPage(of: track)
+        {
             navigationCoordinator.routeLink(to: destination) { tile }
                 .buttonStyle(.plain)
         } else {

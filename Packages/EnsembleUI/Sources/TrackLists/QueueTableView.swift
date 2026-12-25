@@ -765,7 +765,7 @@ public struct QueueTableView: UIViewRepresentable {
             guard let section = section(at: indexPath.section), !section.type.isNonTrack else { return nil }
 
             guard let item = item(at: indexPath) else { return nil }
-            if !isHistorySection(section), absoluteQueueIndex(for: indexPath) == nil {
+            if section.type != .history, absoluteQueueIndex(for: indexPath) == nil {
                 return nil
             }
             
@@ -867,13 +867,6 @@ public struct QueueTableView: UIViewRepresentable {
             )
         }
 
-        private func isHistorySection(_ section: QueueSection) -> Bool {
-            if case .history = section.type {
-                return true
-            }
-            return false
-        }
-        
         // MARK: - Drag & Drop
         
         public func tableView(_ tableView: UITableView, canMoveRowAt indexPath: IndexPath) -> Bool {
@@ -931,16 +924,15 @@ public struct QueueTableView: UIViewRepresentable {
         }
         
         public func tableView(_ tableView: UITableView, dropSessionDidUpdate session: UIDropSession, withDestinationIndexPath destinationIndexPath: IndexPath?) -> UITableViewDropProposal {
-            guard destinationIndexPath != nil, !showHistory else {
+            guard let destinationIndexPath, !showHistory else {
                 return UITableViewDropProposal(operation: .cancel)
             }
-            if let destinationIndexPath {
-                if sections.indices.contains(destinationIndexPath.section),
-                   case .autoplay = sections[destinationIndexPath.section].type {
-                    return UITableViewDropProposal(operation: .cancel)
-                }
-                triggerQueueMoveFeedbackIfNeeded(for: destinationIndexPath)
+            if sections.indices.contains(destinationIndexPath.section),
+                case .autoplay = sections[destinationIndexPath.section].type
+            {
+                return UITableViewDropProposal(operation: .cancel)
             }
+            triggerQueueMoveFeedbackIfNeeded(for: destinationIndexPath)
             return UITableViewDropProposal(operation: .move, intent: .insertAtDestinationIndexPath)
         }
 

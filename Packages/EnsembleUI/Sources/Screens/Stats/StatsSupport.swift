@@ -34,6 +34,14 @@ enum StatsIdentifiers {
 }
 
 enum StatsRankingKind: String {
+    init(_ kind: StatsEntry.Kind) {
+        switch kind {
+        case .song: self = .songs
+        case .artist: self = .artists
+        case .album: self = .albums
+        }
+    }
+
     case songs
     case artists
     case albums

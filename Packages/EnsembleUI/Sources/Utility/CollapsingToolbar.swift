@@ -195,11 +195,6 @@ extension View {
         modifier(ToolbarMaterialBackgroundModifier())
     }
 
-    /// Keeps artwork-backed surfaces visible behind platform toolbar chrome.
-    func artworkBackedToolbarBleed(hidesTopScrollEdgeEffect: Bool = false) -> some View {
-        toolbarMaterialBleed(hidesTopScrollEdgeEffect: hidesTopScrollEdgeEffect)
-    }
-
 }
 
 private struct ToolbarMaterialBackgroundModifier: ViewModifier {

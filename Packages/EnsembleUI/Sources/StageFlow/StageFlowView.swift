@@ -335,7 +335,7 @@ struct StageFlowView<Item: Identifiable, ItemView: View, DetailView: View>: View
             }
         }
         .frame(width: combinedPanelWidth, height: centeredItemSize)
-        .position(x: panelCenterX, y: detailSurfaceCenterY(for: geometry))
+        .position(x: panelCenterX, y: stageCenterY(for: geometry))
         .zIndex(StageFlowChromeMetrics.detailPanelZIndex)
         .allowsHitTesting(true)
     }
@@ -422,10 +422,6 @@ struct StageFlowView<Item: Identifiable, ItemView: View, DetailView: View>: View
 
     private func stageCenterY(for geometry: GeometryProxy) -> CGFloat {
         geometry.size.height * 0.45
-    }
-
-    private func detailSurfaceCenterY(for geometry: GeometryProxy) -> CGFloat {
-        stageCenterY(for: geometry)
     }
 
     /// Mirrors the main transport control: show a spinner while loading/buffering.

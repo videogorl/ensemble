@@ -101,10 +101,6 @@ public struct SidebarView: View {
         viewModels.playlists
     }
 
-    private var isShowingNowPlaying: Bool {
-        isViewportNowPlayingPresented
-    }
-
     private var isShowingCompactSidebarRoot: Bool {
         guard compactColumnPreference == .sidebar else {
             return false
@@ -623,7 +619,7 @@ public struct SidebarView: View {
         .safeAreaInset(edge: .bottom) {
             Color.clear
                 .frame(
-                    height: isShowingNowPlaying || isSoftwareKeyboardVisible
+                    height: isViewportNowPlayingPresented || isSoftwareKeyboardVisible
                         ? 0
                         : TrackListLayoutMetrics.miniPlayerContainerInset
                 )
@@ -890,13 +886,13 @@ public struct SidebarView: View {
                 if showsPhoneTabs {
                     MainTabView(nowPlayingVM: nowPlayingVM, viewModels: viewModels, isAdaptivePhoneRoot: true)
                 } else {
-                    splitNavigationView
+                    nativeExplorerNavigationView
                         // Mirrored iPhone scenes can remain compact even at desktop widths.
                         .environment(\.horizontalSizeClass, .regular)
                 }
             }
         } else {
-            splitNavigationView
+            nativeExplorerNavigationView
         }
     }
 
@@ -964,11 +960,6 @@ public struct SidebarView: View {
         default: return
         }
         navigationCoordinator.setPath(Array(navigationCoordinator.pathSnapshot(for: tab).dropFirst()), for: tab)
-    }
-
-    @ViewBuilder
-    private var splitNavigationView: some View {
-        nativeExplorerNavigationView
     }
 
     private var nativeExplorerNavigationView: some View {
@@ -1059,7 +1050,7 @@ public struct SidebarView: View {
                     bottomPadding: TrackListLayoutMetrics.detailMiniPlayerBottomLift(
                         safeAreaBottom: proxy.safeAreaInsets.bottom
                     ),
-                    showsMiniPlayer: !isShowingNowPlaying && !isSoftwareKeyboardVisible,
+                    showsMiniPlayer: !isViewportNowPlayingPresented && !isSoftwareKeyboardVisible,
                     priority: 20_000
                 )
                 .allowsHitTesting(false)

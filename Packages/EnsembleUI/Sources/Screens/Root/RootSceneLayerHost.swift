@@ -292,15 +292,7 @@ struct RootSceneLayerHost<Content: View>: View {
             return preferenceSidebarChromeRegistration
         }
 
-        if preferenceSidebarChromeRegistration.isPresent {
-            return .hidden
-        }
-
-        if sidebarChromeRegistration.isPresent {
-            return sidebarChromeRegistration
-        }
-
-        return .absent
+        return .hidden
     }
 
 }
