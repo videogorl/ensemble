@@ -1673,7 +1673,7 @@ public final class SyncCoordinator {
     }
 
     private func invalidatePlexReconciliationCursors() async {
-        guard let syncCursorRepository else { return }
+        guard syncCursorRepository != nil else { return }
 
         for provider in syncProviders.values where provider.sourceIdentifier.type == .plex {
             do {

@@ -87,7 +87,7 @@ public final class MetadataMutationService {
         _ track: Track,
         scope: MetadataMutationToastScope = .track
     ) async throws -> ToastPayload {
-        let (source, client) = try mutationClient(action: "Delete Track", sourceKey: track.sourceCompositeKey)
+        let (_, client) = try mutationClient(action: "Delete Track", sourceKey: track.sourceCompositeKey)
 
         do {
             try await client.deleteMetadata(ids: [track.id])

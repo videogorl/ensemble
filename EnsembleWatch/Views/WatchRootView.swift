@@ -787,7 +787,7 @@ private struct WatchCategoryView: View {
     }
 
     private var items: [EnsembleMediaSummary] {
-        guard let snapshot = experience.catalogSnapshot else { return [] }
+        guard experience.catalogSnapshot != nil else { return [] }
         switch category {
         case .songs, .favorites, .genres, .playlists:
             return []

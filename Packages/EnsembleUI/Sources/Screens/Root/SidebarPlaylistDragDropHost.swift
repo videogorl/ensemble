@@ -254,7 +254,7 @@ struct SidebarPlaylistDragDropHost<Content: View>: View {
         case .crossSource(let itemTitle, let playlistTitle):
             showCrossSourceDropToast(itemTitle: itemTitle, playlistTitle: playlistTitle)
 
-        case .alreadyContainsSelection(let playlistTitle):
+        case .alreadyContainsSelection:
             showSidebarDropToast(
                 style: .warning,
                 title: "Already in playlist",

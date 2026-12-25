@@ -273,11 +273,9 @@ public final class AccountManager {
             credentialLoadState = .loading
             let keychain = self.keychain
             accountLoadGeneration += 1
-            let generation = accountLoadGeneration
-            let task = Task.detached(priority: .userInitiated) {
+            accountLoadTask = Task.detached(priority: .userInitiated) {
                 Self.readAccountLoadResult(keychain: keychain)
             }
-            accountLoadTask = task
         }
 
         guard let task = accountLoadTask else { return }

@@ -48,7 +48,7 @@ struct StageFlowTrackLoader {
             return (visible, visible, PlaylistQueueOrigins())
 
         case .albumGroup(let albums):
-            guard let first = albums.first else { return ([], [], PlaylistQueueOrigins()) }
+            guard !albums.isEmpty else { return ([], [], PlaylistQueueOrigins()) }
             let candidateAlbums = visibleCatalogPool?.filterAlbums(albums) ?? albums
             var rawTracks: [Track] = []
             var lastError: Error?
