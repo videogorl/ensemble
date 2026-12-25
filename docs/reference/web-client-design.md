@@ -316,9 +316,11 @@ transcoder to produce MP3 or AAC.
 **Same repository, in a top-level `web/` folder**, so a rule change and both apps that use it land in one commit.
 
 - `ensemble` is public, so the web source is too. No keys or tokens in the folder.
-- A Cloudflare Worker with static assets serves `web/dist` at **`ensemble.videogorl.app`**. `videogorl.app` is on
-  Cloudflare; this address has no DNS record yet. `web/wrangler.jsonc` creates the record and certificate on the
-  first deployment, and `web/public/_headers` holds the content security policy.
+- A Cloudflare Worker with static assets, `ensemble-web`, serves `web/dist` at **`ensemble.videogorl.app`**. It went
+  live on 2026-12-25 with Plex only. `web/wrangler.jsonc` holds its address and `web/public/_headers` its content
+  security policy.
+- On the public address, Chrome asks before the page may reach a Plex server on the home network. If that is refused,
+  the app uses the server's internet address.
 - `ensemble.videogorl.me` stays the marketing site, from `ensemble-site`, and keeps universal links. Separate
   addresses also keep the web app's Plex token out of reach of the marketing site's scripts.
 - A short `web/CLAUDE.md` covers the web toolchain. Xcode ignores the folder.
