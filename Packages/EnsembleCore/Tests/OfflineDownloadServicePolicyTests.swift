@@ -905,8 +905,9 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
         var executionCount = 0
 
         await queue.suspend()
-        await queue.enqueue(key: "track") {
+        await queue.enqueueMeasured(key: "track") {
             executionCount += 1
+            return DownloadArtifactWorkMetrics()
         }
         try? await Task.sleep(nanoseconds: 20_000_000)
         XCTAssertEqual(executionCount, 0)

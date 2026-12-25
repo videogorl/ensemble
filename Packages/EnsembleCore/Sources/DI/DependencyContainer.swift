@@ -559,8 +559,6 @@ public final class DependencyContainer: @unchecked Sendable {
                 libraryRepository: core.libraryRepository,
                 syncCoordinator: sync,
                 visibleCatalogPool: visibleCatalogPool,
-                accountManager: network.accountManager,
-                visibilityStore: core.libraryVisibilityStore,
                 hiddenMediaStore: core.hiddenMediaStore,
                 settingsManager: core.settingsManager
             )

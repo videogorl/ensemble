@@ -2606,7 +2606,6 @@ struct DownloadArtifactWorkMetrics: Sendable {
 }
 
 actor DownloadArtifactQueue {
-    typealias Work = @MainActor @Sendable () async -> Void
     typealias MeasuredWork = @MainActor @Sendable () async -> DownloadArtifactWorkMetrics
 
     private let onDrain: @Sendable () async -> Void
@@ -2617,13 +2616,6 @@ actor DownloadArtifactQueue {
 
     init(onDrain: @escaping @Sendable () async -> Void = {}) {
         self.onDrain = onDrain
-    }
-
-    func enqueue(key: String, work: @escaping Work) {
-        enqueueMeasured(key: key) {
-            await work()
-            return DownloadArtifactWorkMetrics()
-        }
     }
 
     func enqueueMeasured(key: String, work: @escaping MeasuredWork) {

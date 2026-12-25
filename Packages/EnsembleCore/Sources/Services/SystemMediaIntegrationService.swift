@@ -1152,7 +1152,7 @@ public final class SystemMediaIntegrationService {
         sourceCompositeKey: String?,
         artworkPath: String?,
         fallbackKey: String,
-        fallbackType: SiriMediaArtworkCacheType?,
+        fallbackType: SiriMediaArtworkCacheType,
         artworkDirectory: URL,
         fileManager: FileManager,
         availableArtworkFilenames: Set<String>?
@@ -1163,13 +1163,11 @@ public final class SystemMediaIntegrationService {
         }
 
         if let pathKey = artworkPath.flatMap(ArtworkLoader.extractRatingKey(from:)) {
-            let pathType = cacheType ?? fallbackType ?? .album
+            let pathType = cacheType ?? fallbackType
             candidates.append((pathKey, pathType))
         }
 
-        if let fallbackType {
-            candidates.append((fallbackKey, fallbackType))
-        }
+        candidates.append((fallbackKey, fallbackType))
 
         if let cacheKey {
             candidates.append(contentsOf: artworkFallbackTypes.map { (cacheKey, $0) })
@@ -1209,7 +1207,7 @@ public final class SystemMediaIntegrationService {
         .track
     ]
 
-    nonisolated private static func defaultArtworkCacheType(for kind: SiriMediaKind) -> SiriMediaArtworkCacheType? {
+    nonisolated private static func defaultArtworkCacheType(for kind: SiriMediaKind) -> SiriMediaArtworkCacheType {
         switch kind {
         case .track:
             return .album
