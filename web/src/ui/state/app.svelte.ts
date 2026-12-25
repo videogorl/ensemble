@@ -1,0 +1,280 @@
+import { getContext, setContext } from 'svelte'
+import { SvelteMap } from 'svelte/reactivity'
+import { fromStore } from 'svelte/store'
+import CircleX from 'lucide-svelte/icons/circle-x'
+import DiscAlbum from 'lucide-svelte/icons/disc-3'
+import Eye from 'lucide-svelte/icons/eye'
+import EyeOff from 'lucide-svelte/icons/eye-off'
+import Heart from 'lucide-svelte/icons/heart'
+import HeartOff from 'lucide-svelte/icons/heart-off'
+import ListEnd from 'lucide-svelte/icons/list-end'
+import ListPlus from 'lucide-svelte/icons/list-plus'
+import ListStart from 'lucide-svelte/icons/list-start'
+import MicVocal from 'lucide-svelte/icons/mic-vocal'
+import Play from 'lucide-svelte/icons/play'
+import type {
+  AlbumRow, ArtistRow, ArtworkRef, CloudState, HideableKind, LibraryState, PlayerState, PlaylistRow, Services, TrackRow,
+} from '../../lib/contract'
+import { count } from './format'
+import { Overlays, type IconComponent, type MenuGroup, type MenuItem } from './overlays.svelte'
+import { paths } from './paths'
+import { Resource } from './resource.svelte'
+import { Router } from './router.svelte'
+
+const artworkSizes = [96, 192, 384, 640, 1200]
+
+interface TrackMenuOptions {
+  hidden?: boolean
+  play?: () => void
+  onremove?: { label: string; run(): void }
+}
+
+const icon = (component: unknown) => component as IconComponent
+
+export class AppModel {
+  readonly router = new Router()
+  readonly overlays = new Overlays()
+  readonly #library: { readonly current: LibraryState }
+  readonly #player: { readonly current: PlayerState }
+  readonly #position: { readonly current: number }
+  readonly #cloud: { readonly current: CloudState }
+  readonly #playlists: Resource<PlaylistRow[]>
+  readonly #recentFavorites = new SvelteMap<string, boolean>()
+
+  constructor(readonly services: Services) {
+    this.#library = fromStore(services.library)
+    this.#player = fromStore(services.player)
+    this.#position = fromStore(services.player.position)
+    this.#cloud = fromStore(services.cloud)
+    this.#playlists = this.load((library) => library.playlists())
+  }
+
+  get library() {
+    return this.#library.current
+  }
+
+  get player() {
+    return this.#player.current
+  }
+
+  get position() {
+    return this.#position.current
+  }
+
+  get cloud() {
+    return this.#cloud.current
+  }
+
+  get playlists() {
+    return this.#playlists
+  }
+
+  get currentTrack(): TrackRow | undefined {
+    return this.player.queue[this.player.index]?.track
+  }
+
+  get nowPlayingVisible() {
+    return this.router.nowPlayingOpen && this.currentTrack !== undefined
+  }
+
+  get editablePlaylists() {
+    return (this.#playlists.value ?? []).filter((playlist) => playlist.kind === 'shared' && playlist.canEdit)
+  }
+
+  load<Value>(read: (library: Services['library']) => Promise<Value>) {
+    return new Resource(() => {
+      void this.library.revision
+      return read(this.services.library)
+    })
+  }
+
+  artworkURL(ref: ArtworkRef, cssPixels: number) {
+    const wanted = cssPixels * Math.min(devicePixelRatio, 3)
+    return this.services.library.artworkURL(ref, artworkSizes.find((size) => size >= wanted) ?? artworkSizes.at(-1)!)
+  }
+
+  async attempt(work: Promise<unknown>, failure: string) {
+    try {
+      await work
+      return true
+    } catch {
+      this.overlays.show(failure)
+      return false
+    }
+  }
+
+  async signOut() {
+    const signedOut = await this.attempt(this.services.library.signOut(), 'Couldn’t sign out. Try again.')
+    if (signedOut) this.services.player.play([])
+  }
+
+  play(tracks: TrackRow[], startAt = 0) {
+    const chosen = tracks[startAt]
+    if (chosen?.unplayableReason) return this.overlays.show(`“${chosen.title}” can’t play here. ${chosen.unplayableReason}.`)
+    const playable = tracks.filter((track) => !track.unplayableReason)
+    if (!playable.length) return this.overlays.show('There’s nothing here that can play in the browser.')
+    this.services.player.play(playable, { startAt: Math.max(0, playable.indexOf(chosen)) })
+  }
+
+  shuffle(tracks: TrackRow[]) {
+    const playable = tracks.filter((track) => !track.unplayableReason)
+    if (playable.length) this.services.player.play(playable, { shuffle: true })
+    else this.play(tracks)
+  }
+
+  async #withTracks(read: () => Promise<TrackRow[]>, use: (tracks: TrackRow[]) => void) {
+    try {
+      use(await read())
+    } catch {
+      this.overlays.show('Couldn’t get those songs. Try again.')
+    }
+  }
+
+  albumTracks = async (id: string) => (await this.services.library.album(id))?.tracks ?? []
+  playlistTracks = async (id: string) => (await this.services.library.playlist(id))?.entries.map(({ track }) => track) ?? []
+  artistTracks = async (id: string) => {
+    const page = await this.services.library.artist(id)
+    const albums = await Promise.all((page?.albums ?? []).map((album) => this.albumTracks(album.id)))
+    return albums.flat()
+  }
+
+  playFrom(read: () => Promise<TrackRow[]>) {
+    return this.#withTracks(read, (tracks) => this.play(tracks))
+  }
+
+  shuffleFrom(read: () => Promise<TrackRow[]>) {
+    return this.#withTracks(read, (tracks) => this.shuffle(tracks))
+  }
+
+  isFavorite(track: TrackRow) {
+    return this.#recentFavorites.get(track.id) ?? track.favorite
+  }
+
+  async toggleFavorite(track: TrackRow) {
+    const previous = this.isFavorite(track)
+    this.#recentFavorites.set(track.id, !previous)
+    const saved = await this.attempt(
+      this.services.library.setFavorite(track.id, !previous),
+      'Couldn’t change that favorite. Try again.',
+    )
+    if (!saved) this.#recentFavorites.set(track.id, previous)
+  }
+
+  async setHidden(kind: HideableKind, id: string, title: string, hidden: boolean) {
+    const saved = await this.attempt(
+      this.services.library.setHidden(kind, id, hidden),
+      `Couldn’t ${hidden ? 'hide' : 'unhide'} “${title}”. Try again.`,
+    )
+    if (!saved) return
+    this.overlays.show(hidden ? `“${title}” is hidden` : `“${title}” is back in your library`, {
+      label: 'Undo',
+      run: () => void this.setHidden(kind, id, title, !hidden),
+    })
+  }
+
+  async addToPlaylist(playlist: PlaylistRow, trackIDs: string[]) {
+    const saved = await this.attempt(
+      this.services.cloud.addToSharedPlaylist(playlist.id, trackIDs),
+      `Couldn’t add to “${playlist.title}”. Try again.`,
+    )
+    if (saved) this.overlays.show(`Added ${count(trackIDs.length, 'song')} to “${playlist.title}”`)
+    return saved
+  }
+
+  #playGroup(title: string, read: () => Promise<TrackRow[]>, play: () => void = () => void this.playFrom(read)): MenuGroup {
+    const queue = (method: 'playNext' | 'playLast', message: string) =>
+      void this.#withTracks(read, (tracks) => {
+        const playable = tracks.filter((track) => !track.unplayableReason)
+        if (!playable.length) return this.play(tracks)
+        this.services.player[method](playable)
+        this.overlays.show(message)
+      })
+    return [
+      { label: 'Play', icon: icon(Play), run: play },
+      { label: 'Play Next', icon: icon(ListStart), run: () => queue('playNext', `“${title}” plays next`) },
+      { label: 'Play Last', icon: icon(ListEnd), run: () => queue('playLast', `“${title}” plays last`) },
+    ]
+  }
+
+  #goTo(label: string, component: unknown, path: string): MenuItem | undefined {
+    if (this.router.path === path && !this.router.nowPlayingOpen) return undefined
+    return { label, icon: icon(component), run: () => this.router.go(path) }
+  }
+
+  #addGroup(title: string, trackIDs: () => Promise<string[]>): MenuGroup {
+    if (!this.editablePlaylists.length) return []
+    const run = () => {
+      this.overlays.addingToPlaylist = { title, trackIDs }
+    }
+    return [{ label: 'Add to Shared Playlist…', icon: icon(ListPlus), run }]
+  }
+
+  #hideItem(kind: HideableKind, id: string, title: string, hidden: boolean): MenuItem {
+    return {
+      label: hidden ? 'Unhide' : 'Hide',
+      icon: icon(hidden ? Eye : EyeOff),
+      run: () => void this.setHidden(kind, id, title, !hidden),
+    }
+  }
+
+  trackMenu(track: TrackRow, { hidden = false, play, onremove }: TrackMenuOptions = {}): MenuGroup[] {
+    const favorite = this.isFavorite(track)
+    const destinations = [
+      track.albumID && this.#goTo('Go to Album', DiscAlbum, paths.album(track.albumID)),
+      track.artistID && this.#goTo('Go to Artist', MicVocal, paths.artist(track.artistID)),
+    ].filter((item) => typeof item === 'object')
+    return [
+      track.unplayableReason ? [] : this.#playGroup(track.title, async () => [track], play),
+      destinations,
+      [
+        {
+          label: favorite ? 'Remove Favorite' : 'Favorite',
+          icon: icon(favorite ? HeartOff : Heart),
+          run: () => void this.toggleFavorite(track),
+        },
+        ...this.#addGroup(track.title, async () => [track.id]),
+      ],
+      [
+        this.#hideItem('track', track.id, track.title, hidden),
+        ...(onremove ? [{ label: onremove.label, icon: icon(CircleX), run: onremove.run }] : []),
+      ],
+    ]
+  }
+
+  albumMenu(album: AlbumRow, { hidden = false } = {}): MenuGroup[] {
+    const read = () => this.albumTracks(album.id)
+    const destinations = [
+      this.#goTo('Go to Album', DiscAlbum, paths.album(album.id)),
+      album.artistID && this.#goTo('Go to Artist', MicVocal, paths.artist(album.artistID)),
+    ].filter((item) => typeof item === 'object')
+    return [
+      this.#playGroup(album.title, read),
+      destinations,
+      this.#addGroup(album.title, async () => (await read()).map(({ id }) => id)),
+      [this.#hideItem('album', album.id, album.title, hidden)],
+    ]
+  }
+
+  artistMenu(artist: ArtistRow, { hidden = false } = {}): MenuGroup[] {
+    const read = () => this.artistTracks(artist.id)
+    const destination = this.#goTo('Go to Artist', MicVocal, paths.artist(artist.id))
+    return [
+      this.#playGroup(artist.name, read),
+      destination ? [destination] : [],
+      [this.#hideItem('artist', artist.id, artist.name, hidden)],
+    ]
+  }
+
+  playlistMenu(playlist: PlaylistRow): MenuGroup[] {
+    const read = () => this.playlistTracks(playlist.id)
+    return [
+      this.#playGroup(playlist.title, read),
+      this.#addGroup(playlist.title, async () => (await read()).map(({ id }) => id)),
+    ]
+  }
+}
+
+const contextKey = Symbol('Ensemble')
+
+export const provideApp = (services: () => Services) => setContext(contextKey, new AppModel(services()))
+export const useApp = () => getContext<AppModel>(contextKey)

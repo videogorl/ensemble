@@ -1,0 +1,16 @@
+export const paths = {
+  albums: '/albums',
+  songs: '/songs',
+  artists: '/artists',
+  genres: '/genres',
+  playlists: '/playlists',
+  favorites: '/favorites',
+  hidden: '/hidden',
+  search: '/search',
+  settings: '/settings',
+  more: '/more',
+  album: (id: string) => `/albums/${encodeURIComponent(id)}`,
+  artist: (id: string) => `/artists/${encodeURIComponent(id)}`,
+  genre: (id: string) => `/genres/${encodeURIComponent(id)}`,
+  playlist: (id: string) => `/playlists/${encodeURIComponent(id)}`,
+}
