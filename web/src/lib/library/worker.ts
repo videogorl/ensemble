@@ -164,13 +164,13 @@ export class LibraryWorker {
     if (generation !== this.generation) throw new LibraryError('Plex sign-in was canceled.')
     const controller = new AbortController()
     this.pin = { id: pin.id, controller }
-    void this.finishSignIn(pin.id, pin)
+    void this.finishSignIn(pin)
     return { id: pin.id, link }
   }
 
-  private async finishSignIn(id: number, pin: Awaited<ReturnType<PlexAccount['openPin']>>['pin']) {
+  private async finishSignIn(pin: Awaited<ReturnType<PlexAccount['openPin']>>['pin']) {
     const active = this.pin
-    if (!active || active.id !== id) return
+    if (!active) return
     try {
       const token = await this.client!.finishPin(pin, active.controller.signal)
       const account = await this.client!.identify(token, active.controller.signal)
@@ -183,12 +183,12 @@ export class LibraryWorker {
       this.session = { token, account }
       this.emit({ session: this.session, sessionVersion: this.sessionVersion })
       this.publish({ phase: 'opening', accountName: account.name })
-      this.emit({ signIn: id })
+      this.emit({ signIn: pin.id })
       void this.refresh().catch(() => {})
     } catch {
       if (this.pin === active) {
         this.pin = undefined
-        this.emit({ signIn: id, error: 'Plex couldn’t finish sign-in. Start again.' })
+        this.emit({ signIn: pin.id, error: 'Plex couldn’t finish sign-in. Start again.' })
       }
     }
   }
@@ -454,7 +454,7 @@ export class LibraryWorker {
   }
   genres() { return this.list(lists => lists.genres, catalog => catalog.genreRows) }
   listPlaylists() { return this.list(lists => lists.playlists, catalog => catalog.playlistRows) }
-  async hidden() { await this.ready; return this.catalog?.hidden() ?? { artists: [], albums: [], tracks: [] } }
+  async hidden() { await this.ready; return this.catalog?.hidden ?? { artists: [], albums: [], tracks: [] } }
   async search(text: string) {
     await this.ready
     return this.catalog?.search(text) ?? { artists: [], albums: [], tracks: [], playlists: [] }
