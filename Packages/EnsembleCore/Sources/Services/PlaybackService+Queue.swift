@@ -468,15 +468,7 @@ extension PlaybackService {
             return
         }
 
-        // Cancel any in-progress skip transition
-        skipTransitionTask?.cancel()
-        skipTransitionTask = nil
-
-        // Stop old audio immediately and clear scheduled gapless files
-        beginSession()
-        audioEngine?.pause(forReplacement: true)
-        audioEngine?.clearScheduledFiles()
-        playbackState = .loading
+        stopOutgoingAudioForSkip()
 
         EnsembleLogger.playback("SKIP: next() — idx=\(currentQueueIndex)/\(queue.count), track='\(currentTrack?.title ?? "nil")'")
 
@@ -572,20 +564,21 @@ extension PlaybackService {
         }
     }
 
+    private func stopOutgoingAudioForSkip() {
+        skipTransitionTask?.cancel()
+        skipTransitionTask = nil
+        beginSession()
+        audioEngine?.pause(forReplacement: true)
+        audioEngine?.clearScheduledFiles()
+        playbackState = .loading
+    }
+
     @MainActor
     func navigateToPreviousQueueItemWhilePlaying(at index: Int) {
         guard queue.indices.contains(index), index < currentQueueIndex else { return }
         resetHandoffForUserPlaybackIntent()
 
-        // Cancel any in-progress skip transition
-        skipTransitionTask?.cancel()
-        skipTransitionTask = nil
-
-        // Stop old audio immediately and clear scheduled gapless files
-        beginSession()
-        audioEngine?.pause(forReplacement: true)
-        audioEngine?.clearScheduledFiles()
-        playbackState = .loading
+        stopOutgoingAudioForSkip()
 
         EnsembleLogger.playback("SKIP: previous() — idx=\(currentQueueIndex)/\(queue.count), track='\(currentTrack?.title ?? "nil")'")
 
@@ -621,13 +614,7 @@ extension PlaybackService {
         }
         resetHandoffForUserPlaybackIntent()
 
-        skipTransitionTask?.cancel()
-        skipTransitionTask = nil
-
-        beginSession()
-        audioEngine?.pause(forReplacement: true)
-        audioEngine?.clearScheduledFiles()
-        playbackState = .loading
+        stopOutgoingAudioForSkip()
 
         guard let targetIndex = queueController.restorePreviousHistoryItem(
             at: historyIndex,

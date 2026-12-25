@@ -3,8 +3,6 @@ import Foundation
 import SoundAnalysis
 
 /// Where singing, rapping or speech is in a stretch of a song, from decoded audio alone.
-///
-/// Runs Apple's built-in sound classifier (`SNClassifierIdentifier.version1`) over the stretch and scores
 public struct SmartMixVocals: Equatable, Sendable {
     /// The classifier's vocal classes, as named in `SNClassifySoundRequest.knownClassifications`.
     public static let vocalClasses = [
