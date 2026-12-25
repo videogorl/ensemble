@@ -1,4 +1,4 @@
-import type { AlbumSort, HideableKind, LibraryState, ListQuery, SourceRow, TrackSort } from '../contract'
+import type { AlbumSort, HideableKind, LibraryState, ListQuery, LyricLine, SourceRow, TrackSort } from '../contract'
 import { CatalogCache, loadPlaylists, replaceSection, validPlaylists, validSection } from './cache'
 import type { PlaylistData, SavedLists, Section } from './cache'
 import { Catalog, serverUnreachable } from './catalog'
@@ -57,6 +57,7 @@ class LibraryWorker {
   private readonly sources = new Map<string, SourceRow>()
   private readonly art = new Map<string, string>()
   private readonly biographies = new Map<string, string>()
+  private readonly lyricsByTrack = new Map<string, Promise<LyricLine[]>>()
   private readonly sourceServer = new Map<string, string>()
   private state = initial
   private ready: Promise<void> = Promise.resolve()
@@ -218,6 +219,7 @@ class LibraryWorker {
     this.discovery = Promise.withResolvers()
     this.art.clear()
     this.biographies.clear()
+    this.lyricsByTrack.clear()
     this.publish({ phase: 'signedOut', accountName: undefined, progress: undefined, revision: this.state.revision + 1 })
     if (this.sharedPlaylists.length) this.rebuild()
     this.resetTask = this.resetTask.catch(() => {}).then(async () => {
@@ -491,12 +493,29 @@ class LibraryWorker {
 
   async lyrics(id: string) {
     await this.ready
+    const known = this.lyricsByTrack.get(id)
+    if (known) return known
+    const request = this.findLyrics(id)
+    this.lyricsByTrack.set(id, request)
+    request.catch(() => {
+      if (this.lyricsByTrack.get(id) === request) this.lyricsByTrack.delete(id)
+    })
+    return request
+  }
+
+  private async findLyrics(id: string): Promise<LyricLine[]> {
+    let unanswered = false
     for (const media of this.catalog?.copies(id, 'play') ?? []) {
-      const server = this.servers.get(media.serverID)
-      if (!server) continue
-      const lines = await loadLyrics(server, media.item.ratingKey!).catch(() => [])
-      if (lines.length) return lines
+      try {
+        const server = this.servers.get(media.serverID)
+        if (!server) throw new Error('This Plex server isn’t connected.')
+        const lines = await loadLyrics(server, media.item.ratingKey!)
+        if (lines.length) return lines
+      } catch {
+        unanswered = true
+      }
     }
+    if (unanswered) throw new Error('Plex didn’t answer with lyrics.')
     return []
   }
 
