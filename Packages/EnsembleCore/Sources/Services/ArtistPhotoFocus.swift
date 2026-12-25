@@ -77,13 +77,13 @@ public enum ArtistPhotoFocus {
         }
 
         let request = VNDetectFaceRectanglesRequest()
-        let task = Task.detached(priority: .userInitiated) { () -> ([CGRect], Data?) in
-            guard !Task.isCancelled else { return ([], nil) }
+        let task = Task.detached(priority: .userInitiated) { () -> ([CGRect]?, Data?) in
+            guard !Task.isCancelled else { return (nil, nil) }
             let fingerprint = includeFingerprint ? Self.makeFingerprint(pixels) : nil
             do {
                 try VNImageRequestHandler(cgImage: pixels, orientation: orientation).perform([request])
             } catch {
-                return ([], fingerprint)
+                return (nil, fingerprint)
             }
             let boxes = request.results?.map(\.boundingBox) ?? []
             return (boxes, fingerprint)
@@ -95,6 +95,7 @@ public enum ArtistPhotoFocus {
             request.cancel()
         }
         guard !Task.isCancelled else { return ([], nil) }
+        guard let boxes else { return ([], fingerprint) }
         let faces = Self.filterFaces(from: boxes)
         cache.setObject(CachedFocus(faces), forKey: cacheKey)
         return (faces, fingerprint)
