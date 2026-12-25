@@ -1728,17 +1728,31 @@ public final class NowPlayingViewModel {
             tracks: tracks,
             serverSourceKeys: serverSourceKeys,
             retryHandler: { [weak self] failedSourceKeys in
-                Task { @MainActor [weak self] in
-                    _ = try? await self?.createPlaylists(
-                        title: title,
-                        tracks: tracks,
-                        serverSourceKeys: failedSourceKeys
-                    )
-                }
+                self?.retryCreatePlaylists(title: title, tracks: tracks, serverSourceKeys: failedSourceKeys)
             }
         )
         toastCenter.show(result.resultToast)
         return result
+    }
+
+    private func retryCreatePlaylists(title: String, tracks: [Track], serverSourceKeys: [String]) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                _ = try await createPlaylists(title: title, tracks: tracks, serverSourceKeys: serverSourceKeys)
+            } catch {
+                toastCenter.show(
+                    ToastPayload(
+                        style: .warning,
+                        iconSystemName: "exclamationmark.triangle",
+                        title: "Couldn’t retry playlist creation",
+                        message: error.localizedDescription,
+                        action: ToastAction(title: "Retry") { [weak self] in
+                            self?.retryCreatePlaylists(title: title, tracks: tracks, serverSourceKeys: serverSourceKeys)
+                        }
+                    ))
+            }
+        }
     }
 
     public func resolveLastPlaylistTarget(for tracks: [Track]) async -> Playlist? {
