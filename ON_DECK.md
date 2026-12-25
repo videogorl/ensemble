@@ -649,6 +649,10 @@ Evidence: ordinary starts await queue resolution before assignment (PlaybackServ
   so UIKit's batch still cannot account for the extra row. The source swipe and optimistic-delete code match
   `develop`. Shared rows are unnecessary to trigger it. One run per condition shows different timing, with the same
   one-row discrepancy.
+- Seen again on 2026-12-24 on the iPhone SE (iOS 27.2.1, build `202612241753.1226`): confirming Delete on a disposable
+  Shared Playlist, not merged, crashed in the same collection view batch update
+  (`Ensemble-2026-12-24-212804.ips`). The playlist was deleted. Whether the delete came from a swipe or a menu wasn't
+  recorded, so the swipe may not be the only trigger.
 - Next step: keep the swipe row present until a source deletion is confirmed, then verify the merged-to-single
   transition and the final deletion. Temporarily turning off playlist merging allowed both disposable copies to be deleted.
 
