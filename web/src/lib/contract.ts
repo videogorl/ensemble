@@ -1,0 +1,226 @@
+export type Unsubscribe = () => void
+
+export interface Observable<State> {
+  readonly state: State
+  subscribe(listener: (state: State) => void): Unsubscribe
+}
+
+export type ArtworkRef = string
+
+export interface AlbumRow {
+  id: string
+  title: string
+  artist?: string
+  artistID?: string
+  year?: number
+  genres: string[]
+  artwork?: ArtworkRef
+  trackCount: number
+  favorite: boolean
+  addedAt?: number
+}
+
+export interface ArtistRow {
+  id: string
+  name: string
+  artwork?: ArtworkRef
+  albumCount: number
+}
+
+export interface TrackRow {
+  id: string
+  title: string
+  artist?: string
+  artistID?: string
+  album?: string
+  albumID?: string
+  artwork?: ArtworkRef
+  discNumber: number
+  trackNumber: number
+  durationSeconds: number
+  favorite: boolean
+  playCount: number
+  addedAt?: number
+  unplayableReason?: string
+}
+
+export interface GenreRow {
+  id: string
+  name: string
+  albumCount: number
+}
+
+export interface PlaylistRow {
+  id: string
+  title: string
+  kind: 'plex' | 'smart' | 'shared'
+  trackCount: number
+  durationSeconds?: number
+  artwork?: ArtworkRef
+  otherOwnerName?: string
+  canEdit: boolean
+}
+
+export interface PlaylistEntry {
+  entryID: string
+  track: TrackRow
+}
+
+export interface AlbumPage {
+  album: AlbumRow
+  tracks: TrackRow[]
+}
+
+export interface ArtistPage {
+  artist: ArtistRow
+  biography?: string
+  albums: AlbumRow[]
+  popular: TrackRow[]
+}
+
+export interface PlaylistPage {
+  playlist: PlaylistRow
+  entries: PlaylistEntry[]
+}
+
+export interface SearchResults {
+  artists: ArtistRow[]
+  albums: AlbumRow[]
+  tracks: TrackRow[]
+  playlists: PlaylistRow[]
+}
+
+export type AlbumSort = 'title' | 'artist' | 'year' | 'added'
+export type TrackSort = 'title' | 'artist' | 'album' | 'added' | 'plays'
+
+export interface ListQuery<Sort> {
+  sort: Sort
+  descending?: boolean
+  genre?: string
+  favoritesOnly?: boolean
+}
+
+export interface SourceRow {
+  key: string
+  server: string
+  library: string
+  enabled: boolean
+  status: 'waiting' | 'loading' | 'ready' | 'failed'
+  problem?: string
+}
+
+export interface LibraryState {
+  phase: 'signedOut' | 'opening' | 'loading' | 'ready'
+  accountName?: string
+  sources: SourceRow[]
+  progress?: { loaded: number; total: number }
+  revision: number
+}
+
+export interface PlexSignIn {
+  link: string
+  finished: Promise<void>
+  cancel(): void
+}
+
+export type HideableKind = 'track' | 'album' | 'artist'
+
+export interface Playable {
+  track: TrackRow
+  copiesBestFirst: {
+    direct?: { url: string; contentType?: string }
+    hls: { url: string; headers: Record<string, string> }
+    report(event: 'playing' | 'paused' | 'stopped', seconds: number): Promise<void>
+    scrobble(): Promise<void>
+  }[]
+}
+
+export interface LyricLine {
+  text: string
+  startSeconds?: number
+}
+
+export interface Library extends Observable<LibraryState> {
+  signIn(): Promise<PlexSignIn>
+  signOut(): Promise<void>
+  refresh(): Promise<void>
+  setSourceEnabled(key: string, enabled: boolean): Promise<void>
+
+  albums(query: ListQuery<AlbumSort>): Promise<AlbumRow[]>
+  artists(): Promise<ArtistRow[]>
+  tracks(query: ListQuery<TrackSort>): Promise<TrackRow[]>
+  genres(): Promise<GenreRow[]>
+  playlists(): Promise<PlaylistRow[]>
+  hidden(): Promise<{ artists: ArtistRow[]; albums: AlbumRow[]; tracks: TrackRow[] }>
+  search(text: string): Promise<SearchResults>
+
+  album(id: string): Promise<AlbumPage | undefined>
+  artist(id: string): Promise<ArtistPage | undefined>
+  playlist(id: string): Promise<PlaylistPage | undefined>
+  lyrics(trackID: string): Promise<LyricLine[]>
+
+  setFavorite(trackID: string, favorite: boolean): Promise<void>
+  setHidden(kind: HideableKind, id: string, hidden: boolean): Promise<void>
+
+  artworkURL(ref: ArtworkRef, pixels: number): string | undefined
+  playable(trackID: string): Promise<Playable>
+}
+
+export interface QueueEntry {
+  entryID: string
+  track: TrackRow
+}
+
+export type RepeatMode = 'off' | 'all' | 'one'
+
+export interface PlayerState {
+  queue: QueueEntry[]
+  index: number
+  status: 'idle' | 'loading' | 'playing' | 'paused' | 'failed'
+  problem?: string
+  durationSeconds: number
+  repeat: RepeatMode
+  shuffled: boolean
+  volume: number
+}
+
+export interface Player extends Observable<PlayerState> {
+  readonly position: Observable<number>
+  play(tracks: TrackRow[], options?: { startAt?: number; shuffle?: boolean }): void
+  playNext(tracks: TrackRow[]): void
+  playLast(tracks: TrackRow[]): void
+  toggle(): void
+  next(): void
+  previous(): void
+  seek(seconds: number): void
+  jump(entryID: string): void
+  move(entryID: string, toIndex: number): void
+  remove(entryID: string): void
+  clearUpcoming(): void
+  setRepeat(mode: RepeatMode): void
+  setShuffled(shuffled: boolean): void
+  setVolume(volume: number): void
+}
+
+export type AccentColor = 'purple' | 'blue' | 'pink' | 'red' | 'orange' | 'yellow' | 'green'
+
+export interface CloudState {
+  phase: 'unavailable' | 'signedOut' | 'opening' | 'signedIn'
+  accent: AccentColor
+  problem?: string
+}
+
+export interface Cloud extends Observable<CloudState> {
+  signIn(): Promise<void>
+  signOut(): Promise<void>
+  setAccent(accent: AccentColor): Promise<void>
+  openShareLink(url: string): Promise<{ playlistID: string }>
+  addToSharedPlaylist(playlistID: string, trackIDs: string[]): Promise<void>
+  removeFromSharedPlaylist(playlistID: string, entryIDs: string[]): Promise<void>
+}
+
+export interface Services {
+  library: Library
+  player: Player
+  cloud: Cloud
+}
