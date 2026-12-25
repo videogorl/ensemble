@@ -175,11 +175,15 @@ public final class NowPlayingViewModel {
 
     /// Pre-computed set of line indices that have an instrumental gap AFTER them
     public private(set) var instrumentalGapAfterIndices: Set<Int> = []
+    public private(set) var hasIntroInstrumentalGap = false
+    public private(set) var hasOutroInstrumentalGap = false
 
     // Instrumental mode (vocal attenuation)
     public private(set) var isInstrumentalModeActive: Bool = false
     public let isInstrumentalModeSupported: Bool = InstrumentalModeCapability.isSupported
     public private(set) var hasChordLyrics: Bool = false
+    public private(set) var isChordModeEnabled = false
+    public private(set) var isDisplayingChordLyrics = false
 
     private let playbackService: PlaybackServiceProtocol
     private let syncCoordinator: SyncCoordinator
@@ -472,7 +476,6 @@ public final class NowPlayingViewModel {
         ratingProjection.updateDisplayRatings(optimisticTrackRatingsByIdentity)
         lyricsProjection.updateLyricsState(lyricsState)
         lyricsProjection.updateLyricsSource(lyricsSource)
-        lyricsProjection.updateInstrumentalGapAfterIndices(instrumentalGapAfterIndices)
 
     }
 
