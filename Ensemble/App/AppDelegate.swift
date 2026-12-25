@@ -30,13 +30,5 @@ class AppDelegate: NSObject, UIApplicationDelegate {
     static let darwinNotificationName = "com.videogorl.ensemble.siri.pendingPlayback"
     static let darwinAffinityNotificationName = "com.videogorl.ensemble.siri.pendingAffinity"
     static let darwinAddToPlaylistNotificationName = "com.videogorl.ensemble.siri.pendingAddToPlaylist"
-
-    deinit {
-        NotificationCenter.default.removeObserver(
-            self,
-            name: AppOrientationNotifications.stageFlowRotationSupportChanged,
-            object: nil
-        )
-    }
 }
 #endif

@@ -44,7 +44,6 @@ struct EnsembleApp: App {
 
     @Environment(\.scenePhase) private var scenePhase
     @FocusedValue(\.ensembleRefreshAction) private var focusedRefreshAction
-    @State private var hasPerformedStartupSync = false
     @State private var hasHandledInitialIOSActivePhase = false
     @State private var permalinkTask: Task<Void, Never>?
     @State private var permalinkFeedbackToastID: UUID?
@@ -119,10 +118,6 @@ struct EnsembleApp: App {
                     }
                 }
                 .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
-                .userActivity("com.videogorl.ensemble.active") { activity in
-                    // This registers a user activity so we can track if the app becomes active
-                    activity.title = "Ensemble Active"
-                }
                 .task(id: scenePhase) {
                     await handleScenePhaseChange(scenePhase)
                 }
@@ -500,10 +495,7 @@ struct EnsembleApp: App {
                         // Like the iPhone launch: refresh what Shortcuts, Spotlight and Siri read about the library.
                         await refreshSystemMediaSurfaces()
                     }
-                }
 
-                if !hasPerformedStartupSync {
-                    hasPerformedStartupSync = true
                     Task.detached(priority: .utility) {
                         // Let the one-time playback restoration run first so the
                         // queue/current track hydrate before cold-start sync churn.

@@ -5,10 +5,8 @@ import EnsembleWatchCore
 import Foundation
 import SwiftUI
 import WatchKit
-#if canImport(UIKit)
 import CoreGraphics
 import UIKit
-#endif
 
 struct WatchRootView: View {
     @Environment(\.scenePhase) private var scenePhase
@@ -791,16 +789,12 @@ private struct WatchCategoryView: View {
     private var items: [EnsembleMediaSummary] {
         guard let snapshot = experience.catalogSnapshot else { return [] }
         switch category {
-        case .songs, .favorites:
-            return snapshot.tracks.map(\.summary)
-        case .genres:
+        case .songs, .favorites, .genres, .playlists:
             return []
         case .albums:
             return experience.libraryAlbums
         case .artists:
             return experience.libraryArtists
-        case .playlists:
-            return snapshot.playlists
         case .hidden:
             return experience.hiddenItems
         case .recentlyAdded:
@@ -1187,27 +1181,12 @@ private enum WatchTrackCollectionSource {
     case artistAlbum(WatchArtistAlbumSummary)
 }
 
-private enum WatchMediaActionTarget: Identifiable {
+private enum WatchMediaActionTarget {
     case media(EnsembleMediaSummary)
     case playlistGroup(WatchPlaylistGroup)
     case genre(EnsembleGenreSummary)
     case artistAlbum(WatchArtistAlbumSummary)
     case track(EnsembleTrack)
-
-    var id: String {
-        switch self {
-        case .media(let item):
-            return "media:\(item.id)"
-        case .playlistGroup(let group):
-            return "playlistGroup:\(group.id)"
-        case .genre(let genre):
-            return "genre:\(genre.sourceKey):\(genre.id)"
-        case .artistAlbum(let album):
-            return "artistAlbum:\(album.id)"
-        case .track(let track):
-            return "track:\(track.id)"
-        }
-    }
 
     var title: String {
         switch self {
@@ -1538,12 +1517,6 @@ private enum WatchMediaActionTarget: Identifiable {
         } else {
             experience.play(tracks, shuffled: shuffled)
         }
-    }
-
-    @MainActor
-    func playRadio(in experience: WatchExperienceModel) async {
-        let tracks = await loadTracks(in: experience)
-        experience.playRadio(tracks)
     }
 }
 
@@ -2419,11 +2392,6 @@ private struct WatchArtistAlbumSummary: Identifiable {
             artworkPath: representativeTrack?.artworkPath,
             sourceKey: sourceKey
         )
-    }
-
-    var subtitle: String {
-        let count = tracks.count
-        return count == 1 ? "1 track" : "\(count) tracks"
     }
 
     static func albums(
@@ -3512,16 +3480,5 @@ private enum WatchArtworkLoader {
         let result = UIImage(cgImage: output)
         blurredCache.setObject(result, forKey: cacheKey)
         return result
-    }
-}
-
-private extension EnsembleMediaKind {
-    var title: String {
-        switch self {
-        case .album: return "Album"
-        case .artist: return "Artist"
-        case .playlist: return "Playlist"
-        case .track: return "Track"
-        }
     }
 }

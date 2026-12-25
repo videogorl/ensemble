@@ -307,11 +307,9 @@ struct LibraryCounts {
 
 /// One account's servers and libraries, with the same selection toggles as the iPhone's account screen.
 private struct TVAccountSources: View {
-    let container: DependencyContainer
     @State private var model: MusicSourceAccountDetailViewModel
 
     init(accountId: String, container: DependencyContainer) {
-        self.container = container
         _model = State(initialValue: MusicSourceAccountDetailViewModel(
             accountId: accountId,
             accountManager: container.accountManager,

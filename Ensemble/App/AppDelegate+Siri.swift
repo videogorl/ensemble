@@ -199,16 +199,6 @@ extension AppDelegate {
             return InAppPlayMediaIntentHandler()
         }
 
-        if intent is INAddMediaIntent {
-            AppLogger.info("SIRI_APP: Returning handler for INAddMediaIntent")
-            // INAddMediaIntent is handled via NSUserActivity delivery, not in-app handler
-        }
-
-        if intent is INUpdateMediaAffinityIntent {
-            AppLogger.info("SIRI_APP: Returning handler for INUpdateMediaAffinityIntent")
-            // INUpdateMediaAffinityIntent is handled via NSUserActivity delivery
-        }
-
         AppLogger.info("SIRI_APP: No handler for intent type, returning nil")
         return nil
     }
@@ -347,7 +337,6 @@ func executeSiriPlaybackInBackground(
             // AirPlay route to HomePod. Once we see it, nudge the player.
             let switchedAfterExecute = await waitForPotentialExternalRoute(
                 origin: origin,
-                phase: "postExecute",
                 timeoutNanoseconds: 10_000_000_000
             )
             if switchedAfterExecute {
@@ -380,11 +369,9 @@ private func restoreQueueSuppressedForSiri(origin: String) async {
 }
 
 @MainActor
-@discardableResult
 private func waitForPotentialExternalRoute(
     origin: String,
-    phase: String = "preExecute",
-    timeoutNanoseconds: UInt64 = 6_000_000_000
+    timeoutNanoseconds: UInt64
 ) async -> Bool {
     let session = AVAudioSession.sharedInstance()
     let initialOutputs = session.currentRoute.outputs
@@ -392,27 +379,20 @@ private func waitForPotentialExternalRoute(
         return true
     }
 
-    // HomePod requests can establish the AirPlay route shortly after Siri
-    // wakes the app. Wait briefly before and after playback setup to avoid
-    // racing local speaker playback when route transfer is still in flight.
     let switched = await NotificationCenter.default.waitUntil(
         { hasExternalOutputRoute(session.currentRoute.outputs) },
         after: AVAudioSession.routeChangeNotification,
         timeout: .nanoseconds(Int64(timeoutNanoseconds))
     )
-    if switched {
-        let route = session.currentRoute.outputs
-            .map { "\($0.portType.rawValue):\($0.portName)" }
-            .joined(separator: ",")
-        AppLogger.info("SIRI_APP: [origin=\(origin)][phase=\(phase)] Route switched to external: \(route)")
-        return true
-    }
-
     let route = session.currentRoute.outputs
         .map { "\($0.portType.rawValue):\($0.portName)" }
         .joined(separator: ",")
-    AppLogger.info("SIRI_APP: [origin=\(origin)][phase=\(phase)] Route remained local after wait: \(route)")
-    return false
+    if switched {
+        AppLogger.info("SIRI_APP: [origin=\(origin)][phase=postExecute] Route switched to external: \(route)")
+    } else {
+        AppLogger.info("SIRI_APP: [origin=\(origin)][phase=postExecute] Route remained local after wait: \(route)")
+    }
+    return switched
 }
 
 private func hasExternalOutputRoute(_ outputs: [AVAudioSessionPortDescription]) -> Bool {
