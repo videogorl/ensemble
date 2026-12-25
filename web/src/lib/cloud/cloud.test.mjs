@@ -19,6 +19,7 @@ registerHooks({
 
 const { SettingsSync, names } = await import('./settings.ts')
 const { PlaylistSync } = await import('./playlists.ts')
+const { accountCache } = await import('./cache.ts')
 
 const record = (name, payload, tag, additional = {}) => ({
   recordName: name, recordType: 'SyncedSetting', recordChangeTag: tag,
@@ -95,14 +96,14 @@ test('a write conflict looks up the latest tag and passes both values to the mer
     return { value: { payload: JSON.stringify(entries), modifiedAt: 100 }, write: true }
   })
   const client = new SettingsSync(database, cached, resolve, confirm, noop)
-  cached.pending[names.flags] = local
+  cached.pending.edit = { name: names.flags, value: local }
   await client.flush()
   assert.deepEqual(updates.map(update => update.recordChangeTag), ['first', 'second'])
   assert.deepEqual(JSON.parse(calls[1].server.payload), [serverOnly])
   assert.equal(calls[1].local, local)
   assert.deepEqual(JSON.parse(updates[1].fields.payload.value), [JSON.parse(local.payload)[0], serverOnly])
   assert.deepEqual(Object.keys(updates[1].fields).sort(), ['modifiedAt', 'payload'])
-  assert.equal(cached.pending[names.flags], undefined)
+  assert.deepEqual(cached.pending, {})
 })
 
 test('an in-flight edit cannot write after account confirmation changes', async () => {
@@ -120,9 +121,9 @@ test('an in-flight edit cannot write after account confirmation changes', async 
     changes.map(({ local }) => ({ value: local, write: true })), async () => {
     if (active !== 'first') throw new Error('Account changed')
   }, noop)
-  cached.pending[names.accent] = { payload: 'blue', modifiedAt: 100 }
+  cached.pending.edit = { name: names.accent, value: { payload: 'blue', modifiedAt: 100 } }
   await assert.rejects(client.flush(), /Account changed|waiting to sync/)
-  assert.equal(cached.pending[names.accent].payload, 'blue')
+  assert.equal(cached.pending.edit.value.payload, 'blue')
   assert.deepEqual(otherAccount, settingsCache())
 })
 
@@ -278,4 +279,64 @@ test('retrying a partially saved add reuses the IDs from the batch with a lost r
   await reopened.add(playlist.id, tracks, () => assert.fail('Retry should use the saved operation'))
   assert.equal(stored.size, 202)
   assert.deepEqual(batches.map(batch => batch.length), [100, 100, 2])
+})
+
+function sharedBrowserStorage() {
+  const stores = { accounts: new Map(), pending: new Map() }
+  const answer = result => {
+    const request = { result }
+    queueMicrotask(() => request.onsuccess?.())
+    return request
+  }
+  const objectStore = name => ({
+    get: key => answer(structuredClone(stores[name].get(JSON.stringify(key)))),
+    getAll: ({ account }) => answer([...stores[name].values()].filter(row => row.account === account).map(row => structuredClone(row))),
+    put: (value, key = [value.account, value.kind, value.id]) => stores[name].set(JSON.stringify(key), structuredClone(value)),
+    delete: key => stores[name].delete(JSON.stringify(key)),
+  })
+  const transaction = () => {
+    const active = { objectStore }
+    setImmediate(() => active.oncomplete?.())
+    return active
+  }
+  return {
+    indexedDB: { open: () => answer({ transaction }) },
+    IDBKeyRange: { bound: ([account]) => ({ account }) },
+  }
+}
+
+test('a tab saving its older snapshot keeps pending edits and retries another tab stored', async t => {
+  for (const [key, value] of Object.entries(sharedBrowserStorage())) {
+    Object.defineProperty(globalThis, key, { value, configurable: true })
+    t.after(() => { delete globalThis[key] })
+  }
+  const resolve = async changes => changes.map(({ local, server }) => ({
+    value: { payload: [server?.payload, local?.payload].filter(Boolean).join('+') },
+  }))
+  const openTab = async () => {
+    const tab = await accountCache().open('account')
+    return { ...tab, settings: new SettingsSync({}, tab.value.settings, resolve, confirm, tab.save) }
+  }
+  const first = await openTab()
+  const second = await openTab()
+  const retry = { records: [], saved: ['song'], uncertain: [] }
+  first.value.additions.selection = retry
+  await first.settings.addEdit({ [names.hidden]: { payload: 'first' } })
+  await second.settings.addEdit({ [names.hidden]: { payload: 'second' } })
+  second.value.settings.values[names.accent] = { payload: 'blue' }
+  await second.save()
+
+  const reopened = await openTab()
+  const payloads = Object.values(reopened.value.settings.pending).map(edit => edit.value.payload)
+  assert.deepEqual(payloads.sort(), ['first', 'second'])
+  assert.deepEqual(reopened.value.additions, { selection: retry })
+  assert.equal(reopened.value.settings.values[names.accent].payload, 'blue')
+
+  await second.adoptPending()
+  assert.equal(Object.keys(second.value.settings.pending).length, 2)
+  second.value.settings.pending = {}
+  await second.save()
+  await first.adoptPending()
+  assert.deepEqual(first.value.settings.pending, {})
+  assert.deepEqual(first.value.additions, { selection: retry })
 })
