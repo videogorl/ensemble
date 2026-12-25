@@ -28,6 +28,7 @@ final class SiriMatchingTests: XCTestCase {
         XCTAssertNotEqual(SiriPhraseNormalizer.basic("宇多田ヒカル"), SiriPhraseNormalizer.basic("坂本龍一"))
         XCTAssertEqual(SiriPhraseNormalizer.basic("Beyoncé & Don’t"), "beyonce and dont")
         XCTAssertEqual(SiriPhraseNormalizer.basic("Bjørk"), "bj rk")
+        XCTAssertEqual(SiriPhraseNormalizer.basic("µ-Ziq"), "ziq")
     }
 
     func testQueryVariantsIncludeShortestMediaTitleFormFirst() {

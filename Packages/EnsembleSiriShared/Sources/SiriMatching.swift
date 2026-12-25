@@ -8,6 +8,10 @@ public enum SiriSharedConstants {
 
 /// Normalizes spoken Siri phrases and indexed media titles into comparable strings.
 public enum SiriPhraseNormalizer {
+    private static let nonLatinText = try? NSRegularExpression(
+        pattern: #"[\p{L}\p{M}\p{N}&&[^\p{sc=Latin}\p{sc=Common}\p{sc=Inherited}]]"#
+    )
+
     public static let appNameSuffixes = [" ensemble music", " ensemble"]
     public static let trailingConnectorWords: Set<String> = ["on", "in", "using", "with"]
     public static let leadingMediaTypePrefixes = [
@@ -35,9 +39,9 @@ public enum SiriPhraseNormalizer {
             .replacingOccurrences(of: "['\u{2018}\u{2019}\u{02BC}`]", with: "", options: .regularExpression)
             .replacingOccurrences(of: "&", with: " and ")
         let includesNonLatinText =
-            folded.range(
-                of: #"[\p{L}\p{M}\p{N}&&[^\p{sc=Latin}\p{sc=Common}\p{sc=Inherited}]]"#,
-                options: .regularExpression
+            nonLatinText?.firstMatch(
+                in: raw,
+                range: NSRange(raw.startIndex..., in: raw)
             ) != nil
         let separators = includesNonLatinText ? #"[^\p{L}\p{M}\p{N} ]"# : "[^a-zA-Z0-9 ]"
         return
