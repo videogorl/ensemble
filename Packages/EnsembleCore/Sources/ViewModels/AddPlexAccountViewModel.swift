@@ -7,7 +7,6 @@ public enum AddAccountState: Equatable {
     case ready
     case authenticating(code: String, linkURL: URL)
     case selectingServer
-    case selectingLibraries
     case complete
 }
 
@@ -16,10 +15,7 @@ public enum AddAccountState: Equatable {
 public final class AddPlexAccountViewModel {
     public private(set) var state: AddAccountState = .ready
     public private(set) var servers: [Server] = []
-    public private(set) var selectedServer: Server?
-    public private(set) var libraries: [Library] = []
     public private(set) var serverLibraryErrors: [String: String] = [:]
-    public var selectedLibraryKeys: Set<String> = []
     public var selectedLibraryCompositeKeys: Set<String> = []
     public private(set) var error: String?
     public private(set) var isLoading = false
@@ -121,49 +117,12 @@ public final class AddPlexAccountViewModel {
 
     // MARK: - Library Selection
 
-    public func loadLibraries() async {
-        guard let server = selectedServer else { return }
-        await loadLibraries(for: server.id)
-    }
-
-    public func loadLibraries(for serverId: String) async {
-        isLoading = true
-        error = nil
-
-        if let server = discoveredServers.first(where: { $0.id == serverId }) {
-            libraries = server.libraries.map {
-                Library(id: $0.key, key: $0.key, title: $0.title, type: "music")
-            }
-            selectedLibraryKeys = Set(
-                server.libraries
-                    .filter { selectedLibraryCompositeKeys.contains(Self.selectionKey(serverId: server.id, libraryKey: $0.key)) }
-                    .map(\.key)
-            )
-        } else {
-            libraries = []
-            selectedLibraryKeys = []
-        }
-
-        isLoading = false
-    }
-
-    public func toggleLibrary(_ library: Library) {
-        guard let selectedServer else { return }
-        toggleLibrary(for: selectedServer.id, library: library)
-    }
-
     public func toggleLibrary(for serverId: String, library: Library) {
         let compositeKey = Self.selectionKey(serverId: serverId, libraryKey: library.key)
         if selectedLibraryCompositeKeys.contains(compositeKey) {
             selectedLibraryCompositeKeys.remove(compositeKey)
-            if selectedServer?.id == serverId {
-                selectedLibraryKeys.remove(library.key)
-            }
         } else {
             selectedLibraryCompositeKeys.insert(compositeKey)
-            if selectedServer?.id == serverId {
-                selectedLibraryKeys.insert(library.key)
-            }
         }
     }
 
@@ -291,23 +250,6 @@ public final class AddPlexAccountViewModel {
         pollTask?.cancel()
         pollTask = nil
         state = .ready
-    }
-
-    public func reset() {
-        pollTask?.cancel()
-        pollTask = nil
-        state = .ready
-        servers = []
-        selectedServer = nil
-        libraries = []
-        selectedLibraryKeys = []
-        selectedLibraryCompositeKeys = []
-        serverLibraryErrors = [:]
-        error = nil
-        isLoading = false
-        authToken = nil
-        discoveredServers = []
-        discoveredIdentity = nil
     }
 
     internal func applyDiscoveryForTesting(

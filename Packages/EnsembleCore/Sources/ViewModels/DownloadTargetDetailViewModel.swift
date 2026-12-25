@@ -21,7 +21,6 @@ public struct TrackDownloadRow: Identifiable {
     /// Album ratingKey for local artwork cache lookup
     public let albumRatingKey: String?
     public let status: CDDownload.Status
-    public let progress: Float
     public let fileSize: Int64
     public let errorMessage: String?
     /// Quality string stored on the completed download (e.g. "original", "high", "medium", "low")
@@ -318,7 +317,6 @@ public final class DownloadTargetDetailViewModel {
                     fallbackThumbPath: cdTrack?.album?.thumbPath,
                     albumRatingKey: cdTrack?.album?.ratingKey,
                     status: status,
-                    progress: download?.progress ?? 0,
                     fileSize: download?.fileSize ?? 0,
                     errorMessage: download?.error,
                     downloadedQuality: download?.installedQuality,

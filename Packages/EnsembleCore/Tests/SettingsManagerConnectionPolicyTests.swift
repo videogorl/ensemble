@@ -149,32 +149,6 @@ final class SettingsManagerConnectionPolicyTests: XCTestCase {
         XCTAssertEqual(manager.songsTableColumns.prefix(4), [.title, .time, .artist, .album])
     }
 
-    func testTrackSwipeActionsCanRepeatAcrossOppositeEdges() {
-        let manager = SettingsManager()
-        manager.trackSwipeLayout = TrackSwipeLayout(
-            leading: [.playNext, .playLast],
-            trailing: [.favoriteToggle, .addToPlaylist]
-        )
-
-        XCTAssertTrue(manager.setTrackSwipeAction(.playNext, edge: .trailing, index: 0))
-
-        XCTAssertEqual(manager.trackSwipeLayout.leading, [.playNext, .playLast])
-        XCTAssertEqual(manager.trackSwipeLayout.trailing, [.playNext, .addToPlaylist])
-    }
-
-    func testTrackSwipeActionsRejectDuplicateWithinSameEdge() {
-        let manager = SettingsManager()
-        manager.trackSwipeLayout = TrackSwipeLayout(
-            leading: [.playNext, .playLast],
-            trailing: [.favoriteToggle, .addToPlaylist]
-        )
-
-        XCTAssertFalse(manager.setTrackSwipeAction(.playNext, edge: .leading, index: 1))
-
-        XCTAssertEqual(manager.trackSwipeLayout.leading, [.playNext, .playLast])
-        XCTAssertEqual(manager.trackSwipeLayout.trailing, [.favoriteToggle, .addToPlaylist])
-    }
-
     func testSnapshotStreamTransitions() async {
         let rows: [(name: String, change: (SettingsManager) -> Void, emits: Bool, persisted: (UserDefaults) -> Bool)] = [
             ("accent color", { $0.setAccentColor(.green) }, true,

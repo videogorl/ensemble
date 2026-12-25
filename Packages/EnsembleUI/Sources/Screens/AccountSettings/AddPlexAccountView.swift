@@ -182,9 +182,6 @@ public struct AddPlexAccountView: View {
         case .selectingServer:
             serverLibrarySelectionView
 
-        case .selectingLibraries:
-            serverLibrarySelectionView
-
         case .complete:
             ProgressView()
         }

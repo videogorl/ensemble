@@ -12,8 +12,6 @@ public final class MusicSourceAccountDetailViewModel {
         public let id: String
         public let serverName: String
         public let serverPlatform: String?
-        public let capabilities: PlexServerCapabilities?
-        public let hasPlexPass: Bool
         public let plexPassSupport: PlexFeatureSupport
         public let lyricsSupport: PlexFeatureSupport
         public let radioSupport: PlexFeatureSupport
@@ -23,21 +21,17 @@ public final class MusicSourceAccountDetailViewModel {
             id: String,
             serverName: String,
             serverPlatform: String?,
-            capabilities: PlexServerCapabilities? = nil,
-            hasPlexPass: Bool = false,
-            plexPassSupport: PlexFeatureSupport? = nil,
-            lyricsSupport: PlexFeatureSupport? = nil,
-            radioSupport: PlexFeatureSupport? = nil,
+            plexPassSupport: PlexFeatureSupport,
+            lyricsSupport: PlexFeatureSupport,
+            radioSupport: PlexFeatureSupport,
             libraries: [LibraryRow]
         ) {
             self.id = id
             self.serverName = serverName
             self.serverPlatform = serverPlatform
-            self.capabilities = capabilities
-            self.plexPassSupport = plexPassSupport ?? (hasPlexPass ? .supported : capabilities?.plexPassSupport ?? .unknown)
-            self.lyricsSupport = lyricsSupport ?? capabilities?.lyricsSupport ?? .unknown
-            self.radioSupport = radioSupport ?? capabilities?.radioSupport ?? .unknown
-            self.hasPlexPass = self.plexPassSupport.isSupported
+            self.plexPassSupport = plexPassSupport
+            self.lyricsSupport = lyricsSupport
+            self.radioSupport = radioSupport
             self.libraries = libraries
         }
     }
@@ -527,7 +521,6 @@ public final class MusicSourceAccountDetailViewModel {
                 id: server.id,
                 serverName: server.name,
                 serverPlatform: server.platform,
-                capabilities: server.capabilities,
                 plexPassSupport: serverPlexPassSupport,
                 lyricsSupport: server.capabilities?.lyricsSupport ?? .unknown,
                 radioSupport: server.capabilities?.radioSupport ?? .unknown,

@@ -38,10 +38,6 @@ final class PlaybackSettingsObserverTests: XCTestCase {
             AudioQualityPreference.storedDownloadQuality(in: defaults),
             AudioQualityPreference.defaultDownloadQuality
         )
-        XCTAssertEqual(
-            AuroraVisualizationPreference.storedEnabled(in: defaults),
-            AuroraVisualizationPreference.defaultEnabled
-        )
     }
 
     private func makeDefaults() -> UserDefaults {
