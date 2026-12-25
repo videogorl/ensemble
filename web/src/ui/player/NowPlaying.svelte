@@ -32,11 +32,14 @@
   const playing = $derived(playback.status === 'playing' || playback.status === 'loading')
   const favorite = $derived(app.isFavorite(track))
   const backdrop = $derived(track.artwork && app.artworkURL(track.artwork, 120))
+  let dialog = $state<HTMLElement>()
   let closeButton = $state<HTMLElement>()
 
   $effect(() => {
     const opener = document.activeElement
-    closeButton?.focus({ preventScroll: true })
+    const openedByKeyboard = opener?.matches(':focus-visible')
+    const target = openedByKeyboard ? closeButton : dialog
+    target?.focus({ preventScroll: true })
     return () => {
       if (opener instanceof HTMLElement) requestAnimationFrame(() => opener.focus({ preventScroll: true }))
     }
@@ -47,7 +50,14 @@
     app.overlays.openMenu(event, track.title, app.trackMenu(track, { play: () => player.toggle() }))
 </script>
 
-<div class={['now-playing', { 'with-drawer': drawer.open }]} role="dialog" aria-modal="true" aria-label="Now Playing">
+<div
+  class={['now-playing', { 'with-drawer': drawer.open }]}
+  role="dialog"
+  aria-modal="true"
+  aria-label="Now Playing"
+  tabindex="-1"
+  bind:this={dialog}
+>
   {#key backdrop}
     <div class="backdrop" transition:fade={{ duration: 600 }}>
       {#if backdrop}<img src={backdrop} alt="" />{/if}
@@ -163,7 +173,7 @@
     --popover: #3a3a3e;
     --collection-inset: 60px 24px;
     --margin: clamp(28px, 8.5vw, 72px);
-    --pane: clamp(340px, 40vw, 600px);
+    --pane: clamp(340px, 44vw, 616px);
     --column: min(100%, 520px);
     position: fixed;
     z-index: 40;
@@ -176,6 +186,10 @@
     background: #1c1c1e;
     color: var(--ink);
     color-scheme: dark;
+  }
+
+  .now-playing:focus {
+    outline: none;
   }
 
   .backdrop {
@@ -455,6 +469,12 @@
       padding: 16px;
       border-radius: 20px;
       background: #ffffff12;
+    }
+  }
+
+  @media (min-width: 768px) and (min-height: 521px) {
+    .art {
+      transform-origin: bottom;
     }
   }
 
