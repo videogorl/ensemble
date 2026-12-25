@@ -16,10 +16,6 @@ public enum EnsembleLogRedactor {
     ]
 
     public static func redactSensitiveValues(in message: String) -> String {
-        guard mayContainRedactableContent(message) else {
-            return message
-        }
-
         var redacted = message
         if mayContainURL(in: redacted) {
             redacted = redactURLLiterals(in: redacted)
@@ -36,13 +32,6 @@ public enum EnsembleLogRedactor {
             }
         }
         return redacted
-    }
-
-    private static func mayContainRedactableContent(_ message: String) -> Bool {
-        mayContainURL(in: message) ||
-            mayContainPath(in: message) ||
-            mayContainHost(in: message) ||
-            mayContainSensitiveName(in: message)
     }
 
     private static func mayContainURL(in message: String) -> Bool {

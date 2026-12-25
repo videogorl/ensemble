@@ -222,8 +222,6 @@ public final class CoreDataStack: @unchecked Sendable {
     }
 
     /// Reject stale compiled model bundles before Core Data boots.
-    /// `CDHomeFeedSnapshot` is the current cache/freshness canary. Checking it here
-    /// prevents SwiftPM from silently loading a stale compiled model after schema changes.
     private static func isCurrentModel(_ model: NSManagedObjectModel) -> Bool {
         guard let trackEntity = model.entitiesByName["CDTrack"] else {
             return false

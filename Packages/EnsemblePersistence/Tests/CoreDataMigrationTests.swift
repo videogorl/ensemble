@@ -6,19 +6,8 @@ final class CoreDataMigrationTests: XCTestCase {
     /// A model-11 store holding the duplicate rows the old concurrent writer produced
     /// must load under model 12's uniqueness constraint, then collapse to one row per position.
     func testEnsemble11StoreWithDuplicateMembershipsMigratesAndBackfills() async throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ensemble-v11-v12-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let storeURL = directory.appendingPathComponent("Ensemble.sqlite")
-        let modelDirectory = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Sources/CoreData/Compiled/SwiftPMEnsemble.momd", isDirectory: true)
-        let version11 = try XCTUnwrap(NSManagedObjectModel(
-            contentsOf: modelDirectory.appendingPathComponent("Ensemble 11.mom")
-        ))
+        let storeURL = try makeStoreURL(named: "Ensemble.sqlite")
+        let version11 = try model(version: 11)
 
         let legacyContainer = try await loadContainer(model: version11, storeURL: storeURL)
         let legacyContext = legacyContainer.viewContext
@@ -89,18 +78,9 @@ final class CoreDataMigrationTests: XCTestCase {
     /// A pass that fails midway must leave a store the next launch can finish, with every
     /// membership still present.
     func testBackfillFailureMidwayIsFinishedByTheNextRun() async throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ensemble-backfill-retry-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let storeURL = directory.appendingPathComponent("Ensemble.sqlite")
-        let modelDirectory = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Sources/CoreData/Compiled/SwiftPMEnsemble.momd", isDirectory: true)
-        let version11 = try XCTUnwrap(NSManagedObjectModel(contentsOf: modelDirectory.appendingPathComponent("Ensemble 11.mom")))
-        let version12 = try XCTUnwrap(NSManagedObjectModel(contentsOf: modelDirectory.appendingPathComponent("Ensemble 12.mom")))
+        let storeURL = try makeStoreURL(named: "Ensemble.sqlite")
+        let version11 = try model(version: 11)
+        let version12 = try model(version: 12)
 
         let legacy = try await loadContainer(model: version11, storeURL: storeURL)
         for playlistKey in ["playlist-a", "playlist-b"] {
@@ -151,17 +131,8 @@ final class CoreDataMigrationTests: XCTestCase {
     /// rows at one position in different playlists merge into one (observed), so after an
     /// interrupted backfill track deletion retries the pass first and is skipped if it fails.
     func testTrackDeletionWaitsForTheMembershipBackfill() async throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ensemble-unkeyed-delete-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let storeURL = directory.appendingPathComponent("Ensemble.sqlite")
-        let modelDirectory = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Sources/CoreData/Compiled/SwiftPMEnsemble.momd", isDirectory: true)
-        let version11 = try XCTUnwrap(NSManagedObjectModel(contentsOf: modelDirectory.appendingPathComponent("Ensemble 11.mom")))
+        let storeURL = try makeStoreURL(named: "Ensemble.sqlite")
+        let version11 = try model(version: 11)
 
         let legacy = try await loadContainer(model: version11, storeURL: storeURL)
         let track = NSEntityDescription.insertNewObject(forEntityName: "CDTrack", into: legacy.viewContext)
@@ -220,22 +191,9 @@ final class CoreDataMigrationTests: XCTestCase {
     /// Model 13 only adds the listening log, so a model-12 library must migrate untouched
     /// and the new entity must start empty and accept rows.
     func testEnsemble12StoreMigratesToEnsemble13WithLibraryIntactAndEmptyListeningLog() async throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ensemble-v12-v13-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let storeURL = directory.appendingPathComponent("Legacy.sqlite")
-        let modelDirectory = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Sources/CoreData/Compiled/SwiftPMEnsemble.momd", isDirectory: true)
-        let version12 = try XCTUnwrap(NSManagedObjectModel(
-            contentsOf: modelDirectory.appendingPathComponent("Ensemble 12.mom")
-        ))
-        let version13 = try XCTUnwrap(NSManagedObjectModel(
-            contentsOf: modelDirectory.appendingPathComponent("Ensemble 13.mom")
-        ))
+        let storeURL = try makeStoreURL(named: "Legacy.sqlite")
+        let version12 = try model(version: 12)
+        let version13 = try model(version: 13)
         XCTAssertNil(version12.entitiesByName["CDListen"])
 
         let legacyContainer = try await loadContainer(model: version12, storeURL: storeURL)
@@ -267,22 +225,9 @@ final class CoreDataMigrationTests: XCTestCase {
     }
 
     func testEnsemble10StoreMigratesToEnsemble11WithCollectionRatings() async throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ensemble-v10-v11-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let storeURL = directory.appendingPathComponent("Legacy.sqlite")
-        let modelDirectory = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Sources/CoreData/Compiled/SwiftPMEnsemble.momd", isDirectory: true)
-        let version10 = try XCTUnwrap(NSManagedObjectModel(
-            contentsOf: modelDirectory.appendingPathComponent("Ensemble 10.mom")
-        ))
-        let version11 = try XCTUnwrap(NSManagedObjectModel(
-            contentsOf: modelDirectory.appendingPathComponent("Ensemble 11.mom")
-        ))
+        let storeURL = try makeStoreURL(named: "Legacy.sqlite")
+        let version10 = try model(version: 10)
+        let version11 = try model(version: 11)
 
         let legacyContainer = try await loadContainer(model: version10, storeURL: storeURL)
         let legacyContext = legacyContainer.viewContext
@@ -309,22 +254,9 @@ final class CoreDataMigrationTests: XCTestCase {
     }
 
     func testEnsemble9StoreMigratesToEnsemble10WithItemCapabilitiesUnset() async throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ensemble-v9-v10-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let storeURL = directory.appendingPathComponent("Legacy.sqlite")
-        let modelDirectory = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Sources/CoreData/Compiled/SwiftPMEnsemble.momd", isDirectory: true)
-        let version9 = try XCTUnwrap(NSManagedObjectModel(
-            contentsOf: modelDirectory.appendingPathComponent("Ensemble 9.mom")
-        ))
-        let version10 = try XCTUnwrap(NSManagedObjectModel(
-            contentsOf: modelDirectory.appendingPathComponent("Ensemble 10.mom")
-        ))
+        let storeURL = try makeStoreURL(named: "Legacy.sqlite")
+        let version9 = try model(version: 9)
+        let version10 = try model(version: 10)
 
         let legacyContainer = try await loadContainer(model: version9, storeURL: storeURL)
         let legacyContext = legacyContainer.viewContext
@@ -359,22 +291,9 @@ final class CoreDataMigrationTests: XCTestCase {
     }
 
     func testEnsemble8StoreMigratesToEnsemble9WithNormalizedFieldsUnset() async throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ensemble-v8-v9-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let storeURL = directory.appendingPathComponent("Legacy.sqlite")
-        let modelDirectory = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Sources/CoreData/Compiled/SwiftPMEnsemble.momd", isDirectory: true)
-        let version8 = try XCTUnwrap(NSManagedObjectModel(
-            contentsOf: modelDirectory.appendingPathComponent("Ensemble 8.mom")
-        ))
-        let version9 = try XCTUnwrap(NSManagedObjectModel(
-            contentsOf: modelDirectory.appendingPathComponent("Ensemble 9.mom")
-        ))
+        let storeURL = try makeStoreURL(named: "Legacy.sqlite")
+        let version8 = try model(version: 8)
+        let version9 = try model(version: 9)
 
         let legacyContainer = try await loadContainer(model: version8, storeURL: storeURL)
         let legacyContext = legacyContainer.viewContext
@@ -433,6 +352,25 @@ final class CoreDataMigrationTests: XCTestCase {
         XCTAssertNil(migratedHubItem.value(forKey: "addedAt"))
         XCTAssertNil(migratedHubItem.value(forKey: "lastViewedAt"))
         XCTAssertNil(migratedHubItem.value(forKey: "viewCount"))
+    }
+
+    private func makeStoreURL(named filename: String) throws -> URL {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try FileManager.default.removeItem(at: directory) }
+        return directory.appendingPathComponent(filename)
+    }
+
+    private func model(version: Int) throws -> NSManagedObjectModel {
+        let modelDirectory = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/CoreData/Compiled/SwiftPMEnsemble.momd", isDirectory: true)
+        return try XCTUnwrap(
+            NSManagedObjectModel(
+                contentsOf: modelDirectory.appendingPathComponent("Ensemble \(version).mom")
+            ))
     }
 
     private func loadContainer(

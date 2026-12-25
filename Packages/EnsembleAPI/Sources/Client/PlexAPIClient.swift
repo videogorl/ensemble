@@ -170,16 +170,6 @@ public struct PlexServerConnection: Sendable, Equatable {
     }
 }
 
-public struct PlexLibrarySelection: Sendable {
-    public let key: String
-    public let title: String
-
-    public init(key: String, title: String) {
-        self.key = key
-        self.title = title
-    }
-}
-
 public struct PlexMetadataFieldUpdate: Sendable, Equatable {
     public let fieldName: String
     public let value: String?
@@ -253,16 +243,11 @@ public actor PlexAPIClient {
     var lastPublishedConnectionSnapshot: PlexConnectionSnapshot?
 
     var serverConnection: PlexServerConnection
-    let selectedLibrary: PlexLibrarySelection?
     var currentServerURL: String  // The currently active server URL
     // ponytail: prepared jobs survive interruptions in this process; persist IDs if relaunch preparation is costly.
     var interruptedDownloadQueueItems: [String: (queueId: Int, itemId: Int)] = [:]
     var cachedDownloadQueueID: Int?
     var downloadQueueIDTask: Task<Int, Error>?
-    var downloadQueueItemCount = 0
-    var downloadQueueStatusPollCount = 0
-    var downloadQueueCacheHitCount = 0
-    var downloadQueueCacheMissCount = 0
     let isNetworkAvailable: @Sendable () async -> Bool
 
     private static let plexTVBaseURL = "https://plex.tv"
@@ -270,14 +255,12 @@ public actor PlexAPIClient {
     /// Initialize with a direct server connection
     /// - Parameters:
     ///   - connection: Server connection configuration
-    ///   - librarySelection: Optional library selection
     ///   - keychain: Keychain for token persistence
     ///   - isNetworkAvailable: Device-level network availability gate for server requests
     ///   - productName: Client product name for Plex headers
     ///   - productVersion: Client product version for Plex headers
     public init(
         connection: PlexServerConnection,
-        librarySelection: PlexLibrarySelection? = nil,
         keychain _: KeychainServiceProtocol = KeychainService.shared,
         userDefaults: UserDefaults = .standard,
         instanceID: UUID = UUID(),
@@ -289,7 +272,6 @@ public actor PlexAPIClient {
         urlSession: URLSession? = nil
     ) {
         self.serverConnection = connection
-        self.selectedLibrary = librarySelection
         self.currentServerURL = connection.url
         let probeConfiguration = URLSessionConfiguration.default
         probeConfiguration.timeoutIntervalForRequest = 5
@@ -334,7 +316,6 @@ public actor PlexAPIClient {
         return devices.filter { $0.isServer }
     }
 
-    /// Get user info
     public func getUserInfo(token: String) async throws -> PlexUser {
         let request = try PlexRequestBuilder(
             baseURL: Self.plexTVBaseURL,
@@ -472,7 +453,6 @@ public actor PlexAPIClient {
 
     /// Fetches raw lyrics content from a stream key path (e.g. `/library/streams/12345`)
     /// Returns the UTF-8 text content, or nil when PMS confirms the stream is absent.
-    /// Fetch lyrics content for a given stream key.
     /// Uses format=xml (matching Plexamp). Only a confirmed 404 is unavailable;
     /// transient and server errors remain retryable failures.
     public func getLyricsContent(streamKey: String) async throws -> String? {
@@ -543,7 +523,6 @@ public actor PlexAPIClient {
         var lrcLines: [String] = []
 
         for line in lines {
-            // Get the text from Span array
             var lineText = ""
             if let spans = line["Span"] as? [[String: Any]] {
                 lineText = spans.compactMap { $0["text"] as? String }.joined()
@@ -838,7 +817,6 @@ public actor PlexAPIClient {
     }
 
     func performRequest(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        // Check if the task is already cancelled before making the request
         if Task.isCancelled {
             throw CancellationError()
         }

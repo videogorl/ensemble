@@ -3,16 +3,7 @@ import Foundation
 extension PlexAPIClient {
     /// Get audio playlists
     public func getPlaylists() async throws -> [PlexPlaylist] {
-        try await getPlaylists(limit: nil)
-    }
-
-    /// Get audio playlists with an optional Plex container cap.
-    public func getPlaylists(limit: Int?) async throws -> [PlexPlaylist] {
-        var query = ["playlistType": "audio"]
-        if let limit {
-            query["X-Plex-Container-Start"] = "0"
-            query["X-Plex-Container-Size"] = String(limit)
-        }
+        let query = ["playlistType": "audio"]
         return PlexPlaylist.deduplicated(
             try await mediaContainerItems(path: "/playlists", query: query)
         )
@@ -40,13 +31,8 @@ extension PlexAPIClient {
 
     /// Get playlist tracks
     public func getPlaylistTracks(playlistKey: String) async throws -> [PlexTrack] {
-        EnsembleLogger.debug("🎵 PlexAPIClient.getPlaylistTracks() called")
-        EnsembleLogger.debug("  - Playlist key: \(playlistKey)")
-        EnsembleLogger.debug("🔄 Fetching playlist items from /playlists/\(playlistKey)/items...")
 
         let data = try await serverRequest(path: "/playlists/\(playlistKey)/items")
-        EnsembleLogger.debug("✅ Got response data (\(data.count) bytes)")
-        EnsembleLogger.debug("🔄 Decoding playlist tracks...")
 
         let container = try JSONDecoder().decode(
             PlexMediaContainer<PlexTrack>.self,

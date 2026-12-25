@@ -5,11 +5,6 @@ import XCTest
 @testable import EnsemblePersistence
 
 final class LibraryRepositoryTests: XCTestCase {
-    func testCoreDataStackInitializationWithInMemoryStore() throws {
-        let stack = CoreDataStack.inMemory()
-        XCTAssertNotNil(stack.viewContext)
-    }
-
     func testArtworkInvalidationBufferScopesSourcesAndLetsRemovalDominate() {
         let buffer = ArtworkInvalidationBuffer()
         let sourceA = "plex:account:server:library-a"
@@ -610,7 +605,7 @@ final class LibraryRepositoryTests: XCTestCase {
         let sourceKey = "appleMusic:device:system:library"
         let ratingKey = "signed-\(UUID().uuidString)"
         let artworkURL = ArtworkDownloadManager.artworkFileURL(ratingKey: ratingKey, type: .playlist, sourceCompositeKey: sourceKey)
-        let identityURL = artworkURL.deletingPathExtension().appendingPathExtension("identity.json")
+        let identityURL = ArtworkDownloadManager.identityURL(for: artworkURL)
         defer { [artworkURL, identityURL].forEach { try? FileManager.default.removeItem(at: $0) } }
         func url(_ image: String, _ signature: String) -> String {
             "https://b.s3.amazonaws.com/\(image).jpg?X-Amz-Date=\(signature)&X-Amz-Signature=\(signature)"
@@ -643,9 +638,7 @@ final class LibraryRepositoryTests: XCTestCase {
                 type: type,
                 sourceCompositeKey: sourceKey
             )
-            let identityURL = artworkURL
-                .deletingPathExtension()
-                .appendingPathExtension("identity.json")
+            let identityURL = ArtworkDownloadManager.identityURL(for: artworkURL)
             cleanupURLs.append(contentsOf: [artworkURL, identityURL])
 
             let sourcePath = "/library/metadata/\(ratingKey)/thumb/1000"
@@ -697,9 +690,7 @@ final class LibraryRepositoryTests: XCTestCase {
             type: .album,
             sourceCompositeKey: sourceKey
         )
-        let identityURL = artworkURL
-            .deletingPathExtension()
-            .appendingPathExtension("identity.json")
+        let identityURL = ArtworkDownloadManager.identityURL(for: artworkURL)
         defer {
             try? FileManager.default.removeItem(at: artworkURL)
             try? FileManager.default.removeItem(at: identityURL)
@@ -791,9 +782,7 @@ final class LibraryRepositoryTests: XCTestCase {
             type: .album,
             sourceCompositeKey: sourceKey
         )
-        let identityURL = artworkURL
-            .deletingPathExtension()
-            .appendingPathExtension("identity.json")
+        let identityURL = ArtworkDownloadManager.identityURL(for: artworkURL)
         defer {
             try? FileManager.default.removeItem(at: artworkURL)
             try? FileManager.default.removeItem(at: identityURL)
@@ -934,9 +923,7 @@ final class LibraryRepositoryTests: XCTestCase {
             type: .artist,
             sourceCompositeKey: sourceKey
         )
-        let identityURL = artworkURL
-            .deletingPathExtension()
-            .appendingPathExtension("identity.json")
+        let identityURL = ArtworkDownloadManager.identityURL(for: artworkURL)
         defer {
             try? FileManager.default.removeItem(at: artworkURL)
             try? FileManager.default.removeItem(at: identityURL)

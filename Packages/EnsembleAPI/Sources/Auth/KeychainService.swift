@@ -11,12 +11,6 @@ public protocol KeychainServiceProtocol: Sendable {
     func getSynchronizable(_ key: String) throws -> String?
 }
 
-/// Default no-op implementations for sync methods (mocks don't need them)
-public extension KeychainServiceProtocol {
-    func saveSynchronizable(_ value: String, forKey key: String) throws {}
-    func getSynchronizable(_ key: String) throws -> String? { nil }
-}
-
 public final class KeychainService: KeychainServiceProtocol, Sendable {
     private let keychain: Keychain
     /// Synchronizable keychain for iCloud Keychain sync (account credentials)
@@ -66,12 +60,10 @@ public final class KeychainService: KeychainServiceProtocol, Sendable {
         try deviceKeychain.get(key)
     }
 
-    /// Save a value to the synchronizable (iCloud Keychain) store
     public func saveSynchronizable(_ value: String, forKey key: String) throws {
         try syncKeychain.set(value, key: key)
     }
 
-    /// Read a value from the synchronizable (iCloud Keychain) store
     public func getSynchronizable(_ key: String) throws -> String? {
         try syncKeychain.get(key)
     }
@@ -86,6 +78,4 @@ public enum KeychainKey {
 
     // Syncable account credentials (JSON blob, iCloud Keychain)
     public static let plexAccountsSync = "plex_accounts_sync"
-
-    // Shared client identifier
 }

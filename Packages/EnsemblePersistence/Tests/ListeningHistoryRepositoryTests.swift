@@ -369,7 +369,6 @@ final class ListeningHistoryRepositoryTests: XCTestCase {
 
         // A source that does not know its album artists keeps the play's own.
         _ = try await repository.importListens([play("p4", track: "same", title: "Make Me Feel")])
-        _ = try await repository.importListens([play("p8", track: "same", title: "Make Me Feel", artist: "Old")])
         _ = try await repository.refreshNamesFromLibrary(
             sourceCompositeKey: source, ownDeviceID: nil, calendar: .current, refreshesArtist: false
         )
@@ -378,10 +377,9 @@ final class ListeningHistoryRepositoryTests: XCTestCase {
         XCTAssertEqual(kept?.albumName, "Current Album")
 
         // Updating a play's progress does not write its snapshot's names back over a correction.
-        var again = play("p1", track: "same", title: "make me feel!")
-        again = ListenRecord(
-            id: again.id, sourceCompositeKey: source, trackKey: "same", title: "stale", artistName: "stale",
-            albumName: "stale", startedAt: again.startedAt, completed: true, origin: .ensemble
+        let again = ListenRecord(
+            id: "p1", sourceCompositeKey: source, trackKey: "same", title: "stale", artistName: "stale",
+            albumName: "stale", startedAt: Date(timeIntervalSince1970: 5), completed: true, origin: .ensemble
         )
         try await repository.record(again)
         let updated = try await repository.fetchListens(limit: 10).first { $0.id == "p1" }

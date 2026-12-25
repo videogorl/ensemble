@@ -77,7 +77,7 @@ Keep runners read-only against source files. They may create artifacts under the
 - Keep data-dependent coverage honest: if there are no playlists, pins, downloads, lyrics, queue items, or search results, record the blocker instead of inventing coverage.
 - When two providers are available, test each alone before testing merged views. Record the source identity of every representative item and verify provider-specific unavailable actions are visibly disabled with a reason instead of omitted or allowed to fail late.
 - Use a physical iPhone/iPad for MusicKit authorization, DRM playback, AirPlay, Siri, background system-player transitions, and remote Apple library mutations. A simulator pass can verify cached UI but cannot close those journeys.
-- Compare observed behavior against the expected behavior (code, tests, `PRODUCT.md`, `ON_DECK.md`). Record contradictions as policy discrepancies and record missing policy coverage when a behavior is important but not covered by a policy.
+- Compare observed behavior against the expected behavior (code, tests, `PRODUCT.md`, `ON_DECK.md`). Record discrepancies and gaps on the relevant finding.
 
 ## Issue Loop
 
@@ -85,9 +85,9 @@ Every suspected issue gets a short closed loop before it becomes a finding:
 1. Reproduce it once from a clean nearby state.
 2. Capture screenshot/accessibility/log evidence.
 3. Inspect the likely owning source files with `rg` and focused reads.
-4. Compare the observed behavior against the expected behavior (code, tests, `PRODUCT.md`, `ON_DECK.md`). If no relevant policy exists, record the missing policy gap.
+4. Compare the observed behavior against the expected behavior (code, tests, `PRODUCT.md`, `ON_DECK.md`). Record any gap in the expected behavior.
 5. Classify severity and confidence.
-6. Write an agent-readable JSON finding with suspected files, policy status, root-cause hypothesis, patch strategy, and verification commands.
+6. Write an agent-readable JSON finding with suspected files, expected-behavior status, root-cause hypothesis, patch strategy, and verification commands.
 
 Use [fix-report-template.md](references/fix-report-template.md) for both `fix-report.json` and the optional Markdown companion. If the issue cannot be reproduced, record it under `needs_recheck` instead of promoted `findings`.
 
@@ -113,7 +113,7 @@ Minimum final handoff:
 - artifact root,
 - completed surfaces,
 - blocked surfaces with exact reason,
-- policy discrepancies or missing policy coverage,
+- expected-behavior discrepancies or gaps on each finding,
 - visual defects or regressions with screenshot/log paths,
 - `fix-report.json` path with per-issue reproduction steps and suspected code owners,
 - risky actions intentionally not completed.

@@ -3,10 +3,8 @@ import Foundation
 public enum PlexAuthError: Error, LocalizedError {
     case pinRequestFailed
     case pinExpired
-    case pinNotAuthorized
     case invalidResponse
     case networkError(Error)
-    case tokenNotFound
 
     public var errorDescription: String? {
         switch self {
@@ -14,14 +12,10 @@ public enum PlexAuthError: Error, LocalizedError {
             return "Failed to request PIN from Plex"
         case .pinExpired:
             return "PIN has expired. Please try again."
-        case .pinNotAuthorized:
-            return "PIN was not authorized"
         case .invalidResponse:
             return "Invalid response from Plex"
         case .networkError(let error):
             return "Network error: \(error.localizedDescription)"
-        case .tokenNotFound:
-            return "No authentication token found"
         }
     }
 }

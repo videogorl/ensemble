@@ -90,35 +90,6 @@ public enum SiriMediaIndexResolver {
         index?.items.filter { $0.kind == kind } ?? []
     }
 
-    public static func findItems(
-        in index: SiriMediaIndex?,
-        kind: SiriMediaKind,
-        matching rawQuery: String,
-        limit: Int = 10,
-        minimumScore: Double = defaultMinimumMatchScore
-    ) -> [SiriMediaIndexItem] {
-        let ranked = rankCandidates(
-            for: rawQuery,
-            requestedKinds: [kind],
-            index: index,
-            minimumScore: minimumScore
-        )
-        return Array(deduplicateEquivalentItems(ranked.map(\.item)).prefix(limit))
-    }
-
-    public static func rankPlaylistCandidates(
-        for rawQuery: String,
-        index: SiriMediaIndex?,
-        minimumScore: Double = 0
-    ) -> [RankedItem] {
-        rankCandidates(
-            for: rawQuery,
-            requestedKinds: [.playlist],
-            index: index,
-            minimumScore: minimumScore
-        )
-    }
-
     public static func rankCandidates(
         for rawQuery: String,
         requestedKinds: Set<SiriMediaKind>?,
@@ -169,19 +140,6 @@ public enum SiriMediaIndexResolver {
                 return RankedItem(item: item, score: score)
             }
             .sorted(by: rankSort)
-    }
-
-    public static func sourceMatches(
-        requestSource: String?,
-        candidateSource: String?
-    ) -> Bool {
-        guard let requestSource else { return true }
-        guard let candidateSource else { return false }
-        if candidateSource == requestSource { return true }
-        if requestSource.split(separator: ":").count == 3 {
-            return candidateSource.hasPrefix("\(requestSource):")
-        }
-        return false
     }
 
     public static func kindInferred(from rawQuery: String) -> SiriMediaKind? {

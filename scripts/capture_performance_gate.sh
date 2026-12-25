@@ -245,16 +245,6 @@ write_symbol_manifest() {
   local symbols_dir="$OUTPUT_DIR/symbols"
   mkdir -p "$symbols_dir"
 
-  {
-    echo "workspace=$WORKSPACE"
-    echo "scheme=$SCHEME"
-    echo "configuration=$CONFIGURATION"
-    echo "destination=$DESTINATION"
-    echo "app_path=${app_path:-unavailable}"
-    echo "dsym_path=${dsym_path:-unavailable}"
-    echo "git_sha=$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || echo unavailable)"
-    echo "xcode=$(xcodebuild -version 2>/dev/null | tr '\n' ';' || echo unavailable)"
-  } >"$symbols_dir/build-metadata.txt"
 
   if [[ -n "$app_path" && -d "$app_path" ]]; then
     local executable="$app_path/$APP_NAME"
@@ -437,7 +427,6 @@ row_counts = {}
 thermal_states = []
 swiftui_hotspots = {}
 top_symbol_hits = Counter()
-memory_tables = {}
 
 hotspot_patterns = [
     "RootView",
@@ -446,10 +435,8 @@ hotspot_patterns = [
     "MiniPlayer",
     "MiniPlayerVerticalSwipeModifier",
     "GeometryReader&lt;ModifiedContent&gt;.Child",
-    "GeometryReader<ModifiedContent>.Child",
     "MergedEnvironment",
     "ChildEnvironment&lt;( NowPlayingViewModel) -&gt; Void&gt;",
-    "ChildEnvironment<( NowPlayingViewModel) -> Void>",
 ]
 
 symbol_patterns = [
@@ -481,8 +468,6 @@ for xml_path in sorted(export_path.glob("*.xml")):
     if xml_path.stem == "device-thermal-state-intervals":
         thermal_states.extend(re.findall(r'<thermal-state[^>]*fmt="([^"]+)"', text))
 
-    if "memory" in xml_path.stem.lower() or "allocation" in xml_path.stem.lower():
-        memory_tables[xml_path.stem] = row_counts[xml_path.stem]
 
     if xml_path.stem.startswith("swiftui") or xml_path.stem == "SwiftUIFilteredUpdates":
         for pattern in hotspot_patterns:
@@ -502,7 +487,6 @@ result = {
     "processSamples": samples,
     "rowCounts": row_counts,
     "thermalStates": sorted(set(thermal_states)),
-    "memoryTables": memory_tables,
     "swiftUIHotspots": dict(sorted(swiftui_hotspots.items())),
     "topAppSymbolMentions": [
         {"symbol": symbol, "mentions": count}
@@ -729,8 +713,8 @@ build_app
 APP_PATH="$(find_built_app)"
 DSYM_PATH="$(find_built_dsym)"
 write_symbol_manifest "$APP_PATH" "$DSYM_PATH"
-install_app_if_requested "$APP_PATH"
 write_manifest "$APP_PATH" "$DSYM_PATH"
+install_app_if_requested "$APP_PATH"
 
 IFS=',' read -r -a FLOWS <<< "$FLOW_ARG"
 IFS=',' read -r -a TEMPLATES <<< "$TEMPLATE_ARG"

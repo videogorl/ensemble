@@ -18,10 +18,6 @@ public final class WatchCatalogStore: @unchecked Sendable {
         self.init(defaults: .standard, coreDataStack: .shared)
     }
 
-    public convenience init(defaults: UserDefaults) {
-        self.init(defaults: defaults, coreDataStack: .shared)
-    }
-
     public init(defaults: UserDefaults, coreDataStack: CoreDataStack) {
         self.defaults = defaults
         self.coreDataStack = coreDataStack
@@ -30,13 +26,7 @@ public final class WatchCatalogStore: @unchecked Sendable {
 
     public func loadSnapshot() async throws -> EnsemblePlexCatalogSnapshot? {
         try await coreDataStack.performBackgroundContext { context in
-            try Self.loadSnapshot(in: context, homeOnly: false)
-        }
-    }
-
-    public func loadHomeSnapshot() async throws -> EnsemblePlexCatalogSnapshot? {
-        try await coreDataStack.performBackgroundContext { context in
-            try Self.loadSnapshot(in: context, homeOnly: true)
+            try Self.loadSnapshot(in: context)
         }
     }
 
@@ -112,25 +102,6 @@ public final class WatchCatalogStore: @unchecked Sendable {
         loadLibraryFlagEntries().mapValues(\.isEnabled)
     }
 
-    public func saveLibraryFlags(_ flags: [String: Bool]) {
-        let current = loadLibraryFlagEntries()
-        let now = Date().timeIntervalSince1970
-        let entries = flags.reduce(into: [String: EnsembleLibraryFlagEntry]()) { result, element in
-            if let existing = current[element.key],
-               existing.isEnabled == element.value,
-               existing.updatedAt != nil {
-                result[element.key] = existing
-            } else {
-                result[element.key] = EnsembleLibraryFlagEntry(
-                    key: element.key,
-                    isEnabled: element.value,
-                    updatedAt: now
-                )
-            }
-        }
-        saveLibraryFlagEntries(entries)
-    }
-
     public func loadLibraryFlagEntries() -> [String: EnsembleLibraryFlagEntry] {
         guard let data = defaults.data(forKey: libraryFlagsKey) else { return [:] }
         return EnsembleLibraryFlagPolicy.decodedEntries(from: data) ?? [:]
@@ -153,8 +124,7 @@ private extension WatchCatalogStore {
     }
 
     static func loadSnapshot(
-        in context: NSManagedObjectContext,
-        homeOnly: Bool
+        in context: NSManagedObjectContext
     ) throws -> EnsemblePlexCatalogSnapshot? {
         let stateRequest = CDHomeFeedSnapshot.fetchRequest()
         stateRequest.predicate = NSPredicate(format: "id == %@", snapshotID)
@@ -185,18 +155,6 @@ private extension WatchCatalogStore {
         let hubs = Dictionary(uniqueKeysWithValues: state.hubsArray.map { ($0.id, $0) })
         let pins = try summaries(from: hubs[pinsHubID]?.itemsArray ?? [], in: context)
         let recent = try summaries(from: hubs[recentHubID]?.itemsArray ?? [], in: context)
-        guard !homeOnly else {
-            return EnsemblePlexCatalogSnapshot(
-                fetchedAt: fetchedAt,
-                libraries: libraries,
-                pins: pins,
-                albums: [],
-                artists: [],
-                playlists: [],
-                recentlyAdded: recent
-            )
-        }
-
         let currentPredicate = NSPredicate(format: "updatedAt >= %@", fetchedAt as NSDate)
         let artistRequest = CDArtist.fetchRequest()
         artistRequest.predicate = currentPredicate
