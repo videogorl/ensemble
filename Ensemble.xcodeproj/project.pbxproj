@@ -1017,11 +1017,13 @@
 /* Begin PBXTargetDependency section */
 		E0710001 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
+			platformFilter = ios;
 			target = E0200003 /* EnsembleSiriIntentsExtension */;
 			targetProxy = E0700001 /* PBXContainerItemProxy */;
 		};
 		E0710002 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
+			platformFilter = ios;
 			target = E0200002 /* EnsembleWatch */;
 			targetProxy = E0700002 /* PBXContainerItemProxy */;
 		};

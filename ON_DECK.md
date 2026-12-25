@@ -5,13 +5,12 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
-## Confirmed: MediaShelf cannot compile for tvOS (2026-12-24)
+## Confirmed: the tvOS app does not compile on develop (2026-12-24)
 
-- Evidence: the EnsembleTV workspace build with the tvOS 27.3 simulator SDK rejects
-  `MediaShelf.swift:39` because SwiftUI marks `scrollContentBackground` unavailable on tvOS. The same
-  modifier is present at `807151483`, before the rules extraction.
-- Impact: EnsembleTV cannot build from this revision.
-- Next step: gate the modifier by platform and rebuild the EnsembleTV scheme.
+- Evidence: `python3 scripts/remote_compile.py tvos` at 807151483 fails with `MediaShelf.swift:39:14: error:
+  'scrollContentBackground' is unavailable in tvOS`. The line arrived in e926718a8.
+- Impact: no Apple TV build can be made from develop.
+- Next step: apply that modifier only where it exists, then rerun the tvOS compile for any errors behind this one.
 
 ## Confirmed: the credential lint rule skips types nested in synced settings (2026-12-24)
 

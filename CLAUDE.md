@@ -15,6 +15,9 @@ specific to Ensemble.
   `-workspace`); drive simulators with Device MCP.
 - Package checks: `swift test --package-path Packages/<Package> --filter <Tests>`.
 - Simulator hot reload: `python3 scripts/hot_reload.py --help`.
+- While iterating, build only the platform you are changing. Compile the others once, before merge, on Bigmac:
+  `python3 scripts/remote_compile.py [macos] [ios] [tvos] [watchos]` (unsigned; it proves they compile, not that they run).
+- UI tests: `build-for-testing` once, then `test-without-building` for every rerun until the code changes.
 
 ## Judgment
 
