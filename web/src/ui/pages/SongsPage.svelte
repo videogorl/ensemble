@@ -50,6 +50,7 @@
 <style>
   .actions {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
     align-items: center;
     margin-bottom: 14px;
@@ -57,5 +58,16 @@
 
   .dim {
     margin-left: auto;
+    white-space: nowrap;
+  }
+
+  @media (max-width: 380px) {
+    .pill {
+      padding: 0 14px;
+    }
+
+    .dim {
+      font-size: var(--text-small);
+    }
   }
 </style>

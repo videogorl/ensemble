@@ -30,8 +30,9 @@
     display: flex;
     gap: 8px;
     margin: -2px calc(-1 * var(--gutter)) 14px;
-    padding: 4px var(--gutter);
+    padding: 4px 32px 4px var(--gutter);
     overflow-x: auto;
     scrollbar-width: none;
+    mask-image: linear-gradient(to right, transparent, #000 var(--gutter), #000 calc(100% - 32px), transparent);
   }
 </style>

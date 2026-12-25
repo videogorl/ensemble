@@ -12,14 +12,16 @@
   let { artwork, size, round = false }: Props = $props()
   const app = useApp()
   const url = $derived(artwork && app.artworkURL(artwork, size))
-  let brokenURL = $state<string>()
+  let broken = $derived.by(() => {
+    void url
+    return false
+  })
 </script>
 
 <span class={['artwork', { round }]}>
-  {#if url && url !== brokenURL}
-    <img src={url} alt="" decoding="async" draggable="false" onerror={() => (brokenURL = url)} />
-  {:else}
-    <Music size="38%" strokeWidth={1.5} />
+  <Music size="38%" strokeWidth={1.5} />
+  {#if url && !broken}
+    <img src={url} alt="" decoding="async" draggable="false" onerror={() => (broken = true)} />
   {/if}
 </span>
 
@@ -34,6 +36,10 @@
     border-radius: var(--artwork-radius, 10px);
     background: var(--fill-strong);
     color: var(--dim);
+  }
+
+  .artwork > :global(*) {
+    grid-area: 1 / 1;
   }
 
   .round {

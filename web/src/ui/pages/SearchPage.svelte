@@ -20,7 +20,7 @@
 
 <PageHeader title="Search" />
 <SearchField
-  label="Artists, albums, songs and playlists"
+  label="Search your library"
   value={text}
   onsearch={(value) => app.router.setQuery({ q: value })}
 />

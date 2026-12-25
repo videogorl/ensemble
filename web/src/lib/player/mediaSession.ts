@@ -91,8 +91,11 @@ export function createMediaSessionBridge(
     }
   }
 
+  let missingArtwork: TrackRow | undefined
+
   return {
     syncTrack(track) {
+      missingArtwork = undefined
       if (!session || typeof MediaMetadata === 'undefined') return
       if (!track) {
         session.metadata = null
@@ -107,6 +110,7 @@ export function createMediaSessionBridge(
           }
         }
       }
+      if (track.artwork && !artwork.length) missingArtwork = track
       session.metadata = new MediaMetadata({
         title: track.title,
         artist: track.artist ?? '',
@@ -116,6 +120,7 @@ export function createMediaSessionBridge(
     },
     syncPlayback(status, positionSeconds, durationSeconds) {
       if (!session) return
+      if (missingArtwork) this.syncTrack(missingArtwork)
       if (status === 'playing') {
         session.playbackState = 'playing'
         updatePositionState(positionSeconds, durationSeconds)

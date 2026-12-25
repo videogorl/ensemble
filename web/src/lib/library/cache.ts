@@ -1,3 +1,4 @@
+import type { AlbumRow, ArtistRow, GenreRow, PlaylistRow, TrackRow } from '../contract'
 import { completePages, itemID, itemPath, whole } from './plex'
 import type { PlexItem, PlexServer } from './plex'
 
@@ -18,15 +19,25 @@ export interface PlaylistData {
   lists: { item: PlexItem; entries: PlexItem[] }[]
 }
 
+export interface SavedLists {
+  albums: AlbumRow[]
+  artists: ArtistRow[]
+  tracks: TrackRow[]
+  genres: GenreRow[]
+  playlists: PlaylistRow[]
+}
+
 interface Stored {
   id: string
   account: string
   section?: Section
   playlists?: PlaylistData
+  lists?: SavedLists
 }
 
 const database = 'ensemble-library'
 const catalog = 'catalog'
+const listsID = (account: string) => 'lists:' + account
 
 function success<T>(request: IDBRequest<T>) {
   return new Promise<T>((resolve, reject) => {
@@ -63,8 +74,18 @@ export class CatalogCache {
     }
   }
 
-  async write(account: string, value: { section: Section } | { playlists: PlaylistData }) {
-    const key = 'section' in value ? value.section.key : value.playlists.key
+  async readLists(account: string): Promise<SavedLists | undefined> {
+    try {
+      const db = await this.open()
+      const stored: Stored | undefined = await success(db.transaction(catalog).objectStore(catalog).get(listsID(account)))
+      return stored?.lists
+    } catch {
+      return undefined
+    }
+  }
+
+  async write(account: string, value: { section: Section } | { playlists: PlaylistData } | { lists: SavedLists }) {
+    const key = 'section' in value ? value.section.key : 'playlists' in value ? value.playlists.key : listsID(account)
     try {
       const db = await this.open()
       await this.transaction(db, store => store.put({ ...value, account, id: key }))

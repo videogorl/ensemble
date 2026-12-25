@@ -136,6 +136,15 @@ h1:focus {
   white-space: nowrap;
 }
 
+.two-lines {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
 .dim {
   color: var(--dim);
 }
@@ -226,6 +235,7 @@ h1:focus {
 
 .field:focus-within {
   outline: 2px solid var(--accent-text);
+  outline-offset: -2px;
 }
 
 .section-title {

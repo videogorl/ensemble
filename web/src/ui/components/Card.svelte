@@ -38,7 +38,7 @@
       <Ellipsis size={18} />
     </button>
   </div>
-  <a class="title truncate" {href} tabindex="-1" aria-hidden="true">{title}</a>
+  <a class="title two-lines" {href} tabindex="-1" aria-hidden="true">{title}</a>
   <span class="subtitle dim">
     {#if shared}<Users size={13} />{/if}
     {#if subtitleHref}
@@ -65,7 +65,6 @@
   }
 
   .title {
-    display: block;
     margin-top: 8px;
     font-weight: 600;
   }

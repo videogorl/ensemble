@@ -2,7 +2,7 @@ import type {
   AlbumPage, AlbumRow, AlbumSort, ArtistPage, ArtistRow, GenreRow, ListQuery,
   PlaylistPage, SearchResults, TrackRow, TrackSort,
 } from '../contract'
-import type { PlaylistData, Section } from './cache'
+import type { PlaylistData, SavedLists, Section } from './cache'
 import { serverPath, validScope } from './plex'
 import type { PlexItem } from './plex'
 import type { LibraryPreferences } from './preferences'
@@ -79,6 +79,8 @@ function swiftTrack(media: Media, title: string, albumName: string) {
   }
 }
 
+export const serverUnreachable = 'Connect to this track’s Plex server to play it.'
+
 export class Catalog {
   private readonly titles: Intl.Collator
   private readonly names: Intl.Collator
@@ -108,10 +110,12 @@ export class Catalog {
     settings: LibraryPreferences,
     private readonly rules: Rules,
     locale: string,
-    sourceKeys: string[],
-    reachable: ReadonlySet<string>,
+    readonly sourceKeys: string[],
+    unreachable: ReadonlySet<string>,
     shared: SharedPlaylist[] = [],
   ) {
+    const unplayableReason = (copies: string[]) =>
+      copies.every(copy => unreachable.has(this.media.get(copy)!.serverID)) ? serverUnreachable : undefined
     this.titles = new Intl.Collator(locale, { numeric: true })
     this.names = new Intl.Collator(locale, { sensitivity: 'accent' })
     const artists: Media[] = [], albums: Media[] = [], tracks: Media[] = [], allGenres: Media[] = []
@@ -160,8 +164,9 @@ export class Catalog {
     artists.sort((a, b) => this.names.compare(a.item.title ?? '', b.item.title ?? '')
       || lexical(a.item.ratingKey!, b.item.ratingKey!))
     const trackInput = (media: Media) => swiftTrack(media, names.get(mediaID(media))!, albumNames.get(mediaID(media))!)
+    const servers = new Set([...this.media.values()].map(media => media.serverID))
     const projection = this.rules<Projection>({ project: {
-      sourceKeys, settings, sharedPlaylists: shared, reachableServers: [...reachable],
+      sourceKeys, settings, sharedPlaylists: shared, reachableServers: [...servers].filter(server => !unreachable.has(server)),
       albums: albums.map(media => ({
         ...swiftMedia(media), title: names.get(mediaID(media)), artistName: albumArtist(media.item),
         albumArtist: albumArtist(media.item), artistRatingKey: media.item.parentRatingKey,
@@ -200,14 +205,13 @@ export class Catalog {
       const id = mediaID(media)
       const { item } = media
       const copies = this.playableTrackIDs.get(id) ?? [id]
-      const available = copies.some(copy => reachable.has(this.media.get(copy)!.serverID))
       this.exactTracks.set(id, {
         id, title: names.get(id)!, artist: trackArtist(item), artistID: artistID(media, item.grandparentRatingKey),
         album: albumNames.get(id), albumID: item.parentRatingKey ? albumIDs.get(scope(media.source, item.parentRatingKey)) : undefined,
         artwork: artwork(media, item.thumb ?? item.parentThumb ?? item.grandparentThumb),
         discNumber: number(item.parentIndex, 1), trackNumber: number(item.index), durationSeconds: number(item.duration) / 1000,
         favorite: copies.some(copy => favorites.has(copy)), playCount: number(item.viewCount), addedAt: item.addedAt,
-        unplayableReason: available ? undefined : 'Connect to this track’s Plex server to play it.',
+        unplayableReason: unplayableReason(copies),
       })
     }
     const albumsByArtist = new Map<string, AlbumRow[]>()
@@ -276,12 +280,11 @@ export class Catalog {
         if (!row) return
         const chosen = resolution.chosen!
         const copies = [chosen, ...resolution.copies.filter(copy => copy !== chosen)]
-        const available = copies.some(copy => reachable.has(this.media.get(copy)!.serverID))
         this.playableTrackIDs.set(id, copies)
         this.ratingTrackIDs.set(id, copies)
         const track = {
           ...row, id, favorite: copies.some(copy => favorites.has(copy)),
-          unplayableReason: available ? undefined : 'Connect to this track’s Plex server to play it.',
+          unplayableReason: unplayableReason(copies),
         }
         this.exactTracks.set(id, track)
         return track
@@ -325,6 +328,13 @@ export class Catalog {
     if (sort === 'plays') rows.sort((a, b) => a.playCount - b.playCount)
     if (sort === 'added') rows.sort((a, b) => (a.addedAt ?? 0) - (b.addedAt ?? 0))
     return query.descending ? rows.reverse() : rows
+  }
+
+  lists(): SavedLists {
+    return {
+      albums: this.albumRows, artists: this.artistRows, genres: this.genreRows, playlists: this.playlistRows,
+      tracks: this.trackRows.map(track => track.unplayableReason ? { ...track, unplayableReason: undefined } : track),
+    }
   }
 
   album(id: string) { return this.albumPages.get(id) }

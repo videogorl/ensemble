@@ -1,7 +1,7 @@
 import type { AlbumSort, HideableKind, LibraryState, ListQuery, SourceRow, TrackSort } from '../contract'
 import { CatalogCache, loadPlaylists, replaceSection, validPlaylists, validSection } from './cache'
-import type { PlaylistData, Section } from './cache'
-import { Catalog } from './catalog'
+import type { PlaylistData, SavedLists, Section } from './cache'
+import { Catalog, serverUnreachable } from './catalog'
 import type { Media } from './catalog'
 import { loadLyrics } from './lyrics'
 import { identifier, LibraryError, PlexAccount, PlexServer, safeLabel, validScope, whole } from './plex'
@@ -28,7 +28,11 @@ export type WorkerEvent =
   | { signIn: number; error?: string }
 
 const cache = new CatalogCache()
+const savingPause = 1000
 const initial: LibraryState = { phase: 'opening', sources: [], revision: 0 }
+
+const isWholeByTitle = (query: ListQuery<AlbumSort | TrackSort>) =>
+  query.sort === 'title' && !query.descending && !query.genre && !query.favoritesOnly
 
 class LibraryWorker {
   private session?: Session
@@ -48,25 +52,38 @@ class LibraryWorker {
   private readonly sections = new Map<string, Section>()
   private readonly playlists = new Map<string, PlaylistData>()
   private readonly servers = new Map<string, PlexServer>()
+  private readonly unreachable = new Set<string>()
+  private discovery = Promise.withResolvers<void>()
   private readonly sources = new Map<string, SourceRow>()
   private readonly art = new Map<string, string>()
   private readonly biographies = new Map<string, string>()
   private readonly sourceServer = new Map<string, string>()
   private state = initial
   private ready: Promise<void> = Promise.resolve()
+  private saved: Promise<SavedLists | undefined> = Promise.resolve(undefined)
+  private saving?: ReturnType<typeof setTimeout>
 
   constructor(private readonly emit: (event: WorkerEvent) => void) {}
 
   initialize(input: Bootstrap) {
+    this.saved = this.openSaved(input.session)
     this.ready = this.open(input)
+    void this.ready.catch(() => {}).then(() => { this.saved = Promise.resolve(undefined) })
     return this.ready
+  }
+
+  private async openSaved(session?: Session) {
+    const lists = session && await cache.readLists(session.account.id)
+    if (!lists?.tracks.length || this.catalog) return
+    this.publish({ phase: 'ready' })
+    return lists
   }
 
   private async open(input: Bootstrap) {
     this.client = new PlexAccount(input.clientID)
     this.locale = input.locale
     this.session = input.session
-    if (!this.session) this.publish({ phase: 'signedOut' })
+    this.publish(this.session ? { accountName: this.session.account.name } : { phase: 'signedOut' })
     const [rules, stored] = await Promise.all([
       loadRules(input.locale), this.session ? cache.read(this.session.account.id) : [],
     ])
@@ -87,11 +104,9 @@ class LibraryWorker {
       this.playlists.clear()
       this.sources.clear()
       this.sourceServer.clear()
+      this.publish({ revision: this.state.revision + 1 })
     }
-    this.publish({
-      phase: this.catalog && (this.sections.size || this.playlists.size) ? 'ready' : 'opening',
-      accountName: this.session.account.name,
-    })
+    this.publish({ phase: this.catalog && (this.sections.size || this.playlists.size) ? 'ready' : 'opening' })
     void this.refresh().catch(() => {})
   }
 
@@ -105,8 +120,24 @@ class LibraryWorker {
     const sections = [...this.sections.values()].sort((a, b) => collator.compare(a.server, b.server)
       || collator.compare(a.library, b.library) || collator.compare(a.key, b.key))
     this.catalog = new Catalog(sections, this.playlists.values(), this.preferences,
-      this.rules!, this.locale, [...this.sources.keys()], new Set(this.art.keys()), this.sharedPlaylists)
+      this.rules!, this.locale, [...this.sources.keys()], this.unreachable, this.sharedPlaylists)
     this.publish({ revision: this.state.revision + 1 })
+    this.saveLists()
+  }
+
+  private saveLists() {
+    this.saving ??= setTimeout(() => {
+      this.saving = undefined
+      if (this.session && this.catalog) void cache.write(this.session.account.id, { lists: this.catalog.lists() })
+    }, savingPause)
+  }
+
+  private async list<Row>(saved: (lists: SavedLists) => Row[] | undefined, current: (catalog: Catalog) => Row[]) {
+    const lists = await this.saved
+    const rows = lists && saved(lists)
+    if (rows) return rows
+    await this.ready
+    return this.catalog ? current(this.catalog) : []
   }
 
   private register(section: Pick<Section, 'key' | 'serverID' | 'server' | 'library'>, status: SourceRow['status'], problem?: string) {
@@ -182,6 +213,9 @@ class LibraryWorker {
     this.sources.clear()
     this.sourceServer.clear()
     this.servers.clear()
+    this.unreachable.clear()
+    this.discovery.resolve()
+    this.discovery = Promise.withResolvers()
     this.art.clear()
     this.biographies.clear()
     this.publish({ phase: 'signedOut', accountName: undefined, progress: undefined, revision: this.state.revision + 1 })
@@ -247,29 +281,37 @@ class LibraryWorker {
       servers = await this.client!.servers(token, signal)
     } catch {
       if (signal.aborted) return
-      for (const serverID of new Set(this.sourceServer.values())) this.serverStatus(serverID, 'failed', 'Plex servers couldn’t be loaded.')
+      this.discovery.resolve()
+      const known = [...new Set(this.sourceServer.values())]
+      for (const serverID of known) this.serverStatus(serverID, 'failed', 'Plex servers couldn’t be loaded.')
+      this.markUnreachable(known.filter(serverID => !this.servers.get(serverID)?.origin))
       this.publish({ phase: 'ready', progress: undefined })
       throw new LibraryError('Plex servers couldn’t be loaded.')
     }
     if (signal.aborted) return
     const progress = { loaded: 0, total: 0 }
     const active = new Set(servers.map(server => server.id))
-    for (const serverID of new Set(this.sourceServer.values())) {
-      if (!active.has(serverID)) this.serverStatus(serverID, 'failed', 'This server is missing from your Plex account.')
-    }
+    const missing = [...new Set(this.sourceServer.values())].filter(serverID => !active.has(serverID))
+    for (const serverID of missing) this.serverStatus(serverID, 'failed', 'This server is missing from your Plex account.')
     for (const serverID of this.servers.keys()) {
       if (!active.has(serverID)) {
         this.servers.delete(serverID)
         this.art.delete(serverID)
       }
     }
+    for (const server of servers) this.servers.set(server.id, server)
+    this.discovery.resolve()
+    this.markUnreachable(missing)
     await Promise.all(servers.map(async server => {
-      this.servers.set(server.id, server)
       server.onAddress = origin => {
         if (signal.aborted || this.servers.get(server.id) !== server) return
         if (origin) this.art.set(server.id, server.url(origin, '/photo/:/transcode', { minSize: '1' }))
         else this.art.delete(server.id)
-        this.publish()
+        if (origin && this.unreachable.delete(server.id)) this.rebuild()
+        else this.publish()
+      }
+      server.onUnreachable = () => {
+        if (!signal.aborted && this.servers.get(server.id) === server) this.markUnreachable([server.id])
       }
       try {
         const sections = whole(await server.container('/library/sections'))
@@ -328,8 +370,14 @@ class LibraryWorker {
       }
     }))
     if (signal.aborted) return
-    this.rebuild()
+    if (this.catalog?.sourceKeys.join() !== [...this.sources.keys()].join()) this.rebuild()
     this.publish({ phase: 'ready', progress: undefined })
+  }
+
+  private markUnreachable(serverIDs: string[]) {
+    const known = this.unreachable.size
+    for (const serverID of serverIDs) this.unreachable.add(serverID)
+    if (this.unreachable.size > known) this.rebuild()
   }
 
   private get preferences() { return this.preferenceProjection.value }
@@ -344,9 +392,11 @@ class LibraryWorker {
   async activateCloud(scope?: string) {
     await this.ready
     if (scope === this.preferenceProjection.scope) return
+    const previous = this.preferences
+    const hadSharedPlaylists = this.sharedPlaylists.length > 0
     this.preferenceProjection.activate(scope)
     this.sharedPlaylists = []
-    this.preferencesChanged()
+    if (hadSharedPlaylists || this.preferences !== previous) this.preferencesChanged()
   }
 
   async applyCloud(scope: string, settings: CloudPreferences, playlists: SharedPlaylist[], editedThrough: number) {
@@ -401,11 +451,15 @@ class LibraryWorker {
     if (identities.length) this.editPreferences({ identities, isHidden })
   }
 
-  async albums(query: ListQuery<AlbumSort>) { await this.ready; return this.catalog?.albums(query) ?? [] }
-  async artists() { await this.ready; return this.catalog?.artistRows ?? [] }
-  async tracks(query: ListQuery<TrackSort>) { await this.ready; return this.catalog?.tracks(query) ?? [] }
-  async genres() { await this.ready; return this.catalog?.genreRows ?? [] }
-  async listPlaylists() { await this.ready; return this.catalog?.playlistRows ?? [] }
+  albums(query: ListQuery<AlbumSort>) {
+    return this.list(lists => isWholeByTitle(query) ? lists.albums : undefined, catalog => catalog.albums(query))
+  }
+  artists() { return this.list(lists => lists.artists, catalog => catalog.artistRows) }
+  tracks(query: ListQuery<TrackSort>) {
+    return this.list(lists => isWholeByTitle(query) ? lists.tracks : undefined, catalog => catalog.tracks(query))
+  }
+  genres() { return this.list(lists => lists.genres, catalog => catalog.genreRows) }
+  listPlaylists() { return this.list(lists => lists.playlists, catalog => catalog.playlistRows) }
   async hidden() { await this.ready; return this.catalog?.hidden() ?? { artists: [], albums: [], tracks: [] } }
   async search(text: string) {
     await this.ready
@@ -458,7 +512,7 @@ class LibraryWorker {
       if (!copies.length || !this.catalog) throw new LibraryError('This track is no longer in your library.')
       const rating = favorite ? this.catalog.rating.favorite : this.catalog.rating.clear
       const results = await Promise.allSettled(copies.map(async media => {
-        await this.serverFor(media).request('/:/rate', {
+        await (await this.serverFor(media)).request('/:/rate', {
           key: media.item.ratingKey!, identifier, rating: String(rating),
         }, { method: 'PUT' })
         return media
@@ -507,14 +561,18 @@ class LibraryWorker {
     if (!track) throw new LibraryError('This track is no longer in your library.')
     if (!this.catalog?.canPlay(id)) throw new LibraryError('This track is hidden or its library is turned off.')
     const generation = this.generation
-    const copies = await Promise.allSettled((this.catalog?.copies(id, 'play') ?? []).map(async media => ({
-      ...await this.serverFor(media).stream(media.item),
+    const all = this.catalog.copies(id, 'play')
+    await Promise.any(all.map(async media => (await this.serverFor(media)).connect()))
+      .catch(() => { throw new LibraryError(serverUnreachable) })
+    const connected = all.filter(media => this.servers.get(media.serverID)?.origin)
+    const copies = await Promise.allSettled(connected.map(async media => ({
+      ...await (await this.serverFor(media)).stream(media.item),
       generation, serverID: media.serverID, ratingKey: media.item.ratingKey!,
       key: '/library/metadata/' + encodeURIComponent(media.item.ratingKey!), duration: track.durationSeconds,
     })))
     if (generation !== this.generation) throw new LibraryError('The Plex session changed.')
     const copiesBestFirst = copies.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
-    if (!copiesBestFirst.length) throw new LibraryError('Connect to this track’s Plex server to play it.')
+    if (!copiesBestFirst.length) throw new LibraryError(serverUnreachable)
     return { track, copiesBestFirst }
   }
 
@@ -531,7 +589,8 @@ class LibraryWorker {
     await this.servers.get(serverID)?.request('/:/scrobble', { key: ratingKey, identifier }, { retry: false })
   }
 
-  private serverFor(media: Media) {
+  private async serverFor(media: Media) {
+    if (!this.servers.has(media.serverID)) await this.discovery.promise
     const server = this.servers.get(media.serverID)
     if (!server) throw new LibraryError('This track’s Plex server can’t be reached.')
     return server
