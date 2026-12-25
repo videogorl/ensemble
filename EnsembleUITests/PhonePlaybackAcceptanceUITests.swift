@@ -601,20 +601,6 @@ final class PhonePlaybackAcceptanceUITests: XCTestCase {
         XCTAssertNotEqual(launchPid, 0)
     }
 
-    /// Discovery: labels on the Now Playing queue page (Autoplay, SmartMix, shuffle, repeat controls) and the mini player.
-    func testZ2_DiscoverNowPlayingControls() throws {
-        launch()
-        play(Key.local)
-        XCTAssertNotNil(wait(60, "playing") { $0.state == "playing" && $0.pos >= 2 })
-        attachText("miniplayer-labels", appLabels().joined(separator: "\n"))
-        openLink("now-playing?page=queue")
-        XCTAssertTrue(app.buttons["Close Now Playing"].firstMatch.waitForExistence(timeout: 10))
-        Thread.sleep(forTimeInterval: 1.5)
-        attachText("queue-labels", appLabels().joined(separator: "\n"))
-        openLink("now-playing?page=controls")
-        Thread.sleep(forTimeInterval: 1.5)
-        attachText("controls-labels", appLabels().joined(separator: "\n"))
-    }
 
     func appLabels() -> [String] {
         app.descendants(matching: .any).allElementsBoundByIndex.prefix(120).compactMap { element -> String? in
@@ -963,12 +949,12 @@ final class PhonePlaybackAcceptanceUITests: XCTestCase {
     }
 
     /// Absolute Lock Screen frames of the media controls, read once (queries are slow), then used for taps.
-    struct LockFrames { var play: CGRect; var next: CGRect; var previous: CGRect; var bar: CGRect }
+    struct LockFrames { var play: CGRect; var next: CGRect; var bar: CGRect }
     func readLockFrames() -> LockFrames? {
         let center = nowPlayingButton("CenterButton")
         guard center.waitForExistence(timeout: 180) else { return nil }
         let frames = LockFrames(play: center.frame, next: nowPlayingButton("RightButton").frame,
-                                previous: nowPlayingButton("LeftButton").frame, bar: lockScreenPosition.frame)
+            bar: lockScreenPosition.frame)
         log("lock frames: play \(frames.play) next \(frames.next) bar \(frames.bar); label '\(center.label)'")
         return frames
     }
@@ -1097,28 +1083,6 @@ final class PhonePlaybackAcceptanceUITests: XCTestCase {
 
     var springboard: XCUIApplication { XCUIApplication(bundleIdentifier: "com.apple.springboard") }
 
-    /// Locks the phone (private XCUIDevice selector, the usual XCUITest workaround) and waits for the app to background.
-    func lockPhone() {
-        XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton"))
-        log("lock pressed")
-        Thread.sleep(forTimeInterval: 2)
-    }
-
-    /// Wakes to the Lock Screen without unlocking (the SE has no passcode, but the lock button wakes to the Lock Screen).
-    func wakeToLockScreen() {
-        XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton"))
-        log("wake pressed")
-        Thread.sleep(forTimeInterval: 2)
-    }
-
-    func unlockAndReactivate() {
-        XCUIDevice.shared.press(.home)
-        Thread.sleep(forTimeInterval: 1.5)
-        app.activate()
-        log("unlocked, app.state=\(app.state.rawValue)")
-        _ = probeElement.waitForExistence(timeout: 20)
-    }
-
     /// The SE has a Home button: Control Center opens with a swipe up from the bottom edge.
     func openControlCenter() {
         let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995))
@@ -1137,7 +1101,6 @@ final class PhonePlaybackAcceptanceUITests: XCTestCase {
     }
 
     /// Control Center's media tile (labels seen on iOS 27): buttons Previous/Pause or Play/Next, slider "Track position".
-    func tileButton(_ label: String) -> XCUIElement { springboard.buttons[label].firstMatch }
     var tilePosition: XCUIElement { springboard.sliders["Track position"].firstMatch }
 
     /// Lock Screen / notification-cover media controls (identifiers seen on iOS 27 in batch 1).
@@ -1146,48 +1109,6 @@ final class PhonePlaybackAcceptanceUITests: XCTestCase {
     }
     var lockScreenPosition: XCUIElement { springboard.otherElements["TrackPosition"].firstMatch }
 
-    func springboardSummary() -> String {
-        let center = nowPlayingButton("CenterButton")
-        return "app.state=\(app.state.rawValue) coverSheet=\(springboard.windows["SBCoverSheetWindow"].exists) "
-            + "media=\(center.exists) center='\(center.exists ? center.label : "")' "
-            + "position='\(lockScreenPosition.exists ? ((lockScreenPosition.value as? String) ?? "") : "")'"
-    }
-
-    /// Discovery: does the lock button lock, does a second press wake to the Lock Screen with media controls,
-    /// and where is Control Center. Summaries only (bounded queries), plus screenshots for the reviewer.
-    func testZ1_DiscoverLockAndControlCenter() throws {
-        launch()
-        play(Key.local)
-        XCTAssertNotNil(wait(60, "playing") { $0.state == "playing" && $0.pos >= 3 })
-        log("before lock: \(springboardSummary())")
-        lockPhone()
-        log("after lock press: \(springboardSummary())")
-        attach("after-lock-press")
-        wakeToLockScreen()
-        log("after wake press: \(springboardSummary())")
-        attach("after-wake-press")
-        if nowPlayingButton("CenterButton").exists {
-            log("lock screen position before: \(lockScreenPosition.exists ? (lockScreenPosition.value as? String ?? "?") : "none")")
-            nowPlayingButton("CenterButton").tap()
-            Thread.sleep(forTimeInterval: 2)
-            log("after lock-screen tap: \(springboardSummary())")
-            nowPlayingButton("CenterButton").tap()
-            Thread.sleep(forTimeInterval: 2)
-            log("after second tap: \(springboardSummary())")
-        }
-        XCUIDevice.shared.press(.home)
-        Thread.sleep(forTimeInterval: 2)
-        log("after home: \(springboardSummary())")
-        openControlCenter()
-        attach("control-center")
-        log("control center: airplane=\(springboard.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Airplane'")).firstMatch.exists) "
-            + "mediaCenter=\(nowPlayingButton("CenterButton").exists)")
-        attachText("control-center-hierarchy", String(springboard.debugDescription.prefix(60_000)))
-        closeControlCenter()
-        app.activate()
-        _ = probeElement.waitForExistence(timeout: 20)
-        log("end: \(springboardSummary())")
-    }
 
 
     /// Polls an arbitrary condition (Springboard state) every half second.
@@ -1209,7 +1130,6 @@ final class PhonePlaybackAcceptanceUITests: XCTestCase {
     enum CC {
         static let airplane = CGVector(dx: 0.215, dy: 0.622)
         static let wifi = CGVector(dx: 0.215, dy: 0.712)
-        static let tilePrevious = CGVector(dx: 0.36, dy: 0.375)
         static let tilePlayPause = CGVector(dx: 0.49, dy: 0.375)
         static let tileNext = CGVector(dx: 0.62, dy: 0.375)
     }

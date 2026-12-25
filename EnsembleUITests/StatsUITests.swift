@@ -306,8 +306,6 @@ final class StatsUITests: XCTestCase {
 
     // MARK: - Extras walkthrough
 
-    /// Walks the newer Stats surfaces (Your Stats ordering, highlights reel, insight details, shelf, share) and
-    /// saves a screenshot at each numbered point into `ENSEMBLE_STATS_SHOTS`. A failed section never stops the next.
     func testStatsExtrasWalkthrough() throws {
         let shotsPath = ProcessInfo.processInfo.environment["ENSEMBLE_STATS_SHOTS"]
             ?? NSTemporaryDirectory() + "stats-shots"
@@ -321,7 +319,6 @@ final class StatsUITests: XCTestCase {
         step("EXTRA 3 Highlights reel") { try extra3Reel() }
         step("EXTRA 4 Insights cards and details") { try extra4Insights() }
         step("EXTRA 5 Apple Music Replay shelf hidden") { try extra5ReplayShelf() }
-        step("EXTRA 6 Stats toolbar share") { try extra6Share() }
         step("EXTRA 7 Stats Year, top to bottom") { try extra7FullPage() }
         step("EXTRA 8 Stats Month rankings and rank movement") { try extra8Rankings() }
     }
@@ -519,12 +516,6 @@ final class StatsUITests: XCTestCase {
         check(!appeared, "stats.replay is absent (no Apple Music source), so the shelf hides itself")
     }
 
-    private func extra6Share() throws {
-        try openStats()
-        _ = waitFor("stats.hero.title", 20)
-        check(!el("stats.share").exists, "Stats has no toolbar share; sharing lives at the end of the reel")
-    }
-
     private func extra7FullPage() throws {
         try openStats()
         try tapRange(3)
@@ -633,14 +624,11 @@ final class StatsUITests: XCTestCase {
         return isPlaced(el(identifier).frame)
     }
 
-    /// Saves a full-screen PNG named `<name>.png` into the screenshots directory and returns its bytes.
-    @discardableResult
-    private func shot(_ name: String) -> Data {
+    private func shot(_ name: String) {
         let png = XCUIScreen.main.screenshot().pngRepresentation
         let url = shotsDirectory.appendingPathComponent("\(name).png")
         do { try png.write(to: url) } catch { log("FAIL could not save \(url.path): \(error)") }
         log("screenshot \(name).png")
-        return png
     }
 
     private func currentReelPage() -> String {

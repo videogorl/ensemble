@@ -484,10 +484,7 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         add.tap()
     }
 
-    private var addStep = 0
-
     private func addToPlaylist(row: XCUIElement, choosing title: String) {
-        addStep += 1
         openAddToPlaylist(on: row)
         // A real library makes a long picker: narrow it to the playlist.
         XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 15), "The picker didn't open: \(excerpt())")
@@ -495,7 +492,7 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         search.tap()
         search.typeText(title)
         let target = app.descendants(matching: .any)["playlistPicker.shared.\(title)"]
-        XCTAssertTrue(target.waitForExistence(timeout: 15), "The picker doesn't list \(title); step \(addStep): \(app.debugDescription.split(separator: "\n").filter { $0.contains("SearchField") || $0.contains("Sheet") || $0.contains("Close") || $0.contains("Test Edit") }.prefix(24).joined(separator: " / "))")
+        XCTAssertTrue(target.waitForExistence(timeout: 15), "The picker doesn't list \(title): \(excerpt())")
         target.tap()
     }
 
