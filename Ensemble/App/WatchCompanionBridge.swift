@@ -3,6 +3,7 @@ import AsyncAlgorithms
 import Combine
 import EnsembleCore
 import EnsembleDomain
+import EnsembleSiriShared
 import EnsembleSupport
 import Foundation
 import MediaPlayer
@@ -22,10 +23,11 @@ final class WatchCompanionBridge: NSObject, WCSessionDelegate {
     private var hasActivatedSession = false
     private var cachedArtwork: (trackID: String, source: MPMediaItemArtwork, data: Data)?
     private var artworkEncoding: (trackID: String, source: MPMediaItemArtwork, task: Task<Void, Never>)?
-    private var queueArtworkCache: [String: Data] = [:]
+    private let queueArtworkCache = NSCache<NSString, NSData>()
 
     private override init() {
         super.init()
+        queueArtworkCache.countLimit = 100
     }
 
     func configure(dependencies: DependencyContainer) {
@@ -88,21 +90,27 @@ final class WatchCompanionBridge: NSObject, WCSessionDelegate {
         guard WCSession.isSupported(),
               WCSession.default.activationState == .activated,
               WCSession.default.isPaired,
-              WCSession.default.isWatchAppInstalled,
-              let snapshot = makeSnapshot(includeArtwork: includeArtwork) else { return }
+            WCSession.default.isWatchAppInstalled
+        else { return }
 
-        guard snapshot != lastPublishedSnapshot else { return }
-        lastPublishedSnapshot = snapshot
+        if let lastPublishedSnapshot,
+            makeSnapshot(includeArtwork: includeArtwork, updatedAt: lastPublishedSnapshot.updatedAt)
+                == lastPublishedSnapshot
+        {
+            return
+        }
+        guard let snapshot = makeSnapshot(includeArtwork: includeArtwork) else { return }
 
         do {
             let payload = try encoder.encode(snapshot)
             try WCSession.default.updateApplicationContext([WatchCompanionPayloadKey.snapshot: payload])
+            lastPublishedSnapshot = snapshot
         } catch {
             AppLogger.debug("WATCH: Failed to publish watch snapshot: \(error.localizedDescription)")
         }
     }
 
-    private func makeSnapshot(includeArtwork: Bool = true) -> WatchCompanionSessionSnapshot? {
+    private func makeSnapshot(includeArtwork: Bool = true, updatedAt: Date = Date()) -> WatchCompanionSessionSnapshot? {
         guard let playbackService = deps?.playbackService else { return nil }
 
         let track = playbackService.currentTrack.map {
@@ -112,7 +120,7 @@ final class WatchCompanionBridge: NSObject, WCSessionDelegate {
                 title: $0.title,
                 artistName: $0.artistName,
                 albumTitle: $0.albumName,
-                artworkData: includeArtwork ? currentArtworkData(for: $0.id, title: $0.title) : nil,
+                artworkData: includeArtwork ? currentArtworkData(for: $0) : nil,
                 albumID: $0.albumRatingKey,
                 artistID: $0.artistRatingKey,
                 trackNumber: $0.trackNumber,
@@ -155,7 +163,7 @@ final class WatchCompanionBridge: NSObject, WCSessionDelegate {
             queueCount: playbackService.queue.count,
             isShuffleEnabled: playbackService.isShuffleEnabled,
             repeatMode: WatchCompanionRepeatMode(rawValue: playbackService.repeatMode.rawValue) ?? .off,
-            updatedAt: Date(),
+            updatedAt: updatedAt,
             queueRevision: currentQueueRevision(for: playbackService),
             isAutoplayEnabled: playbackService.isAutoplayEnabled,
             enabledSourceKeys: deps?.accountManager.sourceConfigurationSnapshot.enabledSourceKeys.sorted(),
@@ -173,7 +181,9 @@ final class WatchCompanionBridge: NSObject, WCSessionDelegate {
         includeArtwork: Bool = false
     ) async -> WatchCompanionQueueSnapshot {
         let currentIndex = playbackService.currentQueueIndex
+        let revision = currentQueueRevision(for: playbackService)
         let upcomingStart = max(0, currentIndex + 1)
+        let totalUpcomingCount = max(0, playbackService.queue.count - upcomingStart)
         let snapshotStart = currentIndex >= 0 ? currentIndex : upcomingStart
         let visibleItems = Array(
             playbackService.queue
@@ -185,7 +195,7 @@ final class WatchCompanionBridge: NSObject, WCSessionDelegate {
         for item in visibleItems {
             let artworkData = includeArtwork
                 ? await self.queueArtworkData(for: item.track)
-                : currentArtworkData(for: item.track.id, title: item.track.title)
+                : currentArtworkData(for: item.track)
             items.append(WatchCompanionQueueItemSnapshot(
                 id: item.id,
                 sourceKey: item.track.sourceCompositeKey,
@@ -200,16 +210,16 @@ final class WatchCompanionBridge: NSObject, WCSessionDelegate {
         return WatchCompanionQueueSnapshot(
             items: items,
             currentQueueIndex: currentIndex >= 0 ? 0 : -1,
-            revision: currentQueueRevision(for: playbackService),
-            totalUpcomingCount: max(0, playbackService.queue.count - upcomingStart)
+            revision: revision,
+            totalUpcomingCount: totalUpcomingCount
         )
     }
 
     private func queueArtworkData(for track: Track) async -> Data? {
-        let cacheKey = "\(track.sourceCompositeKey ?? "")||\(track.id)"
-        if let cached = queueArtworkCache[cacheKey] { return cached }
-        if let currentArtwork = currentArtworkData(for: track.id, title: track.title) {
-            queueArtworkCache[cacheKey] = currentArtwork
+        let cacheKey = Self.artworkTrackID(for: track) as NSString
+        if let cached = queueArtworkCache.object(forKey: cacheKey) { return cached as Data }
+        if let currentArtwork = currentArtworkData(for: track) {
+            queueArtworkCache.setObject(currentArtwork as NSData, forKey: cacheKey)
             return currentArtwork
         }
         guard let artworkLoader = deps?.artworkLoader,
@@ -226,13 +236,19 @@ final class WatchCompanionBridge: NSObject, WCSessionDelegate {
             data = try? await URLSession.shared.data(from: artworkURL).0
         }
         guard let data, data.count <= 40_000 else { return nil }
-        queueArtworkCache[cacheKey] = data
+        queueArtworkCache.setObject(data as NSData, forKey: cacheKey)
         return data
     }
 
-    private func currentArtworkData(for trackID: String, title: String) -> Data? {
+    private static func artworkTrackID(for track: Track) -> String {
+        SystemMediaReference.sourceScopedIdentifier(
+            kind: .track, id: track.id, sourceCompositeKey: track.sourceCompositeKey)
+    }
+
+    private func currentArtworkData(for track: Track) -> Data? {
+        let trackID = Self.artworkTrackID(for: track)
         guard let info = MPNowPlayingInfoCenter.default().nowPlayingInfo,
-              info[MPMediaItemPropertyTitle] as? String == title,
+            info[MPNowPlayingInfoPropertyExternalContentIdentifier] as? String == trackID,
               let artwork = info[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork else {
             return nil
         }
@@ -657,6 +673,7 @@ final class WatchCompanionBridge: NSObject, WCSessionDelegate {
             if let error {
                 AppLogger.debug("WATCH: WCSession activation failed: \(error.localizedDescription)")
             }
+            if activationState == .activated { lastPublishedSnapshot = nil }
             publishSnapshot()
         }
     }
