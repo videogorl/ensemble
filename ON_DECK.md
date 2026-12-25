@@ -12,6 +12,15 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Impact: no Apple TV build can be made from develop.
 - Next step: apply that modifier only where it exists, then rerun the tvOS compile for any errors behind this one.
 
+## Suspected: shared-cache path mapping breaks signed iPhone builds (2026-12-24)
+
+- Evidence: at `c645bbf07` with Xcode 27.1 on Minibar, `scripts/build_serial.py` for `generic/platform=iOS` failed with
+  `WatchSessionModel.swift:577:46: error: 'playbackState' is only available in watchOS 27.0 or newer`. The same commit
+  built when `SWIFT_ENABLE_PREFIX_MAPPING=NO CLANG_ENABLE_PREFIX_MAPPING=NO` was added. One run each. The mapping
+  arrived in be54813c0. The Watch code was the same in `9a282528e`, which built that afternoon without the mapping.
+- Impact: the documented command may not produce an app to install on an iPhone. The two settings above work around it.
+- Next step: rerun both ways with an empty compilation cache, to tell a bad cache entry from the mapping itself.
+
 ## Confirmed: the credential lint rule skips types nested in synced settings (2026-12-24)
 
 - Evidence: `secret-in-synced-settings` in `scripts/lint.py` reads only `SettingsCloudState.swift` and
