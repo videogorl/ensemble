@@ -129,7 +129,7 @@ export interface Playable {
   track: TrackRow
   copiesBestFirst: {
     direct?: { url: string; contentType?: string }
-    hls: { url: string; headers: Record<string, string> }
+    hls: { url: string; headers: Record<string, string>; nativeURL: string }
     report(event: 'playing' | 'paused' | 'stopped', seconds: number): Promise<void>
     scrobble(): Promise<void>
   }[]

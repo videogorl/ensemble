@@ -9,7 +9,7 @@ flags=(--swift-sdks-path "$toolchain/sdks" --swift-sdk swift-6.4.4-RELEASE_wasm 
 
 "$swift" build "${flags[@]}" \
   -Xswiftc -Xclang-linker -Xswiftc -mexec-model=reactor \
-  -Xlinker --export=probe_alloc -Xlinker --export=probe_free -Xlinker --export=probe_run
+  -Xlinker --export=ensemble_alloc -Xlinker --export=ensemble_free -Xlinker --export=ensemble_run
 build_dir=$("$swift" build "${flags[@]}" --show-bin-path)
 mkdir -p public
-"$binaryen/wasm-opt" -O "$build_dir/RulesProbe.wasm" -o public/rules.wasm
+"$binaryen/wasm-opt" -O "$build_dir/EnsembleWeb.wasm" -o public/rules.wasm
