@@ -23,7 +23,7 @@ export interface Bootstrap {
 export type WorkerEvent =
   | { state: LibraryState; artwork: [string, string][]; sessionVersion: number }
   | { session: Session | null; sessionVersion: number }
-  | { preferences: LibraryPreferences; browser?: boolean }
+  | { preferences: LibraryPreferences }
   | { cloudEdit: LibraryPreferences; scope: string; editVersion: number }
   | { signIn: number; error?: string }
 
@@ -386,7 +386,7 @@ class LibraryWorker {
   private preferencesChanged(browser = false) {
     const flags = new Map(this.preferences.libraryFlags.map(flag => [flag.key, flag.isEnabled]))
     for (const [key, source] of this.sources) this.sources.set(key, { ...source, enabled: flags.get(key) ?? true })
-    this.emit({ preferences: this.preferences, browser })
+    if (browser) this.emit({ preferences: this.preferences })
     this.rebuild()
   }
 
@@ -429,13 +429,6 @@ class LibraryWorker {
     const { changed, edit } = this.preferenceProjection.edit(change)
     if (changed) this.preferencesChanged(!edit)
     if (edit) this.emit(edit)
-  }
-
-  async readPreferences() { await this.ready; return this.preferences }
-  async mergePreferences(remote: Partial<LibraryPreferences>) {
-    await this.ready
-    if (this.preferenceProjection.merge(remote)) this.preferencesChanged(!this.preferenceProjection.scope)
-    return this.preferences
   }
 
   async setSourceEnabled(key: string, isEnabled: boolean) {
@@ -630,12 +623,10 @@ const operations = {
   networkChanged: library.networkChanged.bind(library),
   setSourceEnabled: library.setSourceEnabled.bind(library),
   setHidden: library.setHidden.bind(library),
-  readPreferences: library.readPreferences.bind(library),
   activateCloud: library.activateCloud.bind(library),
   applyCloud: library.applyCloud.bind(library),
   cloudSettings: library.cloudSettings.bind(library),
   sharedSongs: library.sharedSongs.bind(library),
-  mergePreferences: library.mergePreferences.bind(library),
   albums: library.albums.bind(library),
   artists: library.artists.bind(library),
   tracks: library.tracks.bind(library),
