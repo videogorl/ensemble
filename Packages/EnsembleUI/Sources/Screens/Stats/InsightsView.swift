@@ -204,6 +204,13 @@ struct InsightCardView: View {
 /// One card at full size, in one order: the number when it adds to the sentence, the sentence, one chart, then what
 /// made the number up. The breakdown is loaded when the page opens, so the card list stays as quick as it was.
 struct InsightDetailView: View {
+    private struct LoadID: Equatable {
+        let revision: Int
+        let card: InsightCard?
+        let orbitArtistID: String?
+        let attempt: Int
+    }
+
     let kind: InsightKind
     let viewModel: StatsViewModel
     let nowPlayingVM: NowPlayingViewModel
@@ -326,7 +333,9 @@ struct InsightDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .accessibilityIdentifier(StatsIdentifiers.insightDetail)
-        .task(id: "\(viewModel.revision)|\(orbitArtistID ?? "")|\(attempt)") { await load() }
+        .task(id: LoadID(revision: viewModel.revision, card: card, orbitArtistID: orbitArtistID, attempt: attempt)) {
+            await load()
+        }
         // A new load (another period or source) puts the orbit's own top artist back in the middle, and the largest group
         // back in the list.
         .onChange(of: viewModel.revision) {
@@ -660,7 +669,7 @@ struct InsightCalendarView: View {
     @ViewBuilder
     private func cell(on day: Date?, peak: Double) -> some View {
         let shape = RoundedRectangle(cornerRadius: 3, style: .continuous)
-        if let day, calendar.span.contains(day) {
+        if let day, day >= calendar.span.start, day < calendar.span.end {
             let minutes = calendar.minutes[Calendar.current.startOfDay(for: day)] ?? 0
             shape
                 .fill(minutes > 0

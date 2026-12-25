@@ -285,7 +285,12 @@ struct PrivacyStorageSettingsView: View {
             EnsembleUtilityRowLabel(
                 iconSystemName: EnsembleDesign.Icon.librarySelections,
                 title: presentation?.libraryName ?? "Other",
-                subtitle: presentation?.serverName,
+                subtitle: presentation.map {
+                    DemoModeRedaction.serverName(
+                        $0.serverName,
+                        isEnabled: settingsManager.demoModeEnabled && $0.capabilities.requiresServerConnection
+                    )
+                },
                 iconColor: EnsembleDesign.Color.primaryText
             )
             Spacer()

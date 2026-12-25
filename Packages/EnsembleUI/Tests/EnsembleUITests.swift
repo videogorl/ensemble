@@ -1721,8 +1721,8 @@ final class EnsembleUITests: XCTestCase {
 
         XCTAssertEqual(model.isFavorited(track), resolved.isFavorited)
         XCTAssertEqual(model.hasContextMenu(for: track), resolved.hasContextMenu)
-        XCTAssertTrue(model.hasHandler(for: .playNext))
-        XCTAssertFalse(model.hasHandler(for: .favoriteToggle))
+        XCTAssertTrue(TrackActionPresentation.isSupported(.playNext, resolvedActions: resolved))
+        XCTAssertFalse(TrackActionPresentation.isSupported(.favoriteToggle, resolvedActions: resolved))
     }
 
     func testTrackRowInteractionModelSuppressesUnavailableRecentPlaylistAction() {

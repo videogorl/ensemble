@@ -327,6 +327,7 @@ struct MiniPlayerTrackInfo: View {
                     }
                 },
                 onCommit: { translation in
+                    guard abs(translation.width) > abs(translation.height) else { return }
                     let threshold = EnsembleScaffold.MiniPlayer.horizontalSwipeThreshold
                     if translation.width > threshold {
                         viewModel.previous()

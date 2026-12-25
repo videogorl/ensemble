@@ -709,11 +709,7 @@ public struct PlaylistsView: View {
     }
 
     private var hasEnabledLibraries: Bool {
-        accountManager.plexAccounts.contains { account in
-            account.servers.contains { server in
-                server.libraries.contains(where: \.isEnabled)
-            }
-        }
+        !accountManager.enabledSources().isEmpty
     }
 
     private func openPlaylist(_ displayPlaylist: DisplayPlaylist) {
@@ -1009,11 +1005,12 @@ public struct PlaylistDetailView: View {
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) {
                 guard !isDeletingPlaylist else { return }
+                let playlist = viewModel.playlist
                 guard let start = deps.mutationCoordinator.beginDelete(
-                    playlist: viewModel.playlist
+                        playlist: playlist
                 ) else { return }
                 isDeletingPlaylist = true
-                let playlistIdentity = viewModel.playlist.sourceScopedID
+                let playlistIdentity = playlist.sourceScopedID
                 let deletingToast = start
                 deps.toastCenter.show(deletingToast)
                 PlaylistMutationEvent.deletionStarted(playlistIdentity: playlistIdentity).post()
@@ -1025,15 +1022,16 @@ public struct PlaylistDetailView: View {
                     }
                     do {
                         let deleteResult = try await deps.mutationCoordinator.finishDelete(
-                            playlist: viewModel.playlist
+                            playlist: playlist
                         )
+                        deps.pinManager.unpin(id: playlist.id, sourceKey: playlist.sourceCompositeKey ?? "")
                         PlaylistMutationEvent.deletionSucceeded(playlistIdentity: playlistIdentity).post()
                         deps.toastCenter.show(deleteResult.successToast)
                     } catch {
                         PlaylistMutationEvent.deletionFailed(playlistIdentity: playlistIdentity).post()
                         deps.toastCenter.show(
                             deps.mutationCoordinator.deleteFailureToast(
-                                playlist: viewModel.playlist,
+                                playlist: playlist,
                                 error: error
                             )
                         )
@@ -1100,9 +1098,10 @@ public struct PlaylistDetailView: View {
     
     private func renamePlaylist(to newTitle: String) {
 
-        let playlistIdentity = viewModel.playlist.sourceScopedID
+        let playlist = viewModel.playlist
+        let playlistIdentity = playlist.sourceScopedID
         guard let start = deps.mutationCoordinator.beginRename(
-            playlist: viewModel.playlist,
+                playlist: playlist,
             to: newTitle
         ) else { return }
 
@@ -1119,6 +1118,13 @@ public struct PlaylistDetailView: View {
                 let renameResult = try await viewModel.renamePlaylist(
                     toTrimmedTitle: start.trimmedTitle
                 )
+                if renameResult.outcome == .completed {
+                    deps.pinManager.updateTitle(
+                        id: playlist.id,
+                        sourceKey: playlist.sourceCompositeKey ?? "",
+                        title: start.trimmedTitle
+                    )
+                }
                 PlaylistMutationEvent.renameSucceeded(
                     playlistIdentity: playlistIdentity,
                     newTitle: start.trimmedTitle

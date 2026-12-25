@@ -266,7 +266,12 @@ struct PreferredLibrariesView: View {
             let presentation = accountManager.sourcePresentation(for: sourceKey)
             ReorderRow(
                 title: presentation?.libraryName ?? "Music Library",
-                subtitle: presentation.map { "\($0.serverName) · \($0.accountName)" }
+                subtitle: presentation.map {
+                    let redact = settingsManager.demoModeEnabled && $0.capabilities.requiresServerConnection
+                    let server = DemoModeRedaction.serverName($0.serverName, isEnabled: redact)
+                    let account = DemoModeRedaction.accountIdentifier($0.accountName, isEnabled: redact)
+                    return "\(server) · \(account)"
+                }
             )
         }
         .navigationTitle("Preferred Libraries")

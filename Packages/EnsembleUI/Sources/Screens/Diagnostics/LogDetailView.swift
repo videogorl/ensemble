@@ -202,7 +202,7 @@ public struct LogDetailView: View {
         let result: Result<[String], Error> = await Task.detached(priority: .userInitiated) {
             do {
                 let content = try String(contentsOf: url, encoding: .utf8)
-                let lines = content.components(separatedBy: .newlines)
+                let lines = content.isEmpty ? [] : content.components(separatedBy: .newlines)
                 return .success(lines)
             } catch {
                 return .failure(error)

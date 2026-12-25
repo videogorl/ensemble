@@ -19,6 +19,7 @@ struct LyricsCard: View {
     @State private var isUserDrivenLyricsScrollActive = false
     @State private var isLyricsScrollInProgress = false
     @State private var lyricsRecenterRequestToken = 0
+    @State private var chordColumns = 36
 
     init(viewModel: NowPlayingViewModel, isLowPowerMode: Bool = false) {
         self.viewModel = viewModel
@@ -224,6 +225,11 @@ struct LyricsCard: View {
                     Spacer()
                         .frame(height: EnsembleScaffold.NowPlaying.lyricBottomSpacerHeight)
                 }
+                .onGeometryChange(for: Int.self) { geometry in
+                    max(8, Int(geometry.size.width / 8.3))
+                } action: { columns in
+                    chordColumns = columns
+                }
             }
             // Restore scroll position when the scroll view is recreated after
             // moving more than one page away from Lyrics.
@@ -324,6 +330,7 @@ struct LyricsCard: View {
         if viewModel.isDisplayingChordLyrics {
             ChordLyricsLineView(
                 line: line,
+                maxColumns: chordColumns,
                 isActive: isActive,
                 isNextActive: isNextActive,
                 opacity: opacity
@@ -486,48 +493,45 @@ private struct LyricsRetryButton: View {
 
 private struct ChordLyricsLineView: View {
     let line: LyricsLine
+    let maxColumns: Int
     let isActive: Bool
     let isNextActive: Bool
     let opacity: Double
 
     @Environment(\.nowPlayingAccentColor) private var accent
 
-    private let characterWidth: CGFloat = 8.3
     private let chordFontSize: CGFloat = 13
     private let lyricFontSize: CGFloat = 13
     private let chordOnlyPlaceholder = "🎵🎵🎵"
 
     var body: some View {
-        GeometryReader { geometry in
-            let maxColumns = max(8, Int(geometry.size.width / characterWidth))
-            let rows = ChordLineSegments.rows(for: line, maxColumns: maxColumns)
-            VStack(alignment: .leading, spacing: 1) {
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    if row.hasVisibleChords {
-                        Text(row.chords)
-                            .font(.system(size: chordFontSize, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(accent)
-                            .lineLimit(1)
-                    }
-                    if row.hasVisibleLyric {
-                        Text(row.lyric)
-                            .font(.system(size: lyricFontSize, weight: .medium, design: .monospaced))
-                            .lineLimit(1)
-                    } else if row.hasVisibleChords {
-                        Text(chordOnlyPlaceholder)
-                            .font(.system(size: lyricFontSize, weight: .medium, design: .default))
-                            .lineLimit(1)
-                    }
+        let rows = ChordLineSegments.rows(for: line, maxColumns: maxColumns)
+        VStack(alignment: .leading, spacing: 1) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                if row.hasVisibleChords {
+                    Text(row.chords)
+                        .font(.system(size: chordFontSize, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(accent)
+                        .lineLimit(1)
+                }
+                if row.hasVisibleLyric {
+                    Text(row.lyric)
+                        .font(.system(size: lyricFontSize, weight: .medium, design: .monospaced))
+                        .lineLimit(1)
+                } else if row.hasVisibleChords {
+                    Text(chordOnlyPlaceholder)
+                        .font(.system(size: lyricFontSize, weight: .medium, design: .default))
+                        .lineLimit(1)
                 }
             }
-            .foregroundColor(EnsembleDesign.Color.primaryText)
-            .opacity(opacity)
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .animation(.easeInOut(duration: EnsembleDesign.Animation.quickDuration), value: isActive)
-            .animation(.easeInOut(duration: EnsembleDesign.Animation.quickDuration), value: isNextActive)
         }
-        .frame(minHeight: ChordLineSegments.estimatedHeight(for: line))
+        .foregroundColor(EnsembleDesign.Color.primaryText)
+        .opacity(opacity)
+        .multilineTextAlignment(.leading)
+        .frame(maxWidth: .infinity, minHeight: 16, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .animation(.easeInOut(duration: EnsembleDesign.Animation.quickDuration), value: isActive)
+        .animation(.easeInOut(duration: EnsembleDesign.Animation.quickDuration), value: isNextActive)
     }
 }
 
@@ -557,18 +561,6 @@ enum ChordLineSegments {
             ))
         }
         return resultRows
-    }
-
-    static func estimatedHeight(for line: LyricsLine) -> CGFloat {
-        let chordLength = line.chords.map { max(0, $0.offsetFromLyricStart) + $0.symbol.count }.max() ?? 0
-        let lyricLines = line.text.components(separatedBy: "\n")
-        let estimatedRows = lyricLines.enumerated().reduce(0) { partialResult, element in
-            let (index, lyric) = element
-            let maxLength = index == 0 ? max(chordLength, lyric.count) : lyric.count
-            return partialResult + max(1, Int(ceil(Double(maxLength) / 36.0)))
-        }
-        let rowHeight: CGFloat = line.text.isEmpty && line.chords.isEmpty ? 16 : 34
-        return CGFloat(max(1, estimatedRows)) * rowHeight
     }
 
     private static func rows(chordLine: String, lyric: String, maxColumns: Int) -> [Row] {

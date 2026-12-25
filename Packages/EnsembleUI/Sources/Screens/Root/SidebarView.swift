@@ -1165,6 +1165,13 @@ public struct SidebarView: View {
             .sidebarAccessibilityAction {
                 selectSidebar(.pin(id: pinnedItem.id, sourceKey: pinnedItem.sourceCompositeKey, type: pinnedItem.type))
             }
+            .accessibilityIdentifier(
+                AutomationIdentifiers.Sidebar.pin(
+                    id: pinnedItem.id,
+                    sourceKey: pinnedItem.sourceCompositeKey,
+                    type: pinnedItem.type.rawValue
+                )
+            )
             .contextMenu { sidebarPinContextMenu(pin) }
             .prefetchingMenuStats { .pinned(pin, among: playlistsVM.playlists, deps: $0) }
 
@@ -1207,6 +1214,13 @@ public struct SidebarView: View {
             .sidebarAccessibilityAction {
                 selectSidebar(.pin(id: pinnedItem.id, sourceKey: pinnedItem.sourceCompositeKey, type: pinnedItem.type))
             }
+            .accessibilityIdentifier(
+                AutomationIdentifiers.Sidebar.pin(
+                    id: pinnedItem.id,
+                    sourceKey: pinnedItem.sourceCompositeKey,
+                    type: pinnedItem.type.rawValue
+                )
+            )
             .contextMenu { sidebarPinContextMenu(pin) }
             .prefetchingMenuStats { .pinned(pin, among: playlistsVM.playlists, deps: $0) }
 
