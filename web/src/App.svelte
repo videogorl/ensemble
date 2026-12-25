@@ -30,6 +30,7 @@
     settings: pending(cloudUnavailable || 'Needs iCloud sign-in'),
     change: pending(cloudUnavailable || 'Needs an explicit change'),
     restore: pending(cloudUnavailable || 'Needs an explicit restore'),
+    join: pending(cloudUnavailable || 'Needs an invitation link'),
     zones: pending(cloudUnavailable || 'Needs iCloud sign-in'),
     add: pending(cloudUnavailable || 'Needs an explicit add'),
     remove: pending(cloudUnavailable || 'Needs an explicit remove'),
@@ -50,6 +51,7 @@
   let accentEdit = $state<AccentEdit>()
   let playlists = $state<Playlist[]>([])
   let selection = $state(0)
+  let shareLink = $state('')
   let itemEdit = $state<PlaylistEdit>()
   let copyStatus = $state('')
 
@@ -183,7 +185,7 @@
     }
   }
 
-  async function cloudCheck(key: 'settings' | 'change' | 'restore' | 'zones' | 'add' | 'remove',
+  async function cloudCheck(key: 'settings' | 'change' | 'restore' | 'join' | 'zones' | 'add' | 'remove',
     action: (client: CloudProbe) => Promise<string | Check>) {
     if (!cloud) return
     cloudBusy = true
@@ -220,6 +222,15 @@
       await client.restoreAccent(edit)
       accentEdit = undefined
       return 'Original accent color confirmed.'
+    })
+  }
+
+  function joinShared() {
+    const link = shareLink.trim()
+    shareLink = ''
+    return cloudCheck('join', async client => {
+      await client.joinPlaylist(link)
+      return 'CloudKit accepted the invitation.'
     })
   }
 
@@ -266,7 +277,7 @@
       safe('3. Merged albums', checks.albums),
       safe('4. Direct stream', checks.direct), safe('4. HLS stream', checks.hls),
       safe('5. Settings read', checks.settings), safe('5. Change', checks.change), safe('5. Restore', checks.restore),
-      safe('6. Shared zones', checks.zones), safe('6. Add', checks.add), safe('6. Remove', checks.remove),
+      safe('6. Join', checks.join), safe('6. Shared zones', checks.zones), safe('6. Add', checks.add), safe('6. Remove', checks.remove),
     ].join('\n')
     try {
       await navigator.clipboard.writeText(redact(report))
@@ -353,8 +364,10 @@
 </section>
 
 <section>
-  <h2>6. Shared Playlist edits — {overall(checks.zones, checks.add, checks.remove)}</h2>
+  <h2>6. Shared Playlist edits — {overall(checks.join, checks.zones, checks.add, checks.remove)}</h2>
   {#if !cloudUnavailable}
+    <p><label>Invitation link <input type="password" autocomplete="off" bind:value={shareLink} disabled={!cloud || cloudBusy}></label>
+      <button onclick={joinShared} disabled={!cloud || cloudBusy || !shareLink}>Join Shared Playlist</button></p>
     <button onclick={listShared} disabled={!cloud || cloudBusy}>List shared playlist zones</button>
     {#if playlists.length}
       <p><label>Playlist <select bind:value={selection} disabled={cloudBusy || Boolean(itemEdit)}>
@@ -367,6 +380,7 @@
     <button onclick={addItem} disabled={!cloud || cloudBusy || !song || !playlists.length || Boolean(itemEdit)}>Add one Plex track to selected Shared Playlist</button>
     <button onclick={removeItem} disabled={!cloud || cloudBusy || !itemEdit}>Remove the added track and restore the playlist</button>
   {/if}
+  {@render result('Join Shared Playlist', checks.join)}
   {@render result('List shared zones', checks.zones)}
   {@render result('Add probe item', checks.add)}
   {@render result('Remove probe item', checks.remove)}

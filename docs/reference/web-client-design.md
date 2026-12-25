@@ -185,19 +185,24 @@ Browser test (`web/`), 2026-12-24, against real accounts and CloudKit's developm
 
 | Question | Chromium 159 (Ardia) | Safari |
 |---|---|---|
-| Load the rules and merge | Pass: 19,354 tracks in 59 ms, 240 ms with JSON in and out | Not run |
-| Plex sign-in, servers, paging | Pass: 3 of 3 servers, 1,569 albums | Not run: needs Plex approval |
-| Direct file and HLS playback | Pass: about 1 second each to start | Not run |
+| Load the rules and merge 19,354 tracks | Pass: 59 ms, 240 ms with JSON in and out | Pass: 69 ms and 264 ms, same counts |
+| Plex sign-in, servers, paging | Pass: 3 of 3 servers, 1,569 albums | Pass: same |
+| Direct file and HLS playback | Pass: about 1 second each to start | Pass: native HLS |
 | iCloud sign-in | Failed: "Failed to verify your identity" | Pass |
 | Read `EnsembleSettings` | Not run | Pass: the bytes field arrives as base64 and the Swift types decode it |
 | Change a setting and restore it | Not run | Pass, with change tags |
-| Edit a Shared Playlist owned by someone else | Not run | Not run: the test account has none in development |
+| Join, add to and remove from a Shared Playlist owned by another account | Not run | Pass: the owner's iPhone showed the added song |
+
+Not tested: regular Chrome, Firefox and iPhone Safari; a token limited to the real address; playback beyond a few
+seconds; Apple Music.
 
 What the first release must handle:
 
 - Loading every library took 99 seconds, mostly 30-second timeouts on home addresses the browser can't reach. Try the
   addresses at the same time and keep the first that answers.
 - 26 albums have no title in Plex. The apps' fallback names need to be shared.
+- `acceptShares` reported `NETWORK_ERROR` although the join had worked, during a DNS failure on the test Mac. After any
+  error, list the shared zones again before showing it.
 - An API token limited to `localhost` was refused. The local test uses a token open to any origin. Check that a token
   limited to `https://ensemble.videogorl.app` works before release.
 

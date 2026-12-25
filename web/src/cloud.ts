@@ -37,6 +37,7 @@ interface User {
 
 interface Container {
   setUpAuth(): Promise<User | null>
+  acceptShares(shortGUIDs: string): Promise<Response>
   whenUserSignsIn(): Promise<User>
   whenUserSignsOut(): Promise<void>
   privateCloudDatabase: Database
@@ -203,6 +204,15 @@ export class CloudProbe {
     await saveAccent(database, record, edit.original, Date.now())
     const reread = requireRecord(await fetchRecord(database, settingsZone, accentName), 'SyncedSetting')
     if (accentPayload(reread) !== edit.original) throw new Error('Accent-color restore readback did not match')
+  }
+
+  async joinPlaylist(link: string) {
+    rememberSensitive(link)
+    const url = new URL(link)
+    const shortGUID = /^\/share\/([\w-]+)$/.exec(url.pathname)?.[1]
+    if (url.hostname !== 'www.icloud.com' || !shortGUID) throw new Error('Paste an iCloud share link')
+    rememberSensitive(shortGUID)
+    checked(await this.container.acceptShares(shortGUID))
   }
 
   async listPlaylists() {
