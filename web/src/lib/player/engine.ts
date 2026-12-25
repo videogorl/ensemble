@@ -11,7 +11,7 @@ export type HlsConstructor = typeof Hls
 
 export type CandidateSource =
   | { kind: 'direct'; copy: PlayableCopy; url: string }
-  | { kind: 'hls'; copy: PlayableCopy; url: string; headers: Record<string, string> }
+  | { kind: 'hls'; copy: PlayableCopy; url: string; nativeURL: string; headers: Record<string, string> }
 
 export type StartResult =
   | { status: 'playing'; copy: PlayableCopy }
@@ -124,7 +124,8 @@ export function buildCandidateSources(
         kind: 'hls',
         copy,
         url: copy.hls.url,
-        headers: copy.hls.headers ?? {},
+        nativeURL: copy.hls.nativeURL,
+        headers: copy.hls.headers,
       })
     }
   }
@@ -346,7 +347,7 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
             audio.currentTime = Math.min(startPositionSeconds, maxSeek)
           }, { once: true, signal: controller.signal })
         }
-        audio.src = candidate.url
+        audio.src = candidate.kind === 'hls' ? candidate.nativeURL : candidate.url
         startAudioPlayback()
       }
     })
@@ -435,32 +436,11 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
       for (const candidate of candidates) {
         if (isCancelled()) return { status: 'cancelled' }
 
-        if (candidate.kind === 'direct') {
-          const outcome = await trySource(candidate, false, startPositionSeconds, isCancelled, onEvent)
-          if (outcome.status !== 'failed') return outcome
-          lastOffline = outcome.offline
-          if (lastOffline) return outcome
-          continue
-        }
-
-        if (nativeHLS) {
-          const nativeOutcome = await trySource(candidate, false, startPositionSeconds, isCancelled, onEvent)
-          if (nativeOutcome.status !== 'failed') return nativeOutcome
-          lastOffline = nativeOutcome.offline
-          if (lastOffline) return nativeOutcome
-          if (Object.keys(candidate.headers).length > 0) {
-            const hlsJsOutcome = await trySource(candidate, true, startPositionSeconds, isCancelled, onEvent)
-            if (hlsJsOutcome.status !== 'failed') return hlsJsOutcome
-            lastOffline = hlsJsOutcome.offline
-            if (lastOffline) return hlsJsOutcome
-          }
-          continue
-        }
-
-        const hlsOutcome = await trySource(candidate, true, startPositionSeconds, isCancelled, onEvent)
-        if (hlsOutcome.status !== 'failed') return hlsOutcome
-        lastOffline = hlsOutcome.offline
-        if (lastOffline) return hlsOutcome
+        const useHlsJS = candidate.kind === 'hls' && !nativeHLS
+        const outcome = await trySource(candidate, useHlsJS, startPositionSeconds, isCancelled, onEvent)
+        if (outcome.status !== 'failed') return outcome
+        lastOffline = outcome.offline
+        if (lastOffline) return outcome
       }
 
       return { status: 'failed', offline: lastOffline }

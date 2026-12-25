@@ -28,6 +28,7 @@ import {
   defaultStorage,
   loadPersistedSession,
   loadPersistedVolume,
+  savePersistedPosition,
   savePersistedSession,
   savePersistedVolume,
   type StorageBackend,
@@ -35,7 +36,7 @@ import {
 
 const MAX_CONSECUTIVE_FAILURES = 3
 const POSITION_TICK_MS = 250
-const SESSION_PERSIST_INTERVAL_MS = 2_000
+const POSITION_PERSIST_INTERVAL_MS = 2_000
 const PRELOAD_REMAINING_SECONDS = 15
 const PRELOAD_PROGRESS_RATIO = 0.75
 
@@ -108,11 +109,11 @@ export function createPlayer(
   let activeEntryID: string | undefined
   let pendingSeekSeconds: number | undefined = restoredTrack ? initialPosition : undefined
   let positionTimer: ReturnType<typeof setInterval> | undefined
-  let lastSessionPersistAt = 0
+  let lastPositionPersistAt = 0
   let preloaded: { trackID: string; promise: Promise<Playable> } | undefined
 
   function persistSessionNow(): void {
-    lastSessionPersistAt = now()
+    lastPositionPersistAt = now()
     savePersistedSession(storage, {
       queue: queueState.entries,
       index: queueState.index,
@@ -123,9 +124,10 @@ export function createPlayer(
     })
   }
 
-  function persistSessionThrottled(): void {
-    if (now() - lastSessionPersistAt >= SESSION_PERSIST_INTERVAL_MS) {
-      persistSessionNow()
+  function persistPositionThrottled(): void {
+    if (now() - lastPositionPersistAt >= POSITION_PERSIST_INTERVAL_MS) {
+      lastPositionPersistAt = now()
+      savePersistedPosition(storage, positionStore.state)
     }
   }
 
@@ -182,7 +184,7 @@ export function createPlayer(
       positionStore.set(clamped)
       reporter.observePlaying(clamped, duration)
       maybePreloadNext(clamped, duration)
-      persistSessionThrottled()
+      persistPositionThrottled()
     }, POSITION_TICK_MS)
   }
 

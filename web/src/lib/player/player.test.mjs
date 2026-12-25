@@ -128,7 +128,7 @@ function makeCopy(id, overrides = {}) {
       return scrobbles
     },
     direct: overrides.direct ?? { url: `https://plex.example/${id}.mp3`, contentType: 'audio/mpeg' },
-    hls: overrides.hls ?? { url: `https://plex.example/${id}.m3u8`, headers: { 'X-Plex-Token': 'secret' } },
+    hls: overrides.hls ?? { url: `https://plex.example/${id}.m3u8`, headers: { 'X-Plex-Token': 'secret' }, nativeURL: `https://plex.example/${id}.m3u8?token=secret` },
     async report(event, seconds) {
       reports.push({ event, seconds })
       if (overrides.failReport) throw new Error('report failed')
