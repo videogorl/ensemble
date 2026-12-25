@@ -95,6 +95,19 @@ public final class WatchCatalogStore: @unchecked Sendable {
         }
     }
 
+    func updateFavorite(_ isFavorite: Bool, for track: EnsembleTrack) async throws {
+        try await writeContext.perform { [writeContext] in
+            defer { writeContext.reset() }
+            let request = CDTrack.fetchRequest()
+            request.predicate = NSPredicate(
+                format: "ratingKey == %@ AND sourceCompositeKey == %@", track.id, track.sourceKey)
+            for storedTrack in try writeContext.fetch(request) {
+                storedTrack.isFavorite = NSNumber(value: isFavorite)
+            }
+            if writeContext.hasChanges { try writeContext.save() }
+        }
+    }
+
     public func loadLibraryFlags() -> [String: Bool] {
         loadLibraryFlagEntries().mapValues(\.isEnabled)
     }
