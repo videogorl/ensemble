@@ -173,7 +173,9 @@ official Swift 6.4.4 WebAssembly SDK and run in Node 26, not in a browser.
   now build on `FoundationEssentials` and a test program using them is **2.5 MB**, checked in the linker's own list.
 - Text matching moved to `EnsembleText`, backed by a table generated from Apple's folding
   (`scripts/generate-folding-table.swift`). It matched Apple's result on every assigned character and 302,000 random
-  strings, in English, Turkish and Azeri. The before-and-after comparison of the merge rules is byte-identical.
+  strings, in English, Turkish and Azeri. The before-and-after comparison of the merge rules is
+  identical on 18,614 lines, apart from how accents are encoded in names taken from a file name (201 lines). Swift
+  treats both encodings as equal.
 - Accepted differences: Tangut and Todhri titles index under their own letter instead of `#`, a track with no title and
   a path like `.` or `~/` is named differently, and full-width `ＥＰ` counts as an EP.
 - Not tested: a real browser, the cost of calls between JavaScript and Swift, or the artwork and bio cascade.
