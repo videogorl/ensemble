@@ -180,10 +180,15 @@ final class AccountManagerAuthPolicyTests: XCTestCase {
         keychain.localWriteFailure = .unavailable
 
         XCTAssertFalse(manager.addPlexAccount(PlexAccountConfig(id: "other", authToken: "token", servers: [])))
+        XCTAssertFalse(manager.removePlexAccount(id: "first"))
         XCTAssertEqual(manager.plexAccounts, [first])
-        XCTAssertEqual(manager.credentialLoadState, .unavailable)
+        XCTAssertEqual(manager.credentialLoadState, .loaded)
         XCTAssertEqual(try keychain.get(KeychainKey.plexAccounts), stored)
         XCTAssertEqual(try keychain.getSynchronizable(KeychainKey.plexAccountsSync), synced)
+
+        keychain.localWriteFailure = nil
+        XCTAssertTrue(manager.removePlexAccount(id: "first"))
+        XCTAssertEqual(manager.plexAccounts, [])
     }
 
     func testLoadAccountsReportsUnavailableWithoutClearingExistingAccounts() {

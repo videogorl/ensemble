@@ -1378,13 +1378,6 @@ Evidence: NowPlayingIntents.swift:188-190 lacks the reported Apple Music wording
 
 Evidence: SyncCoordinator.swift:886-894 cancels per-source sync during provider refresh; the add-account flow launches sync before that refresh settles. Impact: the library can stay empty until manual sync or foreground. Next: await provider refresh or retry one cancellation and cover account addition in the journey.
 
-## Confirmed: a sign-out the Keychain refuses says nothing (2026-11-19, narrowed 2026-12-24)
-
-- Evidence: `AccountManager.removePlexAccount` now keeps the account when the Keychain write fails, so it no longer
-  comes back after a relaunch, but it returns no result. The callers still clear that account's local data.
-- Impact: sign-out can appear to do nothing. Adding an account does report a failed save.
-- Next step: return the result from account removal, skip the cleanup and show an error when it fails.
-
 ## Suspected: `-EnsembleTVOpenTab search` does not select the Search tab in the simulator (2026-11-19)
 
 - Evidence: step 7 UI tests. The other four tabs select from the launch option; Search, the one declared with

@@ -363,7 +363,6 @@ public final class AccountManager {
             plexAccounts = accounts
             return true
         } catch {
-            credentialLoadState = .unavailable
             EnsembleLogger.error("AccountManager: could not save Plex credentials")
             return false
         }
@@ -682,11 +681,12 @@ public final class AccountManager {
     }
     #endif
 
-    public func removePlexAccount(id: String) {
-        guard plexAccounts.contains(where: { $0.id == id }),
-            storeAccounts(plexAccounts.filter { $0.id != id })
-        else { return }
+    @discardableResult
+    public func removePlexAccount(id: String) -> Bool {
+        guard plexAccounts.contains(where: { $0.id == id }) else { return true }
+        guard storeAccounts(plexAccounts.filter { $0.id != id }) else { return false }
         publishAccountChange(excludingRemote: { $0.accountId == id })
+        return true
     }
 
     public func updatePlexAccount(_ account: PlexAccountConfig) {

@@ -39,7 +39,18 @@ struct ProfileSourcesView: View {
                 if let account = accountToDelete {
                     let sourceIds = allSources(for: account)
                     let serverIds = account.servers.map(\.id)
-                    accountManager.removePlexAccount(id: account.id)
+                    accountToDelete = nil
+                    guard accountManager.removePlexAccount(id: account.id) else {
+                        dependencies.toastCenter.show(
+                            ToastPayload(
+                                style: .error,
+                                iconSystemName: EnsembleDesign.Icon.error,
+                                title: "Couldn’t Remove Account",
+                                message: "Unlock your device and try again."
+                            )
+                        )
+                        return
+                    }
                     syncCoordinator.refreshProviders()
 
                     Task {
@@ -62,8 +73,6 @@ struct ProfileSourcesView: View {
                             )
                         }
                     }
-
-                    accountToDelete = nil
                 }
             }
         } message: {
