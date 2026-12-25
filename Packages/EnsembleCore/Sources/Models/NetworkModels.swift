@@ -149,7 +149,6 @@ public enum ServerConnectionFailureReason: String, Equatable, Sendable {
     case relayUnavailable
     case tlsPolicyBlocked
     case offline
-    case unknown
 
     public var userMessage: String {
         switch self {
@@ -163,8 +162,6 @@ public enum ServerConnectionFailureReason: String, Equatable, Sendable {
             return "Secure connection failed. Check certificate and secure connection settings."
         case .offline:
             return "Server is currently offline."
-        case .unknown:
-            return "Server is unavailable."
         }
     }
 }
@@ -177,5 +174,4 @@ public enum StatusColor: Equatable, Sendable {
     case yellow
     case orange
     case red
-    case gray
 }

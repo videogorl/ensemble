@@ -217,13 +217,6 @@ public struct DisplayPlaylist: Identifiable, Equatable {
         PlexPlaylistMergeRules.interleaved(trackSets)
     }
 
-    /// Resolves this display playlist's cached tracks while preserving constituent playlist order.
-    public func resolvedTracks(using playlistRepository: PlaylistRepositoryProtocol) async throws -> [Track] {
-        try await Self.resolvedTracks(for: playlists, using: playlistRepository)
-    }
-
-    /// Like `resolvedTracks`, with the playlist each song came from. One read of the cached bodies gives both:
-    /// the tracks are the rows linked to a track, the origins come from every row.
     public func resolvedTracksWithOrigins(
         using playlistRepository: PlaylistRepositoryProtocol
     ) async throws -> (tracks: [Track], origins: PlaylistQueueOrigins) {
@@ -264,20 +257,6 @@ public struct DisplayPlaylist: Identifiable, Equatable {
         try await Self.resolvedItems(for: playlists, using: playlistRepository)
     }
 
-    /// Resolves cached tracks for playlists with proven source ownership, batching
-    /// source-scoped lookups before interleaving. Legacy unscoped entries are skipped
-    /// because a provider-local playlist ID is not globally unique.
-    @MainActor
-    public static func resolvedTracks(
-        for playlists: [Playlist],
-        using playlistRepository: PlaylistRepositoryProtocol
-    ) async throws -> [Track] {
-        let cachedPlaylists = try await cachedBodies(for: playlists, using: playlistRepository)
-        return interleave(cachedPlaylists.map { $0.tracksArray.map { Track(from: $0) } })
-    }
-
-    /// For the tvOS playlist screen only: like `resolvedTracks`, but keeps memberships whose track is outside the
-    /// synced libraries (as unavailable placeholders), so a playlist shows all of its songs.
     @MainActor
     public static func resolvedItems(
         for playlists: [Playlist],
