@@ -13,9 +13,13 @@ enum NativeTrackSwipeActions {
         dedupeNamespace: String
     ) -> [UIContextualAction] {
         guard track.isLibraryAvailable, let initialModel = model() else { return [] }
-        let isFavorited = initialModel.isFavorited(track)
+        let initialActions = initialModel.resolve(for: track)
+        let isFavorited = initialActions.isFavorited
         return configured.compactMap { candidate in
-            guard let action = candidate, initialModel.hasHandler(for: action) else { return nil }
+            guard let action = candidate, TrackActionPresentation.isSupported(action, resolvedActions: initialActions)
+            else {
+                return nil
+            }
             let contextual = UIContextualAction(
                 style: .normal,
                 title: TrackActionPresentation.title(for: action, isFavorited: isFavorited)

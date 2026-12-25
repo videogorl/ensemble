@@ -179,7 +179,8 @@ struct MiniPlayerActionsMenuButton: View {
 
     private func addToRecentPlaylist() {
         guard let track = playbackProjection.currentTrack else { return }
-        PlaylistActionPresentationHost.addToRecentPlaylist([track], nowPlayingVM: viewModel)
+        PlaylistActionPresentationHost.addToRecentPlaylist(
+            [track], nowPlayingVM: viewModel, toastCenter: deps.toastCenter)
     }
 
     private func requestPlaylistPicker() {

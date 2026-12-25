@@ -31,7 +31,8 @@ struct PlaylistDetailsSheet: View {
     @State private var name: String
     @State private var summary: String
     @State private var cover: PlaylistDetailsEdit.Cover?
-    @State private var isPreparingCover = false
+    @State private var coverLoadID: UUID?
+    private var isPreparingCover: Bool { coverLoadID != nil }
     #if os(iOS) || os(macOS)
     @State private var photo: PhotosPickerItem?
     #endif
@@ -125,11 +126,13 @@ struct PlaylistDetailsSheet: View {
                     prepareCover { try Data(contentsOf: url) }
                 }
             }
-            if hasCustomCover || cover != nil {
+            if hasCustomCover || cover != nil || isPreparingCover {
                 Button("Use Default Cover", role: .destructive) {
+                    coverLoadID = nil
+                    photo = nil
                     cover = hasCustomCover ? .remove : nil
                 }
-                .disabled(cover == .remove)
+                .disabled(cover == .remove && !isPreparingCover)
             }
         }
     }
@@ -147,14 +150,17 @@ struct PlaylistDetailsSheet: View {
     }
 
     private func prepareCover(_ load: @escaping @Sendable () async throws -> Data?) {
-        isPreparingCover = true
+        let loadID = UUID()
+        coverLoadID = loadID
         Task {
             let data = try? await load()
+            guard coverLoadID == loadID else { return }
             let jpeg = await Task.detached {
                 data.flatMap { PlaylistCoverImage.squareJPEG(from: $0, side: 1024) }
             }.value
+            guard coverLoadID == loadID else { return }
             if let jpeg { cover = .set(jpeg) }
-            isPreparingCover = false
+            coverLoadID = nil
         }
     }
     #endif

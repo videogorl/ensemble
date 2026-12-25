@@ -184,7 +184,8 @@ struct TrackActionsContextMenu: View {
                     Task { await nowPlayingVM.addTrackToLibrary(selectedTrack) }
                 },
                 addToRecentPlaylist: {
-                    PlaylistActionPresentationHost.addToRecentPlaylist([track], nowPlayingVM: nowPlayingVM)
+                    PlaylistActionPresentationHost.addToRecentPlaylist(
+                        [track], nowPlayingVM: nowPlayingVM, toastCenter: deps.toastCenter)
                 },
                 addToPlaylist: onAddToPlaylist.flatMap { callback in
                     sourceMutationAction(
@@ -571,7 +572,8 @@ struct AlbumActionsContextMenu: View {
                 PlaylistActionPresentationHost.addToRecentPlaylist(
                     tracks,
                     target: playlist,
-                    nowPlayingVM: nowPlayingVM
+                    nowPlayingVM: nowPlayingVM,
+                    toastCenter: deps.toastCenter
                 )
             }
         }
@@ -659,17 +661,17 @@ struct ArtistActionsContextMenu: View {
             ),
             handlers: MediaMenuHandlers(
                 play: {
-                    withArtistTracks(artist) { tracks in
+                    withArtistTracks { tracks in
                         nowPlayingVM.play(tracks: tracks)
                     }
                 },
                 shuffle: {
-                    withArtistTracks(artist) { tracks in
+                    withArtistTracks { tracks in
                         nowPlayingVM.shufflePlay(tracks: tracks)
                     }
                 },
                 radio: {
-                    withArtistTracks(artist) { tracks in
+                    withArtistTracks { tracks in
                         nowPlayingVM.enableRadio(tracks: tracks)
                     }
                 },
@@ -718,9 +720,24 @@ struct ArtistActionsContextMenu: View {
         )
     }
 
-    private func withArtistTracks(_ artist: Artist, perform action: @escaping ([Track]) -> Void) {
+    private func withArtistTracks(perform action: @escaping ([Track]) -> Void) {
         Task {
-            let tracks = await resolveTracks(for: artist)
+            let tracks: [Track]
+            if mutationArtists.count > 1 {
+                let preferences = deps.settingsManager.mergingPreferences
+                let artists = deps.visibleCatalogPool.filterArtists(mutationArtists, includesHidden: includesHidden)
+                var sourceTracks: [Track] = []
+                for artist in preferences.ordered(artists, sourceKey: \.sourceCompositeKey) {
+                    sourceTracks += await resolveTracks(for: artist)
+                }
+                tracks = MergingProjection.tracks(
+                    deps.visibleCatalogPool.filterTracks(sourceTracks, includesHidden: includesHidden),
+                    preferences: preferences,
+                    canPlay: deps.trackAvailabilityResolver.makePlayabilitySnapshot().canPlay
+                )
+            } else {
+                tracks = await resolveTracks(for: artist)
+            }
             guard !tracks.isEmpty else {
                 await MainActor.run {
                     deps.toastCenter.show(

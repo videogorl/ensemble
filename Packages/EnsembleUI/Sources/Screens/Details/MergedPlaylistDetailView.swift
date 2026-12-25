@@ -207,6 +207,13 @@ public struct MergedPlaylistDetailView: View {
                     playlist: playlist,
                     trimmedTitle: start.trimmedTitle
                 )
+                if result.outcome == .completed {
+                    deps.pinManager.updateTitle(
+                        id: playlist.id,
+                        sourceKey: playlist.sourceCompositeKey ?? "",
+                        title: start.trimmedTitle
+                    )
+                }
                 deps.toastCenter.dismiss(id: renamingToast.id)
                 deps.toastCenter.show(result.successToast)
                 await viewModel.refreshFromServer()
@@ -231,6 +238,7 @@ public struct MergedPlaylistDetailView: View {
         Task {
             do {
                 let result = try await deps.mutationCoordinator.finishDelete(playlist: playlist)
+                deps.pinManager.unpin(id: playlist.id, sourceKey: playlist.sourceCompositeKey ?? "")
                 deps.toastCenter.dismiss(id: deletingToast.id)
                 deps.toastCenter.show(result.successToast)
                 await viewModel.refreshFromServer()

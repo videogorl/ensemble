@@ -131,19 +131,13 @@ public struct MoodTracksView: View {
                 if !nowPlayingVM.isAutoplayEnabled {
                     nowPlayingVM.toggleAutoplay()
                 }
-                if nowPlayingVM.isShuffleEnabled {
-                    nowPlayingVM.toggleShuffle()
-                }
                 nowPlayingVM.play(tracks: moodTracks, startingAt: 0)
             },
             shuffle: {
                 if !nowPlayingVM.isAutoplayEnabled {
                     nowPlayingVM.toggleAutoplay()
                 }
-                if !nowPlayingVM.isShuffleEnabled {
-                    nowPlayingVM.toggleShuffle()
-                }
-                nowPlayingVM.play(tracks: moodTracks, startingAt: 0)
+                nowPlayingVM.shufflePlay(tracks: moodTracks)
             }
         )
     }
