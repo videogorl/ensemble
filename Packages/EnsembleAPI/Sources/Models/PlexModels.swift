@@ -96,26 +96,24 @@ public struct PlexDevice: Codable, Sendable, Identifiable {
         selectionPolicy: ConnectionSelectionPolicy,
         allowInsecure: AllowInsecureConnectionsPolicy
     ) -> [PlexConnection] {
-        let indexed = connections.enumerated().map { index, connection in
-            (
-                index: index,
-                descriptor: PlexEndpointDescriptor(
-                    url: connection.uri,
-                    local: connection.local,
-                    relay: connection.relay ?? false,
-                    secure: connection.protocol == "https"
-                )
+        let descriptors = connections.map { connection in
+            PlexEndpointDescriptor(
+                url: connection.uri,
+                local: connection.local,
+                relay: connection.relay ?? false,
+                secure: connection.protocol == "https"
             )
         }
         let ordering = PlexEndpointPolicy.orderedCandidates(
-            from: indexed.map(\.descriptor),
+            from: descriptors,
             selectionPolicy: selectionPolicy,
             allowInsecure: allowInsecure
         )
-        let indexByURL = Dictionary(uniqueKeysWithValues: indexed.map { ($0.descriptor.url, $0.index) })
+        let connectionsByDescriptor = Dictionary(zip(descriptors, connections), uniquingKeysWith: { first, _ in first })
+        var seenURLs = Set<String>()
         return ordering.candidates.compactMap { descriptor in
-            guard let index = indexByURL[descriptor.url], index < connections.count else { return nil }
-            return connections[index]
+            guard seenURLs.insert(descriptor.url).inserted else { return nil }
+            return connectionsByDescriptor[descriptor]
         }
     }
 }
@@ -660,10 +658,8 @@ public struct PlexStream: Codable, Sendable {
     }
 
     private static func decodeDoubleOrString(container: KeyedDecodingContainer<CodingKeys>, forKey key: CodingKeys) throws -> Double? {
-        guard container.contains(key) else { return nil }
-        
         do {
-            return try container.decode(Double.self, forKey: key)
+            return try container.decodeIfPresent(Double.self, forKey: key)
         } catch DecodingError.typeMismatch {
             // If it's not a Double, try String
             do {

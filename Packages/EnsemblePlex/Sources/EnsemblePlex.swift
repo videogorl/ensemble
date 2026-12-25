@@ -212,17 +212,21 @@ public actor EnsemblePlexDiscoveryService {
     }
 
     public func loadSyncedCredentials() throws -> [EnsembleAccountCredential] {
-        guard let dataString = try keychain.getSynchronizable(KeychainKey.plexAccountsSync),
-              let data = dataString.data(using: .utf8) else {
+        guard let dataString = try keychain.getSynchronizable(KeychainKey.plexAccountsSync) else {
             throw EnsemblePlexError.noSyncedCredentials
         }
-        let credentials = try JSONDecoder().decode([EnsembleAccountCredential].self, from: data)
+        let credentials = try JSONDecoder().decode([EnsembleAccountCredential].self, from: Data(dataString.utf8))
         guard !credentials.isEmpty else { throw EnsemblePlexError.noSyncedCredentials }
         return credentials
     }
 
     public func saveSyncedCredential(_ credential: EnsembleAccountCredential) throws {
-        var credentials = (try? loadSyncedCredentials()) ?? []
+        var credentials: [EnsembleAccountCredential]
+        do {
+            credentials = try loadSyncedCredentials()
+        } catch EnsemblePlexError.noSyncedCredentials {
+            credentials = []
+        }
         credentials.removeAll { $0.accountId == credential.accountId }
         credentials.append(credential)
         let data = try JSONEncoder().encode(credentials)
@@ -232,10 +236,19 @@ public actor EnsemblePlexDiscoveryService {
 
     public func discoverServers(from credentials: [EnsembleAccountCredential]) async throws -> [EnsemblePlexServer] {
         var discovered: [EnsemblePlexServer] = []
+        var discoveryError: (any Error)?
 
         for account in credentials {
+            try Task.checkCancellation()
             let api = Self.bootstrapClient(token: account.authToken)
-            let devices = try await api.getResources(token: account.authToken)
+            let devices: [PlexDevice]
+            do {
+                devices = try await api.getResources(token: account.authToken)
+            } catch {
+                try Task.checkCancellation()
+                discoveryError = error
+                continue
+            }
             for device in devices {
                 guard let token = device.accessToken ?? account.servers.first(where: { $0.serverId == device.clientIdentifier })?.serverToken,
                       let connection = device.bestConnection else {
@@ -262,6 +275,7 @@ public actor EnsemblePlexDiscoveryService {
                     sections = try await client.getLibrarySections()
                     activeServerURL = try await client.getCurrentServerURL()
                 } catch {
+                    try Task.checkCancellation()
                     continue
                 }
                 let musicSections = sections.filter(\.isMusicLibrary)
@@ -279,7 +293,7 @@ public actor EnsemblePlexDiscoveryService {
             }
         }
 
-        guard !discovered.isEmpty else { throw EnsemblePlexError.noReachableServer }
+        guard !discovered.isEmpty else { throw discoveryError ?? EnsemblePlexError.noReachableServer }
         return discovered
     }
 
@@ -457,7 +471,7 @@ public actor EnsemblePlexCatalogService {
             async let libraryAlbums = client.getAlbums(sectionKey: library.key)
             async let libraryTracks = client.getTracks(sectionKey: library.key)
             async let libraryGenres = client.getGenreInventory(sectionKey: library.key)
-            let shouldFetchPlaylists = fetchedPlaylistSourceKeys.insert(library.server.sourceKey).inserted
+            let shouldFetchPlaylists = !fetchedPlaylistSourceKeys.contains(library.server.sourceKey)
             async let serverPlaylists = shouldFetchPlaylists ? client.getPlaylistList() : nil
             async let hubItems = recentlyAddedItems(client: client, library: library, limit: limits.recentlyAdded)
 
@@ -498,6 +512,7 @@ public actor EnsemblePlexCatalogService {
                 recentlyAdded.append(contentsOf: mappedRecent)
                 if let playlistList {
                     let serverKey = library.server.sourceKey
+                    fetchedPlaylistSourceKeys.insert(serverKey)
                     let updates = playlistList.playlists.map { $0.watchSummary(sourceKey: serverKey) }
                         .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
                     Self.mergeCatalogRows(&playlists, updates: updates, complete: playlistList.isComplete) {
@@ -661,12 +676,13 @@ public actor EnsemblePlexCatalogService {
         }
 
         let client = EnsemblePlexDiscoveryService.client(for: library)
-        try await client.createPlaylist(
+        guard
+            let created = try await client.createPlaylist(
             title: trimmedTitle,
             trackRatingKeys: tracks.map(\.id),
             serverIdentifier: library.server.id
-        )
-        guard let created = try await client.getPlaylists().first(where: { $0.title == trimmedTitle }) else {
+            )
+        else {
             throw EnsemblePlexPlaylistMutationError.createdPlaylistUnavailable
         }
         return EnsemblePlexPlaylistTarget(

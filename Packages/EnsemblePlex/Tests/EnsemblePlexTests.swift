@@ -15,6 +15,17 @@ final class EnsemblePlexTests: XCTestCase {
         )
     }
 
+    func testSavingACredentialDoesNotReplaceUnreadableSyncedAccounts() async {
+        let discovery = EnsemblePlexDiscoveryService(keychain: UnreadableSyncedAccounts())
+        do {
+            try await discovery.saveSyncedCredential(.init(accountId: "new", authToken: "test-token"))
+            XCTFail("Expected the credential read to fail")
+        } catch is DecodingError {
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
     func testWatchCatalogIncludesOnlyArtistsReferencedByAlbums() throws {
         let artists: [PlexArtist] = try decodeJSON("""
         [
@@ -202,5 +213,15 @@ final class EnsemblePlexTests: XCTestCase {
 
     private func decodeJSON<Value: Decodable>(_ json: String) throws -> Value {
         try JSONDecoder().decode(Value.self, from: Data(json.utf8))
+    }
+}
+
+private struct UnreadableSyncedAccounts: KeychainServiceProtocol {
+    func save(_ value: String, forKey key: String) throws {}
+    func get(_ key: String) throws -> String? { nil }
+    func delete(_ key: String) throws {}
+    func getSynchronizable(_ key: String) throws -> String? { "unreadable credentials" }
+    func saveSynchronizable(_ value: String, forKey key: String) throws {
+        throw CocoaError(.fileWriteUnknown)
     }
 }
