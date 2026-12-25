@@ -51,6 +51,12 @@ Compiled and unit tested only. Nothing here has run in the app.
 - Rotate to landscape on Albums and Songs and back. StageFlow should open and the page should return unchanged.
 - Open Hidden with items in it. The cards should match the ones in Albums and Artists.
 
+### Album opening with merging on, `perf/album-open-candidates-by-year`
+
+- With Merge Albums on, open from Feed or search an album that two libraries
+  hold, one that only one library holds, and one with no year. The first should
+  show one merged album, and all three should list the same songs as before.
+
 ### Media detail headers, `refactor/shared-detail-header` at `15a7a1dba` or later
 
 - Open an existing downloaded album or playlist from Downloads > Items and a library with downloaded tracks.
@@ -530,9 +536,18 @@ pass before step 0 is called verified.
   After a complete refresh, confirmed removals should disappear only from their source. Use a controlled
   test server for partial responses. The save/reload regression ran in memory on Mac.
 
+- Downloads counts, `perf/downloads-summaries-when-visible`: start a large library download, leave Downloads
+  for a few minutes, then return. The library's count and size should catch up within a second and keep moving.
+  Repeat with Downloads open in two iPad windows, then close one: the other should keep updating.
+
 - Watch, step 1b at `3e063453`: Next on the last track wraps under Repeat One
   and Repeat All; with repeat off, Next and a natural end leave the last track
   paused at the start.
+
+- Watch autoplay look-ahead, `perf/cap-watch-autoplay-queue`: with Autoplay
+  on, play through more than ten songs with the wrist down and skip a few.
+  Up Next should stay at about five songs ahead and playback should not stop.
+  Turn Autoplay on with one song left and confirm that songs are added.
 
 - Siri AirPlay handoff, route-change wait (simplification batch, 2026-11-10):
   the app now waits for `AVAudioSession.routeChangeNotification` instead of

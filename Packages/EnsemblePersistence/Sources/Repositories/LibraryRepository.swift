@@ -659,6 +659,7 @@ public protocol LibraryRepositoryProtocol: Sendable {
 
     // Albums
     func fetchAlbums() async throws -> [CDAlbum]
+    func fetchAlbums(year: Int) async throws -> [CDAlbum]
     /// `fetchAlbums()` in the same order, reduced to what the Siri index reads.
     func fetchSiriAlbumRows() async throws -> [SiriAlbumRow]
     func fetchAlbums(forSource sourceCompositeKey: String) async throws -> [CDAlbum]
@@ -837,6 +838,10 @@ public extension LibraryRepositoryProtocol {
 
     func fetchAlbums(forSource sourceCompositeKey: String) async throws -> [CDAlbum] {
         try await fetchAlbums().filter { $0.sourceCompositeKey == sourceCompositeKey }
+    }
+
+    func fetchAlbums(year: Int) async throws -> [CDAlbum] {
+        try await fetchAlbums().filter { Int($0.year) == year }
     }
 
     func fetchArtist(ratingKey: String, sourceCompositeKey: String?) async throws -> CDArtist? {

@@ -35,12 +35,11 @@ mkdir -p "$ARTIFACT_ROOT"/{iphone,ipad,macos,logs}
 ```
 
 3. Confirm the app has usable local state and record every enabled source type. If there are no accounts or enabled libraries, still sweep onboarding/empty states, but mark library-dependent coverage as blocked. If provider-aware behavior is in scope, record whether live credentials, a subscription, and a physical device are available.
-4. Build before touching UI. Resolve current UUIDs first and never target a
-   device name or `booted` during a multi-runner sweep:
+4. Build before touching UI, then install the one iOS simulator build on both the iPhone and the iPad. Boot them only
+   after the build. Resolve current UUIDs first and never target a device name or `booted` during a multi-runner sweep:
 
 ```bash
-python3 scripts/build_serial.py -workspace Ensemble.xcworkspace -scheme Ensemble -destination 'platform=iOS Simulator,id=<iphone-uuid>' -derivedDataPath /tmp/ensemble-derived-iphone build
-python3 scripts/build_serial.py -workspace Ensemble.xcworkspace -scheme Ensemble -destination 'platform=iOS Simulator,id=<ipad-uuid>' -derivedDataPath /tmp/ensemble-derived-ipad build
+python3 scripts/build_serial.py -workspace Ensemble.xcworkspace -scheme Ensemble -destination 'generic/platform=iOS Simulator' -derivedDataPath /tmp/ensemble-derived-ios build
 python3 scripts/build_serial.py -workspace Ensemble.xcworkspace -scheme Ensemble -destination 'platform=macOS,arch=arm64' build
 ```
 

@@ -119,14 +119,12 @@ Read from the code by two readers each; none was reproduced. All are low impact 
 - Impact: extra redraws of `MiniPlayer`, `QueueCard` and drawer views (performance only, as far as known).
 - Next step: convert the three keys the same way and compare body re-run counts with `_logChanges`.
 
-## Confirmed by code trace: the Watch appends autoplay with no lookahead cap (2026-12-15)
+## Suspected: the Watch does not extend Autoplay when a new queue starts (2026-12-24)
 
-- Evidence: `EnsembleWatchCore.swift:2129` `refreshAutoplayQueue()` appends up to 10 recommendations every time a
-  track ends (`advanceAfterPlaybackEnded`, :2098), with no check of how many autoplay items are already upcoming. The
-  phone caps this with `maxQueueLookahead` through `EnsembleQueuePolicy.autoplayLookaheadCount`.
-- Impact: with autoplay on, the Watch queue grows by about 10 tracks per song played, which costs memory and makes the
-  queue list long.
-- Next step: guard the Watch refresh with `EnsembleQueuePolicy.autoplayLookaheadCount` and the phone's cap.
+- Evidence: by code trace, `replacePlaybackQueue` in `EnsembleWatchCore.swift` never calls `refreshAutoplayQueue()`.
+  With Autoplay already on, a one-song queue has nothing to play next when it ends. Not run on a Watch.
+- Impact: playback may stop after that song, with Autoplay's songs added but not playing.
+- Next step: check on a Watch, then refresh when a new queue starts.
 
 ## Suspected: the Plex loudness fetch never returns on the simulator (2026-12-15)
 

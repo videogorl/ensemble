@@ -6,6 +6,7 @@ import SwiftUI
 public struct DownloadsView: View {
     @Environment(DependencyContainer.self) private var dependencies
     @State private var viewModel: DownloadsViewModel
+    @State private var screenID = UUID()
     private var settingsManager: SettingsManager { dependencies.settingsManager }
     @State private var showTemporaryResumeConfirmation = false
     @State private var temporaryResumeReason: QueueStatusReason = .idle
@@ -39,6 +40,8 @@ public struct DownloadsView: View {
                 queueControlButton
             }
         }
+        .onAppear { viewModel.setVisible(true, screenID: screenID) }
+        .onDisappear { viewModel.setVisible(false, screenID: screenID) }
         .task {
             viewModel.start()
             await viewModel.refresh()

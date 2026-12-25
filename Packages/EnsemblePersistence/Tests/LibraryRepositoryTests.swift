@@ -1348,6 +1348,27 @@ final class LibraryRepositoryTests: XCTestCase {
         XCTAssertEqual(Set(sourceAAlbums.map(\.ratingKey)), ["album-a", "album-shared"])
     }
 
+    func testAlbumsByYearMatchTheFullFetchFilteredToThatYear() async throws {
+        let repository = LibraryRepository(coreDataStack: .inMemory())
+        for (source, years) in [
+            ("plex/account/server/library-a", [2023, 2024]),
+            ("plex/account/server/library-b", [2024, 2024]),
+        ] {
+            try await repository.batchUpsertAlbums(
+                years.enumerated().map { index, year in
+                    makeAlbumInput(ratingKey: "album-\(index)", thumbPath: nil, dateModified: nil, year: year)
+                },
+                sourceCompositeKey: source
+            )
+        }
+
+        let expected = try await repository.fetchAlbums().filter { $0.year == 2024 }.map(\.objectID)
+        let albums = try await repository.fetchAlbums(year: 2024).map(\.objectID)
+
+        XCTAssertEqual(albums.count, 3)
+        XCTAssertEqual(albums, expected)
+    }
+
     func testLibraryMetadataCountsUseDirectSourceScope() async throws {
         let repository = LibraryRepository(coreDataStack: .inMemory())
         let sourceA = "plex/account/server/library-a"
@@ -1899,7 +1920,8 @@ final class LibraryRepositoryTests: XCTestCase {
         releaseFormat: String? = nil,
         updatesReleaseFormat: Bool = false,
         updatesDateAdded: Bool = false,
-        actionCapabilitiesData: Data? = nil
+        actionCapabilitiesData: Data? = nil,
+        year: Int = 2024
     ) -> AlbumUpsertInput {
         AlbumUpsertInput(
             ratingKey: ratingKey,
@@ -1911,7 +1933,7 @@ final class LibraryRepositoryTests: XCTestCase {
             summary: nil,
             thumbPath: thumbPath,
             artPath: nil,
-            year: 2024,
+            year: year,
             trackCount: trackCount,
             dateAdded: dateAdded,
             dateModified: dateModified,

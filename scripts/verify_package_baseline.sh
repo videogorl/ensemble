@@ -32,16 +32,16 @@ mkdir -p "$LOG_DIR"
 
 for package_path in "${PACKAGES[@]}"; do
   echo
-  echo "[baseline] swift test --package-path $package_path"
+  echo "[baseline] package_test.py $package_path"
   package_name="$(basename "$package_path")"
   log_path="$LOG_DIR/${package_name}.log"
 
-  if swift test --package-path "$package_path" 2>&1 | tee "$log_path"; then
+  if python3 "$SCRIPT_DIR/package_test.py" "$package_path" 2>&1 | tee "$log_path"; then
     continue
   fi
 
   echo "[baseline] First attempt failed for $package_path; retrying once"
-  if swift test --package-path "$package_path" 2>&1 | tee "$log_path"; then
+  if python3 "$SCRIPT_DIR/package_test.py" "$package_path" 2>&1 | tee "$log_path"; then
     echo "[baseline] Retry passed for $package_path"
     continue
   fi

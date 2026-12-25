@@ -72,6 +72,8 @@ public final class DownloadsViewModel {
     @ObservationIgnored private var isStarted = false
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
     @ObservationIgnored private var summaryRebuildTask: Task<Void, Never>?
+    @ObservationIgnored private var needsSummaryRebuild = false
+    @ObservationIgnored private var visibleScreens: Set<UUID> = []
 
     public init(
         offlineDownloadService: OfflineDownloadService,
@@ -114,12 +116,27 @@ public final class DownloadsViewModel {
     private func targetsOrAccountsChanged(_ snapshots: [OfflineDownloadTargetSnapshot]) {
         applyTargets(snapshots)
         publishLibrarySummaryShells()
-        // Fill in heavier counts and size estimates after the stable shell rows exist.
+        needsSummaryRebuild = true
+        scheduleSummaryRebuild()
+    }
+
+    public func setVisible(_ isVisible: Bool, screenID: UUID) {
+        if isVisible {
+            visibleScreens.insert(screenID)
+            scheduleSummaryRebuild()
+        } else {
+            visibleScreens.remove(screenID)
+        }
+    }
+
+    private func scheduleSummaryRebuild() {
+        guard needsSummaryRebuild, !visibleScreens.isEmpty else { return }
         summaryRebuildTask?.cancel()
         summaryRebuildTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(200))
-            guard !Task.isCancelled else { return }
-            await self?.rebuildLibrarySummaries()
+            guard let self, !Task.isCancelled, !self.visibleScreens.isEmpty else { return }
+            self.needsSummaryRebuild = false
+            await self.rebuildLibrarySummaries()
         }
     }
 
