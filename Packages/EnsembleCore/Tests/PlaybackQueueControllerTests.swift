@@ -1,4 +1,5 @@
 @testable import EnsembleCore
+import EnsembleDomain
 import XCTest
 
 final class PlaybackQueueControllerTests: XCTestCase {
@@ -60,10 +61,8 @@ final class PlaybackQueueControllerTests: XCTestCase {
     }
 
     func testPreviousNavigationChoosesRestartQueueAndHistoryTargets() {
-        let controller = makeController()
-
         XCTAssertEqual(
-            controller.previousNavigationTarget(
+            EnsembleQueuePolicy.previousNavigationTarget(
                 currentTime: 5,
                 currentQueueIndex: 2,
                 playbackHistoryCount: 2,
@@ -72,7 +71,7 @@ final class PlaybackQueueControllerTests: XCTestCase {
             .seekToZero
         )
         XCTAssertEqual(
-            controller.previousNavigationTarget(
+            EnsembleQueuePolicy.previousNavigationTarget(
                 currentTime: 1,
                 currentQueueIndex: 2,
                 playbackHistoryCount: 2,
@@ -81,7 +80,7 @@ final class PlaybackQueueControllerTests: XCTestCase {
             .queueIndex(1)
         )
         XCTAssertEqual(
-            controller.previousNavigationTarget(
+            EnsembleQueuePolicy.previousNavigationTarget(
                 currentTime: 1,
                 currentQueueIndex: 0,
                 playbackHistoryCount: 2,
