@@ -120,7 +120,7 @@ private struct MutationRowView: View {
                     }
 
                     if row.retryCount > 0 {
-                        Text("\(row.retryCount) retries")
+                        Text(row.retryCount == 1 ? "1 retry" : "\(row.retryCount) retries")
                             .font(EnsembleDesign.Typography.cardMetadata)
                             .foregroundColor(EnsembleDesign.Color.secondaryText)
                     }

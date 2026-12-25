@@ -59,12 +59,11 @@ public struct FavoritesView: View {
         }
         .ensembleBrowseToolbarMinimization()
         .task { viewModel.start() }
-        .onChange(of: nowPlayingVM.currentTrack?.playbackIdentity, initial: true) { _, id in
-            if id != currentTrackId { currentTrackId = id }
-        }
-        .onChange(of: nowPlayingVM.lastPlaylistTarget?.title, initial: true) { _, title in
-            if title != nvmRecentPlaylistTitle { nvmRecentPlaylistTitle = title }
-        }
+        .nowPlayingTrackListObservation(
+            nowPlayingVM: nowPlayingVM,
+            currentTrackId: $currentTrackId,
+            recentPlaylistTitle: $nvmRecentPlaylistTitle
+        )
         .onChange(of: viewModel.isLoading, initial: true) { _, isLoading in
             if !isLoading && !hasCompletedInitialLoad {
                 hasCompletedInitialLoad = true
@@ -130,7 +129,7 @@ public struct FavoritesView: View {
             EnsembleStateScaffold(
                 kind: .empty,
                 title: "No Favorites Yet",
-                message: "Rate tracks 4 or 5 stars to add them here\n\(viewModel.tracks.count) total tracks • Showing favorites from visible libraries",
+                message: "Rate tracks 4 or 5 stars to add them here",
                 iconSystemName: EnsembleDesign.Icon.favorite
             )
         }
@@ -210,9 +209,11 @@ public struct FavoritesView: View {
 
     /// Adaptive Favorites header with shared detail artwork and action layout.
     private var favoritesHeaderSurface: some View {
-        MediaDetailSurface<EmptyView>.PlaybackHeader(
+        let count = viewModel.filteredTracks.count
+        let tracks = count == 1 ? "1 track" : "\(count) tracks"
+        return MediaDetailSurface<EmptyView>.PlaybackHeader(
             title: "Favorites",
-            subtitle: "\(viewModel.filteredTracks.count) tracks \u{2022} \(viewModel.totalDuration)",
+            subtitle: "\(tracks) \u{2022} \(viewModel.totalDuration)",
             tertiary: "All libraries",
             isDisabled: viewModel.filteredTracks.isEmpty,
             artwork: {

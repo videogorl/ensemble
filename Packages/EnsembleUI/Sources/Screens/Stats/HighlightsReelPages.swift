@@ -390,12 +390,15 @@ struct HighlightsPageView: View {
         guard !voiceOverOn else {
             var transaction = Transaction()
             transaction.disablesAnimations = true
-            withTransaction(transaction) { revealed = true }
+            withTransaction(transaction) {
+                revealed = true
+                counter = countTarget ?? 0
+            }
             return
         }
         revealed = true
-        if counts, let target = countTarget {
-            withAnimation(.easeOut(duration: 1.1).delay(0.25)) { counter = target }
+        if let target = countTarget {
+            withAnimation(counts ? .easeOut(duration: 1.1).delay(0.25) : nil) { counter = target }
         }
     }
 

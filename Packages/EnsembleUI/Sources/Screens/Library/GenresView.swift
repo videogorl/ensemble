@@ -349,7 +349,9 @@ struct GenreDetailContentView: View {
         let grouped = Dictionary(grouping: albums) { indexingLetter(for: $0) }
         return grouped.map { LibraryViewModel.AlbumSection(letter: $0.key, albums: $0.value) }
             .sorted {
-                libraryVM.genreDetailAlbumFilterOptions.sortDirection == .ascending
+                if $0.letter == "#" { return false }
+                if $1.letter == "#" { return true }
+                return libraryVM.genreDetailAlbumFilterOptions.sortDirection == .ascending
                     ? $0.letter < $1.letter
                     : $0.letter > $1.letter
             }

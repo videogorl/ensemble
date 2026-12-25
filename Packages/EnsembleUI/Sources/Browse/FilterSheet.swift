@@ -122,7 +122,7 @@ public struct FilterSheet: View {
                         HStack {
                             Text("Year Range")
                             Spacer()
-                            Text("\(yearRange.lowerBound) - \(yearRange.upperBound)")
+                        Text("\(String(yearRange.lowerBound)) - \(String(yearRange.upperBound))")
                                 .foregroundColor(EnsembleDesign.Color.secondaryText)
                         }
                         

@@ -230,23 +230,9 @@ struct ProfileSourcesView: View {
         }
     }
 
-    private func preferredAccountSubtitle(for account: PlexAccountConfig) -> String {
-        let trimmedEmail = account.email?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let trimmedEmail, !trimmedEmail.isEmpty {
-            return trimmedEmail
-        }
-
-        let trimmedUsername = account.plexUsername?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let trimmedUsername, !trimmedUsername.isEmpty {
-            return trimmedUsername
-        }
-
-        return "Plex Account"
-    }
-
     private func displayAccountIdentifier(for account: PlexAccountConfig) -> String {
         DemoModeRedaction.accountIdentifier(
-            preferredAccountSubtitle(for: account),
+            account.accountIdentifier,
             isEnabled: settingsManager.demoModeEnabled
         )
     }
