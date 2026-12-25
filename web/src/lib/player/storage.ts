@@ -15,7 +15,6 @@ export interface StorageBackend {
 export interface PersistedSession {
   queue: QueueEntry[]
   index: number
-  position: number
   repeat: RepeatMode
   shuffled: boolean
   originalOrder: QueueEntry[]
@@ -105,14 +104,11 @@ export function loadPersistedSession(
     const index = typeof candidate.index === 'number' && Number.isFinite(candidate.index)
       ? Math.trunc(candidate.index)
       : 0
-    const storedPosition = Number(storage.getItem(POSITION_STORAGE_KEY + scope))
-    const position = Number.isFinite(storedPosition) ? Math.max(0, storedPosition) : 0
     const repeat = isRepeatMode(candidate.repeat) ? candidate.repeat : 'off'
     const shuffled = typeof candidate.shuffled === 'boolean' ? candidate.shuffled : false
     return {
       queue,
       index,
-      position,
       repeat,
       shuffled,
       originalOrder,
@@ -122,9 +118,29 @@ export function loadPersistedSession(
   }
 }
 
-export function savePersistedPosition(storage: StorageBackend | undefined, position: number, scope = ''): void {
+export function loadPersistedPosition(storage: StorageBackend | undefined, entryID: string, scope = ''): number {
   try {
-    storage?.setItem(POSITION_STORAGE_KEY + scope, String(position))
+    const raw = storage?.getItem(POSITION_STORAGE_KEY + scope)
+    if (!raw) return 0
+    const parsed: unknown = JSON.parse(raw)
+    if (typeof parsed !== 'object' || parsed === null) return 0
+    const saved = parsed as Record<string, unknown>
+    return saved.entryID === entryID && typeof saved.position === 'number' && Number.isFinite(saved.position)
+      ? Math.max(0, saved.position)
+      : 0
+  } catch {
+    return 0
+  }
+}
+
+export function savePersistedPosition(
+  storage: StorageBackend | undefined,
+  entryID: string,
+  position: number,
+  scope = '',
+): void {
+  try {
+    storage?.setItem(POSITION_STORAGE_KEY + scope, JSON.stringify({ entryID, position }))
   } catch {
     return
   }
@@ -132,7 +148,7 @@ export function savePersistedPosition(storage: StorageBackend | undefined, posit
 
 export function savePersistedSession(
   storage: StorageBackend | undefined,
-  session: PersistedSession,
+  session: PersistedSession & { position: number },
   scope = '',
 ): void {
   if (!storage) return
@@ -152,7 +168,8 @@ export function savePersistedSession(
       shuffled: session.shuffled,
       originalOrderIDs: session.originalOrder.map(entry => entry.entryID).filter(id => keptIDs.has(id)),
     }))
-    savePersistedPosition(storage, session.position, scope)
+    const current = session.queue[session.index]
+    if (current) savePersistedPosition(storage, current.entryID, session.position, scope)
   } catch {
     return
   }

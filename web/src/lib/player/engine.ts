@@ -146,6 +146,7 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
   let hls: Hls | undefined
   let runtimeAbort: AbortController | undefined
   let startupAbort: AbortController | undefined
+  let mediaGeneration = 0
   let unlocked = false
   let activeSource = false
 
@@ -229,12 +230,12 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
     candidate: CandidateSource,
     useHlsJS: boolean,
     startPositionSeconds: number,
+    ownsMedia: () => boolean,
     isCancelled: () => boolean,
     onEvent: (event: EngineRuntimeEvent) => void,
   ): Promise<StartResult> {
     clearListenersAndHls()
     audio.pause()
-    if (isCancelled()) return { status: 'cancelled' }
 
     let hlsConstructor: HlsConstructor | undefined
     if (useHlsJS) {
@@ -271,6 +272,7 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
         }
         void audio.play().then(
           () => {
+            if (settled) return
             if (isCancelled()) {
               finish({ status: 'cancelled' })
               return
@@ -279,6 +281,7 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
             finish({ status: 'playing', copy: candidate.copy })
           },
           error => {
+            if (settled) return
             if (isCancelled()) {
               finish({ status: 'cancelled' })
               return
@@ -298,7 +301,7 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
       }, startupTimeoutMs)
 
       controller.signal.addEventListener('abort', () => {
-        if (isCancelled()) finish({ status: 'cancelled' })
+        finish({ status: 'cancelled' })
       })
 
       audio.addEventListener('error', () => {
@@ -352,11 +355,13 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
       }
     })
 
+    if (!ownsMedia()) return { status: 'cancelled' }
+    if (isCancelled()) {
+      detachMedia()
+      return { status: 'cancelled' }
+    }
+
     if (result.status === 'playing' || result.status === 'autoplayBlocked') {
-      if (isCancelled()) {
-        detachMedia()
-        return { status: 'cancelled' }
-      }
       activeSource = true
       attachRuntimeListeners(hls, hlsConstructor, onEvent)
       return result
@@ -378,13 +383,8 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
     },
     primeForAutoplay() {
       if (unlocked) return
-      runtimeAbort?.abort()
-      runtimeAbort = undefined
-      if (hls) {
-        hls.destroy()
-        hls = undefined
-      }
-      activeSource = false
+      mediaGeneration += 1
+      clearListenersAndHls()
       audio.src = SILENT_WAV_DATA_URI
       audio.load()
       void audio.play().then(
@@ -422,14 +422,19 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
         : clamped
     },
     stop() {
+      mediaGeneration += 1
       detachMedia()
     },
-    async playCandidates(copies, startPositionSeconds, isCancelled, onEvent) {
+    async playCandidates(copies, startPositionSeconds, wasCancelled, onEvent) {
+      if (wasCancelled()) return { status: 'cancelled' }
       const candidates = buildCandidateSources(copies, audio)
       if (candidates.length === 0) {
         return { status: 'failed', offline: !isOnline() }
       }
 
+      const generation = ++mediaGeneration
+      const ownsMedia = () => generation === mediaGeneration
+      const isCancelled = () => !ownsMedia() || wasCancelled()
       const nativeHLS = isSafari() && audio.canPlayType('application/vnd.apple.mpegurl') !== ''
       let lastOffline = !isOnline()
 
@@ -437,7 +442,8 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
         if (isCancelled()) return { status: 'cancelled' }
 
         const useHlsJS = candidate.kind === 'hls' && !nativeHLS
-        const outcome = await trySource(candidate, useHlsJS, startPositionSeconds, isCancelled, onEvent)
+        const outcome = await trySource(candidate, useHlsJS, startPositionSeconds, ownsMedia, isCancelled, onEvent)
+        if (isCancelled()) return { status: 'cancelled' }
         if (outcome.status !== 'failed') return outcome
         lastOffline = outcome.offline
         if (lastOffline) return outcome

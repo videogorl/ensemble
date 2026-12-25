@@ -210,6 +210,61 @@ describe('player coordination', () => {
     )
   })
 
+  it('keeps the next source attached when the previous startup is cancelled', async t => {
+    const firstPlay = deferred()
+    const first = makeCopy('first')
+    const next = makeCopy('next')
+    const audio = Object.assign(new EventTarget(), {
+      src: '',
+      canPlayType: () => 'probably',
+      play() {
+        return this.src === first.direct.url ? firstPlay.promise : Promise.resolve()
+      },
+      pause() {},
+      load() {},
+      removeAttribute() { this.src = '' },
+    })
+    const engine = createAudioEngine({ audio, isSafari: () => false })
+    t.after(() => engine.stop())
+    let cancelled = false
+    const firstStart = engine.playCandidates([first], 0, () => cancelled, () => {})
+    assert.equal(audio.src, first.direct.url)
+
+    cancelled = true
+    const nextStart = engine.playCandidates([next], 0, () => false, () => {})
+    firstPlay.resolve()
+
+    assert.equal((await firstStart).status, 'cancelled')
+    assert.equal((await nextStart).status, 'playing')
+    assert.equal(audio.src, next.direct.url)
+    assert.equal(engine.hasActiveSource(), true)
+  })
+
+  it('applies the latest seek when startup finishes', async t => {
+    const track = makeTrack('t1')
+    const copy = makeCopy('t1')
+    const startup = deferred()
+    const engine = createFakeEngine({ playCandidates: () => startup.promise })
+    const player = createPlayer(
+      { artworkURL: () => undefined, playable: async () => ({ track, copiesBestFirst: [copy] }) },
+      { engine, storage: memoryStorage() },
+    )
+    t.after(() => player.toggle())
+
+    player.play([track])
+    await flushMicrotasks()
+    assert.equal(engine.calls.find(call => call.type === 'playCandidates').startPositionSeconds, 0)
+    player.seek(28)
+    player.seek(46)
+    startup.resolve({ status: 'playing', copy })
+    await flushMicrotasks()
+
+    assert.equal(player.state.status, 'playing')
+    assert.equal(engine.currentTime, 46)
+    assert.equal(player.position.state, 46)
+    assert.deepEqual(copy.reports[0], { event: 'playing', seconds: 46 })
+  })
+
   it('skips broken tracks with a plain problem, stops after 3 consecutive failures, and never skips on mid-song network loss', async () => {
     const tracks = ['b1', 'b2', 'b3', 'g4'].map(id => makeTrack(id))
     const problems = []
@@ -372,6 +427,47 @@ describe('player coordination', () => {
     assert.equal(restored.state.status, 'playing')
     assert.equal(engine2.calls.find(c => c.type === 'playCandidates').startPositionSeconds, 73)
     restored.toggle()
+  })
+
+  it('restores position only for the saved current queue entry', { timeout: 2_000 }, async t => {
+    const storage = memoryStorage()
+    const track = makeTrack('t1')
+    const library = {
+      artworkURL: () => undefined,
+      playable: async () => ({ track, copiesBestFirst: [makeCopy(track.id)] }),
+    }
+    const engine = createFakeEngine()
+    const plexSession = { current: true, account: 'account', subscribe() {} }
+    const options = { storage, plexSession }
+    let clock = 0
+    const first = createPlayer(library, { ...options, engine, now: () => clock, nextEntryID: () => 'first' })
+    const second = createPlayer(library, { ...options, engine: createFakeEngine(), nextEntryID: () => 'second' })
+    const restore = () => createPlayer(library, { ...options, engine: createFakeEngine() })
+
+    first.play([track])
+    await flushMicrotasks()
+    t.after(() => first.toggle())
+    second.play([track])
+    await flushMicrotasks()
+    second.seek(23)
+    second.toggle()
+    assert.equal(restore().position.state, 23)
+
+    const firstTick = deferred()
+    const unsubscribe = first.position.subscribe(seconds => {
+      if (seconds === 61) firstTick.resolve()
+    })
+    t.after(unsubscribe)
+    clock = 2_000
+    engine.currentTime = 61
+    await firstTick.promise
+
+    const restored = restore()
+    assert.equal(restored.state.queue[restored.state.index].entryID, 'second')
+    assert.equal(restored.position.state, 0)
+
+    storage.setItem(`ensemble.player.position.${plexSession.account}`, '61')
+    assert.equal(restore().position.state, 0)
   })
 
   it('preloads the next track near the end without duplicate playable lookups', async () => {

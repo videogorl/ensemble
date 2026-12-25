@@ -29,6 +29,7 @@ import { createPlaybackReporter } from './reporting'
 import {
   clampVolume,
   defaultStorage,
+  loadPersistedPosition,
   loadPersistedSession,
   loadPersistedVolume,
   savePersistedPosition,
@@ -98,11 +99,13 @@ export function createPlayer(
       })
     : emptyQueueState()
 
-  const restoredTrack = currentEntry(queueState)?.track
+  const restoredEntry = currentEntry(queueState)
+  const restoredTrack = restoredEntry?.track
   const initialDuration = restoredTrack?.durationSeconds ?? 0
-  const initialPosition = restoredTrack && persistedSession
-    ? Math.min(persistedSession.position, initialDuration > 0 ? initialDuration : persistedSession.position)
+  const restoredPosition = restoredEntry
+    ? loadPersistedPosition(storage, restoredEntry.entryID, sessionScope())
     : 0
+  const initialPosition = initialDuration > 0 ? Math.min(restoredPosition, initialDuration) : restoredPosition
 
   const stateStore = createObservable<PlayerState>({
     queue: queueState.entries,
@@ -141,7 +144,7 @@ export function createPlayer(
     const active = currentEntry(queueState)
     if (canPersist() && active && libraryEntry(active) && now() - lastPositionPersistAt >= POSITION_PERSIST_INTERVAL_MS) {
       lastPositionPersistAt = now()
-      savePersistedPosition(storage, positionStore.state, sessionScope())
+      savePersistedPosition(storage, active.entryID, positionStore.state, sessionScope())
     }
   }
 
@@ -484,9 +487,10 @@ export function createPlayer(
 
     activeEntryID = entry.entryID
     const resolvedDuration = engine.duration || effectiveTrack.durationSeconds || stateStore.state.durationSeconds
+    const latestSeekTarget = pendingSeekSeconds ?? seekTarget
+    if (latestSeekTarget !== seekTarget) engine.seek(latestSeekTarget)
 
     if (result.status === 'autoplayBlocked') {
-      pendingSeekSeconds = seekTarget > 0 ? seekTarget : undefined
       emitState({
         status: 'paused',
         problem: undefined,
@@ -500,7 +504,7 @@ export function createPlayer(
     pendingSeekSeconds = undefined
 
     consecutiveFailures = 0
-    const startedAt = engine.currentTime || seekTarget
+    const startedAt = engine.currentTime || latestSeekTarget
     positionStore.set(startedAt)
     emitState({
       status: 'playing',
@@ -610,13 +614,15 @@ export function createPlayer(
 
   function seekTo(seconds: number): void {
     if (!Number.isFinite(seconds)) return
-    const duration = engine.duration || stateStore.state.durationSeconds
+    const hasCurrentSource = engine.hasActiveSource() && activeEntryID === currentEntry(queueState)?.entryID
+    const duration = (hasCurrentSource ? engine.duration : 0) || stateStore.state.durationSeconds
     const clamped = duration > 0
       ? Math.min(Math.max(0, seconds), duration)
       : Math.max(0, seconds)
 
-    if (engine.hasActiveSource() && activeEntryID === currentEntry(queueState)?.entryID) {
+    if (hasCurrentSource) {
       engine.seek(clamped)
+      pendingSeekSeconds = undefined
     } else {
       pendingSeekSeconds = clamped
     }
