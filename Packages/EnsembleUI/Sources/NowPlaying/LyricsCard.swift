@@ -159,7 +159,6 @@ struct LyricsCard: View {
                     }
 
                     ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { index, line in
-                        // Each lyric line as its own item in the LazyVStack
                         lyricsLineView(
                             line: line,
                             index: index,
@@ -410,7 +409,6 @@ struct LyricsCard: View {
         }
     }
 
-    /// Determine opacity for a lyrics line
     private func lineOpacity(isTimed: Bool, isActive: Bool, isNextActive: Bool = false, isPast: Bool) -> Double {
         guard isTimed else { return EnsembleScaffold.NowPlaying.lyricPlainOpacity }
         if isActive { return 1.0 }
@@ -456,7 +454,6 @@ struct LyricsCard: View {
         return false
     }
 
-    /// Whether a line is in the past (before the current active line)
     private func isPastLine(index: Int) -> Bool {
         guard let activeIndex = currentLyricsLineIndex else {
             // During instrumental gaps, currentLyricsLineIndex is nil.
@@ -476,7 +473,6 @@ struct LyricsCard: View {
     }
 }
 
-// MARK: - Equatable Lyrics Line
 
 private struct LyricsRetryButton: View {
     let action: () -> Void
@@ -706,6 +702,8 @@ private extension String {
         return String(self[...lastNonWhitespace])
     }
 }
+
+// MARK: - Equatable Lyrics Line
 
 private struct LyricsLineView: View, Equatable {
     let text: String

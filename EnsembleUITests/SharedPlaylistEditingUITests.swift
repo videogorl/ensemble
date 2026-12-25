@@ -273,7 +273,6 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         link("debug/cloud-playlists?action=memoryuser&user=user-b")
         openPlaylist(shared)
 
-        // Requires memoryunshare to forward the acting owner to the memory cloud without switching accounts.
         link("debug/cloud-playlists?action=memoryunshare&title=\(sharedTitle)&with=user-b&user=user-a", confirmTimeout: 0)
         XCTAssertTrue(app.staticTexts["“\(shared)” is no longer shared with you."].waitForExistence(timeout: 10))
         XCTAssertTrue(waitFor { !detailTitle.exists })

@@ -386,8 +386,6 @@ struct StatsPeriodBar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xs) {
-            // Always two lines: the range picker, then the stepper, so the bar does not change height
-            // between ranges and the return-to-current button has room.
             ViewThatFits(in: .horizontal) {
                 StatsRangeControls(viewModel: viewModel, spellsOut: true)
                 StatsRangeControls(viewModel: viewModel)

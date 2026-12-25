@@ -5,11 +5,6 @@ import SwiftUI
 
 // MARK: - MiniPlayer
 
-/// Layout shell for the mini player pill. Does NOT observe NowPlayingViewModel —
-/// sub-views (MiniPlayerTrackInfo, MiniPlayerControls, MiniPlayerBackground) each
-/// own a scoped @ObservedObject so only the relevant slice of UI re-renders on
-/// NVM publishes. This prevents the full body (gestures, context menu, background)
-/// from re-evaluating on every 0.5s playback tick.
 public struct MiniPlayer: View {
     public enum SurfaceStyle {
         case automatic
@@ -55,7 +50,6 @@ public struct MiniPlayer: View {
     }
 
     public var body: some View {
-        // Branch on OS version for surface treatment, then apply shared interaction modifiers.
         pillContent
             .frame(maxWidth: .infinity)
             .modifier(MiniPlayerSurface(style: surfaceStyle, cornerRadius: pillCornerRadius))
@@ -131,8 +125,6 @@ public struct MiniPlayer: View {
 
     // MARK: - Pill Content
 
-    /// Composed of scoped sub-views so observation stays local.
-    /// The parent body (above) doesn't re-evaluate when NVM publishes.
     private var pillContent: some View {
         MiniPlayerTrackInfo(
             playbackProjection: viewModel.playbackProjection,
@@ -147,10 +139,6 @@ public struct MiniPlayer: View {
 
 // MARK: - Track Info Sub-View
 
-/// Handles track display (artwork + text + swipe gesture) and
-/// the "Nothing Playing" empty state. Owns @ObservedObject so only this slice
-/// re-renders on NVM changes — the parent MiniPlayer body (gestures, background,
-/// context menu) stays untouched.
 struct MiniPlayerTrackInfo: View {
     let playbackProjection: NowPlayingPlaybackProjection
     let artworkProjection: NowPlayingArtworkProjection
@@ -187,7 +175,6 @@ struct MiniPlayerTrackInfo: View {
                         : TrackListLayoutMetrics.rowVerticalPadding
                 )
             } else {
-                // Nothing Playing state
                 HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
                     openNowPlayingButton { emptyTrackInfoLane }
 
@@ -293,7 +280,6 @@ struct MiniPlayerTrackInfo: View {
         HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
             trackArtwork(image: artworkProjection.artworkImage)
 
-            // Track info (swipable)
             VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.cardTextGap) {
                 Text(track.title)
                     .font(EnsembleDesign.Typography.miniPlayerTitle)
@@ -374,9 +360,6 @@ private struct MiniPlayerOpenHover: ViewModifier {
 
 // MARK: - Controls Sub-View
 
-/// Play/pause button and next-track button. Owns @ObservedObject scoped to
-/// playbackState/isPlaying/isCurrentTrackPlayable — only these small controls
-/// re-render on state changes, not the entire MiniPlayer body.
 private struct MiniPlayerControls: View {
     let playbackProjection: NowPlayingPlaybackProjection
     let viewModel: NowPlayingViewModel
@@ -395,7 +378,6 @@ private struct MiniPlayerControls: View {
 
             Button(action: viewModel.togglePlayPause) {
                 ZStack {
-                    // Show spinner when loading or buffering
                     if playbackProjection.playbackState == .loading || playbackProjection.playbackState == .buffering {
                         ProgressView()
                             .progressViewStyle(CircularProgressViewStyle(tint: .primary))

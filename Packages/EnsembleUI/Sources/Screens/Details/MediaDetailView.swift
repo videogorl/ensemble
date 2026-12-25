@@ -382,8 +382,6 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
     public var body: some View {
         searchableContent
         .task { viewModel.start() }
-        // Native track lists manage their own bottom inset so rows can scroll
-        // behind the floating mini player without shrinking the table host.
         .playlistActionPresentation(request: $playlistActionRequest, nowPlayingVM: nowPlayingVM)
         .libraryItemInfoPresentation(request: $libraryItemInfoRequest)
         .sheet(isPresented: $showFilterSheet) {
@@ -561,7 +559,6 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         }
     }
 
-    /// Toolbar menu with Pin/Unpin action
     private func pinMenuButton(ratingKey: String, mediaType: PinnedItemType) -> some View {
         let isPinned = isPinnedForHeader
         let sourceKey = headerData.sourceKey
@@ -1169,10 +1166,6 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
     }
 
     /// Base content without filter UI — shared between filtered and unfiltered modes.
-    /// The header is embedded in the `TrackListHost` table. The only safe-area
-    /// override left here is the top toolbar bleed for artwork-backed detail
-    /// chrome; bottom spacing stays owned by the native table inset and the
-    /// root mini-player container.
     private var baseContent: some View {
         DetailScreen(
             title: navigationTitle,
@@ -1215,10 +1208,6 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         #if os(iOS)
         // Always use the native table, even with 0 tracks.
         // Loading/empty indicators are shown via tableFooterContent.
-        // This keeps the header (genre chips + artwork + buttons) in a single
-        // code path with consistent safe area handling. The table uses UIKit's
-        // automatic top content inset so rows can pass under transparent toolbar
-        // chrome without a SwiftUI spacer or titlebar compensation shim.
         tracksSection
         #else
         VStack(spacing: EnsembleDesign.Spacing.none) {
@@ -1882,8 +1871,6 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
 
     /// SwiftUI header content embedded as the UITableView's self-sizing first row.
     /// Scrolls with the track list while preserving cell recycling.
-    /// The header is structurally identical across all states (loading, empty, populated)
-    /// so the genre chips and artwork maintain consistent positioning.
     private var tableHeaderForTrackList: some View {
         MediaDetailSurface<EmptyView>.Header(
             artworkWidth: ArtworkSize.medium.cgSize.width,

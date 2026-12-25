@@ -641,19 +641,16 @@ public struct AlbumDetailView: View {
 
     private var albumMetadataFooter: some View {
         VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xxl) {
-            // Album facts (genre, style, label, year)
             if let detail = viewModel.albumDetail, hasAlbumFacts(detail) {
                 albumFactsSection(detail)
                     .padding(.horizontal, EnsembleScaffold.MediaCard.pageMargin)
             }
 
-            // Description (collapsible)
             if let summary = viewModel.albumDetail?.summary, !summary.isEmpty {
                 LibraryDescriptionSection(summary: summary, isExpanded: $isBioExpanded)
                     .padding(.horizontal, EnsembleScaffold.MediaCard.pageMargin)
             }
 
-            // Wikipedia link — only show when album has a description
             if let detail = viewModel.albumDetail,
                 let url = detail.wikipediaURL,
                 let summary = detail.summary, !summary.isEmpty

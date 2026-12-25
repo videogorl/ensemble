@@ -564,7 +564,6 @@ public struct QueueTableView: UIViewRepresentable {
                     ))
                 }
             } else {
-                // Split queue by source
                 let upNext = queueItems.filter { $0.source == .upNext }
                 let continuePlaying = queueItems.filter { $0.source == .continuePlaying }
                 let autoplay = queueItems.filter { $0.source == .autoplay }
@@ -953,12 +952,9 @@ public struct QueueTableView: UIViewRepresentable {
             guard let destinationIndexPath = coordinator.destinationIndexPath,
                   !showHistory else { return }
             
-            // Extract source item from the drag item's localObject
             guard let dragItem = coordinator.items.first?.dragItem,
                   let sourceItem = dragItem.localObject as? QueueItem else { return }
             
-            // Calculate absolute indices
-            // Source absolute index: position of the item in the full queue
             let sourceAbsoluteIndex: Int
             if let index = queueItems.firstIndex(where: { $0.id == sourceItem.id }) {
                 sourceAbsoluteIndex = index
@@ -966,7 +962,6 @@ public struct QueueTableView: UIViewRepresentable {
                 return  // Source item not found
             }
             
-            // Destination absolute index: position in the full queue
             let sections = self.sections
             let sectionIndex = destinationIndexPath.section
             let rowIndex = destinationIndexPath.row
@@ -985,8 +980,6 @@ public struct QueueTableView: UIViewRepresentable {
                     }
                 } else {
                     // Dropping at the end of the section
-                    // Find largest index of any item in this section?
-                    // Actually, if we drop after the last item of this section, we want to be *after* it in the flat list.
                     if let lastItem = sectionItems.last,
                        let lastIndex = queueItems.firstIndex(where: { $0.id == lastItem.id }) {
                         destinationAbsoluteIndex = lastIndex + 1

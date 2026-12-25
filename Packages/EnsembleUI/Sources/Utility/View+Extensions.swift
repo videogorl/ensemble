@@ -99,7 +99,6 @@ private struct RootPageModifier: ViewModifier {
 }
 
 public extension View {
-    /// Conditionally apply a modifier based on a condition
     @ViewBuilder
     func `if`<Content: View>(_ condition: Bool, @ViewBuilder transform: (Self) -> Content) -> some View {
         if condition {
@@ -258,7 +257,6 @@ private struct TabBarBottomClearanceProbe: UIViewRepresentable {
             }
         }
 
-        /// Recursively search the view controller hierarchy for a UITabBarController
         private static func findTabBarController(from vc: UIViewController?) -> UITabBarController? {
             guard let vc else { return nil }
             if let tbc = vc as? UITabBarController { return tbc }

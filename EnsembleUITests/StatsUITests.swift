@@ -608,7 +608,6 @@ final class StatsUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.6)
     }
 
-    /// Scrolls so the whole element sits between the navigation bar and the mini player.
     /// Scrolls so the whole element sits between the pinned bar (or navigation bar) and the mini player.
     /// An element taller than that window is aligned to its top edge instead.
     private func scrollFullyVisible(_ identifier: String) -> Bool {
@@ -649,7 +648,6 @@ final class StatsUITests: XCTestCase {
             .firstMatch.identifier
     }
 
-    /// True when no Feed text sits above the Your Stats card (the first section starts below the navigation bar).
     /// The "Your Stats" section heading just above the card.
     private func yourStatsHeading(above card: XCUIElement) -> XCUIElement? {
         let cardFrame = card.frame
@@ -747,7 +745,6 @@ final class StatsUITests: XCTestCase {
 
     private func tab(_ name: String) -> XCUIElement { app.tabBars.buttons[name] }
 
-    /// Selects a tab and returns to its first screen: a second tap pops the navigation stack.
     /// A table cell's visible text: its own label, or the texts inside it.
     private func cellText(_ cell: XCUIElement) -> String {
         guard cell.exists else { return "" }
@@ -755,6 +752,7 @@ final class StatsUITests: XCTestCase {
         return cell.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " | ")
     }
 
+    /// Selects a tab and returns to its first screen: a second tap pops the navigation stack.
     private func popToRoot(_ name: String) {
         let button = tab(name)
         guard button.waitForExistence(timeout: 20) else { return }

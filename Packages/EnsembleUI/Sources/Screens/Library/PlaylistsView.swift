@@ -328,8 +328,6 @@ public struct PlaylistsView: View {
                 let next = filteredDisplayedPlaylists(displayPlaylists)
                 updateDisplayedPlaylists(next)
             }
-            // When refresh completes, catch up immediately rather than waiting for the
-            // Combine pipeline's 150ms debounce to produce the next displayPlaylists emission.
             .onChange(of: viewModel.isRefreshingFromServer, initial: true) { _, isRefreshing in
                 guard !isRefreshing else { return }
                 refreshCachedDisplayedPlaylists()

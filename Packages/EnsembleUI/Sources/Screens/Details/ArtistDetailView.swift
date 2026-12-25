@@ -275,14 +275,12 @@ public struct ArtistDetailView: View {
                         }
                     }
 
-                    // About section (quick facts + bio + Wikipedia)
                     if hasAboutContent {
                         aboutSection
                             .padding(.horizontal)
                             .padding(.top, EnsembleScaffold.ArtistDetail.sectionTopPadding)
                     }
 
-                    // Related Artists (only those in user's library)
                     if !viewModel.resolvedSimilarArtists.isEmpty {
                         relatedArtistsSection(artists: viewModel.resolvedSimilarArtists)
                             .padding(.top, EnsembleScaffold.ArtistDetail.sectionTopPadding)
@@ -311,7 +309,6 @@ public struct ArtistDetailView: View {
         return targets.allSatisfy { identities.contains($0.sourceScopedID) }
     }
 
-    /// Toolbar menu with Pin/Unpin action for the artist
     private var artistPinMenuButton: some View {
         let targets = activeArtists
         let isPinned = isArtistPinned
@@ -962,7 +959,6 @@ public struct ArtistDetailView: View {
             ? (viewModel.resolvedSummary ?? displayArtist.summary) : viewModel.resolvedSummary
     }
 
-    /// Whether there's any content to show in the About section
     private var hasAboutContent: Bool {
         let hasFacts = viewModel.artistDetail.map(hasQuickFacts) ?? false
         let hasBio = !(artistSummary?.isEmpty ?? true)
@@ -977,7 +973,6 @@ public struct ArtistDetailView: View {
         VStack(alignment: .leading, spacing: EnsembleScaffold.ArtistDetail.aboutSpacing) {
             EnsembleContentSectionHeader("About \(viewModel.artist.name)")
 
-            // Quick facts
             if let detail = viewModel.artistDetail, hasQuickFacts(detail) {
                 VStack(alignment: .leading, spacing: EnsembleScaffold.UtilityRow.controlSpacing) {
                     if let country = detail.country {
@@ -992,7 +987,6 @@ public struct ArtistDetailView: View {
                 }
             }
 
-            // Description
             if let summary = artistSummary, !summary.isEmpty {
                 LibraryDescriptionSection(
                     summary: summary,
@@ -1001,7 +995,6 @@ public struct ArtistDetailView: View {
                 )
             }
 
-            // Wikipedia link (below description)
             if let url = viewModel.artistDetail?.wikipediaURL {
                 Button {
                     openURL(url)

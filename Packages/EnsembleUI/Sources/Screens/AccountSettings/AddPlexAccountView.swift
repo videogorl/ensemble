@@ -126,7 +126,6 @@ public struct AddPlexAccountView: View {
 
     private var contentStack: some View {
         VStack(spacing: EnsembleScaffold.AccountSetup.contentSpacing) {
-            // App icon
             VStack(spacing: EnsembleScaffold.AccountSetup.sectionSpacing) {
                 Image(systemName: EnsembleDesign.Icon.library)
                     .font(.system(size: EnsembleScaffold.AccountSetup.iconSize))
@@ -136,10 +135,8 @@ public struct AddPlexAccountView: View {
                     .font(EnsembleDesign.Typography.stateTitle)
             }
 
-            // Auth content
             authContent
 
-            // Error message
             if let error = viewModel.error {
                 Text(error)
                     .font(EnsembleDesign.Typography.rowSecondary)

@@ -70,8 +70,6 @@ public struct SidebarView: View {
     @Environment(\.appAccentColor) private var appAccentColor
     #endif
 
-    // Cached sidebar playlist items driven by .onReceive — avoids computed property
-    // re-evaluation issues on macOS where NavigationSplitView can swallow updates.
     @State private var cachedSmartPlaylists: [SidebarPlaylistItem] = []
     @State private var cachedRegularPlaylists: [SidebarPlaylistItem] = []
     @State private var isApplyingAuthoritativePlaylistClear = false
@@ -648,9 +646,6 @@ public struct SidebarView: View {
             ToolbarItemGroup(placement: .primaryActionIfAvailable) { sidebarToolbarControls }
             #endif
         }
-        // Sync cached sidebar playlists from VM publisher. Using @State + .onReceive
-        // instead of computed properties ensures updates survive NavigationSplitView
-        // re-layouts on macOS that can swallow computed property changes.
         .onAppear {
             rebuildCachedSidebarPlaylists()
         }
@@ -719,12 +714,12 @@ public struct SidebarView: View {
     @ViewBuilder
     private var detailView: some View {
         NavigationStack(path: activeDetailPathBinding) {
-            detailChromeRegistrationHost {
+            detailPageHost {
                 detailRootContentView
                     .id(detailRootIdentity)
             }
             .navigationDestination(for: NavigationCoordinator.Destination.self) { destination in
-                detailChromeRegistrationHost {
+                detailPageHost {
                     destinationView(for: destination)
                 }
             }
@@ -880,10 +875,8 @@ public struct SidebarView: View {
         }
     }
 
-    /// Keep pushed detail content from registering transient navigation-transition frames.
-    /// The stable detail-column host owns root chrome registration.
     @ViewBuilder
-    private func detailChromeRegistrationHost<Content: View>(
+    private func detailPageHost<Content: View>(
         @ViewBuilder content: () -> Content
     ) -> some View {
         content()

@@ -121,7 +121,6 @@ struct QueueCard: View {
                         generatingMixIndicator
                     }
                 #else
-                    // macOS and tvOS: SwiftUI-based queue list
                     macOSQueueListView(
                         queueItemsToShow: queueItemsToShow,
                         hiddenQueueItemCount: hiddenQueueItemCount,
@@ -129,7 +128,6 @@ struct QueueCard: View {
                     )
                 #endif
             } else {
-                // Empty state
                 VStack(spacing: TrackListLayoutMetrics.rowHorizontalPadding) {
                     Image(systemName: showsHistory ? Self.historyIcon : EnsembleDesign.Icon.playlist)
                         .font(.system(size: EnsembleScaffold.NowPlaying.emptyIconSize))
@@ -155,7 +153,6 @@ struct QueueCard: View {
             capturedCurrentIndex: Int
         ) -> some View {
             if queueProjection.showHistory {
-                // History list
                 List {
                     // Newest first, as on iOS; `index` stays the stored position.
                     ForEach(Array(queueProjection.playbackHistory.enumerated().reversed()), id: \.element.id) { index, item in
@@ -168,7 +165,6 @@ struct QueueCard: View {
                 .modifier(ClearScrollContentBackgroundModifier())
             .nowPlayingSoftScrollEdges()
             } else {
-                // Queue list with drag-to-reorder
                 List {
                     ForEach(Array(queueItemsToShow.enumerated()), id: \.element.id) { index, item in
                         tappableRow(
@@ -247,13 +243,10 @@ struct QueueCard: View {
             #endif
         }
 
-        /// Single row for the macOS queue/history list
         private func macOSQueueRow(item: QueueItem, isAutoplay: Bool, contextMenu: AnyView? = nil) -> some View {
             HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
-                // Artwork thumbnail
                 ArtworkView(track: item.track, size: .tiny, cornerRadius: ArtworkCornerRadius.square(for: .tiny))
 
-                // Track info
                 VStack(alignment: .leading, spacing: TrackListLayoutMetrics.primarySecondaryTextSpacing) {
                     HStack(spacing: TrackListLayoutMetrics.rowTightAccessoryGap) {
                         if isAutoplay {
@@ -341,7 +334,6 @@ struct QueueCard: View {
         }
         #endif
 
-        /// Context menu for queue items
         @ViewBuilder
         private func queueContextMenu(for item: QueueItem, at absoluteIndex: Int) -> some View {
             #if os(tvOS)
@@ -372,7 +364,6 @@ struct QueueCard: View {
             )
         }
 
-        /// Context menu for history items
         private func historyContextMenu(for item: QueueItem) -> some View {
             sharedQueueContextMenuItems(for: item, context: .history)
         }

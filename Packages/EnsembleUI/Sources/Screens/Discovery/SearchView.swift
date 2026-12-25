@@ -80,7 +80,6 @@ public struct SearchView: View {
             }
             #endif
 
-            // Content - either explore or search results
             if resultSection != nil {
                 searchResultsView
             } else if viewModel.searchQuery.isEmpty {
@@ -278,7 +277,6 @@ public struct SearchView: View {
         } else {
             let content = ScrollView {
                 VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.exploreSectionSpacing) {
-                    // Recent Searches
                     if !viewModel.recentSearches.isEmpty {
                         VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.subsectionSpacing) {
                             HStack {
@@ -296,7 +294,6 @@ public struct SearchView: View {
                             }
                             .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
 
-                            // List for swipeActions support, with scrolling disabled
                             recentSearchesList
                                 .cornerRadius(EnsembleScaffold.Discovery.recentSearchCornerRadius)
                                 .padding(.horizontal)
@@ -306,7 +303,6 @@ public struct SearchView: View {
                     // Pinned Items (always show header)
                     pinnedSection
 
-                    // Recently Played Albums
                     if !viewModel.recentlyPlayedDisplayAlbums.isEmpty {
                         exploreSection(
                             title: "Recently Played Albums",
@@ -324,7 +320,6 @@ public struct SearchView: View {
                         }
                     }
 
-                    // Recommended
                     if !recommendedDisplayItems.isEmpty {
                         VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.subsectionSpacing) {
                             EnsembleContentSectionHeader("Recommended for You")
@@ -338,7 +333,6 @@ public struct SearchView: View {
                         }
                     }
 
-                    // Browse Moods (with loading state)
                     if viewModel.isLoadingExplore && viewModel.allMoods.isEmpty {
                         VStack(spacing: EnsembleScaffold.Discovery.subsectionSpacing) {
                             ProgressView()
@@ -590,7 +584,6 @@ public struct SearchView: View {
             : Array(pinnedVM.resolvedPins.prefix(6))
 
         return VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.subsectionSpacing) {
-            // Section header with expand/collapse chevron
             Button {
                 withAnimation {
                     isPinnedExpanded.toggle()
@@ -614,7 +607,6 @@ public struct SearchView: View {
             .padding(.horizontal)
 
             if pinnedVM.resolvedPins.isEmpty {
-                // Empty state message
                 Text("Pin your favorite playlists, artists, and albums for quick access.")
                     .font(EnsembleDesign.Typography.stateMessage)
                     .foregroundColor(EnsembleDesign.Color.secondaryText)

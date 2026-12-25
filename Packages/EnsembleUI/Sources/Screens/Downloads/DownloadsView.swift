@@ -86,7 +86,6 @@ public struct DownloadsView: View {
                 Text("Toggle to enable entire libraries for offline playback. Tap a row to see downloaded tracks.")
             }
 
-            // Pending Changes entry — only when there are queued mutations
             if viewModel.pendingMutationCount > 0 {
                 Section {
                     NavigationLink {
@@ -104,7 +103,6 @@ public struct DownloadsView: View {
                 } else {
                     ForEach(viewModel.items) { item in
                         if let progress = viewModel.removalInProgress[item.key] {
-                            // Show removal progress indicator instead of normal row
                             RemovalProgressRow(progress: progress)
                         } else {
                             targetRow(for: item)
@@ -292,7 +290,6 @@ public struct DownloadsView: View {
         // The visible row uses a ZStack overlay so the toggle stays interactive
         // while tapping anywhere else navigates.
         ZStack(alignment: .trailing) {
-            // Invisible NavigationLink fills the row for tap-to-navigate
             NavigationLink {
                 LibraryDownloadDetailView(
                     sourceCompositeKey: library.sourceCompositeKey,
@@ -342,7 +339,6 @@ public struct DownloadsView: View {
     private func libraryRowLabel(for library: LibraryDownloadSummary) -> some View {
         VStack(alignment: .leading, spacing: EnsembleScaffold.UtilityRow.inlineSpacing) {
             HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
-                // Library icon
                 Image(systemName: EnsembleDesign.Icon.libraryBuilding)
                     .font(EnsembleDesign.Typography.detailSubtitle)
                     .foregroundColor(EnsembleDesign.Color.accent)
@@ -365,13 +361,11 @@ public struct DownloadsView: View {
                             .lineLimit(1)
                     }
 
-                    // Track count line
                     Text(libraryTrackCountText(for: library))
                         .font(EnsembleDesign.Typography.rowSecondary)
                         .foregroundColor(EnsembleDesign.Color.secondaryText)
                         .lineLimit(1)
 
-                    // Size line
                     Text(librarySizeText(for: library))
                         .font(EnsembleDesign.Typography.rowSecondary)
                         .foregroundColor(EnsembleDesign.Color.secondaryText)
@@ -380,7 +374,6 @@ public struct DownloadsView: View {
                 }
             }
 
-            // Toggle-in-progress spinner
             if viewModel.libraryTogglesInProgress.contains(library.sourceCompositeKey) {
                 HStack(spacing: EnsembleScaffold.UtilityRow.rowSpacing) {
                     ProgressView()

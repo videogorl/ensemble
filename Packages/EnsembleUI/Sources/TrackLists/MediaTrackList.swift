@@ -390,7 +390,6 @@ public class TrackTableViewCell: UITableViewCell {
         playingIndicator.isHidden = !content.isPlaying
         accessibilityValue = content.isPlaying ? "Playing" : nil
 
-        // Show spinner while downloading, download icon when complete, hide both otherwise
         downloadIcon.isHidden = content.downloadState != .downloaded
         if content.downloadState == .downloading {
             downloadSpinner.startAnimating()
@@ -603,7 +602,6 @@ struct MediaTrackList: UIViewRepresentable {
             tableView.contentInset.bottom = configuration.bottomContentInset
         }
 
-        // Enable drag-and-drop for downloaded tracks on iPad
         tableView.dragDelegate = context.coordinator
         tableView.dragInteractionEnabled = true
         context.coordinator.tableView = tableView
@@ -645,7 +643,6 @@ struct MediaTrackList: UIViewRepresentable {
         let selectedRowIdentity = tableView.indexPathForSelectedRow
             .flatMap { coordinator.track(at: $0)?.playbackIdentity }
 
-        // Update coordinator state
         coordinator.state = newState
         coordinator.configuration = configuration
         coordinator.onTrackTap = onTrackTap
