@@ -79,21 +79,6 @@ public final class NowPlayingViewModel {
     public private(set) var repeatMode: RepeatMode = .off {
         didSet { playbackProjection.updateRepeatMode(repeatMode) }
     }
-    // waveformHeights uses CurrentValueSubject to avoid firing objectWillChange
-    // at ~10Hz — only ControlsCard needs this, not all 4 NP cards.
-    private let _waveformHeights = CurrentValueSubject<[Double], Never>([])
-    public var waveformHeights: [Double] {
-        get { _waveformHeights.value }
-        set { _waveformHeights.send(newValue) }
-    }
-
-    /// Playback progress is high-frequency like waveform heights. The published
-    /// stream is forwarded through playbackProjection so Now Playing surfaces share
-    /// one progress subject instead of duplicating every display tick.
-    public var progressPublisher: AnyPublisher<Double, Never> {
-        playbackProjection.progressPublisher
-    }
-
     public var currentRating: MediaRating = .unrated {
         didSet { ratingProjection.updateCurrentRating(currentRating) }
     }
@@ -103,7 +88,6 @@ public final class NowPlayingViewModel {
     public private(set) var isSmartMixEnabled = false {
         didSet { queueProjection.updateSmartMixEnabled(isSmartMixEnabled) }
     }
-    public private(set) var autoplayTracks: [Track] = []
     public private(set) var recommendationsExhausted = false {
         didSet { queueProjection.updateRecommendationsExhausted(recommendationsExhausted) }
     }
@@ -156,7 +140,6 @@ public final class NowPlayingViewModel {
         get { _currentLyricsLineIndex.value }
         set {
             _currentLyricsLineIndex.send(newValue)
-            lyricsProjection.updateCurrentLyricsLineIndex(newValue)
         }
     }
 
@@ -170,7 +153,6 @@ public final class NowPlayingViewModel {
         get { _lyricsScrollTargetIndex.value }
         set {
             _lyricsScrollTargetIndex.send(newValue)
-            lyricsProjection.updateLyricsScrollTargetIndex(newValue)
         }
     }
 
@@ -184,7 +166,6 @@ public final class NowPlayingViewModel {
         get { _instrumentalProgress.value }
         set {
             _instrumentalProgress.send(newValue)
-            lyricsProjection.updateInstrumentalProgress(newValue)
         }
     }
 
@@ -193,32 +174,12 @@ public final class NowPlayingViewModel {
     }
 
     /// Pre-computed set of line indices that have an instrumental gap AFTER them
-    public private(set) var instrumentalGapAfterIndices: Set<Int> = [] {
-        didSet { lyricsProjection.updateInstrumentalGapAfterIndices(instrumentalGapAfterIndices) }
-    }
-    /// Whether there's an instrumental gap before the first lyric
-    public private(set) var hasIntroInstrumentalGap: Bool = false {
-        didSet { lyricsProjection.updateHasIntroInstrumentalGap(hasIntroInstrumentalGap) }
-    }
-    /// Whether there's an instrumental gap after the last lyric (outro)
-    public private(set) var hasOutroInstrumentalGap: Bool = false {
-        didSet { lyricsProjection.updateHasOutroInstrumentalGap(hasOutroInstrumentalGap) }
-    }
+    public private(set) var instrumentalGapAfterIndices: Set<Int> = []
 
     // Instrumental mode (vocal attenuation)
-    public private(set) var isInstrumentalModeActive: Bool = false {
-        didSet { lyricsProjection.updateInstrumentalModeActive(isInstrumentalModeActive) }
-    }
+    public private(set) var isInstrumentalModeActive: Bool = false
     public let isInstrumentalModeSupported: Bool = InstrumentalModeCapability.isSupported
-    public private(set) var hasChordLyrics: Bool = false {
-        didSet { lyricsProjection.updateHasChordLyrics(hasChordLyrics) }
-    }
-    public private(set) var isChordModeEnabled: Bool = false {
-        didSet { lyricsProjection.updateChordModeEnabled(isChordModeEnabled) }
-    }
-    public private(set) var isDisplayingChordLyrics: Bool = false {
-        didSet { lyricsProjection.updateDisplayingChordLyrics(isDisplayingChordLyrics) }
-    }
+    public private(set) var hasChordLyrics: Bool = false
 
     private let playbackService: PlaybackServiceProtocol
     private let syncCoordinator: SyncCoordinator
@@ -309,7 +270,7 @@ public final class NowPlayingViewModel {
                 syncCoordinator: syncCoordinator,
                 hiddenMediaStore: resolvedHiddenMediaStore
             )
-        lyricsProjection = NowPlayingLyricsProjection(isInstrumentalModeSupported: InstrumentalModeCapability.isSupported)
+        lyricsProjection = NowPlayingLyricsProjection()
         lastPlaylistTarget = syncCoordinator.lastPlaylistTarget
     }
 
@@ -338,7 +299,6 @@ public final class NowPlayingViewModel {
                 model.setIfChanged(\.isSmartMixEnabled, snapshot.isSmartMixEnabled)
                 model.playbackProjection.updateSmartMixTransitionActive(snapshot.isSmartMixTransitionActive)
                 model.playbackProjection.updateScanStatus(snapshot.scanStatus)
-                model.setIfChanged(\.autoplayTracks, snapshot.autoplayTracks)
                 model.setIfChanged(\.recommendationsExhausted, snapshot.recommendationsExhausted)
                 model.setIfChanged(\.isInstrumentalModeActive, snapshot.isInstrumentalModeActive)
         })
@@ -346,11 +306,7 @@ public final class NowPlayingViewModel {
         playbackService.waveformPublisher
             .receive(on: DispatchQueue.main)
             .sink { [weak self] heights in
-                guard let self else { return }
-                if self.waveformHeights != heights {
-                    self.waveformHeights = heights
-                }
-                self.playbackProjection.updateWaveformHeights(heights)
+                self?.playbackProjection.updateWaveformHeights(heights)
             }
             .store(in: &cancellables)
 
@@ -393,7 +349,7 @@ public final class NowPlayingViewModel {
                 self.publishPlaybackProjectionSnapshot(
                     currentTime: currentTime,
                     displayDuration: displayDuration,
-                    bufferedProgress: self.playbackService.bufferedProgressValue
+                    bufferedProgress: self.playbackService.bufferedProgress
                 )
             }
             .store(in: &cancellables)
@@ -425,12 +381,12 @@ public final class NowPlayingViewModel {
                     // immediately compute the active line so lyrics start at the right position.
                     // Uses a short delay to let the player report real time after startup.
                     if lyrics.isTimed {
-                        model.applyLyricsPosition(lyrics: lyrics, time: model.playbackService.presentationTimeValue)
+                        model.applyLyricsPosition(lyrics: lyrics, time: model.playbackService.presentationTime)
                         // Retry shortly after in case the player hasn't reported real time yet
                         Task { [weak model] in
                             try? await Task.sleep(nanoseconds: 500_000_000)
                             guard let model, case let .available(lyrics) = model.lyricsState else { return }
-                            model.applyLyricsPosition(lyrics: lyrics, time: model.playbackService.presentationTimeValue)
+                            model.applyLyricsPosition(lyrics: lyrics, time: model.playbackService.presentationTime)
                         }
                     }
                 } else {
@@ -517,12 +473,7 @@ public final class NowPlayingViewModel {
         lyricsProjection.updateLyricsState(lyricsState)
         lyricsProjection.updateLyricsSource(lyricsSource)
         lyricsProjection.updateInstrumentalGapAfterIndices(instrumentalGapAfterIndices)
-        lyricsProjection.updateHasIntroInstrumentalGap(hasIntroInstrumentalGap)
-        lyricsProjection.updateHasOutroInstrumentalGap(hasOutroInstrumentalGap)
-        lyricsProjection.updateInstrumentalModeActive(isInstrumentalModeActive)
-        lyricsProjection.updateHasChordLyrics(hasChordLyrics)
-        lyricsProjection.updateChordModeEnabled(isChordModeEnabled)
-        lyricsProjection.updateDisplayingChordLyrics(isDisplayingChordLyrics)
+
     }
 
     private func setIfChanged<Value: Equatable>(
@@ -539,7 +490,7 @@ public final class NowPlayingViewModel {
         publishPlaybackProjectionSnapshot(
             currentTime: playbackService.currentTimeValue,
             displayDuration: max(0, max(duration, liveDuration)),
-            bufferedProgress: playbackService.bufferedProgressValue
+            bufferedProgress: playbackService.bufferedProgress
         )
     }
 
@@ -860,17 +811,13 @@ public final class NowPlayingViewModel {
 
     public final class ArtistBackdrop: Sendable {
         public let name: String
-        public let cacheKey: String
         public let items: [ArtistBackdropItem]
-        let request: ArtworkRequest
 
         fileprivate init?(name: String, requests: [ArtworkRequest]) {
             let resolvedItems = Self.items(from: requests)
-            guard let first = resolvedItems.first else { return nil }
+            guard !resolvedItems.isEmpty else { return nil }
             self.name = name
-            self.cacheKey = first.cacheKey
             self.items = resolvedItems
-            self.request = first.request
         }
 
         fileprivate static func items(from requests: [ArtworkRequest]) -> [ArtistBackdropItem] {
@@ -949,10 +896,6 @@ public final class NowPlayingViewModel {
         return combined.isEmpty ? existing.items : combined
     }
 
-    public func image(for backdrop: ArtistBackdrop) async -> PlatformImage? {
-        await image(for: backdrop.items[0])
-    }
-
     public func image(for item: ArtistBackdropItem) async -> PlatformImage? {
         guard case let .resolved(result) = await artworkLoader.resolve(item.request, policy: .transient) else {
             return nil
@@ -962,9 +905,6 @@ public final class NowPlayingViewModel {
 
     // MARK: - Computed Properties
 
-    public var currentTime: TimeInterval {
-        playbackService.currentTimeValue
-    }
 
     /// The duration used for scrubber position and remaining-time display.
     /// Uses metadata duration as the source of truth. When the stream delivers
@@ -979,21 +919,9 @@ public final class NowPlayingViewModel {
         max(0, max(duration, playbackService.duration))
     }
 
-    public var progress: Double {
-        let displayDuration = scrubberDuration
-        guard displayDuration > 0 else { return 0 }
-        return max(0, min(1, currentTime / displayDuration))
-    }
 
     public var isPlaying: Bool {
         playbackState == .playing
-    }
-
-    /// Whether the current track can be played right now.
-    /// Downloaded tracks are always playable; server tracks require the server to be reachable.
-    /// Used to gate the play button after queue restoration before health checks complete.
-    public var isCurrentTrackPlayable: Bool {
-        currentTrackAvailability?.canPlay ?? false
     }
 
     private var currentTrackAvailability: TrackAvailability? {
@@ -1039,16 +967,6 @@ public final class NowPlayingViewModel {
     }
 
     // MARK: - Playback Controls
-
-    public func play(track: Track) {
-        play(track: track, context: .userInitiated)
-    }
-
-    public func play(track: Track, context: PlaybackStartContext) {
-        guard hiddenPlaybackScopeDepth > 0 || !hiddenMediaStore.snapshot.isHidden(track) else { return }
-        let playableTrack = trackWithDisplayRating(track)
-        requestPlayback(.track(track: playableTrack, context: context))
-    }
 
     public func play(tracks: [Track], startingAt index: Int = 0) {
         play(tracks: tracks, startingAt: index, context: .userInitiated)
@@ -1239,7 +1157,6 @@ public final class NowPlayingViewModel {
     }
 
     private enum QueueReplacementAction {
-        case track(track: Track, context: PlaybackStartContext)
         case play(tracks: [Track], startingAt: Int, context: PlaybackStartContext)
         case shuffle(tracks: [Track], context: PlaybackStartContext)
         case radio(tracks: [Track])
@@ -1248,7 +1165,6 @@ public final class NowPlayingViewModel {
 
         var journeyName: String {
             switch self {
-            case .track: "track"
             case .play: "play"
             case .shuffle: "shuffle"
             case .radio: "radio"
@@ -1261,14 +1177,14 @@ public final class NowPlayingViewModel {
             switch self {
             case let .play(_, _, context), let .shuffle(_, context), let .shuffleFrom(_, _, context):
                 context.sharedPlaylist
-            case .track, .radio, .trackRadio:
+            case .radio, .trackRadio:
                 nil
             }
         }
 
         var origin: PlaybackStartOrigin {
             switch self {
-            case let .track(_, context), let .play(_, _, context), let .shuffle(_, context):
+            case let .play(_, _, context), let .shuffle(_, context):
                 context.origin
             case .radio, .trackRadio, .shuffleFrom:
                 .appUI
@@ -1310,7 +1226,7 @@ public final class NowPlayingViewModel {
         queueProtected: Bool
     ) -> Bool {
         switch action {
-        case let .track(_, context), let .play(_, _, context), let .shuffle(_, context):
+        case let .play(_, _, context), let .shuffle(_, context):
             return context.origin == .appUI && queueProtected
         case .radio, .trackRadio, .shuffleFrom:
             return queueProtected
@@ -1350,8 +1266,6 @@ public final class NowPlayingViewModel {
         }
 
         switch action {
-        case let .track(track, context):
-            await playbackService.play(track: track, context: startContext(context))
         case let .play(tracks, startingAt, context):
             await playbackService.play(tracks: tracks, startingAt: startingAt, context: startContext(context))
         case let .shuffle(tracks, context):
@@ -1407,17 +1321,11 @@ public final class NowPlayingViewModel {
         }
     }
 
-    public func pause() {
-        playbackService.pause()
-    }
 
     public func resume() {
         playbackService.resume()
     }
 
-    public func retryCurrentTrack() async {
-        await playbackService.retryCurrentTrack()
-    }
 
     public func next() {
         playbackService.next()
@@ -2062,12 +1970,7 @@ public final class NowPlayingViewModel {
     }
 
     @MainActor
-    func toggleRatingForTesting() async {
-        await toggleRatingOnMainActor()
-    }
-
-    @MainActor
-    private func toggleRatingOnMainActor() async {
+    func toggleRatingOnMainActor() async {
         guard let track = currentTrack else { return }
 
         if track.isAppleMusic {

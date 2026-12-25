@@ -81,7 +81,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
             presentationTimeSubject.value
         }
 
-        var bufferedProgressValue: Double {
+        var bufferedProgress: Double {
             bufferedProgressSubject.value
         }
 
@@ -160,7 +160,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
             presentationTimeSubject.eraseToAnyPublisher()
         }
 
-        var presentationTimeValue: TimeInterval {
+        var presentationTime: TimeInterval {
             presentationTimeSubject.value
         }
 
@@ -987,7 +987,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         viewModel.trackRatingStoreHandlerForTesting = { _, _ in }
 
         await viewModel.setTrackFavorite(true, for: track)
-        viewModel.play(track: track)
+        viewModel.play(tracks: [track])
         await waitForProjectionPropagation()
 
         XCTAssertEqual(playback.lastPlayedTrack?.rating, 10)
@@ -1019,7 +1019,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         let track = Track(id: "queue-protection", key: "/library/metadata/queue-protection", title: "Protected")
         playbackService.requiresQueueReplacementConfirmation = true
 
-        viewModel.play(track: track)
+        viewModel.play(tracks: [track])
 
         XCTAssertTrue(viewModel.isQueueReplacementConfirmationPresented)
         XCTAssertNil(playbackService.lastPlayedTrack)
@@ -1029,7 +1029,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         XCTAssertFalse(viewModel.isQueueReplacementConfirmationPresented)
         XCTAssertNil(playbackService.lastPlayedTrack)
 
-        viewModel.play(track: track)
+        viewModel.play(tracks: [track])
         viewModel.confirmQueueReplacement()
         await waitForProjectionPropagation()
 
@@ -1044,7 +1044,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         let track = Track(id: "siri-queue-protection", key: "/library/metadata/siri-queue-protection", title: "Siri")
         playbackService.requiresQueueReplacementConfirmation = true
 
-        viewModel.play(track: track, context: PlaybackStartContext(origin: .siri))
+        viewModel.play(tracks: [track], context: PlaybackStartContext(origin: .siri))
         await waitForProjectionPropagation()
 
         XCTAssertFalse(viewModel.isQueueReplacementConfirmationPresented)
@@ -1117,7 +1117,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         viewModel.trackRatingStoreHandlerForTesting = { _, _ in }
 
         await viewModel.setTrackFavorite(true, for: catalogTrack)
-        viewModel.play(track: libraryTrack)
+        viewModel.play(tracks: [libraryTrack])
         await waitForProjectionPropagation()
 
         XCTAssertEqual(catalogTrack.playbackIdentity, libraryTrack.playbackIdentity)
@@ -1170,8 +1170,8 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         await viewModel.setTrackFavorite(true, for: track)
         viewModel.currentRating = .favorite
 
-        await viewModel.toggleRatingForTesting()
-        viewModel.play(track: track)
+        await viewModel.toggleRatingOnMainActor()
+        viewModel.play(tracks: [track])
         await waitForProjectionPropagation()
 
         XCTAssertFalse(viewModel.isTrackFavorited(track))
@@ -1210,7 +1210,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         await waitForProjectionPropagation()
         viewModel.currentRating = .favorite
 
-        await viewModel.toggleRatingForTesting()
+        await viewModel.toggleRatingOnMainActor()
 
         XCTAssertFalse(viewModel.isTrackFavorited(subscriberTrack))
         XCTAssertFalse(viewModel.isTrackFavorited(freeAccountTrack))
@@ -1244,7 +1244,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         try? await Task.sleep(nanoseconds: 25_000_000)
         await waitForProjectionPropagation()
 
-        XCTAssertEqual(viewModel.currentTime, 20, accuracy: 0.001)
+        XCTAssertEqual(viewModel.playbackProjection.currentTime, 20, accuracy: 0.001)
         XCTAssertEqual(viewModel.currentLyricsLineIndex, 0)
     }
 
@@ -1261,7 +1261,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         await waitForProjectionPropagation()
 
         // When currentTime == duration, progress pins at 1.0 and remaining shows -0:00
-        XCTAssertEqual(viewModel.progress, 1.0, accuracy: 0.001)
+        XCTAssertEqual(viewModel.playbackProjection.progress, 1.0, accuracy: 0.001)
         XCTAssertEqual(viewModel.scrubberDuration, 100, accuracy: 0.001)
     }
 
@@ -1537,8 +1537,8 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         await waitForProjectionPropagation()
 
         XCTAssertTrue(viewModel.lyricsProjection.lyricsState.isAvailable)
-        XCTAssertEqual(viewModel.lyricsProjection.currentLyricsLineIndex, 0)
-        XCTAssertEqual(viewModel.lyricsProjection.lyricsScrollTargetIndex, 0)
+        XCTAssertEqual(viewModel.currentLyricsLineIndex, 0)
+        XCTAssertEqual(viewModel.lyricsScrollTargetIndex, 0)
     }
 
     func testChordModeFallsBackAndResumesWhileQueueStateStaysEnabled() async {

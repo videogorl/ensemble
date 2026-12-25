@@ -160,8 +160,8 @@ public protocol PlaybackServiceProtocol: AnyObject {
     var currentTimePublisher: AnyPublisher<TimeInterval, Never> { get }
     var currentTimeValue: TimeInterval { get }
     var presentationTimePublisher: AnyPublisher<TimeInterval, Never> { get }
-    var presentationTimeValue: TimeInterval { get }
-    var bufferedProgressValue: Double { get }
+    var presentationTime: TimeInterval { get }
+    var bufferedProgress: Double { get }
     var bufferedProgressPublisher: AnyPublisher<Double, Never> { get }
     var waveformPublisher: AnyPublisher<[Double], Never> { get }
     /// Aurora's band levels for the audio being heard now, analysed on each call; silent unless a
@@ -449,14 +449,6 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
     @MainActor
     public var presentationTimePublisher: AnyPublisher<TimeInterval, Never> {
         $presentationTime.eraseToAnyPublisher()
-    }
-
-    public var presentationTimeValue: TimeInterval {
-        presentationTime
-    }
-
-    public var bufferedProgressValue: Double {
-        bufferedProgress
     }
 
     public var bufferedProgressPublisher: AnyPublisher<Double, Never> {
