@@ -23,6 +23,13 @@ Read from the code by two readers each; none was reproduced. All are low impact 
   **Mac sidebar playlists may not highlight during a drag** (suspected, `MacNativeTrackTableView.swift:450`). Run both.
 - **A download test fails now and then** (confirmed, `DownloadManagerTests.swift:66`, one failure in four runs). It checks
   a row right after a background save, before the main context merges it. Next step: refresh the row before the check.
+- **The Songs alphabet index covers the last filter chip** (confirmed on the iPhone 17 Pro simulator, also on `develop`).
+  Next step: end the chip row before the index.
+- **The empty Now Playing scrubber's accessibility value reads `nan`** (confirmed in Device MCP, also on `develop`).
+  Next step: check what VoiceOver says, then give the empty scrubber a zero value.
+- **Two Stats walkthrough checks fail though the screens look right** (confirmed, also on `develop`): the month page
+  measures 12 points too wide, and `insights.detail.calendar` is hidden inside `insights.detail.breakdown`. The full
+  walkthrough also outlasts the 15-minute limit. Next step: fix the two identifiers, then split the test.
 - **Held for the web app work (PR #126), which moves these files:** playlist equality ignores ratings
   (`DomainModels.swift:1050`); names lose digits, `#` and `*` (`DomainModels.swift:1257`); accented titles sort after Z
   on the Watch (`EnsembleDomain.swift:359`); Apple Music fallback keys depend on the device language
