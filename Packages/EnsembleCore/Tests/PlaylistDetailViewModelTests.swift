@@ -153,18 +153,6 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         }
     }
 
-    private final class MockPendingMutationRepository: PendingMutationRepositoryProtocol, @unchecked Sendable {
-        func fetchPendingMutations() async throws -> [CDPendingMutation] { [] }
-        func fetchAllMutations() async throws -> [CDPendingMutation] { [] }
-        func enqueueMutation(id: String, type: CDPendingMutation.MutationType, payload: Data, sourceCompositeKey: String?) async throws {}
-        func incrementRetryCount(id: String) async throws {}
-        func markFailed(id: String) async throws {}
-        func resetToRetry(id: String) async throws {}
-        func deleteMutation(id: String) async throws {}
-        func deleteAllMutations() async throws {}
-        func countPendingMutations() async throws -> Int { 0 }
-    }
-
     private final class RecordingPendingMutationRepository: PendingMutationRepositoryProtocol, @unchecked Sendable {
         var pending: [CDPendingMutation]
         var enqueueError: Error?
@@ -366,14 +354,13 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         )
 
         let networkMonitor = makeOnlineNetworkMonitor()
-        let networkMonitorRef = networkMonitor
         let coordinator = SyncCoordinator(
             accountManager: accountManager,
             libraryRepository: MockLibraryRepository(),
             playlistRepository: MockPlaylistRepository(),
             artworkDownloadManager: EmptyArtworkDownloadManager(),
-            networkMonitor: networkMonitorRef,
-            serverHealthChecker: ServerHealthChecker(accountManager: accountManager, networkMonitor: networkMonitorRef)
+            networkMonitor: networkMonitor,
+            serverHealthChecker: ServerHealthChecker(accountManager: accountManager, networkMonitor: networkMonitor)
         )
         if let providers {
             coordinator.setSyncProvidersForTesting(
@@ -408,7 +395,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
     private func makeMutationCoordinator(syncCoordinator: SyncCoordinator) -> MutationCoordinator {
         let nm = makeOnlineNetworkMonitor()
         return MutationCoordinator(
-            repository: MockPendingMutationRepository(),
+            repository: RecordingPendingMutationRepository(pending: []),
             coreDataStack: .inMemory(),
             toastCenter: ToastCenter(),
             networkMonitor: nm,
@@ -774,20 +761,13 @@ final class PlaylistDetailViewModelTests: XCTestCase {
             observesExternalChanges: false
         )
         await viewModel.loadPlaylists()
-        try await waitForDisplayCount(1, in: viewModel)
+        await waitUntil(timeout: 2) { viewModel.displayPlaylists.count == 1 }
 
         settings.updateMergingPreferences { $0.mergePlaylists = false }
         viewModel.start()
 
-        try await waitForDisplayCount(2, in: viewModel)
+        await waitUntil(timeout: 2) { viewModel.displayPlaylists.count == 2 }
         XCTAssertFalse(viewModel.isMergeEnabled)
-    }
-
-    private func waitForDisplayCount(_ count: Int, in viewModel: PlaylistViewModel) async throws {
-        for _ in 0..<100 where viewModel.displayPlaylists.count != count {
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        XCTAssertEqual(viewModel.displayPlaylists.count, count)
     }
 
     func testPlaylistViewModelPersistentSeedFiltersAuthoritativeAppleButPreservesUnresolvedPlex() async throws {
@@ -1126,17 +1106,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
             let target = await cloud.seed(user: "test", title: "Copy", items: [])
             await model.service.refresh(.listOpened)
             let generation = try XCTUnwrap(model.service.generation)
-            let stack = CoreDataStack.inMemory()
-                let network = NetworkMonitor(defaults: .isolated())
-            let accounts = AccountManager(keychain: TestKeychain())
-            let mutations = MutationCoordinator(
-                repository: PendingMutationRepository(coreDataStack: stack), coreDataStack: stack, toastCenter: ToastCenter(),
-                networkMonitor: network, syncCoordinator: SyncCoordinator(
-                    accountManager: accounts, libraryRepository: EmptyLibraryRepository(),
-                    playlistRepository: EmptyPlaylistRepository(), artworkDownloadManager: EmptyArtworkDownloadManager(),
-                    networkMonitor: network, serverHealthChecker: ServerHealthChecker(accountManager: accounts, networkMonitor: network)
-                )
-            )
+            let mutations = makeMutationCoordinator(syncCoordinator: makeSyncCoordinator(providers: []))
             let added = await mutations.addToCloudPlaylist(
                 items: CloudPlaylistItem.copies(of: songs.items), id: target, title: "Copy",
                 service: model.service, generation: generation
@@ -1189,17 +1159,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
             let read = await model.service.playlist(id: id)
             let before = try XCTUnwrap(read).snapshot.items
             let removed = before[1]
-            let stack = CoreDataStack.inMemory()
-                let network = NetworkMonitor(defaults: .isolated())
-            let accounts = AccountManager(keychain: TestKeychain())
-            let mutations = MutationCoordinator(
-                repository: PendingMutationRepository(coreDataStack: stack), coreDataStack: stack, toastCenter: ToastCenter(),
-                networkMonitor: network, syncCoordinator: SyncCoordinator(
-                    accountManager: accounts, libraryRepository: EmptyLibraryRepository(),
-                    playlistRepository: EmptyPlaylistRepository(), artworkDownloadManager: EmptyArtworkDownloadManager(),
-                    networkMonitor: network, serverHealthChecker: ServerHealthChecker(accountManager: accounts, networkMonitor: network)
-                )
-            )
+            let mutations = makeMutationCoordinator(syncCoordinator: makeSyncCoordinator(providers: []))
             let didRemove = await mutations.removeFromCloudPlaylist(
                 recordName: removed.recordName, trackTitle: "B", id: id, service: model.service, generation: generation
             )
@@ -1401,11 +1361,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         playlistRepository.playlists.removeAll()
         syncCoordinator.emit(.sourceCleanedUp(sourceKey: "plex:account-1:server-1:music"))
 
-        let deadline = Date().addingTimeInterval(2)
-        while viewModel.sourceCleanupReloadCountForTesting == reloadCountBeforeCleanup,
-              Date() < deadline {
-            try await Task.sleep(for: .milliseconds(25))
-        }
+        await waitUntil(timeout: 2) { viewModel.sourceCleanupReloadCountForTesting > reloadCountBeforeCleanup }
         XCTAssertGreaterThan(viewModel.sourceCleanupReloadCountForTesting, reloadCountBeforeCleanup)
         XCTAssertTrue(viewModel.displayPlaylists.isEmpty)
         XCTAssertFalse(viewModel.isShowingStaleSnapshot)
@@ -1682,17 +1638,11 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         XCTAssertTrue(viewModel.hasNameCollision("Road"))
 
         settings.setMergingPreferences(EnsembleMergingPreferences(isEnabled: false))
-        let unmergedDeadline = Date().addingTimeInterval(2)
-        while viewModel.displayPlaylists.count != 2, Date() < unmergedDeadline {
-            try await Task.sleep(for: .milliseconds(25))
-        }
+        await waitUntil(timeout: 2) { viewModel.displayPlaylists.count == 2 }
         XCTAssertTrue(viewModel.displayPlaylists.allSatisfy { !$0.isMerged })
 
         settings.setMergingPreferences(.default)
-        let mergedDeadline = Date().addingTimeInterval(2)
-        while viewModel.displayPlaylists.first?.playlists.count != 2, Date() < mergedDeadline {
-            try await Task.sleep(for: .milliseconds(25))
-        }
+        await waitUntil(timeout: 2) { viewModel.displayPlaylists.first?.playlists.count == 2 }
         XCTAssertEqual(viewModel.displayPlaylists.first?.playlists.count, 2)
 
         visibilityStore.setSourceVisibility(
@@ -1720,10 +1670,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
             sourceCompositeKey: "plex:account-1:server-1",
             isVisible: true
         )
-        let deadline = Date().addingTimeInterval(2)
-        while viewModel.displayPlaylists.first?.playlists.count != 2, Date() < deadline {
-            try await Task.sleep(for: .milliseconds(25))
-        }
+        await waitUntil(timeout: 2) { viewModel.displayPlaylists.first?.playlists.count == 2 }
         XCTAssertEqual(Set(viewModel.displayPlaylists.first?.playlists.map(\.id) ?? []), ["apple", "plex"])
         XCTAssertTrue(viewModel.hasNameCollision("Road"))
     }
@@ -2609,7 +2556,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         let networkMonitor = NetworkMonitor(defaults: .isolated())
         networkMonitor.simulateOffline(true)
         let mutationCoordinator = MutationCoordinator(
-            repository: MockPendingMutationRepository(),
+            repository: RecordingPendingMutationRepository(pending: []),
             coreDataStack: .inMemory(),
             toastCenter: ToastCenter(),
             networkMonitor: networkMonitor,

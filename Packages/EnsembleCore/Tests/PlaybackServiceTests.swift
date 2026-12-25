@@ -1433,12 +1433,12 @@ final class PlaybackServiceTests: XCTestCase {
     func testAppleMusicAutoplayReplacesAnExistingAutoplaySuffix() {
         let autoplay = QueueItem(
             id: "plex-autoplay",
-            track: makeTrack(id: "plex", title: "Plex", artist: "Artist", duration: 180),
+            track: makePlexTrack(id: "plex"),
             source: .autoplay
         )
         let manual = QueueItem(
             id: "manual",
-            track: makeTrack(id: "manual", title: "Manual", artist: "Artist", duration: 180),
+            track: makePlexTrack(id: "manual"),
             source: .continuePlaying
         )
 
@@ -1487,23 +1487,6 @@ final class PlaybackServiceTests: XCTestCase {
         ))
     }
 
-    private func makeTrack(
-        id: String,
-        title: String,
-        artist: String,
-        duration: TimeInterval
-    ) -> Track {
-        Track(
-            id: id,
-            key: "/library/metadata/\(id)",
-            title: title,
-            artistName: artist,
-            albumArtistName: artist,
-            duration: duration,
-            sourceCompositeKey: "plex:account:server:library"
-        )
-    }
-
     private func makeAppleTrack(id: String) -> Track {
         Track(
             id: id,
@@ -1522,7 +1505,7 @@ final class PlaybackServiceTests: XCTestCase {
         )
     }
 
-    private final class RecordingAppleMusicStationPlayer: AppleMusicStationPlaybackStarting {
+    final class RecordingAppleMusicStationPlayer: AppleMusicStationPlaybackStarting {
         enum Operation: Equatable {
             case prepare
             case skipToNextEntry

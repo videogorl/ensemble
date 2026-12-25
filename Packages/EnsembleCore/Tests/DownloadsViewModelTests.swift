@@ -27,7 +27,7 @@ final class DownloadsViewModelTests: XCTestCase {
     }
 
     func testArtistDownloadItemsIncludeSourceDisplayText() {
-        let accountManager = makeAccountManager()
+        let accountManager = makeTwoPlexAccountManager()
         let subscriberSource = "plex:subscriber:server:3"
         let freeSharedSource = "plex:free:server:3"
         let freeTestSource = "plex:free:server:1"
@@ -57,7 +57,7 @@ final class DownloadsViewModelTests: XCTestCase {
         let playlistRepository = PlaylistRepository(coreDataStack: stack)
         let downloadManager = DownloadManager(coreDataStack: stack)
         let targetRepository = OfflineDownloadTargetRepository(coreDataStack: stack)
-        let accountManager = makeAccountManager()
+        let accountManager = makeTwoPlexAccountManager()
         let networkMonitor = NetworkMonitor(
             defaults: .isolated(),
             debounceNanoseconds: 1_000,
@@ -190,43 +190,5 @@ final class DownloadsViewModelTests: XCTestCase {
             progress: 1,
             failedTrackCount: 0
         )
-    }
-
-    private func makeAccountManager() -> AccountManager {
-        let manager = AccountManager(keychain: TestKeychain())
-        manager.addPlexAccount(PlexAccountConfig(
-            id: "subscriber",
-            email: "felicity@nysics.com",
-            authToken: "subscriber-token",
-            servers: [
-                PlexServerConfig(
-                    id: "server",
-                    name: "Subscriber Server",
-                    url: "http://127.0.0.1:32400",
-                    token: "server-token",
-                    libraries: [
-                        PlexLibraryConfig(id: "3", key: "3", title: "Music", isEnabled: true, allowSync: true)
-                    ]
-                )
-            ]
-        ))
-        manager.addPlexAccount(PlexAccountConfig(
-            id: "free",
-            email: "felicity+test@nysics.com",
-            authToken: "free-token",
-            servers: [
-                PlexServerConfig(
-                    id: "server",
-                    name: "Free Server",
-                    url: "http://127.0.0.1:32400",
-                    token: "server-token",
-                    libraries: [
-                        PlexLibraryConfig(id: "3", key: "3", title: "Music", isEnabled: true, allowSync: true),
-                        PlexLibraryConfig(id: "1", key: "1", title: "Music+Test", isEnabled: true, allowSync: true)
-                    ]
-                )
-            ]
-        ))
-        return manager
     }
 }

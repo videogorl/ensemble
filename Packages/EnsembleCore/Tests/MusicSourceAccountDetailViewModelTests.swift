@@ -64,18 +64,6 @@ final class MusicSourceAccountDetailViewModelTests: XCTestCase {
         }
     }
 
-    private final class MockPendingMutationRepository: PendingMutationRepositoryProtocol, @unchecked Sendable {
-        func fetchPendingMutations() async throws -> [CDPendingMutation] { [] }
-        func fetchAllMutations() async throws -> [CDPendingMutation] { [] }
-        func enqueueMutation(id: String, type: CDPendingMutation.MutationType, payload: Data, sourceCompositeKey: String?) async throws {}
-        func incrementRetryCount(id: String) async throws {}
-        func markFailed(id: String) async throws {}
-        func resetToRetry(id: String) async throws {}
-        func deleteMutation(id: String) async throws {}
-        func deleteAllMutations() async throws {}
-        func countPendingMutations() async throws -> Int { 0 }
-    }
-
     private struct Harness {
         let accountManager: AccountManager
         let syncCoordinator: SyncCoordinator
@@ -704,12 +692,7 @@ final class MusicSourceAccountDetailViewModelTests: XCTestCase {
         let stack = CoreDataStack.inMemory()
         let libraryRepository = LibraryRepository(coreDataStack: stack)
         let playlistRepository = PlaylistRepository(coreDataStack: stack)
-        let networkMonitor = NetworkMonitor(
-            defaults: .isolated(),
-            debounceNanoseconds: 1_000,
-            monitorQueue: DispatchQueue(label: "test.network.monitor"),
-            monitorFactory: { SystemNetworkPathMonitor() }
-        )
+        let networkMonitor = NetworkMonitor(defaults: .isolated())
         let syncCoordinator = SyncCoordinator(
             accountManager: accountManager,
             libraryRepository: libraryRepository,
@@ -720,7 +703,7 @@ final class MusicSourceAccountDetailViewModelTests: XCTestCase {
         )
         let discoveryService = MockDiscoveryService()
         let mutationCoordinator = MutationCoordinator(
-            repository: MockPendingMutationRepository(),
+            repository: EmptyPendingMutationRepository(),
             coreDataStack: .inMemory(),
             toastCenter: ToastCenter(),
             networkMonitor: networkMonitor,

@@ -3,36 +3,16 @@ import XCTest
 
 @MainActor
 final class PlaybackLaunchCoordinatorTests: XCTestCase {
-    private final class LockedBox<Value>: @unchecked Sendable {
-        private let lock = NSLock()
-        private var storage: Value
-
-        init(_ value: Value) {
-            self.storage = value
-        }
-
-        func set(_ value: Value) {
-            lock.lock()
-            storage = value
-            lock.unlock()
-        }
-
-        func withValue<T>(_ body: (Value) -> T) -> T {
-            lock.lock()
-            defer { lock.unlock() }
-            return body(storage)
-        }
-    }
 
     func testCompleteLaunchLoadsTrackAtOffsetAndPrefetches() async throws {
         let track = Track(id: "1", key: "/library/metadata/1", title: "Test", duration: 200)
         let url = URL(fileURLWithPath: "/tmp/test.mp3")
 
-        let loadedTrackID = LockedBox<String?>(nil)
-        let loadedURL = LockedBox<URL?>(nil)
-        let fileStartTime = LockedBox<TimeInterval?>(nil)
-        let prefetchCount = LockedBox(0)
-        let loadedGeneration = LockedBox<UInt64?>(nil)
+        let loadedTrackID = LockedTestBox<String?>(nil)
+        let loadedURL = LockedTestBox<URL?>(nil)
+        let fileStartTime = LockedTestBox<TimeInterval?>(nil)
+        let prefetchCount = LockedTestBox(0)
+        let loadedGeneration = LockedTestBox<UInt64?>(nil)
 
         let coordinator = PlaybackLaunchCoordinator(
             dependencies: .init(
@@ -67,9 +47,9 @@ final class PlaybackLaunchCoordinatorTests: XCTestCase {
 
     func testCompleteLaunchDoesNotPostSeekStreamingSources() async throws {
         let track = Track(id: "1", key: "/library/metadata/1", title: "Test", duration: 200)
-        let loadedTrackID = LockedBox<String?>(nil)
-        let fileStartTime = LockedBox<TimeInterval?>(nil)
-        let prefetchCount = LockedBox(0)
+        let loadedTrackID = LockedTestBox<String?>(nil)
+        let fileStartTime = LockedTestBox<TimeInterval?>(nil)
+        let prefetchCount = LockedTestBox(0)
         let source = PlaybackSource.transcodedHTTP(
             URLRequest(url: URL(string: "https://example.test/start.mp3")!),
             metadata: PlaybackSourceMetadata(
@@ -111,7 +91,7 @@ final class PlaybackLaunchCoordinatorTests: XCTestCase {
     }
 
     func testSupersededLaunchDoesNotPrefetch() async throws {
-        let prefetchCount = LockedBox(0)
+        let prefetchCount = LockedTestBox(0)
         let coordinator = PlaybackLaunchCoordinator(
             dependencies: .init(
                 loadAndPlay: { _, _, _, _ in false },

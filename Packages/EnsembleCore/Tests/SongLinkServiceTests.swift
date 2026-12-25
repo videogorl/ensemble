@@ -7,7 +7,6 @@ final class MockMusicCatalogSearcher: MusicCatalogSearching, @unchecked Sendable
     var songResults: [String: URL] = [:]
     var albumResults: [String: URL] = [:]
     var searchSongsCallCount = 0
-    var searchAlbumsCallCount = 0
     var shouldThrow = false
 
     func searchSongs(query: String) async throws -> URL? {
@@ -17,7 +16,6 @@ final class MockMusicCatalogSearcher: MusicCatalogSearching, @unchecked Sendable
     }
 
     func searchAlbums(query: String) async throws -> URL? {
-        searchAlbumsCallCount += 1
         if shouldThrow { throw URLError(.notConnectedToInternet) }
         return albumResults[query]
     }

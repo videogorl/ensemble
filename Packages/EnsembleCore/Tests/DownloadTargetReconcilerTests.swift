@@ -44,16 +44,11 @@ final class DownloadTargetReconcilerTests: XCTestCase {
         func removeOrphanedArtists(notIn validRatingKeys: Set<String>, forSource sourceKey: String) async throws -> Int { 0 }
         func removeOrphanedAlbums(notIn validRatingKeys: Set<String>, forSource sourceKey: String) async throws -> Int { 0 }
         func removeOrphanedTracks(notIn validRatingKeys: Set<String>, forSource sourceKey: String) async throws -> Int { 0 }
-        func fetchArtistTimestamps(forSource sourceKey: String) async throws -> [String : Date] { [:] }
         func removeOrphanedGenres(notIn validRatingKeys: Set<String>, forSource sourceKey: String) async throws -> Int { 0 }
         func batchUpsertArtists(_ inputs: [ArtistUpsertInput], sourceCompositeKey: String) async throws {}
         func batchUpsertAlbums(_ inputs: [AlbumUpsertInput], sourceCompositeKey: String) async throws {}
         func batchUpsertTracks(_ inputs: [TrackUpsertInput], sourceCompositeKey: String) async throws {}
         func drainTrackReparentInfo() -> [TrackReparentInfo] { [] }
-        func deleteMusicSource(compositeKey: String) async throws {}
-        func deleteAll() async throws {}
-        func save() async throws {}
-        func refreshObject(_ object: NSManagedObject, mergeChanges: Bool) async {}
     }
 
     private final class PlaylistRepositoryMock: PlaylistRepositoryProtocol, @unchecked Sendable {
@@ -128,7 +123,6 @@ final class DownloadTargetReconcilerTests: XCTestCase {
         func deleteTarget(key: String) async throws { deletedTargetKeys.append(key) }
         func deleteTargets(forSourceCompositeKey sourceKey: String) async throws {}
         func deleteAllTargets() async throws {}
-        func fetchMemberships(targetKey: String) async throws -> [CDOfflineDownloadMembership] { [] }
         func fetchTrackReferences(targetKey: String) async throws -> [OfflineTrackReference] {
             previousReferencesByTarget[targetKey] ?? []
         }

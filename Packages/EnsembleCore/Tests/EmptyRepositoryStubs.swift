@@ -71,3 +71,17 @@ final class EmptyArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unchec
     func clearArtworkCache() async throws {}
     func getArtworkCacheSize() async throws -> Int64 { 0 }
 }
+
+final class EmptyPendingMutationRepository: PendingMutationRepositoryProtocol, @unchecked Sendable {
+    func fetchPendingMutations() async throws -> [CDPendingMutation] { [] }
+    func fetchAllMutations() async throws -> [CDPendingMutation] { [] }
+    func enqueueMutation(id: String, type: CDPendingMutation.MutationType, payload: Data, sourceCompositeKey: String?)
+        async throws
+    {}
+    func incrementRetryCount(id: String) async throws {}
+    func markFailed(id: String) async throws {}
+    func resetToRetry(id: String) async throws {}
+    func deleteMutation(id: String) async throws {}
+    func deleteAllMutations() async throws {}
+    func countPendingMutations() async throws -> Int { 0 }
+}

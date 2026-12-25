@@ -150,5 +150,4 @@ final class ShareServiceTests: XCTestCase {
         XCTAssertTrue(ShareService.isCompleteAudioExport(actualByteCount: 1_000, expectedByteCount: 1_000))
         XCTAssertTrue(ShareService.isCompleteAudioExport(actualByteCount: 1_000, expectedByteCount: nil))
     }
-
 }

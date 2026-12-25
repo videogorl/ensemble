@@ -1,8 +1,5 @@
 import EnsembleAPI
 import EnsemblePersistence
-import CoreGraphics
-import ImageIO
-import UniformTypeIdentifiers
 import XCTest
 @testable import EnsembleCore
 
@@ -73,15 +70,6 @@ final class SyncCoordinatorArtworkCachingTests: XCTestCase {
         func fetchPlaylistHeaders() async throws -> PlaylistHeaderList { .writing() }
         func fetchPlaylistBodies(for headers: [PlaylistUpsertInput]) async throws -> [PlaylistEntry] { [] }
 
-        func getStreamURL(
-            for trackRatingKey: String,
-            trackStreamKey: String?,
-            quality: StreamingQuality,
-            metadataDurationSeconds: Double?
-        ) async throws -> StreamResolution {
-            throw TestError.unimplemented
-        }
-
         func getArtworkURL(path: String?, size: Int) async throws -> URL? {
             lock.withLock {
                 requests.append(ArtworkRequest(path: path, size: size))
@@ -89,16 +77,6 @@ final class SyncCoordinatorArtworkCachingTests: XCTestCase {
             return URL(string: "https://example.com\(path ?? "/artwork").jpg")
         }
 
-        func rateTrack(ratingKey: String, rating: Int?) async throws {}
-        func reportTimeline(ratingKey: String, key: String, state: String, time: Int, duration: Int) async throws {}
-        func scrobble(ratingKey: String) async throws {}
-        func getAlbumTracks(albumKey: String) async throws -> [Track] { [] }
-        func getArtistAlbums(artistKey: String) async throws -> [Album] { [] }
-        func getArtistTracks(artistKey: String) async throws -> [Track] { [] }
-    }
-
-    private enum TestError: Error {
-        case unimplemented
     }
 
     func testFullSyncCachesDetailSizedArtworkBeforeDetailNavigationNeedsIt() async throws {
@@ -227,12 +205,7 @@ final class SyncCoordinatorArtworkCachingTests: XCTestCase {
         artworkDownloadManager: ArtworkDownloadManagerProtocol
     ) -> SyncCoordinator {
         let accountManager = AccountManager(keychain: TestKeychain())
-        let networkMonitor = NetworkMonitor(
-            defaults: .isolated(),
-            debounceNanoseconds: 1_000,
-            monitorQueue: DispatchQueue(label: "test.artwork-cache.network"),
-            monitorFactory: { SystemNetworkPathMonitor() }
-        )
+        let networkMonitor = NetworkMonitor(defaults: .isolated())
         let serverHealthChecker = ServerHealthChecker(
             accountManager: accountManager,
             networkMonitor: networkMonitor
@@ -249,46 +222,5 @@ final class SyncCoordinatorArtworkCachingTests: XCTestCase {
             ServerHealthChecker.CheckSummary(checkedCount: 0, skippedCount: 0)
         }
         return coordinator
-    }
-
-    private func makeTemporaryJPEG(width: Int, height: Int) throws -> URL {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString)
-            .appendingPathExtension("jpg")
-        guard let context = CGContext(
-            data: nil,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else {
-            throw TestImageError.context
-        }
-        context.setFillColor(CGColor(red: 0.2, green: 0.4, blue: 0.8, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        guard let image = context.makeImage() else {
-            throw TestImageError.image
-        }
-        guard let destination = CGImageDestinationCreateWithURL(
-            url as CFURL,
-            UTType.jpeg.identifier as CFString,
-            1,
-            nil
-        ) else {
-            throw TestImageError.destination
-        }
-        CGImageDestinationAddImage(destination, image, nil)
-        guard CGImageDestinationFinalize(destination) else {
-            throw TestImageError.destination
-        }
-        return url
-    }
-
-    private enum TestImageError: Error {
-        case context
-        case image
-        case destination
     }
 }
