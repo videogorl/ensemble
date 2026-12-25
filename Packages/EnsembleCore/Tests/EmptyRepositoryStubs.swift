@@ -5,13 +5,23 @@ private enum EmptyRepositoryError: Error {
     case unimplemented
 }
 
-final class EmptyLibraryRepository: LibraryRepositoryProtocol, @unchecked Sendable {
+class EmptyLibraryRepository: LibraryRepositoryProtocol, @unchecked Sendable {
     func refreshContext() async {}
     func fetchArtists() async throws -> [CDArtist] { [] }
     func fetchArtist(ratingKey: String) async throws -> CDArtist? { nil }
+    func fetchArtist(ratingKey: String, sourceCompositeKey: String?) async throws -> CDArtist? {
+        guard let sourceCompositeKey,
+            let artist = try await fetchArtist(ratingKey: ratingKey),
+            artist.sourceCompositeKey == sourceCompositeKey
+        else { return nil }
+        return artist
+    }
     func fetchAlbums() async throws -> [CDAlbum] { [] }
     func fetchAlbum(ratingKey: String) async throws -> CDAlbum? { nil }
     func fetchAlbums(forArtist artistRatingKey: String) async throws -> [CDAlbum] { [] }
+    func fetchAlbums(forArtist artistRatingKey: String, sourceCompositeKey: String) async throws -> [CDAlbum] {
+        try await fetchAlbums(forArtist: artistRatingKey).filter { $0.sourceCompositeKey == sourceCompositeKey }
+    }
     func fetchTracks() async throws -> [CDTrack] { [] }
     func fetchTracks(forSource sourceCompositeKey: String) async throws -> [CDTrack] { [] }
     func fetchSiriEligibleTracks() async throws -> [CDTrack] { [] }
@@ -47,7 +57,7 @@ final class EmptyLibraryRepository: LibraryRepositoryProtocol, @unchecked Sendab
     func drainTrackReparentInfo() -> [TrackReparentInfo] { [] }
 }
 
-final class EmptyPlaylistRepository: PlaylistRepositoryProtocol, @unchecked Sendable {
+class EmptyPlaylistRepository: PlaylistRepositoryProtocol, @unchecked Sendable {
     func fetchPlaylists() async throws -> [CDPlaylist] { [] }
     func fetchPlaylists(sourceCompositeKey: String?) async throws -> [CDPlaylist] { [] }
     func fetchPlaylist(ratingKey: String) async throws -> CDPlaylist? { nil }

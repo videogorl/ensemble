@@ -6,68 +6,30 @@ import XCTest
 
 @MainActor
 final class MergedArtistDetailViewModelTests: XCTestCase {
-    private enum MockError: Error {
-        case unimplemented
-    }
-
-    private final class LibraryRepositorySpy: LibraryRepositoryProtocol, @unchecked Sendable {
+    private final class LibraryRepositorySpy: EmptyLibraryRepository, @unchecked Sendable {
         var albumsByArtistSource: [String: [CDAlbum]] = [:]
         var tracksByArtistSource: [String: [CDTrack]] = [:]
         var artistsByName: [String: [CDArtist]] = [:]
         var albumFetches: [(artistRatingKey: String, sourceCompositeKey: String)] = []
         var trackFetches: [(artistRatingKey: String, sourceCompositeKey: String)] = []
 
-        func refreshContext() async {}
-        func fetchArtists() async throws -> [CDArtist] { [] }
-        func fetchArtist(ratingKey: String) async throws -> CDArtist? { nil }
-        func fetchAlbums() async throws -> [CDAlbum] { [] }
-        func fetchAlbum(ratingKey: String) async throws -> CDAlbum? { nil }
-        func fetchAlbums(forArtist artistRatingKey: String) async throws -> [CDAlbum] { [] }
-        func fetchAlbums(forArtist artistRatingKey: String, sourceCompositeKey: String) async throws -> [CDAlbum] {
+        override func fetchAlbums(forArtist artistRatingKey: String, sourceCompositeKey: String) async throws
+            -> [CDAlbum]
+        {
             albumFetches.append((artistRatingKey, sourceCompositeKey))
             return albumsByArtistSource[Self.key(artistRatingKey, sourceCompositeKey)] ?? []
         }
-        func fetchTracks() async throws -> [CDTrack] { [] }
-        func fetchTracks(forSource sourceCompositeKey: String) async throws -> [CDTrack] { [] }
-        func fetchSiriEligibleTracks() async throws -> [CDTrack] { [] }
-        func fetchTracks(forAlbum albumRatingKey: String) async throws -> [CDTrack] { [] }
-        func fetchTracks(forAlbum albumRatingKey: String, sourceCompositeKey: String) async throws -> [CDTrack] { [] }
-        func fetchTracks(forArtist artistRatingKey: String) async throws -> [CDTrack] { [] }
-        func fetchTracks(forArtist artistRatingKey: String, sourceCompositeKey: String) async throws -> [CDTrack] {
+        override func fetchTracks(forArtist artistRatingKey: String, sourceCompositeKey: String) async throws
+            -> [CDTrack]
+        {
             trackFetches.append((artistRatingKey, sourceCompositeKey))
             return tracksByArtistSource[Self.key(artistRatingKey, sourceCompositeKey)] ?? []
         }
-        func fetchFavoriteTracks() async throws -> [CDTrack] { [] }
-        func fetchTrack(ratingKey: String) async throws -> CDTrack? { nil }
-        func fetchTrack(ratingKey: String, sourceCompositeKey: String?) async throws -> CDTrack? { nil }
-        func upsertTrack(ratingKey: String, key: String, title: String, artistName: String?, albumName: String?, albumRatingKey: String?, trackNumber: Int?, discNumber: Int?, duration: Int?, thumbPath: String?, streamKey: String?, dateAdded: Date?, dateModified: Date?, lastPlayed: Date?, lastRatedAt: Date?, rating: Int?, playCount: Int?, genreNames: String?, sourceCompositeKey: String?) async throws -> CDTrack { throw MockError.unimplemented }
-        func fetchGenres() async throws -> [CDGenre] { [] }
-        func upsertGenre(ratingKey: String?, key: String, title: String, sourceCompositeKey: String?) async throws -> CDGenre { throw MockError.unimplemented }
-        func searchTracks<Value: Sendable>(query: String, map: @escaping @Sendable ([CDTrack]) -> [Value]) async throws -> [Value] { [] }
-        func searchArtists<Value: Sendable>(query: String, map: @escaping @Sendable ([CDArtist]) -> [Value]) async throws -> [Value] { [] }
-        func searchAlbums<Value: Sendable>(query: String, map: @escaping @Sendable ([CDAlbum]) -> [Value]) async throws -> [Value] { [] }
-        func findTracksByTitle(_ title: String, sourceCompositeKeys: Set<String>?) async throws -> [CDTrack] { [] }
-        func findArtistsByName(_ name: String, sourceCompositeKeys: Set<String>?) async throws -> [CDArtist] {
+        override func findArtistsByName(_ name: String, sourceCompositeKeys: Set<String>?) async throws -> [CDArtist] {
             let matches = artistsByName[name.lowercased()] ?? []
             guard let sourceCompositeKeys else { return matches }
             return matches.filter { $0.sourceCompositeKey.map(sourceCompositeKeys.contains) ?? false }
         }
-        func findAlbumsByTitle(_ title: String, sourceCompositeKeys: Set<String>?) async throws -> [CDAlbum] { [] }
-        func fetchMusicSources() async throws -> [CDMusicSource] { [] }
-        func upsertMusicSource(compositeKey: String, type: String, accountId: String, serverId: String, libraryId: String, displayName: String?, accountName: String?) async throws -> CDMusicSource { throw MockError.unimplemented }
-        func updateMusicSourceSyncTimestamp(compositeKey: String) async throws {}
-        func deleteAllData(forSourceCompositeKey: String) async throws {}
-        func deleteAllLibraryData() async throws {}
-        func removeOrphanedArtists(notIn validRatingKeys: Set<String>, forSource sourceKey: String) async throws -> Int { 0 }
-        func removeOrphanedAlbums(notIn validRatingKeys: Set<String>, forSource sourceKey: String) async throws -> Int { 0 }
-        func removeOrphanedTracks(notIn validRatingKeys: Set<String>, forSource sourceKey: String) async throws -> Int { 0 }
-        func fetchArtistTimestamps(forSource sourceKey: String) async throws -> [String: Date] { [:] }
-        func removeOrphanedGenres(notIn validRatingKeys: Set<String>, forSource sourceKey: String) async throws -> Int { 0 }
-        func batchUpsertArtists(_ inputs: [ArtistUpsertInput], sourceCompositeKey: String) async throws {}
-        func batchUpsertAlbums(_ inputs: [AlbumUpsertInput], sourceCompositeKey: String) async throws {}
-        func batchUpsertTracks(_ inputs: [TrackUpsertInput], sourceCompositeKey: String) async throws {}
-        func drainTrackReparentInfo() -> [TrackReparentInfo] { [] }
-
         static func key(_ artistRatingKey: String, _ sourceCompositeKey: String) -> String {
             "\(sourceCompositeKey)||\(artistRatingKey)"
         }

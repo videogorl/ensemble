@@ -336,11 +336,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         func currentPlaybackFileInfo() -> PlaybackFileInfo? { nil }
     }
 
-    private enum MockError: Error {
-        case unimplemented
-    }
-
-    private final class MockLibraryRepository: LibraryRepositoryProtocol, @unchecked Sendable {
+    private final class MockLibraryRepository: EmptyLibraryRepository, @unchecked Sendable {
         private let coreDataStack = CoreDataStack.inMemory()
         var fetchedTrack: CDTrack?
         private let recordedRequests = NSLock()
@@ -362,145 +358,18 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
             fetchedTrack = track
         }
 
-        func refreshContext() async {}
-        func fetchArtists() async throws -> [CDArtist] {
-            []
-        }
-
-        func fetchArtist(ratingKey _: String) async throws -> CDArtist? {
-            nil
-        }
-
-        func fetchAlbums() async throws -> [CDAlbum] {
-            []
-        }
-
-        func fetchAlbum(ratingKey _: String) async throws -> CDAlbum? {
-            nil
-        }
-
-        func fetchAlbums(forArtist _: String) async throws -> [CDAlbum] {
-            []
-        }
-
-        func fetchTracks() async throws -> [CDTrack] {
-            []
-        }
-
-        func fetchTracks(forSource _: String) async throws -> [CDTrack] {
-            []
-        }
-
-        func fetchSiriEligibleTracks() async throws -> [CDTrack] {
-            []
-        }
-
-        func fetchTracks(forAlbum _: String) async throws -> [CDTrack] {
-            []
-        }
-
-        func fetchTracks(forAlbum _: String, sourceCompositeKey _: String) async throws -> [CDTrack] {
-            []
-        }
-
-        func fetchTracks(forArtist _: String) async throws -> [CDTrack] {
-            []
-        }
-
-        func fetchTracks(forArtist _: String, sourceCompositeKey _: String) async throws -> [CDTrack] {
-            []
-        }
-
-        func fetchFavoriteTracks() async throws -> [CDTrack] {
-            []
-        }
-
-        func fetchTrack(ratingKey: String) async throws -> CDTrack? {
+        override func fetchTrack(ratingKey: String) async throws -> CDTrack? {
             guard let fetchedTrack, fetchedTrack.ratingKey == ratingKey else { return nil }
             return fetchedTrack
         }
 
-        func fetchTrack(ratingKey: String, sourceCompositeKey: String?) async throws -> CDTrack? {
+        override func fetchTrack(ratingKey: String, sourceCompositeKey: String?) async throws -> CDTrack? {
             recordedRequests.withLock { _fetchTrackRequests.append((ratingKey, sourceCompositeKey)) }
             guard let fetchedTrack, fetchedTrack.ratingKey == ratingKey else { return nil }
             if let sourceCompositeKey {
                 return fetchedTrack.sourceCompositeKey == sourceCompositeKey ? fetchedTrack : nil
             }
             return fetchedTrack
-        }
-
-        func upsertTrack(ratingKey _: String, key _: String, title _: String, artistName _: String?, albumName _: String?, albumRatingKey _: String?, trackNumber _: Int?, discNumber _: Int?, duration _: Int?, thumbPath _: String?, streamKey _: String?, dateAdded _: Date?, dateModified _: Date?, lastPlayed _: Date?, lastRatedAt _: Date?, rating _: Int?, playCount _: Int?, genreNames _: String?, sourceCompositeKey _: String?) async throws -> CDTrack {
-            throw MockError.unimplemented
-        }
-
-        func fetchGenres() async throws -> [CDGenre] {
-            []
-        }
-
-        func upsertGenre(ratingKey _: String?, key _: String, title _: String, sourceCompositeKey _: String?) async throws -> CDGenre {
-            throw MockError.unimplemented
-        }
-
-        func searchTracks<Value: Sendable>(query _: String, map: @escaping @Sendable ([CDTrack]) -> [Value]) async throws -> [Value] {
-            []
-        }
-
-        func searchArtists<Value: Sendable>(query _: String, map: @escaping @Sendable ([CDArtist]) -> [Value]) async throws -> [Value] {
-            []
-        }
-
-        func searchAlbums<Value: Sendable>(query _: String, map: @escaping @Sendable ([CDAlbum]) -> [Value]) async throws -> [Value] {
-            []
-        }
-
-        func findTracksByTitle(_: String, sourceCompositeKeys _: Set<String>?) async throws -> [CDTrack] {
-            []
-        }
-
-        func findArtistsByName(_: String, sourceCompositeKeys _: Set<String>?) async throws -> [CDArtist] {
-            []
-        }
-
-        func findAlbumsByTitle(_: String, sourceCompositeKeys _: Set<String>?) async throws -> [CDAlbum] {
-            []
-        }
-
-        func fetchMusicSources() async throws -> [CDMusicSource] {
-            []
-        }
-
-        func upsertMusicSource(compositeKey _: String, type _: String, accountId _: String, serverId _: String, libraryId _: String, displayName _: String?, accountName _: String?) async throws -> CDMusicSource {
-            throw MockError.unimplemented
-        }
-
-        func updateMusicSourceSyncTimestamp(compositeKey _: String) async throws {}
-        func deleteAllData(forSourceCompositeKey _: String) async throws {}
-        func deleteAllLibraryData() async throws {}
-        func removeOrphanedArtists(notIn _: Set<String>, forSource _: String) async throws -> Int {
-            0
-        }
-
-        func removeOrphanedAlbums(notIn _: Set<String>, forSource _: String) async throws -> Int {
-            0
-        }
-
-        func removeOrphanedTracks(notIn _: Set<String>, forSource _: String) async throws -> Int {
-            0
-        }
-
-        func removeOrphanedGenres(notIn _: Set<String>, forSource _: String) async throws -> Int {
-            0
-        }
-
-        func fetchArtistTimestamps(forSource _: String) async throws -> [String: Date] {
-            [:]
-        }
-
-        func batchUpsertArtists(_: [ArtistUpsertInput], sourceCompositeKey _: String) async throws {}
-        func batchUpsertAlbums(_: [AlbumUpsertInput], sourceCompositeKey _: String) async throws {}
-        func batchUpsertTracks(_: [TrackUpsertInput], sourceCompositeKey _: String) async throws {}
-        func drainTrackReparentInfo() -> [TrackReparentInfo] {
-            []
         }
     }
 
