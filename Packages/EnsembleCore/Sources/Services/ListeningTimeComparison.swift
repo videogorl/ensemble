@@ -3,15 +3,7 @@ import Foundation
 /// A period's listening time set against something of the same length ("That’s about 330 feature films."), for the
 /// reel's first page. Built in: no catalogue, just a few well-known lengths, each a defensible round figure.
 public enum ListeningTimeComparison {
-    enum Kind {
-        case screen
-        case travel
-        case time
-        case playful
-    }
-
     struct Measure {
-        let kind: Kind
         /// How long one of the thing takes.
         let seconds: TimeInterval
         /// The sentence for an already rounded, formatted count.
@@ -23,16 +15,16 @@ public enum ListeningTimeComparison {
 
     static let measures: [Measure] = [
         // Most feature films run between 90 and 150 minutes; two hours is the usual middle.
-        Measure(kind: .screen, seconds: hours(2)) { "That’s about \($0) feature films." },
+        Measure(seconds: hours(2)) { "That’s about \($0) feature films." },
         // A half-hour sitcom slot holds about 22 minutes of show once the ads are taken out.
-        Measure(kind: .screen, seconds: 22 * 60) { "That’s about \($0) sitcom episodes." },
+        Measure(seconds: 22 * 60) { "That’s about \($0) sitcom episodes." },
         // London Heathrow to Los Angeles is scheduled at about 11 hours westbound.
-        Measure(kind: .travel, seconds: hours(11)) { "That’s about \($0) flights from London to Los Angeles." },
+        Measure(seconds: hours(11)) { "That’s about \($0) flights from London to Los Angeles." },
         // About 2,800 miles by the interstates; route planners give about 41 hours behind the wheel, without stops.
-        Measure(kind: .travel, seconds: hours(41)) { "That’s about \($0) drives from New York to Los Angeles." },
-        Measure(kind: .time, seconds: hours(24)) { "That’s about \($0) full days." },
+        Measure(seconds: hours(41)) { "That’s about \($0) drives from New York to Los Angeles." },
+        Measure(seconds: hours(24)) { "That’s about \($0) full days." },
         // Ten to twenty minutes is the usual advice for a nap that leaves you rested rather than groggy.
-        Measure(kind: .playful, seconds: 20 * 60) { "That’s about \($0) twenty-minute naps." },
+        Measure(seconds: 20 * 60) { "That’s about \($0) twenty-minute naps." },
     ]
 
     /// Hours awake in a day, taking eight hours of sleep.

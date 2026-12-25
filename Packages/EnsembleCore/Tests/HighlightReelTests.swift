@@ -44,7 +44,7 @@ final class HighlightReelTests: XCTestCase {
     ) -> StatsPeriodPart {
         let start = Date(timeIntervalSince1970: Double(month) * 2_600_000)
         return StatsPeriodPart(
-            interval: DateInterval(start: start, duration: 2_600_000), seconds: seconds, plays: 10,
+            interval: DateInterval(start: start, duration: 2_600_000), seconds: seconds,
             artists: artists.map { entry(.artist, $0) }, songs: songs.map { entry(.song, $0) }, albums: albums.map { entry(.album, $0) }
         )
     }

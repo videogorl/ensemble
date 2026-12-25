@@ -3,16 +3,6 @@ import EnsembleCloud
 import EnsemblePersistence
 import Foundation
 
-/// What the recorder tells the sync about the log.
-protocol ListeningSyncing: AnyObject, Sendable {
-    /// Names this device in the ids of the rows it writes.
-    var deviceID: String { get }
-    /// A row was written or updated.
-    func recorded(_ listen: ListenRecord)
-    /// The log was cleared on this device, with every play started at or before `cutoff`.
-    func cleared(at cutoff: Date) async
-}
-
 /// The cloud side of the listening sync, so the service is tested without CloudKit.
 protocol ListeningCloudStoring: Sendable {
     func configure(
@@ -119,7 +109,7 @@ struct KeychainAuthorID: ListeningAuthorIDStoring {
 /// `ListenRecord.makeID` for how a row names its author). Other devices' days are upserted by row
 /// id; a row that arrived from elsewhere is never uploaded again because its id names another
 /// author. History imported from Plex is not synced; each device reads it from the server.
-public final class ListeningSyncService: ListeningSyncing, @unchecked Sendable {
+public final class ListeningSyncService: @unchecked Sendable {
     private static let deviceIDKey = "listeningSyncDeviceID"
     private static let backfilledKey = "listeningSyncBackfilled"
 
@@ -218,8 +208,6 @@ public final class ListeningSyncService: ListeningSyncing, @unchecked Sendable {
     func fetchChanges() async throws {
         try await store.fetchChanges()
     }
-
-    // MARK: - ListeningSyncing
 
     func recorded(_ listen: ListenRecord) {
         guard ListenOrigin.synced.contains(listen.origin) else { return }

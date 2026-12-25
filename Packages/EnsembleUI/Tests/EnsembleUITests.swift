@@ -931,8 +931,8 @@ final class EnsembleUITests: XCTestCase {
             timestamp: 12,
             text: "First lyric line\nsecond physical lyric line",
             chords: [
-                ParsedChord(symbol: "C", column: 0, offsetFromLyricStart: 0),
-                ParsedChord(symbol: "G", column: 6, offsetFromLyricStart: 6)
+                ParsedChord(symbol: "C", offsetFromLyricStart: 0),
+                ParsedChord(symbol: "G", offsetFromLyricStart: 6)
             ]
         )
 

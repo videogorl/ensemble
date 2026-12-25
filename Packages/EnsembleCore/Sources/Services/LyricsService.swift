@@ -8,12 +8,10 @@ import Foundation
 /// A chord parsed from a UG-style chord row above a lyric row.
 public struct ParsedChord: Sendable, Equatable {
     public let symbol: String
-    public let column: Int
     public let offsetFromLyricStart: Int
 
-    public init(symbol: String, column: Int, offsetFromLyricStart: Int) {
+    public init(symbol: String, offsetFromLyricStart: Int) {
         self.symbol = symbol
-        self.column = column
         self.offsetFromLyricStart = offsetFromLyricStart
     }
 }
@@ -159,14 +157,6 @@ public enum LyricsSource: Equatable, Sendable {
         case .parseFailed: return "Parse Error"
         case .cancelled: return "Cancelled"
         case .none: return "—"
-        }
-    }
-
-    /// Whether this source indicates lyrics are available
-    public var isAvailable: Bool {
-        switch self {
-        case .memoryCache, .persistentCache, .server: return true
-        default: return false
         }
     }
 }
@@ -344,7 +334,6 @@ enum LRCParser {
             let column = row.distance(from: row.startIndex, to: symbolRange.lowerBound)
             return ParsedChord(
                 symbol: String(row[symbolRange]),
-                column: column,
                 offsetFromLyricStart: column - timestampPrefixWidth
             )
         }
@@ -795,7 +784,7 @@ public final class LyricsService {
         for asset in assets {
             let signature = Self.streamSignature(for: track, asset: asset)
             let key = Self.cacheKey(for: track, asset: asset, mode: .lyrics)
-            if let cached = loadCachedState(key: key) {
+            if let cached = cache[key] {
                 if cached.isAvailable {
                     return LyricsModeResolution(state: cached, source: .memoryCache, isDurable: true)
                 }
@@ -946,7 +935,7 @@ public final class LyricsService {
         cachedOutcome: PersistentLyricsOutcome?,
         cacheInMemory: Bool = true
     ) async -> (LyricsState, LyricsSource)? {
-        if let cached = loadCachedState(key: key) {
+        if let cached = cache[key] {
             return cached.isAvailable ? (cached, .memoryCache) : nil
         }
         if case .content(let cachedContent) = cachedOutcome,
@@ -1307,10 +1296,6 @@ public final class LyricsService {
             file: asset.file,
             trackDateModified: track.dateModified?.timeIntervalSince1970
         )
-    }
-
-    private func loadCachedState(key: String) -> LyricsState? {
-        cache[key]
     }
 
     private func setCached(_ state: LyricsState, forKey key: String) {

@@ -72,10 +72,6 @@ public final class NowPlayingPlaybackProjection {
         max(0, duration)
     }
 
-    public var formattedDuration: String {
-        MediaFormatters.trackClock(duration)
-    }
-
     func updateCurrentTrack(_ track: Track?) {
         guard currentTrack != track else { return }
         currentTrack = track
@@ -226,7 +222,6 @@ public final class NowPlayingArtworkProjection {
         isLoading: false
     )
 
-    public var currentTrack: Track? { state.currentTrack }
     public var artworkImage: PlatformImage? { state.artworkImage }
     public var blurredArtworkImage: PlatformImage? { state.blurredArtworkImage }
     public var artworkPalette: ArtworkPalette? { state.artworkPalette }

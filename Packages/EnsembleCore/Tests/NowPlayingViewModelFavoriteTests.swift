@@ -815,7 +815,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         await waitForCurrentTrackArtwork(viewModelTuple.viewModel, expectedPath: artworkPath)
 
         XCTAssertEqual(viewModelTuple.viewModel.currentTrack?.thumbPath, artworkPath)
-        XCTAssertEqual(viewModelTuple.viewModel.artworkProjection.currentTrack?.thumbPath, artworkPath)
+        XCTAssertEqual(viewModelTuple.viewModel.artworkProjection.state.currentTrack?.thumbPath, artworkPath)
     }
 
     func testInitialCurrentTrackMissingArtworkRefreshesFromLibraryCache() async {
@@ -843,7 +843,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         await waitForCurrentTrackArtwork(viewModelTuple.viewModel, expectedPath: artworkPath)
 
         XCTAssertEqual(viewModelTuple.viewModel.currentTrack?.thumbPath, artworkPath)
-        XCTAssertEqual(viewModelTuple.viewModel.artworkProjection.currentTrack?.thumbPath, artworkPath)
+        XCTAssertEqual(viewModelTuple.viewModel.artworkProjection.state.currentTrack?.thumbPath, artworkPath)
     }
 
     func testDefaultPlaylistServerDoesNotRepairSourceLessTrackFromCache() async {
@@ -1567,7 +1567,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         ], isTimed: true)
         let chordLyrics = ParsedLyrics(lines: [
             LyricsLine(timestamp: 0, text: "Chord lyric", chords: [
-                ParsedChord(symbol: "C", column: 10, offsetFromLyricStart: 0),
+                        ParsedChord(symbol: "C", offsetFromLyricStart: 0)
             ]),
         ], isTimed: true)
 
@@ -1621,7 +1621,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         let second = Track(id: "2", key: "/library/metadata/2", title: "Second")
         let chordLyrics = ParsedLyrics(lines: [
             LyricsLine(timestamp: 0, text: "Chord lyric", chords: [
-                ParsedChord(symbol: "C", column: 10, offsetFromLyricStart: 0),
+                        ParsedChord(symbol: "C", offsetFromLyricStart: 0)
             ]),
         ], isTimed: true)
 

@@ -121,7 +121,6 @@ public struct StatsSnapshot: Equatable, Sendable {
     /// Nil when there is no previous period, or listening history does not reach back over all of the stretch compared.
     public var comparison: StatsPeriodComparison? = nil
 
-    public var totalMinutes: Double { totalSeconds / 60 }
     public var isEmpty: Bool { totalSeconds <= 0 }
 
     /// How much more (positive) or less (negative) was heard than over the same stretch of the previous period, as a
