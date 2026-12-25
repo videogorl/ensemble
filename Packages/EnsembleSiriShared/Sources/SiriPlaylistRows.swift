@@ -48,8 +48,7 @@ public enum SiriPlaylistRows {
     public static func presented(
         _ ranked: [SiriMediaIndexResolver.RankedItem],
         index: SiriMediaIndex,
-        presentation: SiriPlaylistPresentation?,
-        tieMargin: Double
+        presentation: SiriPlaylistPresentation?
     ) -> [SiriMediaIndexResolver.RankedItem]? {
         if let presentation, presentation.covers(index) {
             return presented(
@@ -160,18 +159,14 @@ public enum SiriPlaylistRows {
     public static func resolveVoiceAdd(
         named spoken: String,
         in index: SiriMediaIndex,
-        presentation: SiriPlaylistPresentation?,
-        tieMargin: Double = 0.1,
-        maximumChoices: Int = 6
+        presentation: SiriPlaylistPresentation?
     ) -> VoiceAddResolution {
         guard let presentation, presentation.covers(index) else { return .deferToApp }
         return resolveVoiceAdd(
             named: spoken,
             among: SiriMediaIndexResolver.items(in: index, kind: .playlist),
             preferences: presentation.preferences,
-            isSourceVisible: presentation.isSourceVisible,
-            tieMargin: tieMargin,
-            maximumChoices: maximumChoices
+            isSourceVisible: presentation.isSourceVisible
         )
     }
 
@@ -184,15 +179,15 @@ public enum SiriPlaylistRows {
         named spoken: String,
         among playlists: [SiriMediaIndexItem],
         preferences: EnsembleMergingPreferences,
-        isSourceVisible: @Sendable (String?) -> Bool,
-        tieMargin: Double = 0.1,
-        maximumChoices: Int = 6
+        isSourceVisible: @Sendable (String?) -> Bool
     ) -> VoiceAddResolution {
         let offered = visibleCatalog(playlists, preferences: preferences, isSourceVisible: isSourceVisible)
         let names = destinationNames(for: offered)
         func outcome(_ rows: [SiriMediaIndexItem]) -> VoiceAddResolution {
             if rows.contains(where: { $0.isSmartPlaylist ?? false }) { return .notEditable }
-            let options = rows.prefix(maximumChoices).map { VoiceAddDestination(item: $0, name: names[$0.scopedID] ?? $0.displayName) }
+            let options = rows.prefix(6).map {
+                VoiceAddDestination(item: $0, name: names[$0.scopedID] ?? $0.displayName)
+            }
             return options.count == 1 ? .chosen(options[0]) : .choices(options)
         }
         let named = destinations(named: spoken, among: offered)
@@ -206,7 +201,7 @@ public enum SiriPlaylistRows {
             index: SiriMediaIndex(items: offered)
         )
         guard let top = ranked.first else { return .notFound }
-        return outcome(ranked.filter { abs($0.score - top.score) <= tieMargin }.map(\.item))
+        return outcome(ranked.filter { abs($0.score - top.score) <= 0.1 }.map(\.item))
     }
 
     /// Distinct rows: playlists by identity, never by name (two servers may share a name and a title); other kinds by

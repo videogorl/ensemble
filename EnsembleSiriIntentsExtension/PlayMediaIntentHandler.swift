@@ -185,8 +185,6 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
         }
 
         // Write payload to App Group as fallback in case user activity delivery fails.
-        // The app's Darwin notification handler will pick this up if onContinueUserActivity
-        // doesn't fire within a few seconds.
         _ = SiriPendingIntentBridge.writePayload(
             playbackPayload,
             filename: SiriSharedConstants.pendingPlaybackFilename,

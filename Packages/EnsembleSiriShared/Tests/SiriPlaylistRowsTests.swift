@@ -136,7 +136,7 @@ final class SiriPlaylistRowsTests: XCTestCase {
             ("nothing ranked", [], nil, [])
         ]
         for testCase in cases {
-            let rows = SiriPlaylistRows.presented(testCase.ranked, index: index, presentation: testCase.presentation, tieMargin: 0.1)
+            let rows = SiriPlaylistRows.presented(testCase.ranked, index: index, presentation: testCase.presentation)
             XCTAssertEqual(rows?.map(\.item.id), testCase.expected, testCase.name)
         }
     }
