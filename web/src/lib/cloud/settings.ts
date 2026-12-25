@@ -1,6 +1,6 @@
 import type { AccentColor } from '../contract'
 import type { CloudPreferences, LibraryPreferences } from '../library/preferences'
-import { checked, code, field, incomplete, lookup, zoneRecords } from './transport'
+import { AccountCheckError, accountRead, checked, code, field, incomplete, lookup, zoneRecords } from './transport'
 import type { CloudRecord, Database } from './transport'
 
 const settingsZone = { zoneName: 'EnsembleSettings' }
@@ -173,6 +173,7 @@ export class SettingsSync {
       return server ? [{ name, server }] : []
     })
     const results = await this.resolve(changes)
+    await this.confirm()
     for (const [index, { name }] of changes.entries()) {
       const result = results[index]
       if (result) this.cache.values[name] = result.value
@@ -183,10 +184,10 @@ export class SettingsSync {
 
   private async changes(cursor?: string) {
     try {
-      return await zoneRecords(this.database, settingsZone, cursor, ['SyncedSetting', 'HiddenMediaState'])
+      return await zoneRecords(this.confirm, this.database, settingsZone, cursor, ['SyncedSetting', 'HiddenMediaState'])
     } catch (error) {
       if (cursor && ['CHANGE_TOKEN_EXPIRED', 'BAD_REQUEST'].includes(code(error) ?? '')) {
-        return zoneRecords(this.database, settingsZone, undefined, ['SyncedSetting', 'HiddenMediaState'])
+        return zoneRecords(this.confirm, this.database, settingsZone, undefined, ['SyncedSetting', 'HiddenMediaState'])
       }
       throw error
     }
@@ -198,7 +199,8 @@ export class SettingsSync {
       if (!this.cache.pending[name]) continue
       try {
         await this.write(name, this.cache.pending[name])
-      } catch {
+      } catch (error) {
+        if (error instanceof AccountCheckError) throw error
         failed = true
       }
     }
@@ -207,17 +209,17 @@ export class SettingsSync {
 
   private async currentRecord(name: Name) {
     try {
-      return await lookup(this.database, settingsZone, name)
+      return await lookup(this.confirm, this.database, settingsZone, name)
     } catch (error) {
       if (code(error) !== 'ZONE_NOT_FOUND') throw error
       await this.confirm()
       try {
-        const response = checked(await this.database.saveRecordZones({ zoneID: settingsZone }))
+        const response = checked(await accountRead(this.confirm, () => this.database.saveRecordZones({ zoneID: settingsZone })))
         if (!response.zones?.some(zone => zone.zoneID?.zoneName === settingsZone.zoneName)) throw incomplete()
       } catch (createError) {
         if (!['EXISTS', 'CONFLICT'].includes(code(createError) ?? '')) throw createError
       }
-      return lookup(this.database, settingsZone, name)
+      return lookup(this.confirm, this.database, settingsZone, name)
     }
   }
 
@@ -238,7 +240,7 @@ export class SettingsSync {
         await this.confirm()
         const batch = this.database.newRecordsBatch({ zoneID: settingsZone })
         try {
-          const response = checked(await (previous ? batch.update(record) : batch.create(record)).commit())
+          const response = checked(await accountRead(this.confirm, () => (previous ? batch.update(record) : batch.create(record)).commit()))
           if (!response.records?.some(saved => saved.recordName === name && saved.recordChangeTag && !saved.serverErrorCode)) {
             throw incomplete()
           }
@@ -247,6 +249,7 @@ export class SettingsSync {
           throw error
         }
       }
+      await this.confirm()
       this.cache.values[name] = value
       if (this.cache.pending[name] === local) delete this.cache.pending[name]
       this.changed()

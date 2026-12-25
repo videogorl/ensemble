@@ -93,19 +93,19 @@ export class AppModel {
     return this.services.library.artworkURL(ref, artworkSizes.find((size) => size >= wanted) ?? artworkSizes.at(-1)!)
   }
 
-  async attempt(work: Promise<unknown>, failure: string) {
+  async attempt(work: Promise<unknown>, failure: string | ((error: unknown) => string)) {
     try {
       await work
       return true
-    } catch {
-      this.overlays.show(failure)
+    } catch (error) {
+      this.overlays.show(typeof failure === 'string' ? failure : failure(error))
       return false
     }
   }
 
   async signOut() {
     const signedOut = await this.attempt(this.services.library.signOut(), 'Couldn’t sign out. Try again.')
-    if (signedOut) this.services.player.play([])
+    if (signedOut && this.library.phase === 'signedOut' && this.player.queue.length) this.services.player.play([])
   }
 
   play(tracks: TrackRow[], startAt = 0) {
@@ -175,7 +175,7 @@ export class AppModel {
   async addToPlaylist(playlist: PlaylistRow, trackIDs: string[]) {
     const saved = await this.attempt(
       this.services.cloud.addToSharedPlaylist(playlist.id, trackIDs),
-      `Couldn’t add to “${playlist.title}”. Try again.`,
+      (error) => error instanceof Error ? error.message : `Couldn’t add to “${playlist.title}”. Try again.`,
     )
     if (saved) this.overlays.show(`Added ${count(trackIDs.length, 'song')} to “${playlist.title}”`)
     return saved

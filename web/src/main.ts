@@ -10,7 +10,8 @@ async function createServices(): Promise<Services> {
     return (await import('./lib/sample')).createSampleServices()
   }
   const library = createLibrary()
-  return { library, player: createPlayer(library), cloud: createCloud(library) }
+  const cloud = createCloud(library)
+  return { library, player: createPlayer(library, { plexSession: library.plexSession, cloud }), cloud }
 }
 
 const services = await createServices()

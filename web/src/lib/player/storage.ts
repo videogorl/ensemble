@@ -88,10 +88,11 @@ export function savePersistedVolume(storage: StorageBackend | undefined, volume:
 
 export function loadPersistedSession(
   storage: StorageBackend | undefined,
+  scope = '',
 ): PersistedSession | undefined {
   if (!storage) return undefined
   try {
-    const raw = storage.getItem(SESSION_STORAGE_KEY)
+    const raw = storage.getItem(SESSION_STORAGE_KEY + scope)
     if (!raw) return undefined
     const parsed: unknown = JSON.parse(raw)
     if (typeof parsed !== 'object' || parsed === null) return undefined
@@ -104,7 +105,7 @@ export function loadPersistedSession(
     const index = typeof candidate.index === 'number' && Number.isFinite(candidate.index)
       ? Math.trunc(candidate.index)
       : 0
-    const storedPosition = Number(storage.getItem(POSITION_STORAGE_KEY))
+    const storedPosition = Number(storage.getItem(POSITION_STORAGE_KEY + scope))
     const position = Number.isFinite(storedPosition) ? Math.max(0, storedPosition) : 0
     const repeat = isRepeatMode(candidate.repeat) ? candidate.repeat : 'off'
     const shuffled = typeof candidate.shuffled === 'boolean' ? candidate.shuffled : false
@@ -121,9 +122,9 @@ export function loadPersistedSession(
   }
 }
 
-export function savePersistedPosition(storage: StorageBackend | undefined, position: number): void {
+export function savePersistedPosition(storage: StorageBackend | undefined, position: number, scope = ''): void {
   try {
-    storage?.setItem(POSITION_STORAGE_KEY, String(position))
+    storage?.setItem(POSITION_STORAGE_KEY + scope, String(position))
   } catch {
     return
   }
@@ -132,25 +133,26 @@ export function savePersistedPosition(storage: StorageBackend | undefined, posit
 export function savePersistedSession(
   storage: StorageBackend | undefined,
   session: PersistedSession,
+  scope = '',
 ): void {
   if (!storage) return
   try {
     if (session.queue.length === 0) {
-      storage.removeItem(SESSION_STORAGE_KEY)
-      storage.removeItem(POSITION_STORAGE_KEY)
+      storage.removeItem(SESSION_STORAGE_KEY + scope)
+      storage.removeItem(POSITION_STORAGE_KEY + scope)
       return
     }
     const start = Math.max(0, session.index - PERSISTED_PLAYED_ENTRIES)
     const queue = session.queue.slice(start, session.index + PERSISTED_UPCOMING_ENTRIES)
     const keptIDs = new Set(queue.map(entry => entry.entryID))
-    storage.setItem(SESSION_STORAGE_KEY, JSON.stringify({
+    storage.setItem(SESSION_STORAGE_KEY + scope, JSON.stringify({
       queue,
       index: session.index - start,
       repeat: session.repeat,
       shuffled: session.shuffled,
       originalOrderIDs: session.originalOrder.map(entry => entry.entryID).filter(id => keptIDs.has(id)),
     }))
-    savePersistedPosition(storage, session.position)
+    savePersistedPosition(storage, session.position, scope)
   } catch {
     return
   }

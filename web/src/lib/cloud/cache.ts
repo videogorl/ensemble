@@ -1,9 +1,10 @@
-import type { CachedPlaylist } from './playlists'
+import type { CachedPlaylist, PendingAdd } from './playlists'
 import type { SettingsCache } from './settings'
 
 export interface AccountCache {
   settings: SettingsCache
   playlists: Record<string, CachedPlaylist>
+  additions?: Record<string, PendingAdd>
 }
 
 export function readLocal(key: string) {
@@ -45,7 +46,12 @@ export function accountCache() {
     async save(key: string, value: AccountCache) {
       try {
         const accounts = await store('readwrite')
-        accounts.put(value, key)
+        await new Promise<void>((resolve, reject) => {
+          const transaction = accounts.transaction
+          transaction.oncomplete = () => resolve()
+          transaction.onabort = () => reject(transaction.error)
+          accounts.put(value, key)
+        })
       } catch {}
     },
   }

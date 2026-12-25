@@ -1,4 +1,6 @@
-import type { Library, Playable, Player, PlayerState, RepeatMode, TrackRow } from '../contract'
+import type { Cloud, Library, Playable, Player, PlayerState, RepeatMode, TrackRow } from '../contract'
+import type { PlexSessionScope } from '../library/preferences'
+import { isSharedPlaylistTrack } from '../library/shared'
 import { createAudioEngine, type AudioEngine, type AudioEngineOptions } from './engine'
 import { createMediaSessionBridge } from './mediaSession'
 import { createObservable } from './observable'
@@ -8,6 +10,7 @@ import {
   clearUpcomingEntries,
   currentEntry,
   emptyQueueState,
+  filterQueue,
   insertNext,
   jumpToEntry,
   moveEntry,
@@ -48,6 +51,8 @@ export interface CreatePlayerOptions extends AudioEngineOptions {
   random?: RandomSource
   nextEntryID?: IDGenerator
   now?: () => number
+  plexSession?: PlexSessionScope
+  cloud?: Pick<Cloud, 'state' | 'subscribe'>
 }
 
 function defaultEntryID(): string {
@@ -76,7 +81,13 @@ export function createPlayer(
   const initialVolume = loadPersistedVolume(storage)
   engine.setVolume(initialVolume)
 
-  const persistedSession = loadPersistedSession(storage)
+  const { plexSession, cloud } = options
+  const sessionScope = () => plexSession?.account ? '.' + plexSession.account : ''
+  const canPersist = () => !plexSession || (plexSession.current && !!plexSession.account)
+  const persistedSession = canPersist() ? loadPersistedSession(storage, sessionScope()) : undefined
+  const libraryEntry = ({ track }: { track: TrackRow }) => !isSharedPlaylistTrack(track)
+  const allowedTracks = (tracks: TrackRow[]) =>
+    cloud && cloud.state.phase !== 'signedIn' ? tracks.filter(track => !isSharedPlaylistTrack(track)) : tracks
   let queueState: QueueState = persistedSession
     ? restoreQueueState({
         entries: persistedSession.queue,
@@ -113,21 +124,24 @@ export function createPlayer(
   let preloaded: { trackID: string; promise: Promise<Playable> } | undefined
 
   function persistSessionNow(): void {
+    if (!canPersist()) return
     lastPositionPersistAt = now()
+    const saved = filterQueue(queueState, libraryEntry)
     savePersistedSession(storage, {
-      queue: queueState.entries,
-      index: queueState.index,
-      position: positionStore.state,
-      repeat: queueState.repeat,
-      shuffled: queueState.shuffled,
-      originalOrder: queueState.originalOrder,
-    })
+      queue: saved.entries,
+      index: saved.index,
+      position: currentEntry(saved) === currentEntry(queueState) ? positionStore.state : 0,
+      repeat: saved.repeat,
+      shuffled: saved.shuffled,
+      originalOrder: saved.originalOrder,
+    }, sessionScope())
   }
 
   function persistPositionThrottled(): void {
-    if (now() - lastPositionPersistAt >= POSITION_PERSIST_INTERVAL_MS) {
+    const active = currentEntry(queueState)
+    if (canPersist() && active && libraryEntry(active) && now() - lastPositionPersistAt >= POSITION_PERSIST_INTERVAL_MS) {
       lastPositionPersistAt = now()
-      savePersistedPosition(storage, positionStore.state)
+      savePersistedPosition(storage, positionStore.state, sessionScope())
     }
   }
 
@@ -243,7 +257,7 @@ export function createPlayer(
     reporter.finishPlay(seconds, duration, reachedEnd)
   }
 
-  function stopPlaybackToIdle(): void {
+  function stopPlaybackToIdle(persist = true): void {
     loadGeneration += 1
     stopPositionTicker()
     finishActiveTrack(false)
@@ -257,7 +271,7 @@ export function createPlayer(
       durationSeconds: currentEntry(queueState)?.track.durationSeconds ?? 0,
     })
     mediaSession.syncPlayback('idle', 0, stateStore.state.durationSeconds)
-    persistSessionNow()
+    if (persist) persistSessionNow()
   }
 
   function pausePlayback(): void {
@@ -617,6 +631,7 @@ export function createPlayer(
   }
 
   function playTracks(tracks: TrackRow[], playOptions?: { startAt?: number; shuffle?: boolean }): void {
+    tracks = allowedTracks(tracks)
     consecutiveFailures = 0
     preloaded = undefined
     if (tracks.length === 0) {
@@ -643,6 +658,37 @@ export function createPlayer(
     })
   }
 
+  let previousScope = sessionScope()
+  plexSession?.subscribe(() => {
+    const signedOut = !plexSession.account && !!previousScope
+    preloaded = undefined
+    queueState = emptyQueueState(queueState.repeat, queueState.shuffled)
+    stopPlaybackToIdle(false)
+    if (signedOut) {
+      savePersistedSession(storage, {
+        queue: [], index: -1, position: 0, repeat: queueState.repeat, shuffled: queueState.shuffled, originalOrder: [],
+      }, previousScope)
+    }
+    previousScope = sessionScope()
+    mediaSession.clear()
+  })
+  cloud?.subscribe(({ phase }) => {
+    if (phase === 'signedIn') return
+    const next = filterQueue(queueState, libraryEntry)
+    if (next === queueState) return
+    const removedCurrent = currentEntry(next) !== currentEntry(queueState)
+    queueState = next
+    if (removedCurrent) {
+      preloaded = undefined
+      stopPlaybackToIdle()
+      mediaSession.clear()
+    } else {
+      emitState({})
+      refreshPreloadValidity()
+      persistSessionNow()
+    }
+  })
+
   return {
     get state() {
       return stateStore.state
@@ -660,6 +706,7 @@ export function createPlayer(
     },
     play: playTracks,
     playNext(tracks) {
+      tracks = allowedTracks(tracks)
       if (tracks.length === 0) return
       if (!currentEntry(queueState)) {
         playTracks(tracks)
@@ -671,6 +718,7 @@ export function createPlayer(
       persistSessionNow()
     },
     playLast(tracks) {
+      tracks = allowedTracks(tracks)
       if (tracks.length === 0) return
       if (!currentEntry(queueState)) {
         playTracks(tracks)

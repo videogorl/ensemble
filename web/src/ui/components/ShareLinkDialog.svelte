@@ -17,8 +17,8 @@
       const { playlistID } = await app.services.cloud.openShareLink(link.trim())
       onclose()
       app.router.go(paths.playlist(playlistID))
-    } catch {
-      problem = 'That link didn’t open. Check that you copied all of it.'
+    } catch (error) {
+      problem = error instanceof Error ? error.message : 'That link didn’t open. Check that you copied all of it.'
     } finally {
       opening = false
     }

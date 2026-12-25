@@ -10,9 +10,12 @@ const storage = {
   preferences: 'ensemble.library.preferences',
 }
 
-function read<T>(key: string): T | undefined {
+function stored(key: string) {
+  try { return localStorage.getItem(key) } catch { return null }
+}
+
+function parse<T>(value: string | null): T | undefined {
   try {
-    const value = localStorage.getItem(key)
     return value === null ? undefined : JSON.parse(value)
   } catch {
     return undefined
@@ -34,6 +37,10 @@ export function createLibrary(): BrowserLibrary {
   const replies = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>()
   const pins = new Map<number, { resolve(): void; reject(error: Error): void }>()
   const art = new Map<string, string>()
+  const sessionSubscribers = new Set<() => void>()
+  let persistedSession = stored(storage.session)
+  let session = parse<Session>(persistedSession)
+  let sessionVersion = 0
   let state: LibraryState = { phase: 'opening', sources: [], revision: 0 }
   let sequence = 0
   let failed = false
@@ -50,6 +57,27 @@ export function createLibrary(): BrowserLibrary {
     })
   }
 
+  function updateSession(value: string | null, next?: Session) {
+    if (value === persistedSession && next?.token === session?.token && next?.account.id === session?.account.id) return
+    persistedSession = value
+    session = next
+    for (const listener of sessionSubscribers) listener()
+  }
+
+  function followStoredSession() {
+    const value = stored(storage.session)
+    if (value === persistedSession) return
+    const next = parse<Session>(value)
+    void request('followSession', ++sessionVersion, next).catch(() => {})
+    updateSession(value, next)
+    const error = new Error('The Plex session changed in another tab.')
+    for (const pin of pins.values()) pin.reject(error)
+    pins.clear()
+    art.clear()
+    state = { phase: session ? 'opening' : 'signedOut', sources: [], revision: state.revision + 1 }
+    for (const listener of subscribers) listener(state)
+  }
+
   worker.onmessage = ({ data }: MessageEvent<WorkerEvent | { id: number; result?: unknown; error?: string }>) => {
     if ('id' in data) {
       const reply = replies.get(data.id)
@@ -57,12 +85,19 @@ export function createLibrary(): BrowserLibrary {
       if (data.error) reply?.reject(new Error(data.error))
       else reply?.resolve(data.result)
     } else if ('state' in data) {
+      if (data.sessionVersion !== sessionVersion) return
       art.clear()
       for (const [server, url] of data.artwork) art.set(server, url)
       state = data.state
       for (const subscriber of subscribers) subscriber(state)
     } else if ('session' in data) {
+      if (data.sessionVersion !== sessionVersion) return
+      if (stored(storage.session) !== persistedSession) {
+        followStoredSession()
+        return
+      }
       save(storage.session, data.session)
+      updateSession(stored(storage.session), data.session ?? undefined)
     } else if ('preferences' in data) {
       if (data.browser) save(storage.preferences, data.preferences)
       for (const subscriber of preferenceSubscribers) subscriber(data.preferences)
@@ -89,20 +124,31 @@ export function createLibrary(): BrowserLibrary {
     for (const subscriber of subscribers) subscriber(state)
   }
 
-  const clientID = read<string>(storage.client) || crypto.randomUUID()
+  const clientID = parse<string>(stored(storage.client)) || crypto.randomUUID()
   save(storage.client, clientID)
   const input: Bootstrap = {
-    clientID, locale: navigator.language, session: read<Session>(storage.session),
-    preferences: read<LibraryPreferences>(storage.preferences),
+    clientID, locale: navigator.language, session,
+    preferences: parse<LibraryPreferences>(stored(storage.preferences)),
   }
   void request('initialize', input).catch(() => {})
   const networkChanged = () => { void request('networkChanged').catch(() => {}) }
   window.addEventListener('online', networkChanged)
+  window.addEventListener('storage', event => {
+    if (event.storageArea === localStorage && (event.key === storage.session || event.key === null)) followStoredSession()
+  })
   const connection = (navigator as Navigator & { connection?: EventTarget }).connection
   connection?.addEventListener('change', networkChanged)
 
   return {
     get state() { return state },
+    plexSession: {
+      get account() { return session?.account.id },
+      get current() { return stored(storage.session) === persistedSession },
+      subscribe(listener) {
+        sessionSubscribers.add(listener)
+        return () => { sessionSubscribers.delete(listener) }
+      },
+    },
     subscribe(listener) {
       subscribers.add(listener)
       listener(state)

@@ -5,7 +5,7 @@ import { accountCache, readLocal, saveLocal } from './cache'
 import { PlaylistSync, personalKey } from './playlists'
 import { SettingsSync, accentColor, names } from './settings'
 import type { Resolve } from './settings'
-import { code, opaqueKey } from './transport'
+import { AccountCheckError, code, opaqueKey } from './transport'
 import type { Container, User } from './transport'
 
 const browserAccentKey = 'ensemble.accent'
@@ -19,7 +19,7 @@ interface Account {
   accentVersion: number
   settings: SettingsSync
   playlists: PlaylistSync
-  save(): void
+  save(): Promise<void>
 }
 
 export function createCloud(library: BrowserLibrary): Cloud {
@@ -52,17 +52,20 @@ export function createCloud(library: BrowserLibrary): Cloud {
   }
 
   function current(active: Account) {
-    if (active !== account) throw new Error('The iCloud account changed.')
+    if (active !== account) throw new AccountCheckError('The iCloud account changed.')
   }
 
   async function confirm(active: Account) {
     current(active)
-    const user = await container!.fetchCurrentUserIdentity()
+    const user = await container!.fetchCurrentUserIdentity().catch(error => {
+      if (code(error) === 'AUTHENTICATION_REQUIRED' && active === account) leaveAccount()
+      throw new AccountCheckError('iCloud could not confirm the account.')
+    })
     current(active)
     if (user?.userRecordName !== active.owner) {
-      if (user?.userRecordName) void useIdentity(user).catch(authFailed)
+      if (user?.userRecordName) void useIdentity(user)
       else leaveAccount()
-      throw new Error('The iCloud account changed.')
+      throw new AccountCheckError('The iCloud account changed.')
     }
   }
 
@@ -76,6 +79,7 @@ export function createCloud(library: BrowserLibrary): Cloud {
   }
 
   async function showAccount(active: Account, editedThrough: number, accentThrough: number) {
+    current(active)
     const projection = await active.settings.projection()
     current(active)
     const playlists = Object.values(active.playlists.cache).map(list => {
@@ -117,7 +121,7 @@ export function createCloud(library: BrowserLibrary): Cloud {
     account = undefined
     if (previous) {
       previous.settings.cache.pending = {}
-      previous.save()
+      void previous.save()
     }
     if (restoreKey) saveLocal(restoreKey)
     saveLocal(restoredAccentKey)
@@ -126,7 +130,10 @@ export function createCloud(library: BrowserLibrary): Cloud {
   }
 
   function useIdentity(user: User) {
-    if (!user?.userRecordName) return Promise.reject(new Error('iCloud sign-in could not be confirmed.'))
+    if (!user?.userRecordName) {
+      authFailed(epoch)
+      return Promise.resolve()
+    }
     if (adoption?.owner === user.userRecordName) return adoption.task
     if (account?.owner === user.userRecordName) return Promise.resolve()
     const initialAccent = state.accent
@@ -140,8 +147,8 @@ export function createCloud(library: BrowserLibrary): Cloud {
       const stored = await cache.read(key)
       if (ticket !== epoch) return
       const scope = crypto.randomUUID()
-      const save = () => { void cache.save(key, stored) }
-      const onChange = () => { if (active === account) save() }
+      const save = () => cache.save(key, stored)
+      const onChange = () => { if (active === account) return save() }
       const active: Account = {
         owner, scope, queue: Promise.resolve(), editVersion: 0, accentVersion: 0, save,
         settings: new SettingsSync(
@@ -149,19 +156,22 @@ export function createCloud(library: BrowserLibrary): Cloud {
           changes => library.cloud.settings<Awaited<ReturnType<Resolve>>>(scope, changes),
           () => confirm(active), onChange,
         ),
-        playlists: new PlaylistSync(container!, owner, stored.playlists, () => confirm(active), onChange),
+        playlists: new PlaylistSync(
+          container!, owner, stored.playlists, () => confirm(active), onChange, stored.additions ??= {},
+        ),
       }
       account = active
       await library.cloud.activate(scope)
+      await confirm(active)
       await enqueue(active, () => showAccount(active, 0, 0))
       current(active)
       saveLocal(restoreKey!, 'yes')
       publish({ phase: 'signedIn', problem: undefined })
       finishAuth()
       void enqueue(active, () => refresh(active)).catch(() => syncFailed(active))
-    })()
+    })().catch(() => authFailed(ticket))
     adoption = { owner: user.userRecordName, task }
-    void task.finally(() => { if (adoption?.task === task) adoption = undefined }).catch(() => {})
+    void task.then(() => { if (adoption?.task === task) adoption = undefined })
     return task
   }
 
@@ -172,7 +182,9 @@ export function createCloud(library: BrowserLibrary): Cloud {
     controls?.close()
   }
 
-  function authFailed() {
+  function authFailed(ticket: number) {
+    if (ticket !== epoch) return
+    initialization = undefined
     leaveAccount()
     const error = new Error('iCloud sign-in couldn’t finish. Try again.')
     publish({ problem: error.message })
@@ -184,21 +196,26 @@ export function createCloud(library: BrowserLibrary): Cloud {
   }
 
   function watchSignIn(sdk: Container) {
+    const ticket = epoch
     void sdk.whenUserSignsIn().then(user => {
+      void useIdentity(user)
       watchSignIn(sdk)
-      return useIdentity(user)
     }, () => {
+      authFailed(ticket)
       watchSignIn(sdk)
-      authFailed()
-    }).catch(authFailed)
+    })
   }
 
   function watchSignOut(sdk: Container) {
+    const ticket = epoch
     void sdk.whenUserSignsOut().then(() => {
-      watchSignOut(sdk)
       leaveAccount()
-      return sdk.setUpAuth().then(() => controls?.ready())
-    }).catch(authFailed)
+      watchSignOut(sdk)
+      const signedOut = epoch
+      void sdk.setUpAuth().then(() => {
+        if (signedOut === epoch) controls?.ready()
+      }).catch(() => authFailed(signedOut))
+    }, () => authFailed(ticket))
   }
 
   function initialize() {
@@ -210,16 +227,19 @@ export function createCloud(library: BrowserLibrary): Cloud {
         if (!authAttempt) return
         finishAuth(new Error('iCloud sign-in was canceled.'))
         initialization = undefined
-        void initialize().catch(authFailed)
+        void initialize()
       })
     }
-    initialization = (async () => {
+    const ticket = epoch
+    const task = (async () => {
       if (!container) {
         container = await loadCloudKit(config, controls!)
         watchSignIn(container)
         watchSignOut(container)
       }
+      if (ticket !== epoch) return
       const user = await container.setUpAuth()
+      if (ticket !== epoch) return
       if (user) await useIdentity(user)
       else if (!account && !adoption) {
         if (restoreKey) saveLocal(restoreKey)
@@ -227,11 +247,12 @@ export function createCloud(library: BrowserLibrary): Cloud {
         controls!.ready()
         publish({ phase: 'signedOut', accent: browserAccent, problem: undefined })
       }
-    })().catch(error => {
-      initialization = undefined
-      throw error
+    })().catch(() => {
+      if (initialization === task) initialization = undefined
+      authFailed(ticket)
     })
-    return initialization
+    initialization = task
+    return task
   }
 
   async function syncEdit(active: Account, edit: () => Promise<void>, editVersion: number, accentVersion: number) {
@@ -264,7 +285,7 @@ export function createCloud(library: BrowserLibrary): Cloud {
         else syncFailed(active)
       })
     })
-    if (restoring) void initialize().catch(authFailed)
+    if (restoring) void initialize()
   }
 
   return {
@@ -282,7 +303,7 @@ export function createCloud(library: BrowserLibrary): Cloud {
       const promise = new Promise<void>((resolve, reject) => { finish = error => error ? reject(error) : resolve() })
       authAttempt = { promise, finish }
       const button = controls?.button
-      void initialize().catch(authFailed)
+      void initialize()
       controls!.show()
       button?.click()
       return promise
@@ -323,9 +344,7 @@ export function createCloud(library: BrowserLibrary): Cloud {
       const active = requireAccount()
       return enqueue(active, async () => {
         try {
-          await active.playlists.add(id, await library.cloud.songs(tracks))
-        } catch {
-          throw new Error('iCloud couldn’t add the selected songs. Check the playlist and try again.')
+          await active.playlists.add(id, tracks, () => library.cloud.songs(tracks))
         } finally {
           await showAccount(active, 0, 0)
         }
