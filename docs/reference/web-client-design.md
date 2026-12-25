@@ -334,16 +334,47 @@ transcoder to produce MP3 or AAC.
      shows with `Intl.Collator`.
    - `Track.platformUnplayableReason` chooses its platform with `#if os(tvOS)`. The web needs to pass in what it can play,
      since a library-only Apple Music song may not play there.
-3. **Browser test, then go or no-go.** Sign in to iCloud and Plex, show one merged album list from the shared rules,
+3. **Browser test, then go or no-go.** Done, go on 2026-12-24 (results in section 4.2). Sign in to iCloud and Plex, show one merged album list from the shared rules,
    play a song, change a setting, and edit a Shared Playlist owned by someone else.
    Equal-ranked copies keep the order they are passed in, so the web must list its library in the same order as the apps.
-4. **First release:** sign-in, browse, search, play, queue, settings and Shared Playlists.
+4. **First release:** sign-in, browse, search, play, queue, settings and Shared Playlists. Planned in section 7.1.
 5. **Later:** live updates, offline downloads (section 5.6), gapless playback. Device copying (section 5.7) belongs to
    the Mac app first.
 
-Open before step 4: whether to sync library visibility profiles and the source inventory (section 3.4). `Playlist`,
-`DisplayPlaylist` and `Hub` stay in `EnsembleCore` until the web needs their rules; they use app storage and CloudKit
-types today.
+`Playlist`, `DisplayPlaylist` and `Hub` stay in `EnsembleCore` until the web needs their rules; they use app storage and
+CloudKit types today.
+
+### 7.1 First release
+
+**Done means:** in Chrome and Safari on a Mac, and Safari on an iPhone, a person signs in to Plex, sees the same merged
+library as the apps, finds an album, plays it through with a working queue, and edits a Shared Playlist that the other
+person's app then shows. With iCloud signed in, the accent color, hidden items and library switches match the apps.
+
+**In:** Songs, Artists, Albums, Genres, Playlists, Favorites, Hidden, Search, Now Playing with queue and lyrics,
+library switches, accent color, Shared Playlists, light and dark, phone width.
+
+**Not in:** Apple Music playback (songs that exist only there show dimmed with the reason), Feed, Stats, offline, creating
+or inviting people to Shared Playlists, live updates between devices, Visualizer, and editing Plex playlists.
+
+**Sign-in:** Plex is required to play. iCloud is optional: without it the web keeps its choices in that browser only and
+hides Shared Playlists. Section 3.4 is not needed for this release, because Plex lists the servers after sign-in and
+`libraryFlags` already carries the switches by source key.
+
+| Slice | Contents | Proves it works |
+|---|---|---|
+| 1. Library | Plex sign-in, all server addresses tried together, paged load into IndexedDB, rules in a Web Worker, fallback names shared from Swift, Albums and Songs lists | Album count and the first 30 rows match the iPhone; a second launch shows the library before any network reply |
+| 2. Browse | App frame, sidebar and phone tabs, Artists, Genres, Playlists, Favorites, album and artist pages, search | Every page works by keyboard, at phone width, in light and dark |
+| 3. Playback | One player owning the queue, direct and HLS, best copy choice from the rules, Media Session, plays reported to Plex, Now Playing | An album plays to the end unattended in Chrome and Safari, including one track that needs a transcode |
+| 4. iCloud | Settings, hidden items and library switches, conflict retry | A change on the web appears on the iPhone, and the reverse after focusing the window |
+| 5. Shared Playlists | Read, play, add, remove, open a share link | The iPhone SE's account sees an added song and its removal |
+| 6. Release | `ensemble.videogorl.app` on Cloudflare, a production CloudKit token limited to that address, content security policy | Needs Felicity's approval: DNS, deployment and production CloudKit |
+
+**State:** the Web Worker owns the library and the rules; the page asks it for finished lists. One player object owns
+the queue and the audio element. One CloudKit module owns the change tags. A failed or partial load never removes
+anything from the cached library.
+
+**Look:** the Mac and iPhone apps' own layout, measurements and accent colors, with the browser's system font. It is not a
+separate visual identity.
 
 ## 8. Decisions
 
@@ -355,3 +386,4 @@ types today.
 | Web UI framework | Svelte, 2026-11-10; reviewed 2026-12-24 |
 | Address | `ensemble.videogorl.app`, 2026-11-17; reviewed 2026-12-24 |
 | Rules written once in Swift and shared as WebAssembly | Yes, 2026-12-24 |
+| Build the web app after the browser test | Go, 2026-12-24 |
