@@ -31,6 +31,12 @@ verified until they run there.
 - Rotate to landscape on Albums and Songs and back. StageFlow should open and the page should return unchanged.
 - Open Hidden with items in it. The cards should match the ones in Albums and Artists.
 
+### Album opening with merging on, `perf/album-open-candidates-by-year`
+
+- With Merge Albums on, open from Feed or search an album that two libraries
+  hold, one that only one library holds, and one with no year. The first should
+  show one merged album, and all three should list the same songs as before.
+
 ### Media detail headers, `refactor/shared-detail-header` at `15a7a1dba` or later
 
 - Open an existing downloaded album or playlist from Downloads > Items and a library with downloaded tracks.
