@@ -2148,7 +2148,6 @@ public final class SyncCoordinator {
 
         if sourceId.type == .appleMusic {
             Playlist.clearAppleMusicPlaylistCapabilityCache()
-            HomeHubLoader.removeFailedHubKey(forSourceCompositeKey: sourceId.compositeKey)
             clearLastPlaylistTargets(forServerSourceKey: sourceId.compositeKey)
         }
 

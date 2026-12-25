@@ -957,7 +957,6 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
         let keys = [
             "appleMusicCreatedPlaylistIDs",
             "appleMusicEditablePlaylistIDs",
-            "failedHubKeys",
             "NowPlaying.LastPlaylist.ID",
             "NowPlaying.LastPlaylist.Title",
             "NowPlaying.LastPlaylist.SourceKey",
@@ -969,7 +968,6 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
 
         Playlist.markAppleMusicPlaylistCreated(id: "apple-playlist")
         defaults.set(["legacy-playlist"], forKey: "appleMusicEditablePlaylistIDs")
-        defaults.set([appleSourceKey, plexSourceKey], forKey: "failedHubKeys")
         defaults.set("preserve", forKey: genericFilterKey)
 
         let harness = makeHarness()
@@ -990,7 +988,6 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
 
         XCTAssertFalse(Playlist.appleMusicPlaylistWasCreatedByEnsemble("apple-playlist"))
         XCTAssertNil(defaults.object(forKey: "appleMusicEditablePlaylistIDs"))
-        XCTAssertEqual(Set(defaults.stringArray(forKey: "failedHubKeys") ?? []), [plexSourceKey])
         XCTAssertNil(harness.syncCoordinator.lastPlaylistTarget(forServerSourceKey: appleSourceKey))
         XCTAssertEqual(harness.syncCoordinator.lastPlaylistTarget(forServerSourceKey: plexSourceKey), plexTarget)
         XCTAssertNil(harness.syncCoordinator.lastPlaylistTarget)

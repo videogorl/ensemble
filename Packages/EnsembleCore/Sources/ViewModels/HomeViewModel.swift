@@ -422,7 +422,6 @@ public final class HomeViewModel {
     public func refresh() async {
         lastLoadTime = nil
         refreshCount += 1
-        hubLoader.clearFailedHubKeys()
         await loadHubs()
     }
 
@@ -537,19 +536,8 @@ public final class HomeViewModel {
             generation == contentGeneration, !Task.isCancelled
         else { return }
         unfilteredHubs = availableSnapshot
-        let sourceConfiguration = accountManager.sourceConfigurationSnapshot
-        let visibleSnapshot = Self.filterHubsForVisibility(
-            availableSnapshot,
-            hiddenSourceCompositeKeys: visibilityStore.effectiveHiddenSourceCompositeKeys(
-                enabledSourceCompositeKeys: sourceConfiguration.enabledSourceKeys
-            ),
-            sourceConfiguration: sourceConfiguration,
-            preservesAuthoritativeEmptySourceSnapshot: preservesAuthoritativeEmptySourceSnapshot,
-            hiddenMedia: hiddenMediaStore.snapshot
-        )
-
-        EnsembleLogger.debug("🏠 Applying hub snapshot source=\(source) count=\(visibleSnapshot.count)")
-        hubs = withSharedWithYou(withLocalSections(visibleSnapshot))
+        applyVisibilityToPublishedHubs()
+        EnsembleLogger.debug("🏠 Applying hub snapshot source=\(source) count=\(hubs.count)")
     }
 
     private func applyVisibilityToPublishedHubs() {
@@ -914,7 +902,6 @@ public final class HomeViewModel {
             EnsembleLogger.debug("🏠 Home source refresh deferred detail=configurationUnresolved")
             return
         }
-        hubLoader.clearFailedHubKeys()
         lastLoadTime = nil
         lastNetworkHubFetchTime = nil
         lastAutomaticHubRefreshAttemptTime = nil
@@ -947,7 +934,6 @@ public final class HomeViewModel {
         cachedSnapshotRestoreTask = nil
         appReadinessCoordinator?.updateCachedFeedReadiness(hasContent: false)
         currentSourceName = ""
-        hubLoader.clearFailedHubKeys()
         clearHubContentForUnavailableSources()
         markInitialLoadCompleted()
     }
