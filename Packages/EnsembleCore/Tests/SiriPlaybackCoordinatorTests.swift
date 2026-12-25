@@ -105,7 +105,6 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
         var currentTimePublisher: AnyPublisher<TimeInterval, Never> { currentTimeSubject.eraseToAnyPublisher() }
         var currentTimeValue: TimeInterval { currentTimeSubject.value }
         var presentationTimePublisher: AnyPublisher<TimeInterval, Never> { presentationTimeSubject.eraseToAnyPublisher() }
-        var presentationTime: TimeInterval { presentationTimeSubject.value }
         var bufferedProgress: Double { bufferedProgressSubject.value }
         var bufferedProgressPublisher: AnyPublisher<Double, Never> { bufferedProgressSubject.eraseToAnyPublisher() }
         var waveformPublisher: AnyPublisher<[Double], Never> { waveformSubject.eraseToAnyPublisher() }
