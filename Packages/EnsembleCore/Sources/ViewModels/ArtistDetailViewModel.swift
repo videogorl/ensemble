@@ -29,13 +29,8 @@ public struct ArtistDetailDisplaySnapshot: Equatable, Sendable {
         self.singlesAndEPs = filteredAlbums.filter { $0.isLikelySingleOrEP() }
         self.filteredTracks = filteredTracks
         self.favoritedTracks = tracks.filter(\.isFavorite)
-        self.availableGenres = Self.extractUniqueGenres(from: tracks.flatMap(\.genres))
+        self.availableGenres = LibraryViewModel.extractUniqueGenres(from: tracks.flatMap(\.genres))
         self.trackCount = filteredTracks.count
-    }
-
-    private static func extractUniqueGenres(from names: [String]) -> [String] {
-        let filtered = names.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-        return Array(Set(filtered)).sorted()
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {

@@ -121,7 +121,7 @@ final class SettingsManagerConnectionPolicyTests: XCTestCase {
 
     func testPolicyPersistsAcrossManagerInstances() {
         let first = SettingsManager()
-        first.setAllowInsecureConnectionsPolicy(.never)
+        first.allowInsecureConnectionsPolicy = .never
 
         let second = SettingsManager()
         XCTAssertEqual(second.allowInsecureConnectionsPolicy, .never)

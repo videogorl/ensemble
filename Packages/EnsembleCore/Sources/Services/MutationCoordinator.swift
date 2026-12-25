@@ -1081,14 +1081,6 @@ public final class MutationCoordinator {
             id: payload.playlistRatingKey,
             key: "/playlists/\(payload.playlistRatingKey)",
             title: payload.playlistTitle ?? "",
-            summary: nil,
-            isSmart: false,
-            trackCount: 0,
-            duration: 0,
-            compositePath: nil,
-            dateAdded: nil,
-            dateModified: nil,
-            lastPlayed: nil,
             sourceCompositeKey: payload.playlistSourceCompositeKey
         )
 
@@ -1112,14 +1104,6 @@ public final class MutationCoordinator {
             id: payload.playlistRatingKey,
             key: "/playlists/\(payload.playlistRatingKey)",
             title: "",
-            summary: nil,
-            isSmart: false,
-            trackCount: 0,
-            duration: 0,
-            compositePath: nil,
-            dateAdded: nil,
-            dateModified: nil,
-            lastPlayed: nil,
             sourceCompositeKey: payload.playlistSourceCompositeKey
         )
 
@@ -1143,14 +1127,6 @@ public final class MutationCoordinator {
             id: payload.playlistRatingKey,
             key: "/playlists/\(payload.playlistRatingKey)",
             title: "",
-            summary: nil,
-            isSmart: false,
-            trackCount: 0,
-            duration: 0,
-            compositePath: nil,
-            dateAdded: nil,
-            dateModified: nil,
-            lastPlayed: nil,
             sourceCompositeKey: payload.playlistSourceCompositeKey
         )
 

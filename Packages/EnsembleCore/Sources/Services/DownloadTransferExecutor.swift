@@ -457,15 +457,14 @@ final class DownloadTransferExecutor {
         quality: StreamingQuality,
         response: URLResponse
     ) -> URL {
-        let responseExtension = response.suggestedFilename.flatMap { URL(fileURLWithPath: $0).pathExtension }
-        let ext = responseExtension?.isEmpty == false
-            ? responseExtension!
-            : inferredFileExtension(
-                mimeType: (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type"),
-                payload: nil
-            )
-        let fileName = "\(ratingKey)_\(safeSourceKey)_\(quality.rawValue).\(ext)"
-        return DownloadManager.downloadsDirectory.appendingPathComponent(fileName, isDirectory: false)
+        localFileURL(
+            ratingKey: ratingKey,
+            safeSourceKey: safeSourceKey,
+            quality: quality,
+            suggestedFilename: response.suggestedFilename,
+            mimeType: (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type"),
+            payload: nil
+        )
     }
 
     static func localFileURL(

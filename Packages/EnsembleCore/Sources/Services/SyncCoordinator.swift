@@ -1111,7 +1111,7 @@ public final class SyncCoordinator {
 
         if let createdPlaylist = try await provider.capability.createPlaylist(title: trimmed, tracks: compatible) {
             try await persistCreatedPlaylist(createdPlaylist, tracks: compatible)
-            persistLastPlaylistTarget(from: createdPlaylist)
+            rememberLastPlaylistTarget(createdPlaylist)
         }
         Task { [weak self] in
             await self?.refreshPlaylistsAfterMutation(sourceKey: serverSourceKey, requiredTracks: compatible)
@@ -1177,7 +1177,7 @@ public final class SyncCoordinator {
         guard !compatible.isEmpty else { throw PlaylistMutationError.emptySelection }
 
         let added = try await provider.capability.addTracks(compatible, to: playlist.id)
-        persistLastPlaylistTarget(from: playlist)
+        rememberLastPlaylistTarget(playlist)
         let minimumTrackCount = (try? await persistOptimisticPlaylistAdd(compatible, playlist: playlist))
             ?? playlist.trackCount + added
         if let registration = persistenceOperation.work.first(where: {
@@ -2571,7 +2571,7 @@ public final class SyncCoordinator {
         }
     }
 
-    private func persistLastPlaylistTarget(from playlist: Playlist) {
+    public func rememberLastPlaylistTarget(_ playlist: Playlist) {
         let previousTarget = lastServerPlaylistTarget(forServerSourceKey: playlist.sourceCompositeKey)
         let title = playlist.title.isEmpty && previousTarget?.id == playlist.id
             ? previousTarget?.title ?? ""
@@ -2587,10 +2587,6 @@ public final class SyncCoordinator {
         }
         Self.saveLastPlaylistTarget(target)
         lastPlaylistTarget = target
-    }
-
-    public func rememberLastPlaylistTarget(_ playlist: Playlist) {
-        persistLastPlaylistTarget(from: playlist)
     }
 
     /// Keeps the "Add to <playlist>" quick action's name in step with a rename of its playlist.
@@ -3026,17 +3022,10 @@ public final class SyncCoordinator {
                         serverId: server.id
                     )
                     
-                    if let currentStatus = sourceStatuses[sourceId] {
-                        sourceStatuses[sourceId] = MusicSourceStatus(
-                            syncStatus: currentStatus.syncStatus,
-                            connectionState: connectionState
-                        )
-                    } else {
-                        sourceStatuses[sourceId] = MusicSourceStatus(
-                            syncStatus: .idle,
-                            connectionState: connectionState
-                        )
-                    }
+                    sourceStatuses[sourceId] = MusicSourceStatus(
+                        syncStatus: sourceStatuses[sourceId]?.syncStatus ?? .idle,
+                        connectionState: connectionState
+                    )
                 }
             }
         }
@@ -3252,11 +3241,12 @@ public final class SyncCoordinator {
         defer { finishSourcePersistenceOperation(persistenceOperation) }
 
         do {
-            guard let result = try await webSocketSyncController.refreshServerPlaylists(
-                serverKey: serverKey,
+            guard
+                let result = try await playlistRefreshController.refreshServer(
+                    serverSourceKey: serverSourceKey,
                 providers: persistenceOperation.providers,
                 writer: libraryWriter,
-                playlistRefreshController: playlistRefreshController
+                    trigger: .webSocket
             ) else {
                 EnsembleLogger.error("🔌 SyncCoordinator: No playlist refresh result for server \(serverKey)")
                 return

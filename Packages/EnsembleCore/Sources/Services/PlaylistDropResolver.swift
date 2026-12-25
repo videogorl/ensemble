@@ -53,12 +53,6 @@ public struct MediaTrackResolver {
         }
     }
 
-    public func playlist(for reference: MediaDropItemReference) -> Playlist? {
-        uniqueMatch(in: playlists, id: reference.id, sourceKey: reference.sourceKey) { playlist in
-            (playlist.id, playlist.sourceCompositeKey)
-        }
-    }
-
     public func playlist(id: String, sourceKey: String?) -> Playlist? {
         uniqueMatch(in: playlists, id: id, sourceKey: sourceKey) { playlist in
             (playlist.id, playlist.sourceCompositeKey)
@@ -90,17 +84,12 @@ public struct MediaTrackResolver {
         candidateSourceKey: String?
     ) -> Bool {
         guard candidateID == id else { return false }
-        guard let sourceKey = normalizedSourceKey(sourceKey) else { return true }
-        return normalizedSourceKey(candidateSourceKey) == sourceKey
-    }
-
-    public static func normalizedSourceKey(_ sourceKey: String?) -> String? {
-        let trimmed = sourceKey?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed?.isEmpty == false ? trimmed : nil
+        guard let sourceKey = PinnedItem.normalizedSourceKey(sourceKey) else { return true }
+        return PinnedItem.normalizedSourceKey(candidateSourceKey) == sourceKey
     }
 
     public static func normalizedServerSourceKey(_ sourceKey: String?) -> String? {
-        guard let normalized = normalizedSourceKey(sourceKey) else { return nil }
+        guard let normalized = PinnedItem.normalizedSourceKey(sourceKey) else { return nil }
         return MediaSourceIdentity.serverSourceKey(from: normalized) ?? normalized
     }
 }
@@ -338,7 +327,7 @@ public struct PlaylistDropResolver {
             guard reference.isSmartPlaylist != true else {
                 throw PlaylistDropResolutionError.smartSource(title: reference.title)
             }
-            guard let playlist = mediaResolver.playlist(for: reference) else {
+            guard let playlist = mediaResolver.playlist(id: reference.id, sourceKey: reference.sourceKey) else {
                 throw PlaylistDropResolutionError.unresolvedItem(title: reference.title)
             }
             guard !playlist.isSmart else {
@@ -369,7 +358,7 @@ public struct PlaylistDropResolver {
     private func uniqueTracksBySourceAndID(_ tracks: [Track]) -> [Track] {
         var seen = Set<String>()
         return tracks.filter { track in
-            let key = "\(MediaTrackResolver.normalizedSourceKey(track.sourceCompositeKey) ?? "")|\(track.id)"
+            let key = "\(PinnedItem.normalizedSourceKey(track.sourceCompositeKey) ?? "")|\(track.id)"
             return seen.insert(key).inserted
         }
     }

@@ -1,8 +1,6 @@
 import EnsembleDomain
 import Foundation
 
-public typealias SortDirection = EnsembleDomain.SortDirection
-
 public enum FavoriteFilter: String, Codable, Sendable {
     case favorites
     case disliked = "unfavorited"

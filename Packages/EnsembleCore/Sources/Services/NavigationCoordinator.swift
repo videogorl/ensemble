@@ -280,9 +280,9 @@ public final class NavigationCoordinator {
     // MARK: - Navigation Methods
     
     public func push(_ destination: Destination, in tab: TabItem) {
-        guard path(for: tab).last != destination else { return }
+        guard pathSnapshot(for: tab).last != destination else { return }
 
-        let previousDepth = path(for: tab).count
+        let previousDepth = pathSnapshot(for: tab).count
         switch tab {
         case .home: homePath.append(destination)
         case .songs: songsPath.append(destination)
@@ -321,12 +321,8 @@ public final class NavigationCoordinator {
         routeTransitionTabs.contains(tab)
     }
 
-    public func pathSnapshot(for tab: TabItem) -> [Destination] {
-        path(for: tab)
-    }
-
     public func setPath(_ path: [Destination], for tab: TabItem) {
-        let previousPath = self.path(for: tab)
+        let previousPath = self.pathSnapshot(for: tab)
         guard previousPath != path else { return }
 
         switch tab {
@@ -355,7 +351,7 @@ public final class NavigationCoordinator {
     /// Drops Shared Playlist pages whose playlist is gone: deleted elsewhere, or its account was left.
     public func removeCloudPlaylistRoutes(except available: Set<CloudPlaylistID>) {
         for tab in TabItem.allCases {
-            let path = path(for: tab)
+            let path = pathSnapshot(for: tab)
             let kept = path.filter {
                 if case .cloudPlaylist(let id) = $0 { return available.contains(id) }
                 return true
@@ -365,7 +361,7 @@ public final class NavigationCoordinator {
     }
 
     public func popToRoot(tab: TabItem) {
-        let previousDepth = path(for: tab).count
+        let previousDepth = pathSnapshot(for: tab).count
         guard previousDepth > 0 else { return }
 
         switch tab {
@@ -710,7 +706,7 @@ public final class NavigationCoordinator {
         selectedTab = .settings
     }
 
-    private func path(for tab: TabItem) -> [Destination] {
+    public func pathSnapshot(for tab: TabItem) -> [Destination] {
         switch tab {
         case .home: return homePath
         case .songs: return songsPath

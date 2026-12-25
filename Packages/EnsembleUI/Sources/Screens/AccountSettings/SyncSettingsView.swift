@@ -205,17 +205,6 @@ public struct SyncSettingsView: View {
                 timestamp: status.date
             )
 
-        case .noRecord:
-            return StatusPresentation(
-                id: "profile",
-                title: "Profile",
-                symbolName: EnsembleDesign.Icon.profile,
-                status: "No Cloud Record",
-                detail: status.detail,
-                tint: EnsembleDesign.Color.secondaryText,
-                timestamp: status.date
-            )
-
         case .transport(let transportState):
             return StatusPresentation(
                 id: "profile",

@@ -47,7 +47,7 @@ public struct AppReadinessSnapshot: Equatable, Sendable {
 public final class AppReadinessCoordinator {
     public private(set) var snapshot: AppReadinessSnapshot {
         didSet {
-            if snapshot != oldValue { broadcast.send(snapshot) }
+            broadcast.send(snapshot)
         }
     }
     @ObservationIgnored private let broadcast = Broadcast<AppReadinessSnapshot>()

@@ -73,8 +73,7 @@ public final class NetworkMonitor {
     public var networkState: NetworkState { snapshot.state }
     /// True once the running monitor has delivered a path of its own. Until then `networkState` may be the cached
     /// state from the previous process, which a background launch must not mistake for the current one.
-    public var hasLivePath: Bool { hasReceivedLivePath }
-    @ObservationIgnored private var hasReceivedLivePath = false
+    @ObservationIgnored public private(set) var hasLivePath = false
     public var isConnected: Bool { snapshot.isConnected }
     public var isConstrained: Bool { snapshot.isConstrained }
     @ObservationIgnored private let broadcast = Broadcast<NetworkSnapshot>()
@@ -212,7 +211,7 @@ public final class NetworkMonitor {
         newMonitor.start(queue: monitorQueue)
         monitor = newMonitor
         isMonitoring = true
-        hasReceivedLivePath = false
+        hasLivePath = false
         monitorGeneration += 1
         routingGeneration &+= 1
         onRoutingChanged?()
@@ -294,7 +293,7 @@ public final class NetworkMonitor {
     private func debounceStateUpdate(state: NetworkState, isConstrained: Bool = false) {
         debounceTask?.cancel()
 
-        if isMonitoring && !hasReceivedLivePath, case .online = state {
+        if isMonitoring && !hasLivePath, case .online = state {
             applyLivePath(state, isConstrained: isConstrained)
             return
         }
@@ -309,7 +308,7 @@ public final class NetworkMonitor {
     }
 
     private func applyLivePath(_ state: NetworkState, isConstrained: Bool) {
-        hasReceivedLivePath = true
+        hasLivePath = true
         updateState(to: state, isConstrained: isConstrained)
         if pathChangePending {
             pathChangePending = false

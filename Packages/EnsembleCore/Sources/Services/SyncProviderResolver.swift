@@ -70,13 +70,7 @@ struct SyncProviderResolver {
         }
 
         if let provider = providers[sourceKey] {
-            guard let capability = provider as? Capability else {
-                throw MusicSourceRoutingError.capabilityUnavailable(
-                    sourceKey: sourceKey,
-                    capability: name
-                )
-            }
-            return (provider, capability)
+            return (provider, try requireCapability(sourceKey: sourceKey, name: name, as: Capability.self))
         }
 
         guard identity.isServerScoped,

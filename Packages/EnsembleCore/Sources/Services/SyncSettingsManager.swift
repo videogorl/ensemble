@@ -1,6 +1,5 @@
 import Foundation
 import Observation
-import Combine
 
 /// Manages per-device sync toggle state for iCloud sync features.
 /// Each toggle controls whether a specific data category syncs to/from iCloud.
@@ -38,7 +37,6 @@ public final class SyncSettingsManager {
 
     public enum ProfileSyncPhase: Equatable {
         case unknown
-        case noRecord
         case transport(CloudSyncService.ProfileTransportState)
     }
 
@@ -188,15 +186,7 @@ public final class SyncSettingsManager {
     // MARK: - Feature Toggle API
 
     public func isFeatureEnabled(_ feature: SyncFeature) -> Bool {
-        guard isMasterSyncEnabled else { return false }
-
-        for dep in feature.dependencies {
-            if !UserDefaults.standard.bool(forKey: Keys.feature(dep)) {
-                return false
-            }
-        }
-
-        return UserDefaults.standard.bool(forKey: Keys.feature(feature))
+        isFeatureToggleable(feature) && rawToggleValue(feature)
     }
 
     public func setFeatureEnabled(_ feature: SyncFeature, enabled: Bool) {
@@ -270,9 +260,7 @@ public final class SyncSettingsManager {
     /// Updates the runtime state for a feature when transport/bootstrap conditions change.
     public func setFeatureState(_ state: SyncFeatureState, for feature: SyncFeature) {
         guard featureStates[feature] != state else { return }
-        var updatedStates = featureStates
-        updatedStates[feature] = state
-        featureStates = updatedStates
+        featureStates[feature] = state
     }
 
     /// Records the latest user-visible outcome for a sync feature.
@@ -290,9 +278,7 @@ public final class SyncSettingsManager {
         let activity = SyncFeatureActivity(direction: direction, detail: detail, date: date)
         guard featureActivities[feature] != activity else { return }
 
-        var updatedActivities = featureActivities
-        updatedActivities[feature] = activity
-        featureActivities = updatedActivities
+        featureActivities[feature] = activity
     }
 
     public func setProfileStatus(

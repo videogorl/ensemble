@@ -278,21 +278,16 @@ public struct ArtistBackdropFrame: Equatable {
             if backward.count > 1 { return backward }
         }
 
-        let leftCandidate = anchorIndex > 0 ? anchorIndex - 1 : nil
-        let rightCandidate = anchorIndex + 1 < targets.count ? anchorIndex + 1 : nil
-        let neighborIndex: Int?
-        switch (leftCandidate, rightCandidate) {
-        case (let l?, let r?):
-            neighborIndex = importances[l] >= importances[r] ? l : r
-        case (let l?, nil):
-            neighborIndex = l
-        case (nil, let r?):
-            neighborIndex = r
-        case (nil, nil):
-            neighborIndex = nil
+        let left = anchorIndex - 1
+        let right = anchorIndex + 1
+        let neighborIndex: Int
+        if left < 0 {
+            neighborIndex = right
+        } else if right >= targets.count {
+            neighborIndex = left
+        } else {
+            neighborIndex = importances[left] >= importances[right] ? left : right
         }
-
-        guard let neighborIndex else { return [targets[anchorIndex]] }
         let start = targets[anchorIndex]
         let neighbor = targets[neighborIndex]
         let span = distance(start, neighbor)

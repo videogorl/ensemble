@@ -599,10 +599,6 @@ public final class SettingsManager {
         accentColorName = color.rawValue
     }
 
-    public func setAllowInsecureConnectionsPolicy(_ policy: AllowInsecureConnectionsPolicy) {
-        allowInsecureConnectionsPolicy = policy
-    }
-
     public func resetTrackSwipeLayoutToDefaults() {
         trackSwipeLayout = .default
     }
