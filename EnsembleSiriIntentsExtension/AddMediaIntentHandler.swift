@@ -4,8 +4,6 @@ import Intents
 import OSLog
 
 public final class AddMediaIntentHandler: NSObject, INAddMediaIntentHandling {
-    private static let pendingFilename = "siri-pending-addtoplaylist.json"
-    private static let darwinNotificationName = "com.videogorl.ensemble.siri.pendingAddToPlaylist"
 
     private let logger = Logger(
         subsystem: "com.videogorl.ensemble.siri-intents",
@@ -87,12 +85,13 @@ public final class AddMediaIntentHandler: NSObject, INAddMediaIntentHandling {
 
         // Only a name that stands for exactly one playlist is written; with no presentation, a name-only request the
         // app resolves itself.
-        let payload: PendingAddToPlaylistPayload
+        let payload: SiriAddToPlaylistRequestPayload
         switch SiriMatchingHelpers.resolveVoiceAdd(named: playlistName, in: index, event: "handleAdd") {
         case .deferToApp:
-            payload = PendingAddToPlaylistPayload(playlistRatingKey: "", sourceCompositeKey: "", playlistDisplayName: playlistName)
+            payload = SiriAddToPlaylistRequestPayload(
+                playlistRatingKey: "", sourceCompositeKey: "", playlistDisplayName: playlistName)
         case let .chosen(destination):
-            payload = PendingAddToPlaylistPayload(
+            payload = SiriAddToPlaylistRequestPayload(
                 playlistRatingKey: destination.item.id,
                 sourceCompositeKey: destination.item.sourceCompositeKey ?? "",
                 playlistDisplayName: destination.item.displayName
@@ -104,7 +103,7 @@ public final class AddMediaIntentHandler: NSObject, INAddMediaIntentHandling {
         }
         guard SiriPendingIntentBridge.writePayload(
             payload,
-            filename: Self.pendingFilename,
+                filename: SiriSharedConstants.pendingAddToPlaylistFilename,
             logger: logger,
             context: "add-to-playlist"
         ) else {
@@ -114,7 +113,7 @@ public final class AddMediaIntentHandler: NSObject, INAddMediaIntentHandling {
         }
 
         SiriPendingIntentBridge.postDarwinNotification(
-            named: Self.darwinNotificationName,
+            named: SiriSharedConstants.darwinAddToPlaylistNotificationName,
             logger: logger,
             context: "add-to-playlist"
         )
@@ -123,11 +122,4 @@ public final class AddMediaIntentHandler: NSObject, INAddMediaIntentHandling {
         logger.info("handle: wrote pending add-to-playlist file + posted Darwin notification, returning success")
         completion(INAddMediaIntentResponse(code: .success, userActivity: nil))
     }
-}
-
-private struct PendingAddToPlaylistPayload: Encodable {
-    let schemaVersion = 1
-    let playlistRatingKey: String
-    let sourceCompositeKey: String
-    let playlistDisplayName: String
 }

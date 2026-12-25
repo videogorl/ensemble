@@ -351,10 +351,6 @@ public enum SiriPlaybackIntentKindHint: Sendable, Equatable {
             return nil
         }
     }
-
-    public var requestedKinds: Set<SiriMediaKind>? {
-        mediaKind.map { [$0] }
-    }
 }
 
 /// Pure Siri playback fields shared by the app target and Siri extension.

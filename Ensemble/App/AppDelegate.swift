@@ -24,11 +24,5 @@ class AppDelegate: NSObject, UIApplicationDelegate {
     var hasPendingSiriIntent = false
 
     static let appGroupIdentifier = SiriSharedConstants.appGroupIdentifier
-    static let pendingPlaybackFilename = "siri-pending-playback.json"
-    static let pendingAffinityFilename = "siri-pending-affinity.json"
-    static let pendingAddToPlaylistFilename = "siri-pending-addtoplaylist.json"
-    static let darwinNotificationName = "com.videogorl.ensemble.siri.pendingPlayback"
-    static let darwinAffinityNotificationName = "com.videogorl.ensemble.siri.pendingAffinity"
-    static let darwinAddToPlaylistNotificationName = "com.videogorl.ensemble.siri.pendingAddToPlaylist"
 }
 #endif

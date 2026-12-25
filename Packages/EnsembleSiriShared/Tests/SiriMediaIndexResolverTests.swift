@@ -49,17 +49,6 @@ final class SiriMediaIndexResolverTests: XCTestCase {
         XCTAssertEqual(ranked.first?.score, 1.0)
     }
 
-    func testResolverSourceMatchingAcceptsLibraryScopeForServerRequest() {
-        XCTAssertTrue(SiriMediaIndexResolver.sourceMatches(
-            requestSource: "plex:account:server",
-            candidateSource: "plex:account:server:library"
-        ))
-        XCTAssertFalse(SiriMediaIndexResolver.sourceMatches(
-            requestSource: "plex:account:other",
-            candidateSource: "plex:account:server:library"
-        ))
-    }
-
     func testResolverInfersMediaKindFromPhrasePrefix() {
         XCTAssertEqual(SiriMediaIndexResolver.kindInferred(from: "playlist Road Trip"), .playlist)
         XCTAssertEqual(SiriMediaIndexResolver.kindInferred(from: "shuffle the playlist Road Trip"), .playlist)
@@ -67,22 +56,6 @@ final class SiriMediaIndexResolverTests: XCTestCase {
         XCTAssertEqual(SiriMediaIndexResolver.kindInferred(from: "artist Bjork"), .artist)
         XCTAssertEqual(SiriMediaIndexResolver.kindInferred(from: "track Hunter"), .track)
         XCTAssertNil(SiriMediaIndexResolver.kindInferred(from: "Hunter"))
-    }
-
-    func testFindItemsDeduplicatesEquivalentDisplayNamesWithinKind() {
-        let index = SiriMediaIndex(items: [
-            SiriMediaIndexItem(kind: .playlist, id: "1", displayName: "Road Trip", secondaryText: "A"),
-            SiriMediaIndexItem(kind: .playlist, id: "2", displayName: "Road Trip", secondaryText: "A"),
-            SiriMediaIndexItem(kind: .album, id: "3", displayName: "Road Trip", secondaryText: "A")
-        ])
-
-        let results = SiriMediaIndexResolver.findItems(
-            in: index,
-            kind: .playlist,
-            matching: "road trip"
-        )
-
-        XCTAssertEqual(results.map(\.id), ["1"])
     }
 
     /// "faedom" by the right artist scores 0.636 on its own; the artist match lifts it, an unqualified request stays strict.

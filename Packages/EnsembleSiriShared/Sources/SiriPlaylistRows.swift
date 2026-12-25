@@ -200,10 +200,10 @@ public enum SiriPlaylistRows {
         let key = PlexPlaylistMergeRules.normalizedTitle(spoken)
         let exact = offered.filter { PlexPlaylistMergeRules.normalizedTitle($0.displayName) == key }
         if !exact.isEmpty { return outcome(exact) }
-        let ranked = SiriMediaIndexResolver.rankPlaylistCandidates(
+        let ranked = SiriMediaIndexResolver.rankCandidates(
             for: spoken,
-            index: SiriMediaIndex(items: offered),
-            minimumScore: SiriMediaIndexResolver.defaultMinimumMatchScore
+            requestedKinds: [.playlist],
+            index: SiriMediaIndex(items: offered)
         )
         guard let top = ranked.first else { return .notFound }
         return outcome(ranked.filter { abs($0.score - top.score) <= tieMargin }.map(\.item))

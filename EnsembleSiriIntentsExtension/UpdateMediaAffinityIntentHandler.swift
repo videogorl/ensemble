@@ -1,10 +1,9 @@
 import Foundation
 import Intents
+import EnsembleSiriShared
 import OSLog
 
 public final class UpdateMediaAffinityIntentHandler: NSObject, INUpdateMediaAffinityIntentHandling {
-    private static let pendingFilename = "siri-pending-affinity.json"
-    private static let darwinNotificationName = "com.videogorl.ensemble.siri.pendingAffinity"
 
     private let logger = Logger(
         subsystem: "com.videogorl.ensemble.siri-intents",
@@ -46,20 +45,10 @@ public final class UpdateMediaAffinityIntentHandler: NSObject, INUpdateMediaAffi
     ) {
         logger.info("handle: affinityType=\(intent.affinityType.rawValue, privacy: .public)")
 
-        let affinityType: String
-        switch intent.affinityType {
-        case .like:
-            affinityType = "love"
-        case .dislike:
-            affinityType = "dislike"
-        default:
-            affinityType = "love"
-        }
-
-        let payload = PendingAffinityPayload(affinityType: affinityType)
+        let payload = SiriAffinityRequestPayload(affinityType: intent.affinityType == .dislike ? .dislike : .love)
         guard SiriPendingIntentBridge.writePayload(
             payload,
-            filename: Self.pendingFilename,
+                filename: SiriSharedConstants.pendingAffinityFilename,
             logger: logger,
             context: "affinity"
         ) else {
@@ -68,7 +57,7 @@ public final class UpdateMediaAffinityIntentHandler: NSObject, INUpdateMediaAffi
         }
 
         SiriPendingIntentBridge.postDarwinNotification(
-            named: Self.darwinNotificationName,
+            named: SiriSharedConstants.darwinAffinityNotificationName,
             logger: logger,
             context: "affinity"
         )
@@ -76,9 +65,4 @@ public final class UpdateMediaAffinityIntentHandler: NSObject, INUpdateMediaAffi
         logger.info("handle: wrote pending affinity file + posted Darwin notification, returning success")
         completion(INUpdateMediaAffinityIntentResponse(code: .success, userActivity: nil))
     }
-}
-
-private struct PendingAffinityPayload: Encodable {
-    let schemaVersion = 1
-    let affinityType: String
 }

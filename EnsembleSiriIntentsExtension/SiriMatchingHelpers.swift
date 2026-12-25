@@ -4,7 +4,6 @@ import Intents
 import OSLog
 
 typealias RankedItem = SiriMediaIndexResolver.RankedItem
-typealias SiriPayloadIdentifier = SiriPlaybackRequestPayload
 
 struct SiriPendingPlayMediaContext: Codable {
     let shuffle: Bool
@@ -15,14 +14,8 @@ struct SiriPendingPlayMediaContext: Codable {
 // MARK: - Shared helpers
 
 enum SiriMatchingHelpers {
-    static let appGroupIdentifier = SiriSharedConstants.appGroupIdentifier
-    static let indexFilename = SiriSharedConstants.indexFilename
-
     static func loadIndex() -> SiriMediaIndex? {
-        SiriMediaIndexResolver.loadIndex(
-            appGroupIdentifier: appGroupIdentifier,
-            filename: indexFilename
-        )
+        SiriMediaIndexResolver.loadIndex()
     }
 
     static func currentTrackMediaItem() -> INMediaItem {
@@ -124,7 +117,7 @@ enum SiriPendingPlayMediaContextStore {
 
     private static func contextURL() -> URL? {
         FileManager.default
-            .containerURL(forSecurityApplicationGroupIdentifier: SiriMatchingHelpers.appGroupIdentifier)?
+            .containerURL(forSecurityApplicationGroupIdentifier: SiriSharedConstants.appGroupIdentifier)?
             .appendingPathComponent(filename)
     }
 
@@ -148,7 +141,7 @@ enum SiriPendingIntentBridge {
         context: String
     ) -> Bool {
         guard let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: SiriMatchingHelpers.appGroupIdentifier
+                forSecurityApplicationGroupIdentifier: SiriSharedConstants.appGroupIdentifier
         ) else {
             logger.error("\(context, privacy: .public): App Group container unavailable")
             return false

@@ -18,11 +18,11 @@ extension AppDelegate {
                 let appDelegate = Unmanaged<AppDelegate>.fromOpaque(observer).takeUnretainedValue()
                 appDelegate.handleSiriPendingPlaybackNotification()
             },
-            Self.darwinNotificationName as CFString,
+            SiriSharedConstants.darwinNotificationName as CFString,
             nil,
             .deliverImmediately
         )
-        AppLogger.info("SIRI_APP: Registered for Darwin notification: \(Self.darwinNotificationName)")
+        AppLogger.info("SIRI_APP: Registered for Darwin notification: \(SiriSharedConstants.darwinNotificationName)")
     }
 
     func registerForSiriAffinityNotification() {
@@ -37,11 +37,12 @@ extension AppDelegate {
                 let appDelegate = Unmanaged<AppDelegate>.fromOpaque(observer).takeUnretainedValue()
                 appDelegate.handleSiriPendingAffinityNotification()
             },
-            Self.darwinAffinityNotificationName as CFString,
+            SiriSharedConstants.darwinAffinityNotificationName as CFString,
             nil,
             .deliverImmediately
         )
-        AppLogger.info("SIRI_APP: Registered for Darwin notification: \(Self.darwinAffinityNotificationName)")
+        AppLogger.info(
+            "SIRI_APP: Registered for Darwin notification: \(SiriSharedConstants.darwinAffinityNotificationName)")
     }
 
     private func handleSiriPendingAffinityNotification() {
@@ -51,7 +52,7 @@ extension AppDelegate {
             forSecurityApplicationGroupIdentifier: Self.appGroupIdentifier
         ) else { return }
 
-        let fileURL = containerURL.appendingPathComponent(Self.pendingAffinityFilename)
+        let fileURL = containerURL.appendingPathComponent(SiriSharedConstants.pendingAffinityFilename)
 
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
             AppLogger.debug("SIRI_APP: No pending affinity file found")
@@ -68,13 +69,7 @@ extension AppDelegate {
                 return
             }
 
-            let affinityType: SiriAffinityType
-            switch affinityTypeStr {
-            case "love": affinityType = .love
-            case "dislike": affinityType = .dislike
-            case "remove": affinityType = .remove
-            default: affinityType = .love
-            }
+            let affinityType = SiriAffinityType(rawValue: affinityTypeStr) ?? .love
 
             let payload = SiriAffinityRequestPayload(affinityType: affinityType)
             AppLogger.info("SIRI_APP: Executing affinity request: \(affinityTypeStr)")
@@ -99,11 +94,12 @@ extension AppDelegate {
                 let appDelegate = Unmanaged<AppDelegate>.fromOpaque(observer).takeUnretainedValue()
                 appDelegate.handleSiriPendingAddToPlaylistNotification()
             },
-            Self.darwinAddToPlaylistNotificationName as CFString,
+            SiriSharedConstants.darwinAddToPlaylistNotificationName as CFString,
             nil,
             .deliverImmediately
         )
-        AppLogger.info("SIRI_APP: Registered for Darwin notification: \(Self.darwinAddToPlaylistNotificationName)")
+        AppLogger.info(
+            "SIRI_APP: Registered for Darwin notification: \(SiriSharedConstants.darwinAddToPlaylistNotificationName)")
     }
 
     private func handleSiriPendingAddToPlaylistNotification() {
@@ -114,7 +110,7 @@ extension AppDelegate {
             forSecurityApplicationGroupIdentifier: Self.appGroupIdentifier
         ) else { return }
 
-        let fileURL = containerURL.appendingPathComponent(Self.pendingAddToPlaylistFilename)
+        let fileURL = containerURL.appendingPathComponent(SiriSharedConstants.pendingAddToPlaylistFilename)
 
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
             AppLogger.debug("SIRI_APP: No pending add-to-playlist file found")
@@ -159,7 +155,7 @@ extension AppDelegate {
             return nil
         }
 
-        let pendingFile = containerURL.appendingPathComponent(Self.pendingPlaybackFilename)
+        let pendingFile = containerURL.appendingPathComponent(SiriSharedConstants.pendingPlaybackFilename)
 
         guard FileManager.default.fileExists(atPath: pendingFile.path) else {
             return nil
