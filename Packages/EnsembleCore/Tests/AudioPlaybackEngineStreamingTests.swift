@@ -90,7 +90,7 @@ final class AudioPlaybackEngineStreamingTests: XCTestCase {
         try await engine.load(source: source, trackId: trackId)
 
         XCTAssertEqual(engine.currentTrackId, trackId)
-        try engine.play()
+        try engine.playLoadedSource()
         engine.stop()
     }
 
@@ -123,7 +123,7 @@ final class AudioPlaybackEngineStreamingTests: XCTestCase {
             trackId: "streaming-resume-test",
             playbackGeneration: 42
         )
-        try engine.play()
+        try engine.playLoadedSource()
         await fulfillment(of: [rendered], timeout: 1)
         guard let sourceNode = streamingSourceNode(from: engine),
               let playingSampleTime = sourceNode.lastRenderTime?.sampleTime else {
@@ -273,7 +273,7 @@ final class AudioPlaybackEngineStreamingTests: XCTestCase {
             trackId: trackId,
             playbackGeneration: 55
         )
-        try engine.play()
+        try engine.playLoadedSource()
         await fulfillment(of: [completed], timeout: 2)
         engine.stop()
     }
@@ -328,7 +328,7 @@ final class AudioPlaybackEngineStreamingTests: XCTestCase {
         try await engine.load(source: source, trackId: trackId)
         XCTAssertEqual(engine.currentTime(), 4, accuracy: 0.001)
         XCTAssertEqual(engine.currentTimeSubject.value.time, 4, accuracy: 0.001)
-        try engine.play()
+        try engine.playLoadedSource()
 
         XCTAssertEqual(engine.currentTime(), 4, accuracy: 0.5)
         engine.stop()
