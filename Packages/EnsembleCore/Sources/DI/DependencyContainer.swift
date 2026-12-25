@@ -372,7 +372,6 @@ public final class DependencyContainer: @unchecked Sendable {
         backgroundRefreshCoordinator = BackgroundRefreshCoordinator(
             syncCoordinator: sync,
             homeHubLoader: builtHomeHubLoader,
-            siriMediaIndexStore: siri.siriMediaIndexStore,
             siriMediaUserContextManager: siri.siriMediaUserContextManager,
             systemMediaIntegrationService: siri.systemMediaIntegrationService
         )

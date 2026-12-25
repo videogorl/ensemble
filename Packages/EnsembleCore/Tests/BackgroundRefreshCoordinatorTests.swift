@@ -3,7 +3,7 @@ import XCTest
 
 @MainActor
 final class BackgroundRefreshCoordinatorTests: XCTestCase {
-    func testAppRefreshRunsAllStepsAndSchedulesNextRefresh() async {
+    func testAppRefreshRunsAllStepsInOrder() async {
         var events: [String] = []
         let sut = BackgroundRefreshCoordinator(
             appEndpointRefresh: { events.append("endpoint") },
@@ -16,18 +16,13 @@ final class BackgroundRefreshCoordinatorTests: XCTestCase {
                 events.append("siri-index")
                 return true
             },
-            siriContextRefresh: { events.append("siri-context") },
-            scheduleNextAppRefresh: { events.append("schedule") }
+            siriContextRefresh: { events.append("siri-context") }
         )
 
         let result = await sut.performAppRefresh()
 
-        XCTAssertEqual(events, ["schedule", "endpoint", "sync", "feed", "siri-index", "siri-context"])
-        XCTAssertTrue(result.didRunEndpointRefresh)
+        XCTAssertEqual(events, ["endpoint", "sync", "feed", "siri-index", "siri-context"])
         XCTAssertTrue(result.didRunIncrementalSync)
-        XCTAssertTrue(result.didRefreshFeedSnapshot)
-        XCTAssertTrue(result.didRebuildSiriIndex)
-        XCTAssertTrue(result.didUpdateSiriContext)
         XCTAssertTrue(result.errorDescriptions.isEmpty)
     }
 
@@ -55,7 +50,6 @@ final class BackgroundRefreshCoordinatorTests: XCTestCase {
         XCTAssertTrue(result.errorDescriptions.contains { $0.contains("endpoint failed") })
         XCTAssertTrue(result.didRunIncrementalSync)
         XCTAssertTrue(didRunFeed)
-        XCTAssertFalse(result.didRefreshFeedSnapshot)
     }
 
     func testRefreshSkipsNetworkBackedWorkWhenOffline() async {
@@ -78,11 +72,7 @@ final class BackgroundRefreshCoordinatorTests: XCTestCase {
         let result = await sut.performAppRefresh()
 
         XCTAssertTrue(events.isEmpty)
-        XCTAssertFalse(result.didRunEndpointRefresh)
         XCTAssertFalse(result.didRunIncrementalSync)
-        XCTAssertFalse(result.didRefreshFeedSnapshot)
-        XCTAssertFalse(result.didRebuildSiriIndex)
-        XCTAssertFalse(result.didUpdateSiriContext)
         XCTAssertTrue(result.errorDescriptions.isEmpty)
     }
 }

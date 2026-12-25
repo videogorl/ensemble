@@ -34,9 +34,6 @@ public protocol OfflineDownloadBackgroundCoordinating: AnyObject {
     func setProgress(completedUnitCount: Int, totalUnitCount: Int)
     func finishCurrentTask(success: Bool)
     func handleBackgroundURLSessionEvents(identifier: String, completionHandler: @escaping () -> Void)
-    func completeBackgroundURLSessionEvents(identifier: String)
-    func handleSystemWillSleep()
-    func handleSystemDidWake()
 }
 
 public extension OfflineDownloadBackgroundCoordinating {
@@ -112,8 +109,6 @@ class OfflineBackgroundExecutionCoordinatorBase: OfflineDownloadBackgroundCoordi
 
     fileprivate let eventStore = OfflineDownloadBackgroundEventStore()
 
-    init() {}
-
     func register() {}
     func beginExecutionWindow() {}
     func requestContinuedProcessingIfAvailable(pendingTrackCount: Int) {}
@@ -148,10 +143,6 @@ final class OfflineBackgroundExecutionCoordinator: OfflineBackgroundExecutionCoo
     private var pendingIdentifier: String?
     private var progressCounts = (completed: 0, total: 1)
     private var applicationBackgroundTask: UIBackgroundTaskIdentifier = .invalid
-
-    override init() {
-        super.init()
-    }
 
     @available(iOS 26.0, *)
     private func registerContinuedTask(identifier: String) -> Bool {
@@ -293,10 +284,6 @@ import AppKit
 final class OfflineBackgroundExecutionCoordinator: OfflineBackgroundExecutionCoordinatorBase {
     private var didRegister = false
     private var workspaceObservers: [NSObjectProtocol] = []
-
-    override init() {
-        super.init()
-    }
 
     deinit {
         let observers = workspaceObservers
