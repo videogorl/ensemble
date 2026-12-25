@@ -6,8 +6,9 @@ import type { Media } from './catalog'
 import { loadLyrics } from './lyrics'
 import { identifier, LibraryError, PlexAccount, PlexServer, safeLabel, validScope, whole } from './plex'
 import type { Account } from './plex'
-import { emptyPreferences } from './preferences'
-import type { HiddenMediaMutation, LibraryPreferences } from './preferences'
+import { PreferenceProjection } from './preferences'
+import type { CloudPreferences, HiddenMediaMutation, LibraryPreferences } from './preferences'
+import type { SharedPlaylist } from './shared'
 import { loadRules } from './wasm'
 import type { Rules } from './wasm'
 
@@ -22,7 +23,8 @@ export interface Bootstrap {
 export type WorkerEvent =
   | { state: LibraryState; artwork: [string, string][] }
   | { session: Session | null }
-  | { preferences: LibraryPreferences }
+  | { preferences: LibraryPreferences; browser?: boolean }
+  | { cloudEdit: LibraryPreferences; scope: string; editVersion: number }
   | { signIn: number; error?: string }
 
 const cache = new CatalogCache()
@@ -38,7 +40,8 @@ class LibraryWorker {
   private client?: PlexAccount
   private locale = 'en'
   private rules?: Rules
-  private preferences = emptyPreferences
+  private preferenceProjection!: PreferenceProjection
+  private sharedPlaylists: SharedPlaylist[] = []
   private catalog?: Catalog
   private readonly sections = new Map<string, Section>()
   private readonly playlists = new Map<string, PlaylistData>()
@@ -66,11 +69,7 @@ class LibraryWorker {
       loadRules(input.locale), this.session ? cache.read(this.session.account.id) : [],
     ])
     this.rules = rules
-    try {
-      this.reconcile({ remote: input.preferences }, false)
-    } catch {
-      this.emit({ preferences: this.preferences })
-    }
+    this.preferenceProjection = new PreferenceProjection(rules, input.preferences)
     if (!this.session) return
     for (const { section, playlists } of stored) {
       if (section && validSection(section)) {
@@ -104,7 +103,7 @@ class LibraryWorker {
     const sections = [...this.sections.values()].sort((a, b) => collator.compare(a.server, b.server)
       || collator.compare(a.library, b.library) || collator.compare(a.key, b.key))
     this.catalog = new Catalog(sections, this.playlists.values(), this.preferences,
-      this.rules!, this.locale, [...this.sources.keys()], new Set(this.art.keys()))
+      this.rules!, this.locale, [...this.sources.keys()], new Set(this.art.keys()), this.sharedPlaylists)
     this.publish({ revision: this.state.revision + 1 })
   }
 
@@ -184,6 +183,7 @@ class LibraryWorker {
     this.art.clear()
     this.biographies.clear()
     this.publish({ phase: 'signedOut', accountName: undefined, progress: undefined, revision: this.state.revision + 1 })
+    if (this.sharedPlaylists.length) this.rebuild()
     if (account) {
       await Promise.allSettled([refresh, rating])
       await cache.clear(account)
@@ -316,28 +316,64 @@ class LibraryWorker {
     this.publish({ phase: 'ready', progress: undefined })
   }
 
-  private reconcile(change: object, notify = true) {
-    const updated = this.rules!<LibraryPreferences>({ settings: { local: this.preferences, ...change } })
-    const changed = JSON.stringify(updated) !== JSON.stringify(this.preferences)
-    this.preferences = updated
-    if (notify && changed) {
-      this.emit({ preferences: updated })
-      const flags = new Map(updated.libraryFlags.map(flag => [flag.key, flag.isEnabled]))
-      for (const [key, source] of this.sources) this.sources.set(key, { ...source, enabled: flags.get(key) ?? true })
-      this.rebuild()
-    }
-    return updated
+  private get preferences() { return this.preferenceProjection.value }
+
+  private preferencesChanged(browser = false) {
+    const flags = new Map(this.preferences.libraryFlags.map(flag => [flag.key, flag.isEnabled]))
+    for (const [key, source] of this.sources) this.sources.set(key, { ...source, enabled: flags.get(key) ?? true })
+    this.emit({ preferences: this.preferences, browser })
+    this.rebuild()
+  }
+
+  async activateCloud(scope?: string) {
+    await this.ready
+    if (scope === this.preferenceProjection.scope) return
+    this.preferenceProjection.activate(scope)
+    this.sharedPlaylists = []
+    this.preferencesChanged()
+  }
+
+  async applyCloud(scope: string, settings: CloudPreferences, playlists: SharedPlaylist[], editedThrough: number) {
+    await this.ready
+    if (scope !== this.preferenceProjection.scope) return
+    const settingsChanged = this.preferenceProjection.apply(settings, editedThrough)
+    const playlistsChanged = JSON.stringify(playlists) !== JSON.stringify(this.sharedPlaylists)
+    this.sharedPlaylists = playlists
+    if (settingsChanged) this.preferencesChanged()
+    else if (playlistsChanged) this.rebuild()
+  }
+
+  async cloudSettings(scope: string, changes: object[]) {
+    await this.ready
+    if (scope !== this.preferenceProjection.scope) throw new LibraryError('iCloud account changed.')
+    return this.rules!<unknown[]>({ cloudSettings: changes })
+  }
+
+  async sharedSongs(ids: string[]) {
+    await this.ready
+    return ids.map(id => {
+      const song = this.catalog?.sharedSong(id)
+      if (!song) throw new LibraryError('Select a Plex track to add to this playlist.')
+      return song
+    })
+  }
+
+  private editPreferences(change: object) {
+    const { changed, edit } = this.preferenceProjection.edit(change)
+    if (changed) this.preferencesChanged(!edit)
+    if (edit) this.emit(edit)
   }
 
   async readPreferences() { await this.ready; return this.preferences }
   async mergePreferences(remote: Partial<LibraryPreferences>) {
     await this.ready
-    return this.reconcile({ remote: { ...emptyPreferences, ...remote } })
+    if (this.preferenceProjection.merge(remote)) this.preferencesChanged(!this.preferenceProjection.scope)
+    return this.preferences
   }
 
   async setSourceEnabled(key: string, isEnabled: boolean) {
     await this.ready
-    if (this.sources.has(key)) this.reconcile({ sourceKey: key, isEnabled })
+    if (this.sources.has(key)) this.editPreferences({ sourceKey: key, isEnabled })
   }
 
   async setHidden(kind: HideableKind, id: string, isHidden: boolean) {
@@ -346,7 +382,7 @@ class LibraryWorker {
     const identities: HiddenMediaMutation['identity'][] = copies.map(({ item, source }) => ({
       kind, itemID: item.ratingKey!, sourceCompositeKey: source,
     }))
-    if (identities.length) this.reconcile({ identities, isHidden })
+    if (identities.length) this.editPreferences({ identities, isHidden })
   }
 
   async albums(query: ListQuery<AlbumSort>) { await this.ready; return this.catalog?.albums(query) ?? [] }
@@ -500,6 +536,10 @@ const operations = {
   setSourceEnabled: library.setSourceEnabled.bind(library),
   setHidden: library.setHidden.bind(library),
   readPreferences: library.readPreferences.bind(library),
+  activateCloud: library.activateCloud.bind(library),
+  applyCloud: library.applyCloud.bind(library),
+  cloudSettings: library.cloudSettings.bind(library),
+  sharedSongs: library.sharedSongs.bind(library),
   mergePreferences: library.mergePreferences.bind(library),
   albums: library.albums.bind(library),
   artists: library.artists.bind(library),

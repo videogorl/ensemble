@@ -7,6 +7,8 @@ import { serverPath, validScope } from './plex'
 import type { PlexItem } from './plex'
 import type { LibraryPreferences } from './preferences'
 import type { Rules } from './wasm'
+import { sharedPage } from './shared'
+import type { SharedPlaylist, SharedResolution, SharedSong } from './shared'
 
 export interface Media {
   item: PlexItem
@@ -38,6 +40,7 @@ interface Projection {
   playbackCopies?: string[][]
   mutationCopies?: string[][]
   genres: { id: string; name: string; key: string }[]
+  sharedPlaylists?: Record<string, SharedResolution[]>
   playlistTracks: string[]
   playlists: string[]
   hiddenAlbums: string[]
@@ -107,6 +110,7 @@ export class Catalog {
     locale: string,
     sourceKeys: string[],
     reachable: ReadonlySet<string>,
+    shared: SharedPlaylist[] = [],
   ) {
     this.titles = new Intl.Collator(locale, { numeric: true })
     this.names = new Intl.Collator(locale, { sensitivity: 'accent' })
@@ -157,7 +161,7 @@ export class Catalog {
       || lexical(a.item.ratingKey!, b.item.ratingKey!))
     const trackInput = (media: Media) => swiftTrack(media, names.get(mediaID(media))!, albumNames.get(mediaID(media))!)
     const projection = this.rules<Projection>({ project: {
-      sourceKeys, settings,
+      sourceKeys, settings, sharedPlaylists: shared, reachableServers: [...reachable],
       albums: albums.map(media => ({
         ...swiftMedia(media), title: names.get(mediaID(media)), artistName: albumArtist(media.item),
         albumArtist: albumArtist(media.item), artistRatingKey: media.item.parentRatingKey,
@@ -265,7 +269,27 @@ export class Catalog {
       }
       this.playlistPages.set(id, { playlist, entries })
       return playlist
-    }).sort((a, b) => this.compareTitles(a.title, b.title))
+    })
+    for (const list of shared) {
+      const page = sharedPage(list, projection.sharedPlaylists?.[list.id] ?? [], (id, resolution) => {
+        const row = resolution.chosen && this.exactTracks.get(resolution.chosen)
+        if (!row) return
+        const chosen = resolution.chosen!
+        const copies = [chosen, ...resolution.copies.filter(copy => copy !== chosen)]
+        const available = copies.some(copy => reachable.has(this.media.get(copy)!.serverID))
+        this.playableTrackIDs.set(id, copies)
+        this.ratingTrackIDs.set(id, copies)
+        const track = {
+          ...row, id, favorite: copies.some(copy => favorites.has(copy)),
+          unplayableReason: available ? undefined : 'Connect to this track’s Plex server to play it.',
+        }
+        this.exactTracks.set(id, track)
+        return track
+      })
+      this.playlistPages.set(list.id, page)
+      this.playlistRows.push(page.playlist)
+    }
+    this.playlistRows.sort((a, b) => this.compareTitles(a.title, b.title))
     this.hiddenItems = {
       albums: projection.hiddenAlbums.map(id => albumRow(id, this.media.get(id)!))
         .sort((a, b) => this.compareTitles(a.title, b.title)),
@@ -318,6 +342,19 @@ export class Catalog {
       const media = this.media.get(copy)
       return media ? [media] : []
     })
+  }
+
+  sharedSong(id: string): SharedSong | undefined {
+    const track = this.exactTracks.get(id)
+    const media = this.copies(id, 'play')[0]
+    if (!track || !media || !this.canPlay(id)) return
+    return {
+      title: track.title, artist: track.artist ?? media.item.grandparentTitle, album: track.album,
+      trackNumber: number(media.item.index) || undefined,
+      discNumber: number(media.item.parentIndex, 1) || undefined,
+      durationMs: number(media.item.duration) || undefined,
+      plexServerID: media.serverID, plexRatingKey: media.item.ratingKey,
+    }
   }
 
   search(text: string): SearchResults {
