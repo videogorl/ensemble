@@ -11,15 +11,8 @@ public struct RefreshCommandAction {
     }
 }
 
-private struct RefreshCommandActionKey: FocusedValueKey {
-    typealias Value = RefreshCommandAction
-}
-
 public extension FocusedValues {
-    var ensembleRefreshAction: RefreshCommandAction? {
-        get { self[RefreshCommandActionKey.self] }
-        set { self[RefreshCommandActionKey.self] = newValue }
-    }
+    @Entry var ensembleRefreshAction: RefreshCommandAction?
 }
 
 public extension View {

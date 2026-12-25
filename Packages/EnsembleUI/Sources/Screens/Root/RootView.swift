@@ -672,7 +672,7 @@ private struct MacWindowNowPlayingChromeBridge: NSViewRepresentable {
         private func applyNowPlayingChrome(on window: NSWindow) {
             captureOriginalChromeIfNeeded(from: window)
             applyHiddenTitlebarChrome(on: window)
-            setToolbarChromeHidden(true, on: window)
+            hideToolbarChrome(on: window)
 
             scheduleToolbarReapplyIfNeeded(for: window)
         }
@@ -749,32 +749,28 @@ private struct MacWindowNowPlayingChromeBridge: NSViewRepresentable {
                 }
 
                 self.applyHiddenTitlebarChrome(on: window)
-                self.setToolbarChromeHidden(true, on: window)
+                self.hideToolbarChrome(on: window)
             }
         }
 
-        private func setToolbarChromeHidden(_ isHidden: Bool, on window: NSWindow) {
+        private func hideToolbarChrome(on window: NSWindow) {
             guard let toolbar = window.toolbar else { return }
 
             if originalToolbarBaselineSeparatorVisibility == nil {
                 originalToolbarBaselineSeparatorVisibility = toolbar.showsBaselineSeparator
             }
-            toolbar.showsBaselineSeparator = !isHidden
+            toolbar.showsBaselineSeparator = false
 
             let protectedWindowButtons = protectedWindowButtonIdentifiers(in: window)
 
             toolbar.visibleItems?.forEach { item in
                 toolbarChromeViews(for: item).forEach { chromeView in
                     guard !protectedWindowButtons.contains(ObjectIdentifier(chromeView)) else { return }
-                    setToolbarChromeView(chromeView, hidden: isHidden)
+                    hideToolbarChromeView(chromeView)
                 }
             }
 
-            setTitlebarHostChromeHidden(
-                isHidden,
-                in: window,
-                protectedWindowButtons: protectedWindowButtons
-            )
+            hideTitlebarHostChrome(in: window, protectedWindowButtons: protectedWindowButtons)
         }
 
         private func protectedWindowButtonIdentifiers(in window: NSWindow) -> Set<ObjectIdentifier> {
@@ -812,8 +808,7 @@ private struct MacWindowNowPlayingChromeBridge: NSViewRepresentable {
             return views
         }
 
-        private func setTitlebarHostChromeHidden(
-            _ isHidden: Bool,
+        private func hideTitlebarHostChrome(
             in window: NSWindow,
             protectedWindowButtons: Set<ObjectIdentifier>
         ) {
@@ -824,7 +819,7 @@ private struct MacWindowNowPlayingChromeBridge: NSViewRepresentable {
                     return
                 }
 
-                setToolbarChromeView(view, hidden: isHidden)
+                hideToolbarChromeView(view)
             }
         }
 
@@ -854,12 +849,12 @@ private struct MacWindowNowPlayingChromeBridge: NSViewRepresentable {
             return false
         }
 
-        private func setToolbarChromeView(_ view: NSView, hidden: Bool) {
+        private func hideToolbarChromeView(_ view: NSView) {
             let identifier = ObjectIdentifier(view)
             if originalToolbarChromeViewVisibility[identifier] == nil {
                 originalToolbarChromeViewVisibility[identifier] = (view, view.isHidden)
             }
-            view.isHidden = hidden
+            view.isHidden = true
         }
 
         private func restoreToolbarItems(on toolbar: NSToolbar?) {

@@ -155,8 +155,6 @@ public class TrackTableViewCell: UITableViewCell {
     private var titleTopConstraint: NSLayoutConstraint?
     private var titleCenterYConstraint: NSLayoutConstraint?
     private var subtitleTopConstraint: NSLayoutConstraint?
-    private var downloadIconWidthConstraint: NSLayoutConstraint?
-    private var downloadIconTrailingConstraint: NSLayoutConstraint?
     private let artwork = TrackCellArtwork()
     
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
@@ -331,11 +329,11 @@ public class TrackTableViewCell: UITableViewCell {
         titleTrailingToDownloadConstraint?.isActive = true
         subtitleTrailingToDownloadConstraint?.isActive = true
 
-        // Stored constraints toggled based on download state
-        downloadIconWidthConstraint = downloadIcon.widthAnchor.constraint(equalToConstant: TrackListLayoutMetrics.downloadIndicatorDimension)
-        downloadIconTrailingConstraint = downloadIcon.trailingAnchor.constraint(equalTo: durationLabel.leadingAnchor, constant: -TrackListLayoutMetrics.rowTightAccessoryGap)
-        downloadIconWidthConstraint?.isActive = true
-        downloadIconTrailingConstraint?.isActive = true
+        NSLayoutConstraint.activate([
+            downloadIcon.widthAnchor.constraint(equalToConstant: TrackListLayoutMetrics.downloadIndicatorDimension),
+            downloadIcon.trailingAnchor.constraint(
+                equalTo: durationLabel.leadingAnchor, constant: -TrackListLayoutMetrics.rowTightAccessoryGap),
+        ])
     }
     
     /// The interaction showing the row button's menu.

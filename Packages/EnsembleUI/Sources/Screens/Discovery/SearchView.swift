@@ -1001,7 +1001,7 @@ public struct SearchView: View {
     }
 
     private var songsResultsSection: some View {
-        let tracks = limitedTrackResults
+        let tracks = displayedResults(viewModel.trackResults)
         let expanded = resultSection == .songs
         let height: CGFloat? = expanded ? nil : CGFloat(tracks.count) * TrackListLayoutMetrics.defaultRowHeight
 
@@ -1032,10 +1032,6 @@ public struct SearchView: View {
         }
     }
 
-    private var limitedTrackResults: [Track] {
-        displayedResults(viewModel.trackResults)
-    }
-
     private func displayedResults<T>(_ results: [T]) -> [T] {
         resultSection == nil ? Array(results.prefix(5)) : results
     }
@@ -1049,7 +1045,7 @@ public struct SearchView: View {
             mutationCandidates: viewModel.mutationCandidates(for:),
             sourceActionPresenter: sourceActionPresenter
         ) { tracks in
-            presentPlaylistPicker(with: tracks)
+            playlistActionRequest = PlaylistActionPresentationHost.request(for: tracks)
         } onGetInfo: { track in
             libraryItemInfoRequest = .track(track)
         }
@@ -1060,10 +1056,6 @@ public struct SearchView: View {
         if let index = viewModel.trackResults.firstIndex(where: { $0.playbackIdentity == track.playbackIdentity }) {
             nowPlayingVM.play(tracks: viewModel.trackResults, startingAt: index)
         }
-    }
-
-    private func presentPlaylistPicker(with tracks: [Track]) {
-        playlistActionRequest = PlaylistActionPresentationHost.request(for: tracks)
     }
 
     private func albumContextMenu(for displayAlbum: DisplayAlbum) -> some View {

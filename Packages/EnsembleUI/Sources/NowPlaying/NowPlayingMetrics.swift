@@ -182,15 +182,8 @@ struct NowPlayingMetrics: Equatable {
     }
 }
 
-private struct NowPlayingMetricsKey: EnvironmentKey {
-    static let defaultValue = NowPlayingMetrics.reference
-}
-
 extension EnvironmentValues {
-    var nowPlayingMetrics: NowPlayingMetrics {
-        get { self[NowPlayingMetricsKey.self] }
-        set { self[NowPlayingMetricsKey.self] = newValue }
-    }
+    @Entry var nowPlayingMetrics = NowPlayingMetrics.reference
 }
 
 extension View {

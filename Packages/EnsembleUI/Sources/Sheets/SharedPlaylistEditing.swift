@@ -265,7 +265,7 @@ struct SharedPlaylistActionsMenu: View {
                 info: target.map { MediaMenuInfoSections.sharedPlaylist($0.summary) },
                 rating: MediaRatingControl(playlists: [playlist], deps: deps),
                 sections: MediaMenuCatalog.sections(
-                    for: .playlist(isSmart: false),
+                    for: .playlist,
                     context: .library,
                     availability: .sharedPlaylist(target, canGetInfo: onGetInfo != nil)
                 ),

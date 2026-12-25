@@ -2006,7 +2006,7 @@ final class EnsembleUITests: XCTestCase {
     func testMediaMenuCatalogRetainsDisabledModelActionAndReason() throws {
         let availability = MusicItemActionAvailability.readOnly(reason: "This playlist is read-only.")
         let sections = MediaMenuCatalog.sections(
-            for: .playlist(isSmart: false),
+            for: .playlist,
             context: .library,
             availability: MediaMenuAvailability(
                 canRename: true,
@@ -2134,7 +2134,7 @@ final class EnsembleUITests: XCTestCase {
 
     func testMediaMenuCatalogSearchPlaylistIsNonDestructive() {
         let sections = MediaMenuCatalog.sections(
-            for: .playlist(isSmart: false),
+            for: .playlist,
             context: .search,
             availability: .full
         )
@@ -2149,7 +2149,7 @@ final class EnsembleUITests: XCTestCase {
 
     func testMediaMenuCatalogSearchMergedPlaylistIsNonDestructive() {
         let sections = MediaMenuCatalog.sections(
-            for: .mergedPlaylist(isSmart: false),
+            for: .mergedPlaylist,
             context: .search,
             availability: .full
         )
@@ -2164,13 +2164,13 @@ final class EnsembleUITests: XCTestCase {
 
     func testMediaMenuCatalogRetainsSmartPlaylistManagementActionsAsReadOnly() throws {
         let regular = MediaMenuCatalog.sections(
-            for: .playlist(isSmart: false),
+            for: .playlist,
             context: .library,
             availability: .full
         )
         let readOnly = MusicItemActionAvailability.readOnly(reason: "Smart playlists are read-only.")
         let smart = MediaMenuCatalog.sections(
-            for: .playlist(isSmart: true),
+            for: .playlist,
             context: .library,
             availability: MediaMenuAvailability(
                 itemActions: [
@@ -2192,7 +2192,7 @@ final class EnsembleUITests: XCTestCase {
 
     func testMediaMenuCatalogOmitsSmartPlaylistManagementWithoutHandlers() {
         let sections = MediaMenuCatalog.sections(
-            for: .playlist(isSmart: true),
+            for: .playlist,
             context: .library,
             availability: .full
         )
@@ -2208,7 +2208,7 @@ final class EnsembleUITests: XCTestCase {
     func testMediaMenuCatalogRetainsMergedSmartManagementActionsAsReadOnly() throws {
         let readOnly = MusicItemActionAvailability.readOnly(reason: "Smart playlists are read-only.")
         let sections = MediaMenuCatalog.sections(
-            for: .mergedPlaylist(isSmart: true),
+            for: .mergedPlaylist,
             context: .library,
             availability: MediaMenuAvailability(
                 itemActions: [
@@ -2315,7 +2315,7 @@ final class EnsembleUITests: XCTestCase {
 
     func testMediaMenuCatalogPinnedMergedPlaylistAddsUnpinAll() {
         let sections = MediaMenuCatalog.sections(
-            for: .mergedPlaylist(isSmart: false),
+            for: .mergedPlaylist,
             context: .pinned,
             availability: .full
         )

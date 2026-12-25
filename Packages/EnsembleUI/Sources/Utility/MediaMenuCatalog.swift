@@ -56,8 +56,8 @@ enum MediaMenuItemKind: Equatable {
     case track
     case album
     case artist
-    case playlist(isSmart: Bool)
-    case mergedPlaylist(isSmart: Bool)
+    case playlist
+    case mergedPlaylist
 }
 
 /// Stable action identifiers used by SwiftUI, UIKit, and AppKit renderers.
@@ -312,10 +312,10 @@ enum MediaMenuCatalog {
             sections = albumSections(context: context, availability: availability)
         case .artist:
             sections = artistSections(context: context, availability: availability)
-        case .playlist(let isSmart):
-            sections = playlistSections(isSmart: isSmart, context: context, availability: availability)
-        case .mergedPlaylist(let isSmart):
-            sections = mergedPlaylistSections(isSmart: isSmart, context: context, availability: availability)
+        case .playlist:
+            sections = playlistSections(context: context, availability: availability)
+        case .mergedPlaylist:
+            sections = mergedPlaylistSections(context: context, availability: availability)
         }
         return sections.map { section in
             MediaMenuSection(
@@ -505,7 +505,6 @@ enum MediaMenuCatalog {
     }
 
     private static func playlistSections(
-        isSmart _: Bool,
         context: MediaMenuContext,
         availability: MediaMenuAvailability
     ) -> [MediaMenuSection] {
@@ -554,7 +553,6 @@ enum MediaMenuCatalog {
     }
 
     private static func mergedPlaylistSections(
-        isSmart _: Bool,
         context: MediaMenuContext,
         availability: MediaMenuAvailability
     ) -> [MediaMenuSection] {

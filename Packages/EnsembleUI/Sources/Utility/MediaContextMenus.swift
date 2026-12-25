@@ -935,7 +935,6 @@ struct HiddenMediaDetailMenuButton: View {
 /// Shared playlist actions used by playlist lists, search results, and pinned sidebar rows.
 struct PlaylistActionsContextMenu: View {
     let playlist: Playlist
-    var sourcePlaylists: [Playlist] = []
     let nowPlayingVM: NowPlayingViewModel
     var toastNamespace: String = "playlist-menu"
     var onGetInfo: (() -> Void)? = nil
@@ -950,22 +949,19 @@ struct PlaylistActionsContextMenu: View {
     @Environment(MediaSourceActionPresenter.self) private var sourceActionPresenter
     private var pinManager: PinManager { deps.pinManager }
 
-    private var mutationPlaylists: [Playlist] {
-        sourcePlaylists.isEmpty ? [playlist] : sourcePlaylists
-    }
-
     var body: some View {
+        let playlists = [playlist]
         let hiddenIdentity = HiddenMediaIdentity(playlist)
-        let hiddenCandidates = mutationPlaylists.compactMap { $0.hiddenCandidate(deps: deps) }
+        let hiddenCandidates = playlists.compactMap { $0.hiddenCandidate(deps: deps) }
         let isHidden = hiddenMediaIsHidden(
             identity: hiddenIdentity,
             candidates: hiddenCandidates,
             store: deps.hiddenMediaStore
         )
-        let downloadState = deps.offlineDownloadService.batchState(for: mutationPlaylists)
+        let downloadState = deps.offlineDownloadService.batchState(for: playlists)
         let isDownloaded = downloadState.isEnabled
         let downloadAvailability = MusicItemActionAvailability.combined(
-            mutationPlaylists.map {
+            playlists.map {
                 resolvedDownloadMenuAvailability(
                     isDownloaded: deps.offlineDownloadService.isPlaylistDownloadEnabled($0),
                     sourceAvailability: $0.actionAvailability(for: .download)
@@ -973,21 +969,21 @@ struct PlaylistActionsContextMenu: View {
             }
         )
         let renameAvailability = MusicItemActionAvailability.combined(
-            mutationPlaylists.map { $0.actionAvailability(for: .rename) }
+            playlists.map { $0.actionAvailability(for: .rename) }
         )
         let reorderAvailability = MusicItemActionAvailability.combined(
-            mutationPlaylists.map { $0.actionAvailability(for: .reorder) }
+            playlists.map { $0.actionAvailability(for: .reorder) }
         )
         let deleteAvailability = MusicItemActionAvailability.combined(
-            mutationPlaylists.map { $0.actionAvailability(for: .delete) }
+            playlists.map { $0.actionAvailability(for: .delete) }
         )
         let isPinned = pinManager.isPinned(id: playlist.id, sourceKey: playlist.sourceCompositeKey ?? "")
 
         SwiftUIMediaMenuRenderer(
-            info: .playlists(mutationPlaylists, deps: deps),
-            rating: MediaRatingControl(playlists: mutationPlaylists, deps: deps),
+            info: .playlists(playlists, deps: deps),
+            rating: MediaRatingControl(playlists: playlists, deps: deps),
             sections: MediaMenuCatalog.sections(
-                for: .playlist(isSmart: playlist.isSmart),
+                for: .playlist,
                 context: .library,
                 availability: MediaMenuAvailability(
                     hasRecentPlaylist: false,
@@ -1048,7 +1044,7 @@ struct PlaylistActionsContextMenu: View {
                     {
                         withPlaylistTracks(playlist) { tracks, _ in
                             PlaylistActionPresentationHost.request(
-                                copying: mutationPlaylists, tracks: tracks, preferences: deps.settingsManager.mergingPreferences
+                                copying: playlists, tracks: tracks, preferences: deps.settingsManager.mergingPreferences
                             ).map(present)
                         }
                     }
@@ -1057,7 +1053,7 @@ struct PlaylistActionsContextMenu: View {
                 rename: onRename.flatMap { callback in
                     sourceMutationAction(
                         title: "Edit Details",
-                        items: mutationPlaylists.filter {
+                        items: playlists.filter {
                             $0.actionAvailability(for: .rename).isAvailable
                         },
                         id: \.sourceScopedID,
@@ -1071,7 +1067,7 @@ struct PlaylistActionsContextMenu: View {
                 editPlaylist: onEdit.flatMap { callback in
                     sourceMutationAction(
                         title: "Edit Playlist",
-                        items: mutationPlaylists.filter {
+                        items: playlists.filter {
                             $0.actionAvailability(for: .reorder).isAvailable
                         },
                         id: \.sourceScopedID,
@@ -1084,7 +1080,7 @@ struct PlaylistActionsContextMenu: View {
                 },
                 download: {
                     Task {
-                        await deps.offlineDownloadService.toggleDownloads(for: mutationPlaylists)
+                        await deps.offlineDownloadService.toggleDownloads(for: playlists)
                     }
                 },
                 pin: {
@@ -1106,7 +1102,7 @@ struct PlaylistActionsContextMenu: View {
                 deletePlaylist: onDelete.flatMap { callback in
                     sourceMutationAction(
                         title: "Delete Playlist",
-                        items: mutationPlaylists.filter {
+                        items: playlists.filter {
                             $0.actionAvailability(for: .delete).isAvailable
                         },
                         id: \.sourceScopedID,
@@ -1207,7 +1203,7 @@ struct MergedPlaylistActionsContextMenu: View {
             info: .playlists(displayPlaylist.playlists, deps: deps),
             rating: MediaRatingControl(playlists: displayPlaylist.playlists, deps: deps),
             sections: MediaMenuCatalog.sections(
-                for: .mergedPlaylist(isSmart: displayPlaylist.isSmart),
+                for: .mergedPlaylist,
                 context: context,
                 availability: MediaMenuAvailability(
                     hasRecentPlaylist: false,

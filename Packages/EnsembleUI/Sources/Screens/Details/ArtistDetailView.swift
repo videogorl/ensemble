@@ -891,17 +891,20 @@ public struct ArtistDetailView: View {
                 nowPlayingVM.shufflePlay(tracks: detailTracks)
             }
         ) {
-            // Radio button - queue all shuffled, enable sonically similar
-            Button {
-                nowPlayingVM.enableRadio(tracks: detailTracks)
-            } label: {
-                MediaDetailSurface<EmptyView>.IconActionLabel(systemImage: EnsembleDesign.Icon.radio)
-            }
-            .mediaDetailActionButtonStyle(role: .secondary)
-            #if os(macOS)
-            .help("Artist Radio - Queue all shuffled, enable sonically similar")
-            #endif
+            radioButton
         }
+    }
+
+    private var radioButton: some View {
+        Button {
+            nowPlayingVM.enableRadio(tracks: detailTracks)
+        } label: {
+            MediaDetailSurface<EmptyView>.IconActionLabel(systemImage: EnsembleDesign.Icon.radio)
+        }
+        .mediaDetailActionButtonStyle(role: .secondary)
+        #if os(macOS)
+        .help("Artist Radio - Queue all shuffled, enable sonically similar")
+        #endif
     }
 
     private var wideActionButtons: some View {
@@ -916,15 +919,7 @@ public struct ArtistDetailView: View {
                 nowPlayingVM.shufflePlay(tracks: detailTracks)
             }
         ) {
-            Button {
-                nowPlayingVM.enableRadio(tracks: detailTracks)
-            } label: {
-                MediaDetailSurface<EmptyView>.IconActionLabel(systemImage: EnsembleDesign.Icon.radio)
-            }
-            .mediaDetailActionButtonStyle(role: .secondary)
-            #if os(macOS)
-            .help("Artist Radio - Queue all shuffled, enable sonically similar")
-            #endif
+            radioButton
         }
     }
 
