@@ -547,25 +547,25 @@ public struct ArtistDetailView: View {
             Self.trimmedArtistHeroImage(from: sendableImage.value)
         }.value
         #else
-        return trimmedArtistHeroImage(from: image)
+        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            return image
+        }
+        let heroImage = await Task.detached(priority: .utility) {
+            transparentTrimmedImage(cgImage) ?? cgImage
+        }.value
+        return NSImage(cgImage: heroImage, size: NSSize(width: heroImage.width, height: heroImage.height))
         #endif
     }
 
+    #if canImport(UIKit)
     nonisolated private static func trimmedArtistHeroImage(from image: PlatformImage) -> PlatformImage {
-        #if canImport(UIKit)
         guard let cgImage = image.cgImage else {
             return image
         }
         let heroImage = transparentTrimmedImage(cgImage) ?? cgImage
         return UIImage(cgImage: heroImage, scale: 1, orientation: image.imageOrientation)
-        #else
-        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-            return image
-        }
-        let heroImage = transparentTrimmedImage(cgImage) ?? cgImage
-        return NSImage(cgImage: heroImage, size: NSSize(width: heroImage.width, height: heroImage.height))
-        #endif
     }
+    #endif
 
     nonisolated private static func transparentTrimmedImage(_ image: CGImage) -> CGImage? {
         let width = image.width

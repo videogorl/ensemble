@@ -802,6 +802,18 @@ private final class MacNativeTrackTableCell: NSTableCellView {
         menuProvider = nil
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateLayerColors()
+    }
+
+    private func updateLayerColors() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            artworkImageView.layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
+            dividerView.layer?.backgroundColor = TrackListLayoutMetrics.nativeSeparatorColor.cgColor
+        }
+    }
+
     func setPlayingTint(_ color: NSColor) {
         guard !playingImageView.isHidden else { return }
         playingImageView.contentTintColor = color
@@ -863,7 +875,6 @@ private final class MacNativeTrackTableCell: NSTableCellView {
         artworkImageView.wantsLayer = true
         artworkImageView.layer?.cornerRadius = ArtworkCornerRadius.square(for: .tiny)
         artworkImageView.layer?.masksToBounds = true
-        artworkImageView.layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
         artworkImageView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(artworkImageView)
 
@@ -917,9 +928,9 @@ private final class MacNativeTrackTableCell: NSTableCellView {
         addSubview(playingImageView)
 
         dividerView.wantsLayer = true
-        dividerView.layer?.backgroundColor = TrackListLayoutMetrics.nativeSeparatorColor.cgColor
         dividerView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(dividerView)
+        updateLayerColors()
 
         titleTopConstraint = titleField.topAnchor.constraint(equalTo: topAnchor, constant: TrackListLayoutMetrics.defaultTitleTopPadding)
         titleCenterYConstraint = titleField.centerYAnchor.constraint(equalTo: centerYAnchor)

@@ -465,14 +465,16 @@ private final class MediaDragFilePromiseDelegate: NSObject, NSFilePromiseProvide
                 return
             }
 
-            do {
-                if FileManager.default.fileExists(atPath: url.path) {
-                    try FileManager.default.removeItem(at: url)
+            filePromiseQueue.addOperation {
+                do {
+                    if FileManager.default.fileExists(atPath: url.path) {
+                        try FileManager.default.removeItem(at: url)
+                    }
+                    try FileManager.default.copyItem(at: sourceURL, to: url)
+                    completionHandler(nil)
+                } catch {
+                    completionHandler(error)
                 }
-                try FileManager.default.copyItem(at: sourceURL, to: url)
-                completionHandler(nil)
-            } catch {
-                completionHandler(error)
             }
         }
     }

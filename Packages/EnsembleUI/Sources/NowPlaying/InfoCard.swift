@@ -424,45 +424,19 @@ struct InfoCard: View {
     /// Resolve connection URL and type info
     private func resolveConnectionInfo() -> String? {
         guard currentTrack?.sourceCapabilities.requiresServerConnection == true else { return nil }
-        guard let serverKey = extractServerKey(from: currentTrack?.sourceCompositeKey) else {
-            return nil
-        }
-
-        guard let state = deps.serverHealthChecker.serverStates[serverKey],
-              let activeURL = state.activeURL
+        guard let source = MediaSourceIdentity.parse(currentTrack?.sourceCompositeKey),
+            let activeURL = deps.serverHealthChecker.serverStates[source.accountServerKey]?.activeURL
         else {
             return nil
         }
 
-        // Determine connection type from URL
-        let connectionType = classifyConnectionType(url: activeURL)
         let displayURL = formatURLForDisplay(activeURL)
-
+        guard let account = deps.accountManager.plexAccounts.first(where: { $0.id == source.accountId }),
+            let server = account.servers.first(where: { $0.id == source.serverId }),
+            let connection = server.connections.first(where: { $0.uri == activeURL })
+        else { return displayURL }
+        let connectionType = connection.relay == true ? "Relay" : (connection.local ? "Local" : "Remote")
         return "\(displayURL) (\(connectionType))"
-    }
-
-    /// Classify the connection type based on URL characteristics
-    private func classifyConnectionType(url: String) -> String {
-        // Check for relay URLs (plex.direct)
-        if url.contains("plex.direct") {
-            return "Relay"
-        }
-
-        // Check for local IP patterns
-        let localPatterns = [
-            "192.168.", "10.", "172.16.", "172.17.", "172.18.",
-            "172.19.", "172.20.", "172.21.", "172.22.", "172.23.",
-            "172.24.", "172.25.", "172.26.", "172.27.", "172.28.",
-            "172.29.", "172.30.", "172.31.", "localhost", "127.0.0.1",
-        ]
-
-        for pattern in localPatterns {
-            if url.contains(pattern) {
-                return "Local"
-            }
-        }
-
-        return "Remote"
     }
 
     /// Format URL for display (extract host)
