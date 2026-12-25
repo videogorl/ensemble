@@ -967,7 +967,8 @@ public final class SiriPlaybackCoordinator {
         _ playlists: [CDPlaylist],
         displayName: String
     ) -> [CDPlaylist] {
-        guard let normalizedDisplayName = SiriPhraseNormalizer.basic(displayName), !normalizedDisplayName.isEmpty else {
+        let normalizedDisplayName = SiriPhraseNormalizer.basic(displayName)
+        guard !normalizedDisplayName.isEmpty else {
             return playlists
         }
         let (exact, rest) = playlists.reduce(into: ([CDPlaylist](), [CDPlaylist]())) { result, playlist in
@@ -985,8 +986,8 @@ public final class SiriPlaybackCoordinator {
         playlistSearchSourceKeys: Set<String>
     ) async throws -> CDPlaylist? {
         guard let displayName = SiriPhraseNormalizer.bestQueryVariant(for: request.displayName) else { return nil }
-        guard let normalizedDisplayName = SiriPhraseNormalizer.basic(displayName),
-              Self.favoritesPlaylistNames.contains(normalizedDisplayName) else { return nil }
+        let normalizedDisplayName = SiriPhraseNormalizer.basic(displayName)
+        guard Self.favoritesPlaylistNames.contains(normalizedDisplayName) else { return nil }
 
         return try await playlistRepository.fetchPlaylists().first {
             $0.isSmart &&

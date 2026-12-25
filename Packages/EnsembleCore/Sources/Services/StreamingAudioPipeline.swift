@@ -446,7 +446,6 @@ final class StreamingAudioPipeline: NSObject {
         fail(URLError(.cancelled))
     }
 
-    @discardableResult
     var renderProgress: StreamingPCMBuffer.RenderProgress? {
         stateLock.lock()
         let buffer = pcmBuffer
