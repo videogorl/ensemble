@@ -1,0 +1,37 @@
+<script lang="ts">
+  import { useApp } from '../state/app.svelte'
+
+  const shown = 12
+  const app = useApp()
+  const genres = app.load((library) => library.genres())
+  const selected = $derived(app.router.query.get('genre'))
+  const chips = $derived.by(() => {
+    const all = genres.value ?? []
+    const popular = [...all].sort((a, b) => b.albumCount - a.albumCount).slice(0, shown)
+    return all.filter((genre) => popular.includes(genre) || genre.id === selected)
+  })
+</script>
+
+{#if chips.length}
+  <div class="chips" role="group" aria-label="Genre">
+    <button class="chip" aria-pressed={!selected} onclick={() => app.router.setQuery({ genre: undefined })}>All</button>
+    {#each chips as genre (genre.id)}
+      <button
+        class="chip"
+        aria-pressed={genre.id === selected}
+        onclick={() => app.router.setQuery({ genre: genre.id })}>{genre.name}</button
+      >
+    {/each}
+  </div>
+{/if}
+
+<style>
+  .chips {
+    display: flex;
+    gap: 8px;
+    margin: -2px calc(-1 * var(--gutter)) 14px;
+    padding: 4px var(--gutter);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+</style>

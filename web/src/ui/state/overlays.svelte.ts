@@ -1,0 +1,73 @@
+import type { Component } from 'svelte'
+import type { SVGAttributes } from 'svelte/elements'
+
+export type IconComponent = Component<SVGAttributes<SVGSVGElement> & { size?: number | string }>
+
+export interface MenuItem {
+  label: string
+  icon?: IconComponent
+  checked?: boolean
+  run(): void
+}
+
+export type MenuGroup = MenuItem[]
+
+interface OpenMenu {
+  title: string
+  groups: MenuGroup[]
+  x: number
+  y: number
+  alignEnd: boolean
+  returnFocus: HTMLElement | null
+}
+
+export interface Toast {
+  id: number
+  text: string
+  action?: { label: string; run(): void }
+}
+
+const toastMilliseconds = 5_000
+
+export class Overlays {
+  menu = $state.raw<OpenMenu>()
+  toast = $state.raw<Toast>()
+  announcement = $state('')
+  addingToPlaylist = $state.raw<{ title: string; trackIDs: () => Promise<string[]> }>()
+  #nextToast = 0
+  #toastTimer?: ReturnType<typeof setTimeout>
+
+  openMenu(event: MouseEvent, title: string, groups: MenuGroup[]) {
+    event.preventDefault()
+    event.stopPropagation()
+    const origin = event.currentTarget as HTMLElement
+    const fromButton = event.type === 'click'
+    const fromKeyboard = !fromButton && event.clientX === 0 && event.clientY === 0
+    const box = origin.getBoundingClientRect()
+    this.menu = {
+      title,
+      groups: groups.filter((group) => group.length > 0),
+      x: fromButton ? box.right : fromKeyboard ? box.left + 48 : event.clientX,
+      y: fromButton || fromKeyboard ? box.bottom : event.clientY,
+      alignEnd: fromButton,
+      returnFocus: fromButton ? origin : (document.activeElement as HTMLElement | null),
+    }
+  }
+
+  closeMenu({ restoreFocus = true } = {}) {
+    const target = this.menu?.returnFocus
+    this.menu = undefined
+    if (restoreFocus) target?.focus({ preventScroll: true })
+  }
+
+  show(text: string, action?: Toast['action']) {
+    clearTimeout(this.#toastTimer)
+    this.toast = { id: this.#nextToast++, text, action }
+    this.#toastTimer = setTimeout(() => this.dismissToast(), toastMilliseconds)
+  }
+
+  dismissToast() {
+    clearTimeout(this.#toastTimer)
+    this.toast = undefined
+  }
+}
