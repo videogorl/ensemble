@@ -137,6 +137,25 @@ final class NowPlayingActionsSyncTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode([PinnedItem].self, from: data), fixture.pins.pinnedItems)
     }
 
+    func testMalformedRemotePinsReportAnErrorAndAreNotOverwritten() async {
+        let fixture = makeFixture()
+        defer { fixture.cleanup() }
+        let key = KVSSyncService.KVSKey.pins
+        let unknown = Data(#"[{"id":"future","type":"unknown"}]"#.utf8)
+        fixture.store.values[key] = unknown
+        fixture.kvs.onRemotePinsChanged?(unknown)
+        XCTAssertEqual(fixture.toggles.featureState(for: .pins), .error)
+        XCTAssertTrue(fixture.pins.pinnedItems.isEmpty)
+
+        let pushed = expectation(description: "Malformed payload must be preserved")
+        pushed.isInverted = true
+        fixture.store.onSet = { if $0 == key { pushed.fulfill() } }
+        fixture.pins.pin(id: "local", sourceKey: "plex:a:s:l", type: .album, title: "Local")
+
+        await fulfillment(of: [pushed], timeout: 0.8)
+        XCTAssertEqual(fixture.store.data(forKey: key), unknown)
+    }
+
     private struct Fixture {
         let store: MemoryKVS
         let kvs: KVSSyncService

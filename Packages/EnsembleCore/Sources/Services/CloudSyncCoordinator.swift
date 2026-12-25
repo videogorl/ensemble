@@ -306,7 +306,10 @@ final class CloudSyncCoordinator {
         kvsSyncService.onRemoteMergingPreferencesChanged = { [weak self] data in
             guard let self else { return }
             guard syncToggles.isFeatureEnabled(.merging) else { return }
-            guard let preferences = try? JSONDecoder().decode(EnsembleMergingPreferences.self, from: data) else { return }
+            guard let preferences = try? JSONDecoder().decode(EnsembleMergingPreferences.self, from: data) else {
+                syncToggles.setFeatureState(.error, for: .merging)
+                return
+            }
             EnsembleLogger.info(
                 "Merging prefs: remote apply remote=\(Self.mergingShape(preferences)) local=\(Self.mergingShape(settings.mergingPreferences)) lastSynced=\(Self.mergingShape(self.lastSyncedMergingPreferences))"
             )

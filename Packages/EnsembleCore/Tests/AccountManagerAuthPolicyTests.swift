@@ -147,6 +147,25 @@ final class AccountManagerAuthPolicyTests: XCTestCase {
         XCTAssertEqual(try keychain.getSynchronizable(KeychainKey.plexAccountsSync), malformed)
     }
 
+    func testLocalAccountChangesPreserveUndiscoveredCloudCredentials() throws {
+        let keychain = TestKeychain()
+        let sameDevice = PlexAccountConfig(id: "local", authToken: "local-token", servers: [])
+        let otherDevice = SyncableAccountCredential(
+            from: PlexAccountConfig(id: "remote", authToken: "remote-token", servers: []))
+        let manager = AccountManager(keychain: keychain)
+        let data = try JSONEncoder().encode([otherDevice])
+        try keychain.saveSynchronizable(String(decoding: data, as: UTF8.self), forKey: KeychainKey.plexAccountsSync)
+        func syncedIDs() throws -> [String] {
+            let json = try XCTUnwrap(keychain.getSynchronizable(KeychainKey.plexAccountsSync))
+            return try JSONDecoder().decode([SyncableAccountCredential].self, from: Data(json.utf8)).map(\.accountId)
+        }
+
+        XCTAssertTrue(manager.addPlexAccount(sameDevice))
+        XCTAssertEqual(try syncedIDs(), ["local", "remote"])
+        manager.removePlexAccount(id: "local")
+        XCTAssertEqual(try syncedIDs(), ["remote"])
+    }
+
     func testFailedLocalSaveDoesNotApplyOrSyncAccountChanges() throws {
         let keychain = TestKeychain()
         let manager = AccountManager(keychain: keychain)

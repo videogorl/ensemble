@@ -367,9 +367,12 @@ public final class AccountManager {
         }
     }
 
-    private func publishLocalAccountChange() {
+    private func publishAccountChange(
+        syncCredentials: Bool = true,
+        excludingRemote: (SyncableAccountCredential) -> Bool = { _ in false }
+    ) {
         libraryChanges?.send(.catalogChanged)
-        _ = pushSyncCredentials()
+        if syncCredentials { _ = pushSyncCredentials(excludingRemote: excludingRemote) }
     }
 
     // MARK: - iCloud Keychain Sync
@@ -378,11 +381,18 @@ public final class AccountManager {
     /// not present locally. DependencyContainer wires this to account discovery.
     public var onNewAccountsFromSync: (([SyncableAccountCredential]) -> Void)?
 
-    private func pushSyncCredentials() -> Bool {
+    private func pushSyncCredentials(
+        excludingRemote: (SyncableAccountCredential) -> Bool = { _ in false }
+    ) -> Bool {
         guard credentialLoadState == .loaded else { return false }
         do {
-            _ = try readSyncedCredentials()
-            let json = String(decoding: try JSONEncoder().encode(canonicalSyncCredentials()), as: UTF8.self)
+            let local = canonicalSyncCredentials()
+            let localIDs = Set(local.map(\.accountId))
+            let undiscovered = (try readSyncedCredentials() ?? []).filter {
+                !localIDs.contains($0.accountId) && !excludingRemote($0)
+            }
+            let credentials = (local + undiscovered).sorted { $0.accountId < $1.accountId }
+            let json = String(decoding: try JSONEncoder().encode(credentials), as: UTF8.self)
             try keychain.saveSynchronizable(json, forKey: KeychainKey.plexAccountsSync)
             return true
         } catch {
@@ -650,9 +660,7 @@ public final class AccountManager {
         guard storeAccounts(plexAccounts.filter { $0.id != resolvedAccount.id } + [resolvedAccount]) else {
             return false
         }
-        if !fromCloudSync {
-            publishLocalAccountChange()
-        }
+        publishAccountChange(syncCredentials: !fromCloudSync)
         return true
     }
 
@@ -671,7 +679,7 @@ public final class AccountManager {
         guard plexAccounts.contains(where: { $0.id == id }),
             storeAccounts(plexAccounts.filter { $0.id != id })
         else { return }
-        publishLocalAccountChange()
+        publishAccountChange(excludingRemote: { $0.accountId == id })
     }
 
     public func updatePlexAccount(_ account: PlexAccountConfig) {
@@ -681,7 +689,7 @@ public final class AccountManager {
         else { return }
         var accounts = plexAccounts
         accounts[index] = resolvedAccount
-        if storeAccounts(accounts) { publishLocalAccountChange() }
+        if storeAccounts(accounts) { publishAccountChange() }
     }
 
     public func removeMusicSource(_ sourceId: MusicSourceIdentifier) {
@@ -745,7 +753,7 @@ public final class AccountManager {
             "AccountManager: library selection changed source=\(sourceId.compositeKey) enabled=\(isEnabled)"
         )
 
-        publishLocalAccountChange()
+        publishAccountChange()
         return true
     }
 
@@ -1203,20 +1211,17 @@ public final class AccountManager {
     @discardableResult
     public func enforceAuthTokenPolicy() -> Bool {
         let now = Date()
-        let validAccounts = plexAccounts.filter { account in
+        let expiredAccounts = plexAccounts.filter { account in
             let metadata = account.authTokenMetadata ?? PlexAuthService.tokenMetadata(from: account.authToken)
-            return !metadata.isExpired(now: now)
+            return metadata.isExpired(now: now)
         }
 
-        if validAccounts.count == plexAccounts.count {
-            return false
-        }
-
-        EnsembleLogger.debug(
-            "🔐 AccountManager: Removed \(plexAccounts.count - validAccounts.count) account(s) with expired auth tokens"
-        )
+        guard !expiredAccounts.isEmpty else { return false }
+        let expiredTokens = Dictionary(uniqueKeysWithValues: expiredAccounts.map { ($0.id, $0.authToken) })
+        let validAccounts = plexAccounts.filter { expiredTokens[$0.id] == nil }
         guard storeAccounts(validAccounts) else { return false }
-        publishLocalAccountChange()
+        EnsembleLogger.debug("🔐 AccountManager: Removed \(expiredAccounts.count) account(s) with expired auth tokens")
+        publishAccountChange(excludingRemote: { expiredTokens[$0.accountId] == $0.authToken })
         return true
     }
 
@@ -1432,7 +1437,6 @@ public final class AccountManager {
 
     private func canonicalSyncCredentials() -> [SyncableAccountCredential] {
         plexAccounts
-            .sorted { $0.id < $1.id }
             .map { account in
                 SyncableAccountCredential(
                     accountId: account.id,
