@@ -139,7 +139,7 @@ public struct StatsView: View {
                     if !topSongs.isEmpty { songsSection }
                     if !topAlbums.isEmpty { albumsSection }
                     if let replay, replay.belongs(to: snapshot) { AppleMusicReplayShelf(replay: replay, nowPlayingVM: nowPlayingVM) }
-                    InsightsTeaser(viewModel: viewModel, nowPlayingVM: nowPlayingVM)
+                    InsightsTeaser(viewModel: viewModel)
                 }
             }
             .padding(.top)

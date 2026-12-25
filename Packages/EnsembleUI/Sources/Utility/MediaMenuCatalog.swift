@@ -14,7 +14,6 @@ import AppKit
 /// consistent while parent views add only their local extensions.
 enum MediaMenuContext: Equatable {
     case library
-    case detail
     case search
     case pinned
     case sidebar
@@ -23,22 +22,21 @@ enum MediaMenuContext: Equatable {
     case playlistTrack(canRemove: Bool)
     case queue(canRemove: Bool)
     case history
-    case stageFlow
 
     var allowsTrackEditing: Bool {
         switch self {
-        case .library, .detail, .playlistTrack:
+        case .library, .playlistTrack:
             return true
-        case .search, .pinned, .sidebar, .miniPlayer, .nowPlayingControls, .queue, .history, .stageFlow:
+        case .search, .pinned, .sidebar, .miniPlayer, .nowPlayingControls, .queue, .history:
             return false
         }
     }
 
     var allowsPlaylistManagement: Bool {
         switch self {
-        case .library, .detail, .pinned, .sidebar:
+        case .library, .pinned, .sidebar:
             return true
-        case .search, .miniPlayer, .nowPlayingControls, .playlistTrack, .queue, .history, .stageFlow:
+        case .search, .miniPlayer, .nowPlayingControls, .playlistTrack, .queue, .history:
             return false
         }
     }
@@ -47,7 +45,7 @@ enum MediaMenuContext: Equatable {
         switch self {
         case .nowPlayingControls, .queue, .history:
             return false
-        case .library, .detail, .search, .pinned, .sidebar, .miniPlayer, .playlistTrack, .stageFlow:
+        case .library, .search, .pinned, .sidebar, .miniPlayer, .playlistTrack:
             return true
         }
     }
@@ -779,7 +777,7 @@ extension MediaMenuActionDescriptor {
         case .rename: return .rename
         case .editPlaylist: return .editPlaylist
         case .download: return .download(isDownloaded: state.isDownloaded)
-        case .favorite: return .favorite(isFavorited: state.isFavorited, usesFilledIcon: false)
+        case .favorite: return .favorite(isFavorited: state.isFavorited)
         case .pin: return .pin(isPinned: state.isPinned)
         case .unpinAll: return .unpinAll
         case .toggleHidden:

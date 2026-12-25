@@ -20,7 +20,6 @@ public struct MiniPlayer: View {
     @State private var verticalOffset: CGFloat = 0
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
 
-    private let isFloating: Bool
     private let showsWaveform: Bool
     private let waveformColor: Color
     private let horizontalPadding: CGFloat
@@ -29,22 +28,16 @@ public struct MiniPlayer: View {
 
     public init(
         viewModel: NowPlayingViewModel,
-        isFloating: Bool = false,
         showsWaveform: Bool = false,
         waveformColor: Color = .primary,
-        horizontalPadding: CGFloat? = nil,
+        horizontalPadding: CGFloat,
         surfaceStyle: SurfaceStyle = .automatic,
         onTap: @escaping () -> Void
     ) {
         self.viewModel = viewModel
-        self.isFloating = isFloating
         self.showsWaveform = showsWaveform
         self.waveformColor = waveformColor
-        self.horizontalPadding = horizontalPadding ?? (
-            isFloating
-                ? EnsembleScaffold.MiniPlayer.floatingHorizontalPadding
-                : EnsembleScaffold.MiniPlayer.inlineHorizontalPadding
-        )
+        self.horizontalPadding = horizontalPadding
         self.surfaceStyle = surfaceStyle
         self.onTap = onTap
     }
@@ -81,7 +74,7 @@ public struct MiniPlayer: View {
             )
         )
         .padding(.horizontal, horizontalPadding)
-        .padding(.bottom, isFloating ? 0 : EnsembleScaffold.MiniPlayer.inlineBottomPadding)
+            .padding(.bottom, 0)
         .offset(y: verticalOffset)
         .contextMenu {
             // Context menu closures are evaluated lazily on long press,

@@ -631,8 +631,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                             albumMenuActions.onToggleFavorite()
                         } label: {
                             MediaActionLabel(kind: .favorite(
-                                isFavorited: albumMenuActions.isFavorite,
-                                usesFilledIcon: false
+                                    isFavorited: albumMenuActions.isFavorite
                             ))
                         }
                         .disabled(!albumMenuActions.favoriteAvailability.isAvailable)
@@ -805,8 +804,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                         playlistMenuActions.onToggleFavorite()
                     } label: {
                         MediaActionLabel(kind: .favorite(
-                            isFavorited: playlistMenuActions.isFavorite,
-                            usesFilledIcon: false
+                                isFavorited: playlistMenuActions.isFavorite
                         ))
                     }
                     .disabled(!playlistMenuActions.favoriteAvailability.isAvailable)
@@ -949,7 +947,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 Button {
                     rating.tap(.favorite)
                 } label: {
-                    MediaActionLabel(kind: .favorite(isFavorited: rating.selection == .favorite, usesFilledIcon: false))
+                    MediaActionLabel(kind: .favorite(isFavorited: rating.selection == .favorite))
                 }
                 .accessibilityIdentifier("cloudPlaylist.detail.menu.favorite")
             }

@@ -256,8 +256,7 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
                 if let loaded = await loadUsableSlide(
                     item: candidate,
                     reference: reference,
-                    name: name,
-                    requireMinimumSize: true
+                    name: name
                 ) {
                     guard !Task.isCancelled,
                         viewModel.artistBackdropReference == reference,
@@ -281,11 +280,10 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
     private func loadUsableSlide(
         item: NowPlayingViewModel.ArtistBackdropItem,
         reference: NowPlayingViewModel.ArtistBackdropReference,
-        name: String,
-        requireMinimumSize: Bool
+        name: String
     ) async -> NowPlayingArtistPhoto? {
         guard let image = await viewModel.image(for: item), !Task.isCancelled else { return nil }
-        if requireMinimumSize && !ArtistPhotoFocus.isUsablePhoto(image) { return nil }
+        if !ArtistPhotoFocus.isUsablePhoto(image) { return nil }
         let analysis = await ArtistPhotoFocus.resolveAnalysis(image, key: item.cacheKey)
         guard !Task.isCancelled else { return nil }
         if let fingerprint = analysis.fingerprint {

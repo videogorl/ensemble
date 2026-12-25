@@ -42,7 +42,6 @@ struct TitleOffsetPreferenceKey: PreferenceKey {
 /// Modifier that shows a toolbar title when the inline title scrolls out of view.
 struct CollapsingToolbarTitleModifier: ViewModifier {
     let title: String
-    let threshold: CGFloat  // maxY value below which toolbar title appears
     @Binding var showToolbarTitle: Bool
 
     var isEnabled: Bool = true
@@ -52,7 +51,7 @@ struct CollapsingToolbarTitleModifier: ViewModifier {
             if isEnabled {
                 content
                     .onPreferenceChange(TitleOffsetPreferenceKey.self) { maxY in
-                        let shouldShow = maxY < threshold
+                        let shouldShow = maxY < 0
                         if shouldShow != showToolbarTitle {
                             withAnimation(.easeInOut(duration: 0.2)) {
                                 showToolbarTitle = shouldShow
@@ -168,13 +167,11 @@ extension View {
     /// Adds a collapsing toolbar title that appears when the inline title scrolls out of view.
     func collapsingToolbarTitle(
         _ title: String,
-        threshold: CGFloat = 0,
         showToolbarTitle: Binding<Bool>,
         isEnabled: Bool = true
     ) -> some View {
         self.modifier(CollapsingToolbarTitleModifier(
             title: title,
-            threshold: threshold,
                 showToolbarTitle: showToolbarTitle,
                 isEnabled: isEnabled
         ))

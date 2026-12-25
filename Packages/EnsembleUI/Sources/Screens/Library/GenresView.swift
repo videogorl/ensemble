@@ -9,7 +9,6 @@ public struct GenresView: View {
     }
 
     let libraryVM: LibraryViewModel
-    let nowPlayingVM: NowPlayingViewModel
     private let presentationMode: PresentationMode
     private let externalSelectedGenre: Binding<DisplayGenre?>?
     private let genreSnapshotCache: BrowseSnapshotCache<GenreBrowseSnapshot>
@@ -17,12 +16,10 @@ public struct GenresView: View {
 
     public init(
         libraryVM: LibraryViewModel,
-        nowPlayingVM: NowPlayingViewModel,
         presentationMode: PresentationMode = .compactRoot,
         selectedGenre: Binding<DisplayGenre?>? = nil
     ) {
         self.libraryVM = libraryVM
-        self.nowPlayingVM = nowPlayingVM
         self.genreSnapshotCache = libraryVM.genreBrowse
         self.presentationMode = presentationMode
         self.externalSelectedGenre = selectedGenre

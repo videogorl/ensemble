@@ -16,7 +16,6 @@ struct RootMiniPlayerOverlay: View {
         if miniPlayerWidth > 0 {
             MiniPlayer(
                 viewModel: nowPlayingVM,
-                isFloating: true,
                 showsWaveform: usesExpandedLayout,
                 waveformColor: .accentColor,
                 horizontalPadding: usesExpandedLayout ? 20 : 8,

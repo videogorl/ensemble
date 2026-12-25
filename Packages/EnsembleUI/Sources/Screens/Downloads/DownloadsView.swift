@@ -217,7 +217,7 @@ public struct DownloadsView: View {
                 .labelsHidden()
                 .accessibilityLabel(libraryDownloadToggleLabel(for: library))
                 .accessibilityValue(libraryDownloadToggleValue(for: library))
-                .accessibilityHint(libraryDownloadToggleHint(for: library))
+                .accessibilityHint(String("Enables or removes offline downloads for this library."))
                 .disabled(viewModel.libraryTogglesInProgress.contains(library.sourceCompositeKey))
             }
         }
@@ -324,7 +324,7 @@ public struct DownloadsView: View {
                 .labelsHidden()
                 .accessibilityLabel(libraryDownloadToggleLabel(for: library))
                 .accessibilityValue(libraryDownloadToggleValue(for: library))
-                .accessibilityHint(libraryDownloadToggleHint(for: library))
+                .accessibilityHint(String("Enables or removes offline downloads for this library."))
                 .disabled(viewModel.libraryTogglesInProgress.contains(library.sourceCompositeKey))
 
                 // Manual chevron since the hidden NavigationLink won't render one
@@ -438,10 +438,6 @@ public struct DownloadsView: View {
 
     private func libraryDownloadToggleValue(for library: LibraryDownloadSummary) -> String {
         viewModel.isLibraryEnabled(sourceCompositeKey: library.sourceCompositeKey) ? "On" : "Off"
-    }
-
-    private func libraryDownloadToggleHint(for library: LibraryDownloadSummary) -> String {
-        "Enables or removes offline downloads for this library."
     }
 
     // MARK: - Target Rows

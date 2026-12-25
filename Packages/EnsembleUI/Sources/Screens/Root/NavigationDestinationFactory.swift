@@ -195,7 +195,7 @@ struct NavigationDestinationFactory {
         case .ranking(let kind):
             StatsRankingView(kind: StatsRankingKind(kind), viewModel: viewModel, nowPlayingVM: nowPlayingVM)
         case .insights:
-            InsightsView(viewModel: viewModel, nowPlayingVM: nowPlayingVM)
+            InsightsView(viewModel: viewModel)
         case .insight(let kind):
             InsightDetailView(kind: kind, viewModel: viewModel, nowPlayingVM: nowPlayingVM)
         case .appleMusicReplay(let replay):
@@ -283,7 +283,7 @@ private struct NavigationTabContentView: View {
         case .albums:
             AlbumsView(libraryVM: viewModels.library, nowPlayingVM: nowPlayingVM)
         case .genres:
-            GenresView(libraryVM: viewModels.library, nowPlayingVM: nowPlayingVM)
+            GenresView(libraryVM: viewModels.library)
         case .playlists:
             PlaylistsView(nowPlayingVM: nowPlayingVM, viewModel: viewModels.playlists)
         case .favorites:

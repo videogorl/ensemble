@@ -23,7 +23,6 @@ extension StatsIdentifiers {
 /// Every insight card for the range and source chosen on Stats, arranged by the user's layout.
 struct InsightsView: View {
     let viewModel: StatsViewModel
-    let nowPlayingVM: NowPlayingViewModel
     @Environment(DependencyContainer.self) private var deps
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
     @State private var isEditing = false
@@ -97,7 +96,6 @@ struct InsightsView: View {
 /// The two-card preview at the bottom of Stats.
 struct InsightsTeaser: View {
     let viewModel: StatsViewModel
-    let nowPlayingVM: NowPlayingViewModel
     @Environment(DependencyContainer.self) private var deps
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
     @State private var orbitArtwork: OrbitArtwork?

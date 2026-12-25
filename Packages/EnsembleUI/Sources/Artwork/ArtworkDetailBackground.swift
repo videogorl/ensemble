@@ -55,8 +55,6 @@ struct ArtworkDetailBackground: View {
         self.lightLegibilityOpacity = lightLegibilityOpacity
         self.usesNavigationContinuity = usesNavigationContinuity
         self.continuityIdentity = continuityIdentity
-        self._continuityImage = State(initialValue: nil)
-        self._continuityBlurredImage = State(initialValue: nil)
     }
 
     var body: some View {
