@@ -117,10 +117,8 @@ public enum CloudPlaylistAccountEvent: Equatable, Sendable {
 
 public struct CloudPlaylistFetchSummary: Equatable, Sendable {
     public var databasePages = 0
-    public var zonesListed = 0
     public var zonesRead = 0
     public var recordsRead = 0
-    public var deletionsRead = 0
     public var stuckZones = 0
 }
 
@@ -433,7 +431,8 @@ public actor CloudPlaylistStore {
                 default: break
                 }
                 try requireCurrent(ticket.generation)
-                EnsembleCloudLogger.error("Shared playlists: \(database) pass failed: \(Self.describe(error))")
+                EnsembleCloudLogger.error(
+                    "Shared playlists: \(database) pass failed: \(CloudKitSupport.describe(error))")
                 failure = failure ?? error
             }
         }
@@ -473,7 +472,8 @@ public actor CloudPlaylistStore {
                 }
                 index.invalidate(id)
                 summary.stuckZones += 1
-                EnsembleCloudLogger.error("Shared playlists: zone work failed; will retry: \(Self.describe(error))")
+                EnsembleCloudLogger.error(
+                    "Shared playlists: zone work failed; will retry: \(CloudKitSupport.describe(error))")
             }
             try writeIndex(index, folder: folder, database: database, ticket: ticket)
         }
@@ -484,7 +484,8 @@ public actor CloudPlaylistStore {
                 try writeIndex(index, folder: folder, database: database, ticket: ticket)
             } catch {
                 try requireCurrent(ticket.generation)
-                EnsembleCloudLogger.error("Shared playlists: push subscription not saved; will retry: \(Self.describe(error))")
+                EnsembleCloudLogger.error(
+                    "Shared playlists: push subscription not saved; will retry: \(CloudKitSupport.describe(error))")
             }
         }
     }
@@ -523,7 +524,6 @@ public actor CloudPlaylistStore {
         // A complete inventory and explicit deletions can unlink cached files. Another account may
         // reach the same shared zone, so shared data is committed only after a live check.
         if database == .shared || start == nil || listing.work.values.contains(.delete) { _ = try await confirmAccount(ticket) }
-        summary.zonesListed += listing.work.count
         index.work.merge(listing.work) { _, latest in latest }
         // Remember deletions in memory first: they hide the playlist even if the index write below fails.
         for (key, work) in listing.work where work == .delete {
@@ -568,7 +568,6 @@ public actor CloudPlaylistStore {
                     deleted.insert(recordID)
                     file.apply(nil, name: recordID.recordName)
                 }
-                summary.deletionsRead += page.deleted.lazy.filter { CloudPlaylistRecord.isPlaylistRecordName($0.recordName) }.count
             }
             // Unlike a failed root or song read, a failed share read leaves playlist data usable.
             let playlistErrors = errors.filter {
@@ -745,7 +744,8 @@ public actor CloudPlaylistStore {
                     file.coverRemovedSinceShare = nil
                 } catch {
                     EnsembleCloudLogger.error(
-                        "Shared playlists: share photo not cleared; the next Share clears it: \(Self.describe(error))")
+                        "Shared playlists: share photo not cleared; the next Share clears it: \(CloudKitSupport.describe(error))"
+                    )
                 }
             }
             store.cacheEdit(file, folder: folder, ticket: ticket)
@@ -1267,7 +1267,8 @@ public actor CloudPlaylistStore {
             } catch {
                 try store.requireCurrent(generation)
                 if !acceptedNow, verificationFailure != nil { throw error }
-                EnsembleCloudLogger.error("Shared playlists: first read after joining failed; will retry: \(Self.describe(error))")
+                EnsembleCloudLogger.error(
+                    "Shared playlists: first read after joining failed; will retry: \(CloudKitSupport.describe(error))")
             }
             _ = try await store.confirmAccount(ticket)
             let index = store.loadIndex(folder, .shared)
@@ -1499,7 +1500,7 @@ public actor CloudPlaylistStore {
             == (item.addedAt.timeIntervalSince1970 * 1000).rounded()
     }
 
-    private static func setFields(_ fields: [String: any Sendable], on record: CKRecord) {
+    static func setFields(_ fields: [String: any Sendable], on record: CKRecord) {
         for (key, value) in fields {
             switch value {
             case let value as String: record[key] = value
@@ -1511,10 +1512,6 @@ public actor CloudPlaylistStore {
         }
     }
 
-    private static func describe(_ error: Error) -> String {
-        if let error = error as? CKError { return "CKError \(error.code.rawValue)" }
-        return "error \((error as NSError).code)"
-    }
 }
 
 /// One database's requests. Tokens are opaque to the store and to tests.

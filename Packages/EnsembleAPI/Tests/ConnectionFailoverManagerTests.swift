@@ -95,28 +95,6 @@ final class ConnectionFailoverManagerTests: XCTestCase {
         }
     }
 
-    private actor HostStatusNetwork {
-        private let statusCodesByHost: [String: Int]
-
-        init(statusCodesByHost: [String: Int]) {
-            self.statusCodesByHost = statusCodesByHost
-        }
-
-        func perform(_ request: URLRequest) throws -> (Data, URLResponse) {
-            guard let url = request.url, let host = url.host else {
-                throw URLError(.badURL)
-            }
-            let statusCode = statusCodesByHost[host, default: 500]
-            let response = HTTPURLResponse(
-                url: url,
-                statusCode: statusCode,
-                httpVersion: nil,
-                headerFields: nil
-            )!
-            return (Data(), response)
-        }
-    }
-
     private actor NetworkFailureCooldownNetwork {
         enum Mode {
             case remoteSucceeds
@@ -277,7 +255,7 @@ final class ConnectionFailoverManagerTests: XCTestCase {
     }
 
     func testPolicyOrderingPrefersLocalSecureOverRemoteSecure() async throws {
-        let network = HostStatusNetwork(
+        let network = DelayedHostNetwork(
             statusCodesByHost: [
                 "local.example": 200,
                 "remote.example": 200
@@ -301,7 +279,7 @@ final class ConnectionFailoverManagerTests: XCTestCase {
     }
 
     func testRelayEndpointUsedOnlyWhenNonRelayFail() async throws {
-        let network = HostStatusNetwork(
+        let network = DelayedHostNetwork(
             statusCodesByHost: [
                 "remote.example": 500,
                 "relay.example": 200

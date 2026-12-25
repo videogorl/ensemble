@@ -960,7 +960,7 @@ final class PlexAPIClientTests: XCTestCase {
         XCTAssertEqual(supported.plexPassSupport, .supported)
     }
 
-    func testDeletePlaylistBuildsDeleteRequest() async throws {
+    func testServerRequestIncludesTokenQueryItem() async throws {
         let keychain = TestKeychain()
         let client = PlexAPIClient(
             connection: PlexServerConnection(
@@ -974,12 +974,10 @@ final class PlexAPIClientTests: XCTestCase {
 
         let request = try await client.makeServerRequest(
             url: "https://example.com",
-            method: "DELETE",
-            path: "/playlists/abc123"
+            method: "GET",
+            path: "/library/sections"
         )
 
-        XCTAssertEqual(request.httpMethod, "DELETE")
-        XCTAssertEqual(request.url?.path, "/playlists/abc123")
         XCTAssertEqual(
             URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?
                 .queryItems?

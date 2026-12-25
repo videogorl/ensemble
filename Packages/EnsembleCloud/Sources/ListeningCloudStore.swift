@@ -1,6 +1,5 @@
 import CloudKit
 import CryptoKit
-import EnsembleSupport
 import Foundation
 
 /// The `EnsembleListening` zone of the private database, hosted on the settings store's engine
@@ -36,7 +35,6 @@ public actor ListeningCloudStore: CloudZoneHandler {
     private static let markerRecordID = CKRecord.ID(recordName: ListeningCloudRecord.markerName, zoneID: zoneID)
 
     nonisolated var zoneID: CKRecordZone.ID { Self.zoneID }
-    public nonisolated let isEnabled: Bool
     private let deviceID: String
     private let host: SettingsCloudStore
     private let snapshotURL: URL
@@ -69,7 +67,6 @@ public actor ListeningCloudStore: CloudZoneHandler {
     ) {
         self.deviceID = deviceID
         self.host = host
-        isEnabled = host.isEnabled
         snapshotURL = directory.appendingPathComponent("listening-cloud.json")
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         if let data = try? Data(contentsOf: snapshotURL),
@@ -423,21 +420,16 @@ public actor ListeningCloudStore: CloudZoneHandler {
             // A change of account, a Clear or a newer edit while the payload was built makes it stale:
             // the day stays queued and is built again.
             guard verified, state.pendingSaves[name] == version else { continue }
-            let current = version
             // A day with no rows empties a record the server holds; with none held there is nothing to send.
             guard let body = payload ?? (state.systemFields[name] != nil ? emptyPayload : nil) else {
-                if current == version {
-                    state.pendingSaves[name] = nil
-                    engine.state.remove(pendingRecordZoneChanges: [change])
-                }
+                state.pendingSaves[name] = nil
+                engine.state.remove(pendingRecordZoneChanges: [change])
                 continue
             }
             guard body.count <= ListeningCloudRecord.maximumPayloadBytes else {
                 EnsembleCloudLogger.error("Listening cloud: a day record is too large to upload")
-                if current == version {
-                    state.pendingSaves[name] = nil
-                    engine.state.remove(pendingRecordZoneChanges: [change])
-                }
+                state.pendingSaves[name] = nil
+                engine.state.remove(pendingRecordZoneChanges: [change])
                 continue
             }
             let record = state.systemFields[name].flatMap(CloudKitSupport.record(fromSystemFields:))
