@@ -1264,8 +1264,6 @@ extension PlaybackService {
     }
 
     public func enableRadio(tracks: [Track], context: PlaybackStartContext) async {
-        EnsembleLogger.debug("🎙️ PlaybackService.enableRadio() called")
-        EnsembleLogger.debug("  - Input tracks: \(tracks.count)")
 
         guard !tracks.isEmpty else {
             EnsembleLogger.debug("❌ No tracks to queue for radio")
@@ -1275,10 +1273,8 @@ extension PlaybackService {
         endScanning()
         if context.request == nil { beginPlaybackRequest() }
 
-        EnsembleLogger.debug("🔄 Creating and shuffling queue...")
         var items = makeQueueItems(tracks: tracks, source: .continuePlaying)
         shuffle(&items)
-        EnsembleLogger.debug("✅ Queue shuffled")
 
         queue = items
         originalQueue = items
@@ -1294,17 +1290,14 @@ extension PlaybackService {
         await MainActor.run { evictPlayerItemsNotIn(newTrackIds) }
 
         // Enable radio mode for continuous playback
-        EnsembleLogger.debug("🔄 Enabling radio mode (autoplay with sonically similar)")
         isAutoplayEnabled = true
         radioMode = .trackRadio // Will use sonically similar tracks
         UserDefaults.standard.set(true, forKey: PlaybackPreferenceKey.autoplayEnabled)
 
-        EnsembleLogger.debug("🔄 Starting playback...")
         await playCurrentQueueItem(caller: "beginRadio")
         savePlaybackState()
 
         // Populate autoplay queue with sonically similar tracks
-        EnsembleLogger.debug("🔄 Refreshing autoplay queue for continuous playback...")
         await refreshAutoplayQueue()
 
         EnsembleLogger.debug("✅ Radio enabled: \(tracks.count) tracks shuffled, autoplay starting")

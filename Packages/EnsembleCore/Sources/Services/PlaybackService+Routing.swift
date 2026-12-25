@@ -556,24 +556,10 @@ extension PlaybackService {
             await rebuildUpcomingQueueForNetworkTransition()
         }
 
-        if decision.shouldHandleReconnect {
-            EnsembleLogger.debug("✅ Network reconnected")
-
-            if case .failed = playbackState {
-                EnsembleLogger.debug("ℹ️ Skipping reconnect retry — audio engine is already playing from local files")
-                return
-            } else if playbackState == .buffering {
-                EnsembleLogger.debug("🔄 Network back - attempting to resume buffering")
-                audioEngine?.adoptPlaybackGeneration(sessionGeneration)
-                try? audioEngine?.resume()
-            }
-        } else if decision.shouldHandleDisconnect {
-            EnsembleLogger.debug("⚠️ Network disconnected during playback")
-            if currentTrack != nil,
-               playbackState == .playing || playbackState == .buffering
-            {
-                EnsembleLogger.debug("ℹ️ No failure transition needed — audio engine continues from local files")
-            }
+        if decision.shouldHandleReconnect, playbackState == .buffering {
+            EnsembleLogger.debug("🔄 Network back - attempting to resume buffering")
+            audioEngine?.adoptPlaybackGeneration(sessionGeneration)
+            try? audioEngine?.resume()
         }
     }
 

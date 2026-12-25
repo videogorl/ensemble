@@ -210,9 +210,8 @@ final class AudioPlaybackEngineStreamingTests: XCTestCase {
 
         let engine = AudioPlaybackEngine()
         let failed = expectation(description: "streaming failure reached engine")
-        engine.onError = { error, trackId, generation in
+        engine.onError = { error, generation in
             XCTAssertEqual((error as NSError).code, NSURLErrorNetworkConnectionLost)
-            XCTAssertNil(trackId)
             XCTAssertEqual(generation, 0)
             failed.fulfill()
         }

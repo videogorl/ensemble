@@ -262,13 +262,11 @@ public final class AudioPlaybackEngine {
     /// Fires as streaming decode advances far enough to draw loaded waveform regions.
     var onBufferedProgress: ((_ trackId: String, _ playbackGeneration: UInt64, _ progress: Double) -> Void)?
     /// Fires after a full offset-zero stream reaches clean EOF and all encoded bytes were decoded.
-    var onStreamingFileComplete: ((URL, PlaybackArtifactKey, TimeInterval?, UInt64) -> Void)?
+    var onStreamingFileComplete: ((URL, PlaybackArtifactKey) -> Void)?
     /// A pipeline the engine made itself (not a prefetched one), before it starts.
     var onStreamingPipelineCreated: ((StreamingAudioPipeline, PlaybackSourceMetadata) -> Void)?
     /// Fires on unrecoverable engine errors (route change failure, etc.)
-    /// Parameters: (error, trackId or nil). When trackId is non-nil, the error
-    /// originated from a gapless-scheduled track (not the currently playing one).
-    var onError: ((Error, String?, UInt64) -> Void)?
+    var onError: ((Error, UInt64) -> Void)?
 
 
     // MARK: - Setup
@@ -557,11 +555,9 @@ public final class AudioPlaybackEngine {
             updateDurablePlaybackPosition(renderClockPosition, publish: false)
         }
         let observedPosition = durablePlaybackPosition
-        let fallbackPosition = durablePlaybackPosition
         let position = Self.resolvedPreparedRouteRecoveryPosition(
             renderClockPosition: renderClockPosition,
             observedPosition: observedPosition,
-            fallbackPosition: fallbackPosition,
             duration: fileDuration
         )
         pendingRouteRecovery = RouteRecoverySnapshot(
@@ -575,7 +571,6 @@ public final class AudioPlaybackEngine {
             "[AudioEngine] Prepared route recovery snapshot at \(position)s"
             + " render=\(renderClockDescription)"
             + " observed=\(observedPosition)s"
-            + " fallback=\(fallbackPosition)s"
         )
     }
 
@@ -631,7 +626,7 @@ public final class AudioPlaybackEngine {
                 )
             } catch {
                 EnsembleLogger.error("[AudioEngine] Streaming route recovery failed: \(error.localizedDescription)")
-                onError?(error, nil, playbackRequestGeneration)
+                onError?(error, playbackRequestGeneration)
             }
             return
         }
@@ -685,7 +680,7 @@ public final class AudioPlaybackEngine {
             )
         } catch {
             EnsembleLogger.error("[AudioEngine] Route change recovery failed: \(error.localizedDescription)")
-            onError?(error, nil, playbackRequestGeneration)
+            onError?(error, playbackRequestGeneration)
         }
     }
 
@@ -733,17 +728,9 @@ public final class AudioPlaybackEngine {
         // neural-network effect; if AVAudioEngine must split a large hardware buffer
         // into several smaller AU render calls, deadline misses become much more
         // likely on device.
-        #if os(macOS)
         effect.auAudioUnit.maximumFramesToRender = Self.instrumentalIsolationMaxFramesToRender
-        #else
-        effect.auAudioUnit.maximumFramesToRender = Self.instrumentalIsolationMaxFramesToRender
-        #endif
 
         isolationNodeCreated = true
-
-        #if DEBUG
-        dumpAUParameters(au: effect.audioUnit, label: "after attach + model load")
-        #endif
     }
 
     /// Set the stream format on the AU before initialization.
@@ -998,9 +985,8 @@ public final class AudioPlaybackEngine {
     /// network doesn't run at all — just setting wetDryMix=0 still invokes the render callback.
     ///
     /// Uses the C API because AUSoundIsolation hides parameters from the AUParameterTree.
-    private func applyIsolationParameters(to effect: AVAudioUnitEffect? = nil) {
-        let target = effect ?? isolationEffect
-        guard let target else { return }
+    private func applyIsolationParameters() {
+        guard let target = isolationEffect else { return }
         let au = target.audioUnit
 
         // Bypass the AU entirely when isolation is off. This skips the neural network
@@ -1040,41 +1026,6 @@ public final class AudioPlaybackEngine {
         AudioUnitGetParameter(au, 0, kAudioUnitScope_Global, 0, &wetDry)
         AudioUnitGetParameter(au, 1, kAudioUnitScope_Global, 0, &isolate)
         EnsembleLogger.debug("[AudioEngine] Isolation params: wetDry=\(wetDry), soundToIsolate=\(isolate), active=\(isIsolationActive), bypass=\(bypass), modelLoaded=\(musicModelLoaded)")
-    }
-
-    /// Dump all parameters exposed by the AU via both the C API and the AUParameterTree.
-    private func dumpAUParameters(au: AudioUnit, label: String) {
-        EnsembleLogger.debug("[AudioEngine] === Parameter dump (\(label)) ===")
-
-        // Try C API: probe known parameter addresses
-        let knownAddresses: [AudioUnitParameterID] = [0, 1, 2, 3, 0x17626, 0x17627]
-        for addr in knownAddresses {
-            var value: AudioUnitParameterValue = -999
-            let status = AudioUnitGetParameter(au, addr, kAudioUnitScope_Global, 0, &value)
-            if status == noErr {
-                EnsembleLogger.debug("[AudioEngine]   C-API param addr=\(addr) (0x\(String(addr, radix: 16))): value=\(value)")
-            }
-        }
-
-        // Try AUParameterTree (may be empty for this AU)
-        #if os(macOS)
-        if let avUnit = isolationEffect, let tree = avUnit.auAudioUnit.parameterTree {
-            for param in tree.allParameters {
-                EnsembleLogger.debug("[AudioEngine]   Tree param: address=\(param.address), name='\(param.displayName)', min=\(param.minValue), max=\(param.maxValue), value=\(param.value)")
-            }
-        } else {
-            EnsembleLogger.debug("[AudioEngine]   No AUParameterTree available")
-        }
-        #else
-        if let avUnit = isolationEffect, let tree = avUnit.auAudioUnit.parameterTree {
-            for param in tree.allParameters {
-                EnsembleLogger.debug("[AudioEngine]   Tree param: address=\(param.address), name='\(param.displayName)', min=\(param.minValue), max=\(param.maxValue), value=\(param.value)")
-            }
-        } else {
-            EnsembleLogger.debug("[AudioEngine]   No AUParameterTree available")
-        }
-        #endif
-        EnsembleLogger.debug("[AudioEngine] === End parameter dump ===")
     }
 
     // MARK: - File Loading
@@ -1239,12 +1190,7 @@ public final class AudioPlaybackEngine {
             onStreamingPipelineCreated?(pipeline, metadata)
             if let artifactKey = metadata.artifactKey, artifactKey.isCompleteTrack {
                 pipeline.onDownloadComplete = { [weak self] fileURL in
-                    self?.onStreamingFileComplete?(
-                        fileURL,
-                        artifactKey,
-                        metadata.duration,
-                        playbackGeneration
-                    )
+                    self?.onStreamingFileComplete?(fileURL, artifactKey)
                 }
             }
         }
@@ -1389,7 +1335,7 @@ public final class AudioPlaybackEngine {
                                 + " message=\(error.localizedDescription)"
                                 + " \(pipeline.diagnostics().summary)"
                         )
-                        self.onError?(error, nil, playbackGeneration)
+                        self.onError?(error, playbackGeneration)
                     }
                 } else {
                     resumeOnce(.failure(error))
@@ -1878,7 +1824,7 @@ public final class AudioPlaybackEngine {
                 } catch {
                     wasPlaying = false
                     stopTimeUpdates()
-                    onError?(error, nil, playbackRequestGeneration)
+                    onError?(error, playbackRequestGeneration)
                     return
                 }
                 applyIsolationParameters()
@@ -2264,7 +2210,7 @@ public final class AudioPlaybackEngine {
                 try seekInCurrentFile(to: position)
             } catch {
                 endScanning()
-                onError?(error, currentTrackId, playbackRequestGeneration)
+                onError?(error, playbackRequestGeneration)
             }
         }
     }
@@ -2280,11 +2226,7 @@ public final class AudioPlaybackEngine {
             return updateDurablePlaybackPosition(scanPosition, publish: false)
         }
         guard let renderClockPosition = currentRenderClockPosition() else {
-            return Self.resolvedCurrentPlaybackPosition(
-                renderClockPosition: nil,
-                durablePlaybackPosition: durablePlaybackPosition,
-                duration: fileDuration
-            )
+            return Self.clampedPlaybackPosition(durablePlaybackPosition, duration: fileDuration)
         }
         return updateDurablePlaybackPosition(renderClockPosition, publish: false)
     }
@@ -2383,7 +2325,7 @@ public final class AudioPlaybackEngine {
             if !reportedStreamingStall, now - (streamingRebufferStartedAt ?? now) >= Self.maximumRebufferSeconds {
                 reportedStreamingStall = true
                 EnsembleLogger.error("[StreamingPipeline] Rebuffering timed out \(pipeline.diagnostics().summary)")
-                onError?(AudioPlaybackEngineError.streamingUnderrun, nil, playbackRequestGeneration)
+                onError?(AudioPlaybackEngineError.streamingUnderrun, playbackRequestGeneration)
             }
         } else if streamingRebufferStartedAt != nil {
             streamingRebufferStartedAt = nil
@@ -2454,18 +2396,6 @@ public final class AudioPlaybackEngine {
         return position
     }
 
-    static func resolvedCurrentPlaybackPosition(
-        renderClockPosition: TimeInterval?,
-        durablePlaybackPosition: TimeInterval,
-        duration: TimeInterval
-    ) -> TimeInterval {
-        if let renderClockPosition {
-            return clampedPlaybackPosition(renderClockPosition, duration: duration)
-        }
-
-        return clampedPlaybackPosition(durablePlaybackPosition, duration: duration)
-    }
-
     static func resolvedRouteRecoveryPosition(
         livePosition: TimeInterval,
         observedPosition: TimeInterval,
@@ -2509,7 +2439,6 @@ public final class AudioPlaybackEngine {
     static func resolvedPreparedRouteRecoveryPosition(
         renderClockPosition: TimeInterval?,
         observedPosition: TimeInterval,
-        fallbackPosition: TimeInterval,
         duration: TimeInterval
     ) -> TimeInterval {
         if let renderClockPosition {
@@ -2520,13 +2449,7 @@ public final class AudioPlaybackEngine {
             )
         }
 
-        let upperBound = duration > 0 ? duration : max(observedPosition, fallbackPosition)
-        let clampedObserved = min(max(observedPosition, 0), upperBound)
-        if clampedObserved > 0.25 {
-            return clampedObserved
-        }
-
-        return min(max(fallbackPosition, 0), upperBound)
+        return clampedPlaybackPosition(observedPosition, duration: duration)
     }
 
     /// The wall-clock playhead tracks the render clock within a fraction of a
@@ -2647,7 +2570,7 @@ public final class AudioPlaybackEngine {
         if let earlyEnd {
             // The audio played out to where it really ends; that end is a failure, not a finish.
             EnsembleLogger.debug("[AudioEngine] Streaming source ended early -- \(earlyEnd.localizedDescription)")
-            onError?(earlyEnd, nil, playbackRequestGeneration)
+            onError?(earlyEnd, playbackRequestGeneration)
             return
         }
         wasPlaying = false

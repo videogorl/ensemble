@@ -883,7 +883,7 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
             self.streamingBufferLow = low
             self.updateNetworkWorkPressure()
         }
-        engine.onStreamingFileComplete = { [weak self] fileURL, key, _, _ in
+        engine.onStreamingFileComplete = { [weak self] fileURL, key in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.cacheFileURL(fileURL, for: key.trackIdentity)
