@@ -21,7 +21,6 @@ public struct TrackDownloadRow: Identifiable {
     /// Album ratingKey for local artwork cache lookup
     public let albumRatingKey: String?
     public let status: CDDownload.Status
-    public let progress: Float
     public let fileSize: Int64
     public let errorMessage: String?
     /// Quality string stored on the completed download (e.g. "original", "high", "medium", "low")
@@ -166,6 +165,7 @@ public final class DownloadTargetDetailViewModel {
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
     @ObservationIgnored private var isStarted = false
     private var trackStats = TrackDownloadRowStats()
+    private var playlistPositions: [String: Int] = [:]
 
     public init(
         summary: DownloadedItemSummary,
@@ -190,7 +190,6 @@ public final class DownloadTargetDetailViewModel {
         guard !isStarted else { return }
         isStarted = true
 
-        // Observe queue status reason from the download service
         subscriptions.append(offlineDownloadService.snapshots().map(\.queueStatusReason).removeDuplicates().dropFirst().observe(self) { model, reason in
             model.queueStatusReason = reason
         })
@@ -215,17 +214,15 @@ public final class DownloadTargetDetailViewModel {
         defer { isLoading = false }
         await resolveHeaderThumb()
         // Not on every download change: the list is long, and removal checks the stored one again.
-        playlistOrigins = await loadPlaylistOrigins()
+        await loadPlaylistMetadata()
         await loadTrackRows()
     }
 
-    /// Retry a single failed download
     public func retryDownload(row: TrackDownloadRow) async {
         await offlineDownloadService.retryDownload(row: row)
         await loadTrackRows()
     }
 
-    /// Retry all tracks in a failed state
     public func retryAllFailed() async {
         await offlineDownloadService.retryFailedDownloads(in: tracks)
         await loadTrackRows()
@@ -237,12 +234,10 @@ public final class DownloadTargetDetailViewModel {
 
     // MARK: - Live Target Stats (derived from tracks, updated reactively)
 
-    /// Live completed track count computed from current track rows
     public var liveCompletedCount: Int {
         trackStats.completedCount
     }
 
-    /// Live total track count from current track rows
     public var liveTotalCount: Int {
         trackStats.totalCount
     }
@@ -252,7 +247,6 @@ public final class DownloadTargetDetailViewModel {
         trackStats.progress
     }
 
-    /// Live downloaded bytes total from completed tracks
     public var liveDownloadedBytes: Int64 {
         trackStats.downloadedBytes
     }
@@ -292,7 +286,12 @@ public final class DownloadTargetDetailViewModel {
 
     private func loadTrackRows() async {
         do {
-            let references = try await offlineDownloadTargetRepository.fetchTrackReferences(targetKey: summary.key)
+            var references = try await offlineDownloadTargetRepository.fetchTrackReferences(targetKey: summary.key)
+            if !playlistPositions.isEmpty {
+                references.sort {
+                    (playlistPositions[$0.membershipID] ?? Int.max) < (playlistPositions[$1.membershipID] ?? Int.max)
+                }
+            }
             async let downloadsByKeyTask = downloadManager.fetchDownloadsBatch(forReferences: references)
             async let tracksByKeyTask = libraryRepository.fetchTracksBatch(forReferences: references)
             let (downloadsByKey, tracksByKey) = try await (downloadsByKeyTask, tracksByKeyTask)
@@ -318,7 +317,6 @@ public final class DownloadTargetDetailViewModel {
                     fallbackThumbPath: cdTrack?.album?.thumbPath,
                     albumRatingKey: cdTrack?.album?.ratingKey,
                     status: status,
-                    progress: download?.progress ?? 0,
                     fileSize: download?.fileSize ?? 0,
                     errorMessage: download?.error,
                     downloadedQuality: download?.installedQuality,
@@ -345,7 +343,10 @@ public final class DownloadTargetDetailViewModel {
             }
 
             // Playable tracks ordered by metadata order for natural playback
-            playableTracks = resolved.sorted {
+            playableTracks =
+                summary.kind == .playlist
+                ? resolved
+                : resolved.sorted {
                 if $0.discNumber != $1.discNumber { return $0.discNumber < $1.discNumber }
                 return $0.trackNumber < $1.trackNumber
             }
@@ -354,14 +355,22 @@ public final class DownloadTargetDetailViewModel {
         }
     }
 
-    private func loadPlaylistOrigins() async -> PlaylistQueueOrigins {
+    private func loadPlaylistMetadata() async {
         guard summary.kind == .playlist, let ratingKey = summary.ratingKey,
               let cached = try? await playlistRepository.fetchPlaylist(ratingKey: ratingKey, sourceCompositeKey: summary.sourceCompositeKey)
-        else { return PlaylistQueueOrigins() }
+        else { return }
         let playlist = Playlist(from: cached)
         // Every stored row counts, including those whose track is not downloaded or not in a synced library.
         let items = cached.playlistItemsArray.map(PlaylistItem.init(from:))
-        return PlaylistQueueOrigins(title: playlist.title, playlists: [(playlist, items)])
+        playlistPositions = Dictionary(
+            items.enumerated().compactMap { index, item -> (String, Int)? in
+                guard let sourceKey = item.track.sourceCompositeKey else { return nil }
+                let reference = OfflineTrackReference(trackRatingKey: item.track.id, trackSourceCompositeKey: sourceKey)
+                return (reference.membershipID, index)
+            },
+            uniquingKeysWith: min
+        )
+        playlistOrigins = PlaylistQueueOrigins(title: playlist.title, playlists: [(playlist, items)])
     }
 
     /// Sort by metadata order: playlist targets use index, album/artist use disc+track number

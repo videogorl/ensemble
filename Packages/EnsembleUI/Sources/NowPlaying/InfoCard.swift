@@ -41,21 +41,16 @@ struct InfoCard: View {
     private var contentView: some View {
         ScrollView {
             VStack(spacing: EnsembleDesign.Spacing.none) {
-                // Track metadata section
                 trackMetadataSection
 
-                // Divider
                 Divider()
                     .padding(.vertical, TrackListLayoutMetrics.rowInterItemSpacing + EnsembleDesign.Spacing.xs)
 
-                // File info section (codec, bitrate, sample rate, etc.)
                 fileInfoSection
 
-                // Divider
                 Divider()
                     .padding(.vertical, TrackListLayoutMetrics.rowInterItemSpacing + EnsembleDesign.Spacing.xs)
 
-                // Server info section
                 serverInfoSection
             }
             .padding(.top, EnsembleDesign.Spacing.sm)
@@ -100,29 +95,24 @@ struct InfoCard: View {
                 infoRow(label: "Track Artist", value: trackArtist)
             }
 
-            // Year (from fetched album)
             if let year = fetchedAlbum?.year, year > 0 {
                 infoRow(label: "Year", value: String(year))
             }
 
-            // Track / Disc number
             if let track = currentTrack {
                 infoRow(label: "Track", value: formatTrackDiscInfo(track: track))
             }
 
-            // Duration
             if let track = currentTrack {
                 infoRow(label: "Duration", value: track.formattedDuration)
             }
 
-            // Play count
             if let track = currentTrack {
                 infoRow(label: "Plays", value: String(track.playCount))
             }
 
-            // Date added
             if let dateAdded = currentTrack?.dateAdded {
-                infoRow(label: "Added", value: formatDate(dateAdded))
+                infoRow(label: "Added", value: MediaFormatters.mediumDate(dateAdded))
             }
         }
     }
@@ -131,7 +121,6 @@ struct InfoCard: View {
 
     private var fileInfoSection: some View {
         VStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
-            // Section header
             HStack {
                 Text("File")
                     .font(EnsembleDesign.Typography.actionLabel)
@@ -166,12 +155,10 @@ struct InfoCard: View {
             lyricsInfoRow
 
             if let info = audioFileInfo {
-                // Bitrate
                 if let bitrate = info.bitrate {
                     infoRow(label: "Original Bitrate", value: "\(bitrate) kbps")
                 }
 
-                // Sample rate
                 if let sampleRate = info.sampleRate {
                     infoRow(label: "Original Sample Rate", value: MediaFormatters.sampleRate(sampleRate))
                 }
@@ -181,7 +168,6 @@ struct InfoCard: View {
                     infoRow(label: "Original Bit Depth", value: "\(bitDepth)-bit")
                 }
             } else if isLoadingMetadata {
-                // Loading placeholder
                 HStack {
                     Spacer()
                     ProgressView()
@@ -196,7 +182,6 @@ struct InfoCard: View {
 
     private var serverInfoSection: some View {
         VStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
-            // Section header
             HStack {
                 Text("Server")
                     .font(EnsembleDesign.Typography.actionLabel)
@@ -205,22 +190,18 @@ struct InfoCard: View {
             }
             .padding(.bottom, EnsembleDesign.Spacing.xs)
 
-            // Server name
-            if let serverName = resolveServerName() {
+            if let serverName = sourcePresentation?.serverName {
                 infoRow(label: "Server", value: displayServerName(serverName))
             }
 
-            // Library name
-            if let libraryName = resolveLibraryName() {
+            if let libraryName = sourcePresentation?.libraryName {
                 infoRow(label: "Library", value: libraryName)
             }
 
-            // Connection URL and type
             if let connectionInfo = resolveConnectionInfo() {
                 infoRow(label: "Connection", value: displayConnectionInfo(connectionInfo))
             }
 
-            // Connection status
             if let statusInfo = resolveConnectionStatus() {
                 HStack {
                     Text("Status")
@@ -241,7 +222,6 @@ struct InfoCard: View {
                 }
             }
 
-            // Network type
             infoRow(label: "Network", value: formatNetworkState(deps.networkMonitor.networkState))
         }
     }
@@ -299,7 +279,6 @@ struct InfoCard: View {
         (fetchedAlbum, audioFileInfo) = metadata
     }
 
-    /// Creates a standard info row with label and value
     private func infoRow(
         label: String,
         value: String,
@@ -341,7 +320,6 @@ struct InfoCard: View {
         }
     }
 
-    /// Format track and disc number info
     private func formatTrackDiscInfo(track: Track) -> String {
         var parts: [String] = []
 
@@ -357,12 +335,6 @@ struct InfoCard: View {
         return parts.isEmpty ? "—" : parts.joined(separator: " ")
     }
 
-    /// Format a date for display
-    private func formatDate(_ date: Date) -> String {
-        MediaFormatters.mediumDate(date)
-    }
-
-    /// Format streaming quality setting for display
     private func formatQuality(_ quality: String) -> String {
         switch quality.lowercased() {
         case "original":
@@ -378,7 +350,6 @@ struct InfoCard: View {
         }
     }
 
-    /// Format network state for display
     private func formatNetworkState(_ state: NetworkState) -> String {
         switch state {
         case let .online(type):
@@ -396,17 +367,6 @@ struct InfoCard: View {
         "\(formatQuality(quality)) (\(info.isDownloaded ? "Downloaded" : "Streaming"))"
     }
 
-    /// Extract server key from track's sourceCompositeKey
-    /// Format: "plex:accountId:serverId:libraryId" -> "accountId:serverId"
-    private func extractServerKey(from sourceCompositeKey: String?) -> String? {
-        MediaSourceIdentity.parse(sourceCompositeKey)?.accountServerKey
-    }
-
-    /// Resolve server name from account manager
-    private func resolveServerName() -> String? {
-        sourcePresentation?.serverName
-    }
-
     private func displayServerName(_ serverName: String) -> String {
         DemoModeRedaction.serverName(serverName, isEnabled: settingsManager.demoModeEnabled)
     }
@@ -415,54 +375,22 @@ struct InfoCard: View {
         DemoModeRedaction.connectionInfo(connectionInfo, isEnabled: settingsManager.demoModeEnabled)
     }
 
-    /// Resolve library name from the track's sourceCompositeKey
-    /// Format: "plex:accountId:serverId:libraryId" -> find matching library title
-    private func resolveLibraryName() -> String? {
-        sourcePresentation?.libraryName
-    }
-
     /// Resolve connection URL and type info
     private func resolveConnectionInfo() -> String? {
         guard currentTrack?.sourceCapabilities.requiresServerConnection == true else { return nil }
-        guard let serverKey = extractServerKey(from: currentTrack?.sourceCompositeKey) else {
-            return nil
-        }
-
-        guard let state = deps.serverHealthChecker.serverStates[serverKey],
-              let activeURL = state.activeURL
+        guard let source = MediaSourceIdentity.parse(currentTrack?.sourceCompositeKey),
+            let activeURL = deps.serverHealthChecker.serverStates[source.accountServerKey]?.activeURL
         else {
             return nil
         }
 
-        // Determine connection type from URL
-        let connectionType = classifyConnectionType(url: activeURL)
         let displayURL = formatURLForDisplay(activeURL)
-
+        guard let account = deps.accountManager.plexAccounts.first(where: { $0.id == source.accountId }),
+            let server = account.servers.first(where: { $0.id == source.serverId }),
+            let connection = server.connections.first(where: { $0.uri == activeURL })
+        else { return displayURL }
+        let connectionType = connection.relay == true ? "Relay" : (connection.local ? "Local" : "Remote")
         return "\(displayURL) (\(connectionType))"
-    }
-
-    /// Classify the connection type based on URL characteristics
-    private func classifyConnectionType(url: String) -> String {
-        // Check for relay URLs (plex.direct)
-        if url.contains("plex.direct") {
-            return "Relay"
-        }
-
-        // Check for local IP patterns
-        let localPatterns = [
-            "192.168.", "10.", "172.16.", "172.17.", "172.18.",
-            "172.19.", "172.20.", "172.21.", "172.22.", "172.23.",
-            "172.24.", "172.25.", "172.26.", "172.27.", "172.28.",
-            "172.29.", "172.30.", "172.31.", "localhost", "127.0.0.1",
-        ]
-
-        for pattern in localPatterns {
-            if url.contains(pattern) {
-                return "Local"
-            }
-        }
-
-        return "Remote"
     }
 
     /// Format URL for display (extract host)
@@ -491,7 +419,7 @@ struct InfoCard: View {
             return ("Connected", EnsembleDesign.Color.success)
         }
 
-        guard let serverKey = extractServerKey(from: currentTrack?.sourceCompositeKey) else {
+        guard let serverKey = MediaSourceIdentity.parse(currentTrack?.sourceCompositeKey)?.accountServerKey else {
             return nil
         }
 

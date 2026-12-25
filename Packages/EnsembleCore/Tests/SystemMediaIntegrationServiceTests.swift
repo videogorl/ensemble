@@ -10,6 +10,14 @@ import XCTest
 final class SystemMediaIntegrationServiceTests: XCTestCase {
     /// Spotlight holds one item per displayed playlist: merging collapses same-named playlists to one, switching it
     /// off brings back one per source with the server name, and the per-source items that go away are the stale ones.
+    private func makeTemporaryArtworkDirectory() throws -> URL {
+        let artworkDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: artworkDirectory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: artworkDirectory) }
+        return artworkDirectory
+    }
+
     func testSpotlightIndexFollowsPlaylistMergeSetting() {
         func playlist(_ id: String, _ server: String, duration: TimeInterval? = nil) -> SiriMediaIndexItem {
             SiriMediaIndexItem(
@@ -76,20 +84,15 @@ final class SystemMediaIntegrationServiceTests: XCTestCase {
             let stale = SystemMediaIntegrationService.staleSystemMediaReferences(previous: baseline, current: current)
             let toIndex = SystemMediaIntegrationService.spotlightItemsToIndex(previous: baseline, current: current, requiresFullRefresh: false)
             spotlight.subtract(stale.map(\.id))
-            if let baseline, !stale.isEmpty {
-                self.baselineAfterDeletion = SystemMediaIntegrationService.baseline(removing: stale, from: baseline)
-            } else {
-                self.baselineAfterDeletion = baseline
+            if let previous = baseline, !stale.isEmpty {
+                baseline = SystemMediaIntegrationService.baseline(removing: stale, from: previous)
             }
-            baseline = baselineAfterDeletion
             if interrupted { continue }
             spotlight.formUnion(toIndex.map(\.id))
             baseline = current
             XCTAssertEqual(spotlight, Set(current.items.map(\.id)), name)
         }
     }
-
-    private var baselineAfterDeletion: SiriMediaIndex?
 
     func testSiriIndexMaterialChangeIgnoresGenerationTimeButDetectsContentAndSchema() {
         let item = SiriMediaIndexItem(kind: .track, id: "track", displayName: "Original")
@@ -178,10 +181,7 @@ final class SystemMediaIntegrationServiceTests: XCTestCase {
     }
 
     func testLocalArtworkURLUsesIndexedCacheIdentity() throws {
-        let artworkDirectory = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: artworkDirectory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: artworkDirectory) }
+        let artworkDirectory = try makeTemporaryArtworkDirectory()
 
         let expectedURL = artworkDirectory.appendingPathComponent("album-1_album.jpg")
         try Data("art".utf8).write(to: expectedURL)
@@ -196,16 +196,13 @@ final class SystemMediaIntegrationServiceTests: XCTestCase {
         )
 
         XCTAssertEqual(
-            SystemMediaIntegrationService.localArtworkURL(for: item, artworkDirectory: artworkDirectory),
+            SystemMediaIntegrationService.localArtworkURL(for: item.reference, artworkDirectory: artworkDirectory),
             expectedURL
         )
     }
 
     func testLocalArtworkURLUsesSourceScopedCacheIdentity() throws {
-        let artworkDirectory = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: artworkDirectory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: artworkDirectory) }
+        let artworkDirectory = try makeTemporaryArtworkDirectory()
         let sourceA = "plex:account-a:server:library"
         let sourceB = "plex:account-b:server:library"
         let filenameA = ArtworkDownloadManager.cacheFilename(
@@ -232,17 +229,14 @@ final class SystemMediaIntegrationServiceTests: XCTestCase {
         )
 
         XCTAssertEqual(
-            SystemMediaIntegrationService.localArtworkURL(for: item, artworkDirectory: artworkDirectory),
+            SystemMediaIntegrationService.localArtworkURL(for: item.reference, artworkDirectory: artworkDirectory),
             urlB
         )
         XCTAssertNotEqual(urlA, urlB)
     }
 
     func testSourceScopedLocalArtworkURLDoesNotClaimLegacyArtwork() throws {
-        let artworkDirectory = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: artworkDirectory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: artworkDirectory) }
+        let artworkDirectory = try makeTemporaryArtworkDirectory()
         let legacyURL = artworkDirectory.appendingPathComponent("album-1_album.jpg")
         try Data("legacy".utf8).write(to: legacyURL)
         let item = SiriMediaIndexItem(
@@ -255,15 +249,12 @@ final class SystemMediaIntegrationServiceTests: XCTestCase {
         )
 
         XCTAssertNil(
-            SystemMediaIntegrationService.localArtworkURL(for: item, artworkDirectory: artworkDirectory)
+            SystemMediaIntegrationService.localArtworkURL(for: item.reference, artworkDirectory: artworkDirectory)
         )
     }
 
     func testLocalArtworkURLFallsBackToArtworkPathRatingKey() throws {
-        let artworkDirectory = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: artworkDirectory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: artworkDirectory) }
+        let artworkDirectory = try makeTemporaryArtworkDirectory()
 
         let expectedURL = artworkDirectory.appendingPathComponent("album-1_album.jpg")
         try Data("art".utf8).write(to: expectedURL)
@@ -276,16 +267,13 @@ final class SystemMediaIntegrationServiceTests: XCTestCase {
         )
 
         XCTAssertEqual(
-            SystemMediaIntegrationService.localArtworkURL(for: item, artworkDirectory: artworkDirectory),
+            SystemMediaIntegrationService.localArtworkURL(for: item.reference, artworkDirectory: artworkDirectory),
             expectedURL
         )
     }
 
     func testLocalArtworkDataReadsIndexedCacheIdentity() throws {
-        let artworkDirectory = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: artworkDirectory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: artworkDirectory) }
+        let artworkDirectory = try makeTemporaryArtworkDirectory()
 
         let expectedData = Data([0xFF, 0xD8, 0xFF, 0xD9])
         let expectedURL = artworkDirectory.appendingPathComponent("album-1_album.jpg")
@@ -306,10 +294,7 @@ final class SystemMediaIntegrationServiceTests: XCTestCase {
     }
 
     func testLocalArtworkURLUsesPlaylistCacheIdentity() throws {
-        let artworkDirectory = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: artworkDirectory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: artworkDirectory) }
+        let artworkDirectory = try makeTemporaryArtworkDirectory()
 
         let expectedURL = artworkDirectory.appendingPathComponent("playlist-1_playlist.jpg")
         try Data("art".utf8).write(to: expectedURL)
@@ -323,7 +308,7 @@ final class SystemMediaIntegrationServiceTests: XCTestCase {
         )
 
         XCTAssertEqual(
-            SystemMediaIntegrationService.localArtworkURL(for: item, artworkDirectory: artworkDirectory),
+            SystemMediaIntegrationService.localArtworkURL(for: item.reference, artworkDirectory: artworkDirectory),
             expectedURL
         )
     }

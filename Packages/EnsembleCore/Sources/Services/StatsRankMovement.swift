@@ -94,7 +94,7 @@ extension StatsService {
         let totals = snapshot.artistNames.resolving(fetched)
         let songs = Self.songs(from: totals)
         let previous = StatsSnapshot(
-            period: snapshot.period, interval: interval, totalSeconds: totals.reduce(0) { $0 + $1.seconds }, previousSeconds: nil,
+            period: snapshot.period, interval: interval, totalSeconds: totals.reduce(0) { $0 + $1.seconds },
             songCount: songs.count, artistCount: 0, buckets: [],
             songs: songs, artists: Self.artists(from: totals), albums: Self.albums(from: totals),
             sources: snapshot.sources, previousInterval: nil, artistNames: snapshot.artistNames

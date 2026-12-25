@@ -3,8 +3,6 @@ import EnsembleUI
 import SwiftUI
 import TVServices
 
-/// Settings: Plex sign-in and sign-out, Now Playing choices, and the status and diagnostics the headless
-/// milestone showed on its first screen.
 struct TVSettingsView: View {
     let container: DependencyContainer
 
@@ -13,6 +11,8 @@ struct TVSettingsView: View {
     @State private var counts = LibraryCounts()
     @State private var isSigningIn = false
     @State private var isConfirmingSignOut = false
+    @State private var plexCleanupFailed = false
+    @State private var plexRemovalFailed = false
     @State private var isConnectingAppleMusic = false
     @State private var isConfirmingAppleMusicRemoval = false
     @State private var appleMusicError: String?
@@ -48,6 +48,16 @@ struct TVSettingsView: View {
                     } else {
                         Button("Sign In on This TV") { isSigningIn = true }
                             .accessibilityIdentifier("tv.status.signIn")
+                    }
+                    if plexRemovalFailed {
+                        Text("Couldn’t sign out of Plex. Try again.")
+                            .font(.callout).foregroundStyle(.red)
+                            .accessibilityIdentifier("tv.status.plexRemovalError")
+                    }
+                    if plexCleanupFailed {
+                        Text("Plex signed out, but some synced data could not be cleared from this TV.")
+                            .font(.callout).foregroundStyle(.red)
+                            .accessibilityIdentifier("tv.status.plexCleanupError")
                     }
                 }
                 ForEach(container.accountManager.plexAccounts, id: \.id) { account in
@@ -211,6 +221,7 @@ struct TVSettingsView: View {
     private func signOut() {
         Task {
             container.playbackService.stop()
+            plexRemovalFailed = false
             var failed = false
             var accounts = container.accountManager.plexAccounts
             #if DEBUG
@@ -223,7 +234,10 @@ struct TVSettingsView: View {
                         MusicSourceIdentifier(type: .plex, accountId: account.id, serverId: server.id, libraryId: $0.key)
                     }
                 }
-                container.accountManager.removePlexAccount(id: account.id)
+                guard container.accountManager.removePlexAccount(id: account.id) else {
+                    plexRemovalFailed = true
+                    return
+                }
                 container.syncCoordinator.refreshProviders()
                 for source in sources where await !container.syncCoordinator.cleanupRemovedSource(source) {
                     failed = true
@@ -232,6 +246,7 @@ struct TVSettingsView: View {
                     await container.syncCoordinator.cleanupServerPlaylists(accountId: account.id, serverId: server.id)
                 }
             }
+            plexCleanupFailed = failed
             if failed { TVRoot.logger.error("Sign out: some local data could not be cleared") }
             status = await TVStatus.load(from: container)
             counts = await LibraryCounts.load(from: container)
@@ -292,11 +307,9 @@ struct LibraryCounts {
 
 /// One account's servers and libraries, with the same selection toggles as the iPhone's account screen.
 private struct TVAccountSources: View {
-    let container: DependencyContainer
     @State private var model: MusicSourceAccountDetailViewModel
 
     init(accountId: String, container: DependencyContainer) {
-        self.container = container
         _model = State(initialValue: MusicSourceAccountDetailViewModel(
             accountId: accountId,
             accountManager: container.accountManager,

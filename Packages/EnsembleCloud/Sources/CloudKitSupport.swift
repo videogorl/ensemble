@@ -20,8 +20,14 @@ enum CloudKitSupport {
 
     /// An error as its code only, so a log line never carries account or record details.
     static func describe(_ error: Error) -> String {
-        guard let error = error as? CKError else { return error.localizedDescription }
-        return "CKError \(error.code.rawValue)"
+        let error = error as NSError
+        return error.domain == CKErrorDomain ? "CKError \(error.code)" : "error \(error.code)"
+    }
+
+    static func code(for error: Error) -> CKError.Code? {
+        let error = error as NSError
+        guard error.domain == CKErrorDomain else { return nil }
+        return CKError.Code(rawValue: error.code)
     }
 }
 

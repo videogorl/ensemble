@@ -5,17 +5,10 @@ extension LibraryRepository {
     // MARK: - Tracks
 
     private func fetchTracks(configure: @escaping (NSFetchRequest<CDTrack>) -> Void) async throws -> [CDTrack] {
-        try await withCheckedThrowingContinuation { continuation in
-            let context = coreDataStack.viewContext
-            context.perform {
-                let request = CDTrack.fetchRequest()
-                configure(request)
-                do {
-                    continuation.resume(returning: try context.fetch(request))
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
+        try await coreDataStack.performViewContext { context in
+            let request = CDTrack.fetchRequest()
+            configure(request)
+            return try context.fetch(request)
         }
     }
 
@@ -148,30 +141,23 @@ extension LibraryRepository {
 
     public func fetchTracksBatch(forReferences references: [OfflineTrackReference]) async throws -> [String: CDTrack] {
         guard !references.isEmpty else { return [:] }
-        return try await withCheckedThrowingContinuation { continuation in
-            let context = coreDataStack.viewContext
-            context.perform {
-                do {
-                    let ratingKeys = Array(Set(references.map(\.trackRatingKey)))
-                    let request = CDTrack.fetchRequest()
-                    request.predicate = NSPredicate(format: "ratingKey IN %@", ratingKeys)
-                    request.relationshipKeyPathsForPrefetching = ["album", "album.artist"]
+        return try await coreDataStack.performViewContext { context in
+            let ratingKeys = Array(Set(references.map(\.trackRatingKey)))
+            let request = CDTrack.fetchRequest()
+            request.predicate = NSPredicate(format: "ratingKey IN %@", ratingKeys)
+            request.relationshipKeyPathsForPrefetching = ["album", "album.artist"]
 
-                    let requestedKeys = Set(references.map(\.membershipID))
-                    let tracks = try context.fetch(request)
-                    var result: [String: CDTrack] = [:]
-                    result.reserveCapacity(min(tracks.count, requestedKeys.count))
-                    for track in tracks {
-                        guard let sourceCompositeKey = track.sourceCompositeKey else { continue }
-                        let key = "\(sourceCompositeKey)|\(track.ratingKey)"
-                        guard requestedKeys.contains(key) else { continue }
-                        result[key] = track
-                    }
-                    continuation.resume(returning: result)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
+            let requestedKeys = Set(references.map(\.membershipID))
+            let tracks = try context.fetch(request)
+            var result: [String: CDTrack] = [:]
+            result.reserveCapacity(min(tracks.count, requestedKeys.count))
+            for track in tracks {
+                guard let sourceCompositeKey = track.sourceCompositeKey else { continue }
+                let key = "\(sourceCompositeKey)|\(track.ratingKey)"
+                guard requestedKeys.contains(key) else { continue }
+                result[key] = track
             }
+            return result
         }
     }
 
@@ -201,19 +187,12 @@ extension LibraryRepository {
 
     public func countTracks(sourceCompositeKeys: Set<String>?) async throws -> Int {
         guard sourceCompositeKeys?.isEmpty != true else { return 0 }
-        return try await withCheckedThrowingContinuation { continuation in
-            let context = coreDataStack.viewContext
-            context.perform {
-                let request = CDTrack.fetchRequest()
-                if let sourceCompositeKeys {
-                    request.predicate = NSPredicate(format: "sourceCompositeKey IN %@", Array(sourceCompositeKeys))
-                }
-                do {
-                    continuation.resume(returning: try context.count(for: request))
-                } catch {
-                    continuation.resume(throwing: error)
-                }
+        return try await coreDataStack.performViewContext { context in
+            let request = CDTrack.fetchRequest()
+            if let sourceCompositeKeys {
+                request.predicate = NSPredicate(format: "sourceCompositeKey IN %@", Array(sourceCompositeKeys))
             }
+            return try context.count(for: request)
         }
     }
 
@@ -346,52 +325,36 @@ extension LibraryRepository {
         let trimmed = Self.normalizedTrackTitle(title, streamKey: nil)
         guard !trimmed.isEmpty else { return }
 
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            coreDataStack.performBackgroundTask { context in
-                do {
-                    let request = CDTrack.fetchRequest()
-                    request.predicate = RepositoryPredicates.ratingKey(ratingKey, sourceCompositeKey: sourceCompositeKey)
-                    request.fetchLimit = 1
+        try await coreDataStack.performBackgroundContext { context in
+            let request = CDTrack.fetchRequest()
+            request.predicate = RepositoryPredicates.ratingKey(ratingKey, sourceCompositeKey: sourceCompositeKey)
+            request.fetchLimit = 1
 
-                    guard let track = try context.fetch(request).first else {
-                        continuation.resume()
-                        return
-                    }
-
-                    track.title = trimmed
-                    track.dateModified = Date()
-                    track.updatedAt = Date()
-                    try context.save()
-                    continuation.resume()
-                } catch {
-                    continuation.resume(throwing: error)
-                }
+            guard let track = try context.fetch(request).first else {
+                return
             }
+
+            track.title = trimmed
+            track.dateModified = Date()
+            track.updatedAt = Date()
+            try context.save()
         }
     }
 
     public func deleteTrack(ratingKey: String, sourceCompositeKey: String?) async throws {
         guard coreDataStack.finishMembershipBackfill() else { return }
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            coreDataStack.performBackgroundTask { context in
-                do {
-                    let request = CDTrack.fetchRequest()
-                    request.predicate = RepositoryPredicates.ratingKey(ratingKey, sourceCompositeKey: sourceCompositeKey)
-                    request.fetchLimit = 1
+        try await coreDataStack.performBackgroundContext { context in
+            let request = CDTrack.fetchRequest()
+            request.predicate = RepositoryPredicates.ratingKey(ratingKey, sourceCompositeKey: sourceCompositeKey)
+            request.fetchLimit = 1
 
-                    guard let track = try context.fetch(request).first else {
-                        continuation.resume()
-                        return
-                    }
+            guard let track = try context.fetch(request).first else {
+                return
+            }
 
-                    self.deleteTrackManagedObject(track, in: context)
-                    if context.hasChanges {
-                        try context.save()
-                    }
-                    continuation.resume()
-                } catch {
-                    continuation.resume(throwing: error)
-                }
+            self.deleteTrackManagedObject(track, in: context)
+            if context.hasChanges {
+                try context.save()
             }
         }
     }

@@ -373,8 +373,9 @@ final class SmartMixPlannerTests: XCTestCase {
         }
         // The grid's latency is set for music; a click out of silence registers about 40 ms early.
         XCTAssertTrue(clicks.allSatisfy { nearest($0, in: grid.beatTimes) <= 0.05 })
-        XCTAssertTrue(downbeats.allSatisfy { nearest($0, in: grid.downbeatTimes) <= 0.05 })
-        XCTAssertEqual(grid.downbeatTimes.count, downbeats.count, accuracy: 1)
+        let detectedDownbeats = grid.beatTimes.indices.filter(grid.isDownbeat).map { grid.beatTimes[$0] }
+        XCTAssertTrue(downbeats.allSatisfy { nearest($0, in: detectedDownbeats) <= 0.05 })
+        XCTAssertEqual(detectedDownbeats.count, downbeats.count, accuracy: 1)
 
         XCTAssertNil(SmartMixBeatGrid.analyze(monoSamples: [Float](repeating: 0, count: 44_100 * 8), sampleRate: rate))
     }

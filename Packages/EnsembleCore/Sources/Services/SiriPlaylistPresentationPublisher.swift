@@ -12,7 +12,6 @@ public final class SiriPlaylistPresentationPublisher {
     private let visibilityStore: LibraryVisibilityStore
     private let accountManager: AccountManager
     private let indexStore: SiriMediaIndexStore
-    private let hiddenMediaStore: HiddenMediaStore
     private var subscriptions: [StreamSubscription] = []
     private var lastPublished: SiriPlaylistPresentation?
     /// Called after a changed presentation is published, so Spotlight can follow it.
@@ -29,7 +28,6 @@ public final class SiriPlaylistPresentationPublisher {
         self.visibilityStore = visibilityStore
         self.accountManager = accountManager
         self.indexStore = indexStore
-        self.hiddenMediaStore = hiddenMediaStore
         subscriptions.append(settingsManager.snapshots().map(\.mergingPreferences).removeDuplicates().dropFirst().observe(self) { publisher, _ in
             publisher.republish()
         })

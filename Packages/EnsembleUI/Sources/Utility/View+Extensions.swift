@@ -99,22 +99,10 @@ private struct RootPageModifier: ViewModifier {
 }
 
 public extension View {
-    /// Conditionally apply a modifier based on a condition
     @ViewBuilder
     func `if`<Content: View>(_ condition: Bool, @ViewBuilder transform: (Self) -> Content) -> some View {
         if condition {
             transform(self)
-        } else {
-            self
-        }
-    }
-    
-    /// Conditionally applies a view modifier if both optional values are non-nil
-    /// Used for namespace-based matched geometry effects
-    @ViewBuilder
-    func ifLet<V, ID, T: View>(_ value: V?, _ id: ID?, transform: (Self, V, ID) -> T) -> some View {
-        if let value = value, let id = id {
-            transform(self, value, id)
         } else {
             self
         }
@@ -258,7 +246,6 @@ private struct TabBarBottomClearanceProbe: UIViewRepresentable {
             }
         }
 
-        /// Recursively search the view controller hierarchy for a UITabBarController
         private static func findTabBarController(from vc: UIViewController?) -> UITabBarController? {
             guard let vc else { return nil }
             if let tbc = vc as? UITabBarController { return tbc }

@@ -31,18 +31,4 @@ final class WebSocketSyncController {
         }
         .sorted { $0.compositeKey < $1.compositeKey }
     }
-
-    func refreshServerPlaylists(
-        serverKey: String,
-        providers: [String: MusicSourceConnector],
-        writer: LibraryWriter,
-        playlistRefreshController: PlaylistRefreshController
-    ) async throws -> PlaylistRefreshController.RefreshResult? {
-        try await playlistRefreshController.refreshServer(
-            serverSourceKey: "plex:\(serverKey)",
-            providers: providers,
-            writer: writer,
-            trigger: .webSocket
-        )
-    }
 }

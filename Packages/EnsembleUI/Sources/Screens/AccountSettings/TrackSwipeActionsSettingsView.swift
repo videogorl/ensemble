@@ -90,14 +90,7 @@ public struct TrackSwipeActionsSettingsView: View {
 
     private func slotBinding(edge: TrackSwipeEdge, index: Int) -> Binding<TrackSwipeAction?> {
         Binding(
-            get: {
-                switch edge {
-                case .leading:
-                    return leadingSlots[index]
-                case .trailing:
-                    return trailingSlots[index]
-                }
-            },
+            get: { slotValue(edge: edge, index: index) },
             set: { newValue in
                 updateSlot(edge: edge, index: index, value: newValue)
             }
@@ -116,15 +109,8 @@ public struct TrackSwipeActionsSettingsView: View {
     }
 
     private func indexOfAction(_ action: TrackSwipeAction, edge: TrackSwipeEdge, excluding excludedIndex: Int) -> Int? {
-        for (index, candidate) in slots(edge: edge).enumerated() {
-            if index == excludedIndex {
-                continue
-            }
-            if candidate == action {
-                return index
-            }
-        }
-        return nil
+        let current = slots(edge: edge)
+        return current.indices.first { $0 != excludedIndex && current[$0] == action }
     }
 
     private func slotID(edge: TrackSwipeEdge, index: Int) -> String {

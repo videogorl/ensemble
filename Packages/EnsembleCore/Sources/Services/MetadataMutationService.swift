@@ -37,44 +37,6 @@ public enum MetadataMutationError: LocalizedError, Equatable {
     }
 }
 
-public struct MetadataEditRequest: Sendable, Equatable {
-    public let title: String?
-    public let sortTitle: String?
-    public let titleLocked: Bool?
-    public let sortTitleLocked: Bool?
-
-    public init(
-        title: String? = nil,
-        sortTitle: String? = nil,
-        titleLocked: Bool? = nil,
-        sortTitleLocked: Bool? = nil
-    ) {
-        self.title = title?.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.sortTitle = sortTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.titleLocked = titleLocked
-        self.sortTitleLocked = sortTitleLocked
-    }
-
-    var fieldUpdates: [PlexMetadataFieldUpdate] {
-        var updates: [PlexMetadataFieldUpdate] = []
-        if let title, !title.isEmpty || titleLocked != nil {
-            updates.append(
-                PlexMetadataFieldUpdate(fieldName: "title", value: title, isLocked: titleLocked)
-            )
-        } else if let titleLocked {
-            updates.append(PlexMetadataFieldUpdate(fieldName: "title", isLocked: titleLocked))
-        }
-
-        if let sortTitle, !sortTitle.isEmpty || sortTitleLocked != nil {
-            updates.append(
-                PlexMetadataFieldUpdate(fieldName: "titleSort", value: sortTitle, isLocked: sortTitleLocked)
-            )
-        } else if let sortTitleLocked {
-            updates.append(PlexMetadataFieldUpdate(fieldName: "titleSort", isLocked: sortTitleLocked))
-        }
-        return updates
-    }
-}
 
 @MainActor
 public final class MetadataMutationService {
@@ -125,12 +87,7 @@ public final class MetadataMutationService {
         _ track: Track,
         scope: MetadataMutationToastScope = .track
     ) async throws -> ToastPayload {
-        try ensureOnline(action: "Delete Track")
-        let source = try sourceContext(for: track.sourceCompositeKey)
-        logServerCapabilityIfUnknown(source: source)
-        guard let client = makeClient(source.accountId, source.serverId) else {
-            throw MetadataMutationError.clientUnavailable
-        }
+        let (_, client) = try mutationClient(action: "Delete Track", sourceKey: track.sourceCompositeKey)
 
         do {
             try await client.deleteMetadata(ids: [track.id])
@@ -149,12 +106,7 @@ public final class MetadataMutationService {
         _ album: Album,
         scope: MetadataMutationToastScope = .album
     ) async throws -> ToastPayload {
-        try ensureOnline(action: "Delete Album")
-        let source = try sourceContext(for: album.sourceCompositeKey)
-        logServerCapabilityIfUnknown(source: source)
-        guard let client = makeClient(source.accountId, source.serverId) else {
-            throw MetadataMutationError.clientUnavailable
-        }
+        let (source, client) = try mutationClient(action: "Delete Album", sourceKey: album.sourceCompositeKey)
 
         let albumSourceKey = album.sourceCompositeKey ?? "plex:\(source.accountId):\(source.serverId):\(source.libraryId)"
         let albumTracks = try await libraryRepository.fetchTracks(
@@ -183,96 +135,88 @@ public final class MetadataMutationService {
         return deleteSuccessToast(noun: "Album", itemID: album.sourceScopedID, itemTitle: album.title, scope: scope)
     }
 
-    public func editTrack(_ track: Track, request: MetadataEditRequest) async throws {
-        let updates = request.fieldUpdates
-        guard !updates.isEmpty else { throw MetadataMutationError.noChangesRequested }
-        try ensureOnline(action: "Edit Track")
-        let source = try sourceContext(for: track.sourceCompositeKey)
+    private func mutationClient(action: String, sourceKey: String?) throws -> (SourceContext, MetadataMutationClient) {
+        try ensureOnline(action: action)
+        let source = try sourceContext(for: sourceKey)
         logServerCapabilityIfUnknown(source: source)
         guard let client = makeClient(source.accountId, source.serverId) else {
             throw MetadataMutationError.clientUnavailable
         }
+        return (source, client)
+    }
+
+    private func validatedTitle(_ requestedTitle: String) throws -> String {
+        let title = requestedTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { throw MetadataMutationError.noChangesRequested }
+        return title
+    }
+
+    func editTrack(_ track: Track, requestedTitle: String) async throws {
+        let title = try validatedTitle(requestedTitle)
+        let (source, client) = try mutationClient(action: "Edit Track", sourceKey: track.sourceCompositeKey)
 
         do {
             try await client.updateMetadata(
                 sectionId: source.libraryId,
                 metadataType: 10,
                 ids: [track.id],
-                fieldUpdates: updates
+                fieldUpdates: [PlexMetadataFieldUpdate(fieldName: "title", value: title)]
             )
         } catch {
             throw mapMutationError(error)
         }
 
-        if let title = request.title, !title.isEmpty {
-            try await libraryRepository.updateTrackTitle(
-                ratingKey: track.id,
-                sourceCompositeKey: track.sourceCompositeKey,
-                title: title
-            )
-        }
+        try await libraryRepository.updateTrackTitle(
+            ratingKey: track.id,
+            sourceCompositeKey: track.sourceCompositeKey,
+            title: title
+        )
         postMetadataDidChange()
     }
 
-    public func editAlbum(_ album: Album, request: MetadataEditRequest) async throws {
-        let updates = request.fieldUpdates
-        guard !updates.isEmpty else { throw MetadataMutationError.noChangesRequested }
-        try ensureOnline(action: "Edit Album")
-        let source = try sourceContext(for: album.sourceCompositeKey)
-        logServerCapabilityIfUnknown(source: source)
-        guard let client = makeClient(source.accountId, source.serverId) else {
-            throw MetadataMutationError.clientUnavailable
-        }
+    func editAlbum(_ album: Album, requestedTitle: String) async throws {
+        let title = try validatedTitle(requestedTitle)
+        let (source, client) = try mutationClient(action: "Edit Album", sourceKey: album.sourceCompositeKey)
 
         do {
             try await client.updateMetadata(
                 sectionId: source.libraryId,
                 metadataType: 9,
                 ids: [album.id],
-                fieldUpdates: updates
+                fieldUpdates: [PlexMetadataFieldUpdate(fieldName: "title", value: title)]
             )
         } catch {
             throw mapMutationError(error)
         }
 
-        if let title = request.title, !title.isEmpty {
-            try await libraryRepository.updateAlbumTitle(
-                ratingKey: album.id,
-                sourceCompositeKey: album.sourceCompositeKey,
-                title: title
-            )
-        }
+        try await libraryRepository.updateAlbumTitle(
+            ratingKey: album.id,
+            sourceCompositeKey: album.sourceCompositeKey,
+            title: title
+        )
         postMetadataDidChange()
     }
 
-    public func editArtist(_ artist: Artist, request: MetadataEditRequest) async throws {
-        let updates = request.fieldUpdates
-        guard !updates.isEmpty else { throw MetadataMutationError.noChangesRequested }
-        try ensureOnline(action: "Edit Artist")
-        let source = try sourceContext(for: artist.sourceCompositeKey)
-        logServerCapabilityIfUnknown(source: source)
-        guard let client = makeClient(source.accountId, source.serverId) else {
-            throw MetadataMutationError.clientUnavailable
-        }
+    func editArtist(_ artist: Artist, requestedTitle: String) async throws {
+        let title = try validatedTitle(requestedTitle)
+        let (source, client) = try mutationClient(action: "Edit Artist", sourceKey: artist.sourceCompositeKey)
 
         do {
             try await client.updateMetadata(
                 sectionId: source.libraryId,
                 metadataType: 8,
                 ids: [artist.id],
-                fieldUpdates: updates
+                fieldUpdates: [PlexMetadataFieldUpdate(fieldName: "title", value: title)]
             )
         } catch {
             throw mapMutationError(error)
         }
 
-        if let title = request.title, !title.isEmpty {
-            try await libraryRepository.updateArtistName(
-                ratingKey: artist.id,
-                sourceCompositeKey: artist.sourceCompositeKey,
-                name: title
-            )
-        }
+        try await libraryRepository.updateArtistName(
+            ratingKey: artist.id,
+            sourceCompositeKey: artist.sourceCompositeKey,
+            name: title
+        )
         postMetadataDidChange()
     }
 

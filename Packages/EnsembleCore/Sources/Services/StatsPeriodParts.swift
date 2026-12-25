@@ -4,8 +4,6 @@ import Foundation
 public struct StatsPeriodPart: Equatable, Identifiable, Sendable {
     public let interval: DateInterval
     public let seconds: TimeInterval
-    /// Completed listens only.
-    public let plays: Int
     /// The part's leaders by minutes, best first, a few of each so hidden media can be passed over. Empty when the
     /// part had too little listening to name one (`StatsInsightMinimums.partTopMinimumSeconds`), and for a week's days.
     public let artists: [StatsEntry]
@@ -73,7 +71,7 @@ extension StatsService {
         if unit == .day {
             let seconds = try await reader.secondsTotals(in: intervals, sources: snapshot.sources)
             return StatsPeriodParts(unit: unit, parts: zip(intervals, seconds).map {
-                StatsPeriodPart(interval: $0, seconds: $1, plays: 0, artists: [], songs: [], albums: [])
+                    StatsPeriodPart(interval: $0, seconds: $1, artists: [], songs: [], albums: [])
             })
         }
         var parts: [StatsPeriodPart] = []
@@ -94,7 +92,7 @@ extension StatsService {
             names ? StatsSnapshot.ranked(entries(), by: .minutes, limit: partTopLimit) : []
         }
         return StatsPeriodPart(
-            interval: interval, seconds: seconds, plays: plays,
+            interval: interval, seconds: seconds,
             artists: top(artists(from: totals)), songs: top(songs(from: totals)), albums: top(albums(from: totals))
         )
     }

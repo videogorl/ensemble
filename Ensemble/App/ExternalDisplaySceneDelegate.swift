@@ -34,8 +34,6 @@ class ExternalDisplaySceneDelegate: UIResponder, UIWindowSceneDelegate {
         let externalScreen = windowScene.screen
         let screenBounds = externalScreen.bounds
         let screenScale = externalScreen.scale
-        let mirroredScreen = externalScreen.mirrored
-        let modeCount = externalScreen.availableModes.count
 
         // Log diagnostics using EnsembleLogger so they appear in session logs
         EnsembleLogger.debug(
@@ -43,29 +41,7 @@ class ExternalDisplaySceneDelegate: UIResponder, UIWindowSceneDelegate {
             + " | role=\(session.role.rawValue)"
             + " | bounds=\(Int(screenBounds.width))x\(Int(screenBounds.height))"
             + " | scale=\(screenScale)"
-            + " | mirrored=\(mirroredScreen != nil ? "non-nil" : "nil")"
-            + " | availableModes=\(modeCount)"
         )
-
-        // Log each available screen mode for debugging
-        for (i, mode) in externalScreen.availableModes.enumerated() {
-            EnsembleLogger.debug(
-                "[ExternalDisplay]   mode[\(i)]: \(Int(mode.size.width))x\(Int(mode.size.height))"
-                + " pixelAspectRatio=\(mode.pixelAspectRatio)"
-            )
-        }
-
-        // Log all connected scenes for context
-        let allScenes = UIApplication.shared.connectedScenes
-        for connectedScene in allScenes {
-            if let ws = connectedScene as? UIWindowScene {
-                EnsembleLogger.debug(
-                    "[ExternalDisplay] connectedScene"
-                    + " role=\(ws.session.role.rawValue)"
-                    + " bounds=\(Int(ws.screen.bounds.width))x\(Int(ws.screen.bounds.height))"
-                )
-            }
-        }
 
         EnsembleLogger.debug("[ExternalDisplay] Noninteractive external scene — setting up Now Playing window")
 

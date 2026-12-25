@@ -90,23 +90,7 @@ final class AccountManagerLibrarySyncTests: XCTestCase {
     }
 
     func testApplyLibraryFlagsIgnoresOlderRemoteFlagAfterLocalMutation() throws {
-        let manager = AccountManager(keychain: TestKeychain())
-        manager.addPlexAccount(
-            makeAccount(
-                libraries: [
-                    PlexLibraryConfig(id: "lib-1", key: "1", title: "Main", isEnabled: false)
-                ]
-            )
-        )
-
-        XCTAssertTrue(
-            manager.setLibraryEnabled(
-                accountId: "account-1",
-                serverId: "server-1",
-                libraryKey: "1",
-                isEnabled: true
-            )
-        )
+        let manager = makeAccountManagerWithLocallyEnabledLibrary()
 
         let result = manager.applyLibraryFlags(
             try makeVersionedFlagsData([
@@ -123,7 +107,7 @@ final class AccountManagerLibrarySyncTests: XCTestCase {
         XCTAssertTrue(libraries[0].isEnabled)
     }
 
-    func testApplyLibraryFlagsIgnoresLegacyRemoteFlagAfterLocalMutation() throws {
+    private func makeAccountManagerWithLocallyEnabledLibrary() -> AccountManager {
         let manager = AccountManager(keychain: TestKeychain())
         manager.addPlexAccount(
             makeAccount(
@@ -132,6 +116,7 @@ final class AccountManagerLibrarySyncTests: XCTestCase {
                 ]
             )
         )
+
         XCTAssertTrue(
             manager.setLibraryEnabled(
                 accountId: "account-1",
@@ -140,6 +125,11 @@ final class AccountManagerLibrarySyncTests: XCTestCase {
                 isEnabled: true
             )
         )
+        return manager
+    }
+
+    func testApplyLibraryFlagsIgnoresLegacyRemoteFlagAfterLocalMutation() throws {
+        let manager = makeAccountManagerWithLocallyEnabledLibrary()
 
         let result = manager.applyLibraryFlags(
             try makeFlagsData(["account-1:server-1:1": false])
@@ -449,12 +439,20 @@ final class AccountManagerLibrarySyncTests: XCTestCase {
             )
         )
 
+        try saveRemoteCredential(authToken: "updated-token", to: keychain)
+
+        let credentials = manager.pullSyncCredentials()
+
+        XCTAssertEqual(credentials.map(\.accountId), ["account-1"])
+    }
+
+    private func saveRemoteCredential(authToken: String, to keychain: TestKeychain) throws {
         let remote = RemoteSyncCredentialPayload(
             accountId: "account-1",
             email: nil as String?,
             plexUsername: nil as String?,
             displayTitle: "tester",
-            authToken: "updated-token",
+            authToken: authToken,
             servers: [
                 RemoteServerPayload(
                     serverId: "server-1",
@@ -470,10 +468,6 @@ final class AccountManagerLibrarySyncTests: XCTestCase {
             String(data: try JSONEncoder().encode([remote]), encoding: .utf8)!,
             forKey: KeychainKey.plexAccountsSync
         )
-
-        let credentials = manager.pullSyncCredentials()
-
-        XCTAssertEqual(credentials.map(\.accountId), ["account-1"])
     }
 
     func testPullSyncCredentialsIgnoresLibraryEnabledDifferences() throws {
@@ -487,27 +481,7 @@ final class AccountManagerLibrarySyncTests: XCTestCase {
             )
         )
 
-        let remote = RemoteSyncCredentialPayload(
-            accountId: "account-1",
-            email: nil as String?,
-            plexUsername: nil as String?,
-            displayTitle: "tester",
-            authToken: "token",
-            servers: [
-                RemoteServerPayload(
-                    serverId: "server-1",
-                    serverName: "Server",
-                    serverToken: "server-token",
-                    libraries: [
-                        RemoteLibraryPayload(id: "lib-1", key: "1", title: "Main", isEnabled: false)
-                    ]
-                )
-            ]
-        )
-        try keychain.saveSynchronizable(
-            String(data: try JSONEncoder().encode([remote]), encoding: .utf8)!,
-            forKey: KeychainKey.plexAccountsSync
-        )
+        try saveRemoteCredential(authToken: "token", to: keychain)
 
         XCTAssertTrue(manager.pullSyncCredentials().isEmpty)
     }

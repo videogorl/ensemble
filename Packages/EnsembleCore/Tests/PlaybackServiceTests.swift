@@ -73,26 +73,6 @@ final class PlaybackServiceTests: XCTestCase {
         XCTAssertEqual(time, 2, accuracy: 0.0001)
     }
 
-    func testCurrentPlaybackPositionUsesDurablePlayheadWhenRenderClockIsUnavailable() {
-        let time = AudioPlaybackEngine.resolvedCurrentPlaybackPosition(
-            renderClockPosition: nil,
-            durablePlaybackPosition: 132.4,
-            duration: 274.2
-        )
-
-        XCTAssertEqual(time, 132.4, accuracy: 0.0001)
-    }
-
-    func testCurrentPlaybackPositionClampsDurablePlayheadToDuration() {
-        let time = AudioPlaybackEngine.resolvedCurrentPlaybackPosition(
-            renderClockPosition: nil,
-            durablePlaybackPosition: 288.0,
-            duration: 274.2
-        )
-
-        XCTAssertEqual(time, 274.2, accuracy: 0.0001)
-    }
-
     func testInstrumentalModeUsesLargeRenderSlicesForIsolationHeadroom() {
         XCTAssertEqual(AudioPlaybackEngine.instrumentalIsolationMaxFramesToRender, 8192)
         XCTAssertGreaterThan(AudioPlaybackEngine.instrumentalIsolationPreferredIOBufferDuration, 0.12)
@@ -146,22 +126,10 @@ final class PlaybackServiceTests: XCTestCase {
         let time = AudioPlaybackEngine.resolvedPreparedRouteRecoveryPosition(
             renderClockPosition: nil,
             observedPosition: 116.1,
-            fallbackPosition: 75.3696,
             duration: 249.9
         )
 
         XCTAssertEqual(time, 116.1, accuracy: 0.0001)
-    }
-
-    func testPreparedRouteRecoveryFallsBackWhenObservedTimeIsUnavailable() {
-        let time = AudioPlaybackEngine.resolvedPreparedRouteRecoveryPosition(
-            renderClockPosition: nil,
-            observedPosition: 0.0,
-            fallbackPosition: 75.3696,
-            duration: 249.9
-        )
-
-        XCTAssertEqual(time, 75.3696, accuracy: 0.0001)
     }
 
     func testRestoredPausedSeekTimeTable() {
@@ -292,17 +260,6 @@ final class PlaybackServiceTests: XCTestCase {
         )
     }
 
-    func testTrackFormattedDuration() {
-        let track = Track(
-            id: "1",
-            key: "/library/metadata/1",
-            title: "Test Song",
-            duration: 185 // 3:05
-        )
-
-        XCTAssertEqual(track.formattedDuration, "3:05")
-    }
-
     func testTrackTitleFallsBackToStreamFilenameWhenEmpty() {
         let track = Track(
             id: "1",
@@ -314,17 +271,8 @@ final class PlaybackServiceTests: XCTestCase {
         XCTAssertEqual(track.title, "Blemish Bass 03202025")
     }
 
-    func testRepeatModeCycle() {
-        var mode = RepeatMode.off
-
-        mode = RepeatMode(rawValue: (mode.rawValue + 1) % RepeatMode.allCases.count) ?? .off
-        XCTAssertEqual(mode, .all)
-
-        mode = RepeatMode(rawValue: (mode.rawValue + 1) % RepeatMode.allCases.count) ?? .off
-        XCTAssertEqual(mode, .one)
-
-        mode = RepeatMode(rawValue: (mode.rawValue + 1) % RepeatMode.allCases.count) ?? .off
-        XCTAssertEqual(mode, .off)
+    func testRepeatModeRawValuesStayStable() {
+        XCTAssertEqual([RepeatMode.off.rawValue, RepeatMode.all.rawValue, RepeatMode.one.rawValue], [0, 1, 2])
     }
 
     func testRemoteFeedbackTable() {
@@ -428,18 +376,6 @@ final class PlaybackServiceTests: XCTestCase {
         )
     }
 
-    func testAutomaticAdvanceIsSuppressedDuringDisconnectTransition() {
-        var coordinator = PlaybackHandoffCoordinator()
-        _ = coordinator.handle(
-            .routeChanged(reason: .oldDeviceUnavailable, now: Date(), settleUntil: nil),
-            playbackState: .playing
-        )
-
-        XCTAssertTrue(
-            coordinator.shouldSuppressAutomaticAdvance
-        )
-    }
-
     func testRemoteSkipCommandsDisabledWhileBuffering() {
         let coordinator = PlaybackHandoffCoordinator()
 
@@ -459,15 +395,6 @@ final class PlaybackServiceTests: XCTestCase {
 
         XCTAssertFalse(
             coordinator.remoteSkipCommandsEnabled(playbackState: .loading)
-        )
-    }
-
-    func testRemoteSkipCommandsDisabledDuringInterruption() {
-        var coordinator = PlaybackHandoffCoordinator()
-        _ = coordinator.handle(.interruptionBegan(now: Date()), playbackState: .playing)
-
-        XCTAssertFalse(
-            coordinator.remoteSkipCommandsEnabled(playbackState: .paused)
         )
     }
 
@@ -1187,40 +1114,6 @@ final class PlaybackServiceTests: XCTestCase {
 
 
 
-    func testAppleMusicResolutionFallsBackToLibraryWhenCatalogRelationshipIsStale() {
-        let matchedLibraryTrack = Track(
-            id: "library-id",
-            key: "apple-library-catalog:stale-catalog-id",
-            title: "Matched",
-            sourceCompositeKey: MusicSourceIdentifier.appleMusic.compositeKey
-        )
-        let libraryOnlyTrack = Track(
-            id: "uploaded-id",
-            key: "apple-library:uploaded-id",
-            title: "Uploaded",
-            sourceCompositeKey: MusicSourceIdentifier.appleMusic.compositeKey
-        )
-
-        XCTAssertEqual(
-            AppleMusicPlaybackResolutionPolicy.libraryFallbackID(
-                for: matchedLibraryTrack,
-                resolvedCatalogIDs: []
-            ),
-            "library-id"
-        )
-        XCTAssertNil(AppleMusicPlaybackResolutionPolicy.libraryFallbackID(
-            for: matchedLibraryTrack,
-            resolvedCatalogIDs: ["stale-catalog-id"]
-        ))
-        XCTAssertEqual(
-            AppleMusicPlaybackResolutionPolicy.libraryFallbackID(
-                for: libraryOnlyTrack,
-                resolvedCatalogIDs: []
-            ),
-            "uploaded-id"
-        )
-    }
-
     func testAppleMusicScanStepsStayWithinTheCurrentTrack() {
         XCTAssertEqual(AppleMusicScanStep.destination(from: 12, duration: 40, direction: .forward), 13)
         XCTAssertEqual(AppleMusicScanStep.destination(from: 12, duration: 40, direction: .backward), 10.75)
@@ -1356,27 +1249,21 @@ final class PlaybackServiceTests: XCTestCase {
         )
 
         XCTAssertTrue(AppleMusicPlaybackItemMatchingPolicy.matches(
-            currentMusicID: "62990350",
             currentTitle: "Daybreak",
             currentArtistName: "MICHAEL HAGGINS",
             currentDuration: 329.52,
-            submittedMusicIDs: ["i.library-daybreak"],
             submittedTrack: libraryTrack
         ))
         XCTAssertFalse(AppleMusicPlaybackItemMatchingPolicy.matches(
-            currentMusicID: "other",
             currentTitle: "Daybreak",
             currentArtistName: "Other Artist",
             currentDuration: 329.52,
-            submittedMusicIDs: ["i.library-daybreak"],
             submittedTrack: libraryTrack
         ))
         XCTAssertFalse(AppleMusicPlaybackItemMatchingPolicy.matches(
-            currentMusicID: "other",
             currentTitle: "Daybreak",
             currentArtistName: "MICHAEL HAGGINS",
             currentDuration: 120,
-            submittedMusicIDs: ["i.library-daybreak"],
             submittedTrack: libraryTrack
         ))
     }
@@ -1423,19 +1310,6 @@ final class PlaybackServiceTests: XCTestCase {
         ))
     }
 
-    func testAppleMusicUnexpectedPauseIsNotMistakenForTrackEnd() {
-        XCTAssertTrue(AppleMusicPlaybackEndPolicy.shouldReportUnexpectedPause(
-            wasPlaying: true,
-            isEndSuppressed: false,
-            reachedFinalEntryBoundary: false
-        ))
-        XCTAssertFalse(AppleMusicPlaybackEndPolicy.shouldReportUnexpectedPause(
-            wasPlaying: true,
-            isEndSuppressed: false,
-            reachedFinalEntryBoundary: true
-        ))
-    }
-
     func testRestoredSnapshotPreservesMixedPlaybackEnginesAndSelectedIndex() {
         let plexBefore = QueueItem(
             id: "plex-before",
@@ -1474,12 +1348,12 @@ final class PlaybackServiceTests: XCTestCase {
     func testAppleMusicAutoplayReplacesAnExistingAutoplaySuffix() {
         let autoplay = QueueItem(
             id: "plex-autoplay",
-            track: makeTrack(id: "plex", title: "Plex", artist: "Artist", duration: 180),
+            track: makePlexTrack(id: "plex"),
             source: .autoplay
         )
         let manual = QueueItem(
             id: "manual",
-            track: makeTrack(id: "manual", title: "Manual", artist: "Artist", duration: 180),
+            track: makePlexTrack(id: "manual"),
             source: .continuePlaying
         )
 
@@ -1528,23 +1402,6 @@ final class PlaybackServiceTests: XCTestCase {
         ))
     }
 
-    private func makeTrack(
-        id: String,
-        title: String,
-        artist: String,
-        duration: TimeInterval
-    ) -> Track {
-        Track(
-            id: id,
-            key: "/library/metadata/\(id)",
-            title: title,
-            artistName: artist,
-            albumArtistName: artist,
-            duration: duration,
-            sourceCompositeKey: "plex:account:server:library"
-        )
-    }
-
     private func makeAppleTrack(id: String) -> Track {
         Track(
             id: id,
@@ -1563,7 +1420,7 @@ final class PlaybackServiceTests: XCTestCase {
         )
     }
 
-    private final class RecordingAppleMusicStationPlayer: AppleMusicStationPlaybackStarting {
+    final class RecordingAppleMusicStationPlayer: AppleMusicStationPlaybackStarting {
         enum Operation: Equatable {
             case prepare
             case skipToNextEntry

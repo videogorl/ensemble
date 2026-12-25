@@ -131,26 +131,19 @@ public struct MoodTracksView: View {
                 if !nowPlayingVM.isAutoplayEnabled {
                     nowPlayingVM.toggleAutoplay()
                 }
-                if nowPlayingVM.isShuffleEnabled {
-                    nowPlayingVM.toggleShuffle()
-                }
                 nowPlayingVM.play(tracks: moodTracks, startingAt: 0)
             },
             shuffle: {
                 if !nowPlayingVM.isAutoplayEnabled {
                     nowPlayingVM.toggleAutoplay()
                 }
-                if !nowPlayingVM.isShuffleEnabled {
-                    nowPlayingVM.toggleShuffle()
-                }
-                nowPlayingVM.play(tracks: moodTracks, startingAt: 0)
+                nowPlayingVM.shufflePlay(tracks: moodTracks)
             }
         )
     }
 
     // MARK: - Helpers
 
-    /// Generate a deterministic color based on mood name
     private var moodColor: Color {
         EnsembleScaffold.MediaCard.genreColor(for: mood.title)
     }

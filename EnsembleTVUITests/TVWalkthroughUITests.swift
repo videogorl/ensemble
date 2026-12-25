@@ -64,6 +64,15 @@ class TVUITestCase: XCTestCase {
 
     /// The tab bar button for `title`, which reports focus while the bar has it.
     func tab(_ app: XCUIApplication, _ title: String) -> XCUIElement { app.tabBars.buttons[title] }
+
+    func gotoTab(
+        _ app: XCUIApplication, _ title: String, from current: String, pressing direction: XCUIRemote.Button, times: Int
+    ) {
+        for _ in 0..<8 where !tab(app, current).hasFocus { press(.up, gap: 0.8) }
+        XCTAssertTrue(tab(app, current).hasFocus, "focus reaches the tab bar")
+        press(direction, times: times, gap: 1.2)
+        XCTAssertTrue(tab(app, title).hasFocus)
+    }
 }
 
 /// Scripted Siri Remote walkthroughs of the tvOS Now Playing screen. Each method is one review recording;
@@ -201,12 +210,7 @@ final class TVWalkthroughUITests: TVUITestCase {
         focus(thirty, pressing: .left)
         press(.select, gap: 1.5)
         XCTAssertTrue(thirty.isSelected)
-        func gotoTab(_ title: String, from current: String, pressing direction: XCUIRemote.Button, times: Int) {
-            for _ in 0..<6 where !tab(app, current).hasFocus { press(.up, gap: 0.8) }
-            press(direction, times: times, gap: 1.2)
-            XCTAssertTrue(tab(app, title).hasFocus)
-        }
-        gotoTab("Now Playing", from: "Settings", pressing: .left, times: 2)
+        gotoTab(app, "Now Playing", from: "Settings", pressing: .left, times: 2)
         press(.down, gap: 1.5)       // into the controls: the tab is engaged
         XCTAssertTrue(app.buttons["nowPlaying.playPause"].waitForExistence(timeout: 5))
         let started = Date()
@@ -254,19 +258,5 @@ final class TVWalkthroughUITests: TVUITestCase {
             XCTAssertEqual(checkedIndex(), index, "the choice is checked")
             closeMenu()
         }
-    }
-
-    /// Focus on a queue row (which the shared card does not bind) still counts as engaged: ambient mode starts.
-    func testAmbientStartsWithQueueRowFocused() {
-        let app = launch(["-EnsembleTVSeedQueue", "YES", "-EnsembleTVOpenTab", "nowPlaying", "-ambientDelay", "8"])
-        let playPause = app.buttons["nowPlaying.playPause"]
-        XCTAssertTrue(playPause.waitForExistence(timeout: 20))
-        enterControls(playPause)
-        let focusedRow = app.cells.matching(NSPredicate(format: "hasFocus == true"))
-        press(.down)
-        press(.right, times: 4)
-        for _ in 0..<3 where focusedRow.count == 0 { press(.up, gap: 0.7) }
-        XCTAssertEqual(focusedRow.count, 1, "a queue row has focus")
-        XCTAssertTrue(app.buttons["nowPlaying.wake"].waitForExistence(timeout: 20), "the idle countdown ran while a row had focus")
     }
 }

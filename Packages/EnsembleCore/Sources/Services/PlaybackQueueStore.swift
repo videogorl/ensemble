@@ -91,8 +91,6 @@ struct PlaybackQueueSnapshot: Codable, Equatable, Sendable {
     }
 }
 
-/// Persists queue/history restoration state outside PlaybackService so the playback
-/// façade can shrink without changing user-visible restoration behavior.
 final class PlaybackQueueStore {
     private struct PendingSave {
         let snapshot: PlaybackQueueSnapshot

@@ -169,9 +169,6 @@ public final class TrackAvailabilityResolver {
         )
     }
 
-    public func canPlay(_ track: Track) -> Bool {
-        track.isPlayable && availability(for: track).canPlay
-    }
 
     public func availability(for track: Track) -> TrackAvailability {
         guard track.isLibraryAvailable else { return .unavailableLibraryNotSynced }
@@ -200,7 +197,7 @@ public final class TrackAvailabilityResolver {
         {
             return .unavailableCellularStreamingDisabled
         }
-        if let serverKey = extractServerKey(from: track.sourceCompositeKey),
+        if let serverKey = MediaSourceIdentity.parse(track.sourceCompositeKey)?.accountServerKey,
             serverHealthChecker.serverStates[serverKey] == .offline
         {
             return .unavailableServerOffline(reason: serverHealthChecker.serverFailureReasons[serverKey] ?? .offline)
@@ -290,7 +287,4 @@ public final class TrackAvailabilityResolver {
         EnsembleLogger.debug("🔄 TrackAvailabilityResolver: generation bumped to \(availabilityGeneration), serverStates=\(serverHealthChecker.serverStates.mapValues { $0.description })")
     }
 
-    private func extractServerKey(from sourceCompositeKey: String?) -> String? {
-        MediaSourceIdentity.parse(sourceCompositeKey)?.accountServerKey
-    }
 }

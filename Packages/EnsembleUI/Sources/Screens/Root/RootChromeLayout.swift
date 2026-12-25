@@ -22,8 +22,6 @@ struct RootChromeRegistration {
     let bounds: Anchor<CGRect>?
     let resolvedFrame: CGRect?
     let bottomPadding: CGFloat
-    let contentLeadingInset: CGFloat
-    let centersInRootHorizontalSpace: Bool
     let showsMiniPlayer: Bool
     let priority: Int
     var ownsContentFrame = false
@@ -32,8 +30,6 @@ struct RootChromeRegistration {
         bounds: nil,
         resolvedFrame: nil,
         bottomPadding: 0,
-        contentLeadingInset: 0,
-        centersInRootHorizontalSpace: false,
         showsMiniPlayer: false,
         priority: .min
     )
@@ -202,8 +198,6 @@ struct RootSidebarChromeRegistrationView: View {
 
 struct RootChromeFrameRegistrationView: View {
     let bottomPadding: CGFloat
-    var contentLeadingInset: CGFloat = 0
-    var centersInRootHorizontalSpace = false
     let showsMiniPlayer: Bool
     let priority: Int
     var ownsContentFrame = false
@@ -217,8 +211,6 @@ struct RootChromeFrameRegistrationView: View {
                 bounds: bounds,
                 resolvedFrame: nil,
                 bottomPadding: bottomPadding,
-                contentLeadingInset: contentLeadingInset,
-                centersInRootHorizontalSpace: centersInRootHorizontalSpace,
                 showsMiniPlayer: showsMiniPlayer,
                 priority: priority,
                 ownsContentFrame: ownsContentFrame
@@ -230,8 +222,6 @@ struct RootChromeFrameRegistrationView: View {
 struct RootChromeResolvedFrameRegistrationView: View {
     let frame: CGRect
     let bottomPadding: CGFloat
-    var contentLeadingInset: CGFloat = 0
-    var centersInRootHorizontalSpace = false
     let showsMiniPlayer: Bool
     let priority: Int
 
@@ -242,8 +232,6 @@ struct RootChromeResolvedFrameRegistrationView: View {
                 bounds: nil,
                 resolvedFrame: frame,
                 bottomPadding: bottomPadding,
-                contentLeadingInset: contentLeadingInset,
-                centersInRootHorizontalSpace: centersInRootHorizontalSpace,
                 showsMiniPlayer: showsMiniPlayer,
                 priority: priority
             )
@@ -469,17 +457,13 @@ enum RootChromeLayoutResolver {
             return .hidden
         }
 
-        guard registration.bounds != nil || registration.resolvedFrame != nil else {
-            return rootFallback(in: proxy)
-        }
-
         let registeredFrame: CGRect
         if let resolvedFrame = registration.resolvedFrame {
             registeredFrame = resolvedFrame
         } else if let bounds = registration.bounds {
             registeredFrame = proxy[bounds]
         } else {
-            registeredFrame = rootBounds
+            return rootFallback(in: proxy)
         }
 
         let visibleFrame = registeredFrame.intersection(rootBounds)
@@ -493,9 +477,7 @@ enum RootChromeLayoutResolver {
             bottomPadding: registration.bottomPadding,
             horizontalOffset: horizontalOffset(
                 for: visibleFrame,
-                rootBounds: rootBounds,
-                contentLeadingInset: registration.contentLeadingInset,
-                centersInRootHorizontalSpace: registration.centersInRootHorizontalSpace
+                rootBounds: rootBounds
             ),
             showsMiniPlayer: registration.showsMiniPlayer
         )
@@ -503,17 +485,11 @@ enum RootChromeLayoutResolver {
 
     private static func horizontalOffset(
         for visibleFrame: CGRect,
-        rootBounds: CGRect,
-        contentLeadingInset: CGFloat,
-        centersInRootHorizontalSpace: Bool
+        rootBounds: CGRect
     ) -> CGFloat {
         #if os(iOS)
         guard UIDevice.current.userInterfaceIdiom == .pad else {
             return 0
-        }
-
-        if centersInRootHorizontalSpace {
-            return rootBounds.midX - visibleFrame.midX
         }
 
         guard visibleFrame.minX <= 1 else {
@@ -521,15 +497,7 @@ enum RootChromeLayoutResolver {
         }
 
         let missingLeadingOffset = rootBounds.width - visibleFrame.width
-        if missingLeadingOffset > 1 {
-            return missingLeadingOffset
-        }
-
-        guard contentLeadingInset > 0 else {
-            return 0
-        }
-
-        return contentLeadingInset / 2
+        return missingLeadingOffset > 1 ? missingLeadingOffset : 0
         #else
         return 0
         #endif

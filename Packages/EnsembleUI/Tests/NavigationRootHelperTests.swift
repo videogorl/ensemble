@@ -351,38 +351,6 @@ final class NavigationRootHelperTests: XCTestCase {
         XCTAssertEqual(NavigationCoordinator.targetTab(for: .albumDetail(.single(Self.album()))), .albums)
     }
 
-    func testNestedDetailDestinationsKeepHiddenCollectionScope() {
-        let album = Self.album()
-        let artist = Self.artist()
-        let playlist = Self.playlist()
-
-        XCTAssertNotEqual(
-            NavigationCoordinator.Destination.albumDetail(.single(album)),
-            .albumDetail(.single(album), includesHidden: true)
-        )
-        XCTAssertNotEqual(
-            NavigationCoordinator.Destination.artistDetail(artist),
-            .artistDetail(artist, includesHidden: true)
-        )
-        XCTAssertNotEqual(
-            NavigationCoordinator.Destination.playlistDetail(playlist),
-            .playlistDetail(playlist, includesHidden: true)
-        )
-        XCTAssertNotEqual(
-            NavigationCoordinator.Destination.artistNamed(
-                name: "Artist",
-                fallbackID: "artist",
-                sourceKey: "server/library"
-            ),
-            .artistNamed(
-                name: "Artist",
-                fallbackID: "artist",
-                sourceKey: "server/library",
-                includesHidden: true
-            )
-        )
-    }
-
     @MainActor
     func testSharedHiddenActionHidesAndUnhidesAnExactIdentity() throws {
         let suiteName = "NavigationRootHelperTests.hidden.\(UUID().uuidString)"

@@ -1,5 +1,4 @@
 import AsyncAlgorithms
-import Combine
 import EnsembleDomain
 import EnsemblePersistence
 import EnsembleSupport
@@ -79,7 +78,6 @@ public final class LibraryViewModel {
     public private(set) var hasEnabledLibraries = false
     public private(set) var isRestoringCloudSources = false
     
-    // Sort preferences
     public var trackSortOption: TrackSortOption = .title {
         didSet { tracksFilterOptions.sortBy = trackSortOption.rawValue }
     }
@@ -89,14 +87,10 @@ public final class LibraryViewModel {
     public var albumSortOption: AlbumSortOption = .title {
         didSet { albumsFilterOptions.sortBy = albumSortOption.rawValue }
     }
-    public var genreSortOption: GenreSortOption = .title {
-        didSet { genresFilterOptions.sortBy = genreSortOption.rawValue }
-    }
     public var genreDetailAlbumSortOption: AlbumSortOption = .title {
         didSet { genreDetailAlbumFilterOptions.sortBy = genreDetailAlbumSortOption.rawValue }
     }
 
-    // Filter options
     public var tracksFilterOptions: FilterOptions {
         didSet {
             FilterPersistence.save(tracksFilterOptions, for: "Songs")
@@ -214,7 +208,6 @@ public final class LibraryViewModel {
     private let hiddenMediaStore: HiddenMediaStore
     private let appReadinessCoordinator: AppReadinessCoordinator?
     @ObservationIgnored private let trackAvailabilityResolver: TrackAvailabilityResolver?
-    private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
     private var isStarted = false
     // Scheduled browse computations, each debounced, computed off the main
@@ -270,7 +263,6 @@ public final class LibraryViewModel {
         self.appReadinessCoordinator = appReadinessCoordinator
         self.isRestoringCloudSources = accountManager.isAwaitingCloudSources
 
-        // Load saved filter options
         let savedTracks = FilterPersistence.load(for: "Songs")
         let savedArtists = FilterPersistence.load(for: "Artists")
         let savedAlbums = FilterPersistence.load(for: "Albums")
@@ -283,11 +275,9 @@ public final class LibraryViewModel {
         self.genresFilterOptions = savedGenres
         self.genreDetailAlbumFilterOptions = savedGenreDetailAlbums
         
-        // Load sort options from filters
         if let saved = TrackSortOption(rawValue: savedTracks.sortBy) { self.trackSortOption = saved }
         if let saved = ArtistSortOption(rawValue: savedArtists.sortBy) { self.artistSortOption = saved }
         if let saved = AlbumSortOption(rawValue: savedAlbums.sortBy) { self.albumSortOption = saved }
-        if let saved = GenreSortOption(rawValue: savedGenres.sortBy) { self.genreSortOption = saved }
         if let saved = AlbumSortOption(rawValue: savedGenreDetailAlbums.sortBy) { self.genreDetailAlbumSortOption = saved }
 
         let sourceConfiguration = accountManager.sourceConfigurationSnapshot
@@ -301,12 +291,10 @@ public final class LibraryViewModel {
     public func start() {
         guard !isStarted else { return }
         isStarted = true
-        // Observe sync state
         subscriptions.append(syncCoordinator.snapshots().map(\.isSyncing).removeDuplicates().dropFirst().observe(self) { model, syncing in
             model.isSyncing = syncing
         })
 
-        // Observe provider-neutral source state.
         subscriptions.append(accountManager.sourceConfigurations().dropFirst().observe(self) { model, configuration in
             model.hasAnySources = configuration.hasAnySources
             model.hasEnabledLibraries = !configuration.enabledSources.isEmpty
@@ -340,7 +328,6 @@ public final class LibraryViewModel {
                     await model.loadLibrary()
                 })
 
-        // Recompute merge-aware collections when merging preferences change.
         subscriptions.append(settingsManager.snapshots().map(\.mergingPreferences).removeDuplicates().dropFirst().observe(self) { model, _ in
             model.scheduleTracks()
             model.scheduleTrackMutationIndex()
@@ -533,7 +520,6 @@ public final class LibraryViewModel {
         }
     }
 
-    /// Artist genres, derived from album genres.
     private func scheduleArtistGenres() {
         let albums = albums
         scheduleComputation(&artistGenresTask) {
@@ -669,13 +655,9 @@ public final class LibraryViewModel {
             // Domain model structs (Artist, Album, Track, Genre) are value types
             // and safe to pass across threads.
             let contentChange = syncCoordinator.lastContentChange
-            let mappingStartedAt = ProcessInfo.processInfo.systemUptime
             let result = try await Self.fetchAndMapInBackground(
                 coreDataStack: Self.coreDataStack(for: libraryRepository),
                 sourceCompositeKeys: browseSourceKeys
-            )
-            EnsembleLogger.debug(
-                "[Performance] libraryMap generation=\(generation) artists=\(result.artists.count) albums=\(result.albums.count) tracks=\(result.tracks.count) genres=\(result.genres.count) elapsedMs=\(Int((ProcessInfo.processInfo.systemUptime - mappingStartedAt) * 1_000))"
             )
             guard generation == loadGeneration else { return }
 
@@ -691,9 +673,17 @@ public final class LibraryViewModel {
             allGenres = result.genres
             if !initial { applyVisibilityToPublishedCollections() }
         } catch {
-            if generation == loadGeneration {
-                self.error = error.localizedDescription
-            }
+            guard generation == loadGeneration, !Task.isCancelled else { return }
+            self.error = error.localizedDescription
+            EnsembleLogger.error("LibraryViewModel: failed to load browse data: \(error.localizedDescription)")
+            toastCenter.show(
+                ToastPayload(
+                    style: .error,
+                    iconSystemName: "exclamationmark.triangle",
+                    title: "Couldn’t Load Library",
+                    message: "Try refreshing your library.",
+                    dedupeKey: "library-browse-load-error"
+                ))
         }
     }
 
@@ -871,7 +861,6 @@ public final class LibraryViewModel {
 
         return try await context.perform {
             let sourcePredicate = NSPredicate(format: "sourceCompositeKey IN %@", Array(sourceCompositeKeys))
-            // Fetch artists with prefetched albums
             let artistRequest = CDArtist.fetchRequest()
             artistRequest.predicate = sourcePredicate
             artistRequest.sortDescriptors = [
@@ -882,7 +871,6 @@ public final class LibraryViewModel {
             let cdArtists = try context.fetch(artistRequest)
             let artists = cdArtists.map { Artist(from: $0) }
 
-            // Fetch albums with prefetched artist
             let albumRequest = CDAlbum.fetchRequest()
             albumRequest.predicate = sourcePredicate
             albumRequest.sortDescriptors = [
@@ -893,7 +881,6 @@ public final class LibraryViewModel {
             albumRequest.fetchBatchSize = 100
             let cdAlbums = try context.fetch(albumRequest)
 
-            // Fetch tracks with prefetched album and artist
             let trackRequest = CDTrack.fetchRequest()
             trackRequest.predicate = sourcePredicate
             trackRequest.relationshipKeyPathsForPrefetching = ["album", "album.artist", "download"]
@@ -915,7 +902,6 @@ public final class LibraryViewModel {
                 )
             }
 
-            // Fetch genres
             let genreRequest = CDGenre.fetchRequest()
             genreRequest.predicate = sourcePredicate
             genreRequest.sortDescriptors = [NSSortDescriptor(key: "title", ascending: true)]
@@ -927,12 +913,6 @@ public final class LibraryViewModel {
         }
     }
 
-    public func syncLibrary() async {
-        error = nil
-        await syncCoordinator.syncAll()
-        await loadLibrary()
-    }
-
     public func refresh() async {
         // Always load from CoreData cache
         await loadLibrary()
@@ -940,16 +920,13 @@ public final class LibraryViewModel {
     
     /// Refresh from server (incremental sync) if online, otherwise load from cache
     public func refreshFromServer() async {
-        EnsembleLogger.debug("🔄 LibraryViewModel.refreshFromServer() called")
 
-        // Check if offline
         if syncCoordinator.isOffline {
             EnsembleLogger.debug("📴 Offline - loading from cache only")
             await loadLibrary()
             return
         }
 
-        // Check if sync is already in progress
         if syncCoordinator.isSyncing {
             EnsembleLogger.debug("⏳ Sync already in progress - waiting for it to complete")
             toastCenter.show(
@@ -976,16 +953,9 @@ public final class LibraryViewModel {
         }.value
         EnsembleLogger.debug("✅ Incremental sync complete")
 
-        // Reload from updated cache
         await loadLibrary()
     }
     
-    // MARK: - Sorted Collections (instance accessors for callers that need them)
-
-    public var sortedGenres: [Genre] {
-        genres.sortedByCachedStringKey({ $0.title.sortingKey }, ascending: true)
-    }
-
     /// Applies visibility filtering and assigns to properties.
     /// Guards each assignment to avoid notifying observers when content hasn't changed,
     /// which would cause spurious body re-evaluations in all subscribing views.
@@ -1347,10 +1317,6 @@ public final class LibraryViewModel {
         )
     }
 
-    private nonisolated static func filterGenres(_ genres: [Genre], with options: FilterOptions) -> [Genre] {
-        MediaFilterEngine.filterGenres(genres, with: options)
-    }
-
     nonisolated static func displayGenres(
         from genres: [Genre],
         albums: [Album],
@@ -1360,7 +1326,7 @@ public final class LibraryViewModel {
         let albumGenreTitles = Set(albums.flatMap(\.genres).map(DisplayGenre.normalizedTitle))
         let sorted = genres.sortedByCachedStringKey({ $0.title.sortingKey }, ascending: true)
         let albumBacked = sorted.filter { albumGenreTitles.contains(DisplayGenre.normalizedTitle($0.title)) }
-        let filtered = Self.filterGenres(albumBacked, with: options)
+        let filtered = MediaFilterEngine.filterGenres(albumBacked, with: options)
         return DisplayGenre.group(filtered, preferences: preferences)
     }
 }

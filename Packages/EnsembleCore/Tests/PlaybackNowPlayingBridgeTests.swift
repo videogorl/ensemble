@@ -76,7 +76,7 @@ final class PlaybackNowPlayingBridgeTests: XCTestCase {
         XCTAssertEqual(commandCenter.changeShuffle.currentShuffleType, .items)
         XCTAssertEqual(commandCenter.changeRepeat.currentRepeatType, .one)
         XCTAssertNil(nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyArtwork])
-        await waitUntil("generated cover after paused metadata") {
+        await waitUntil(timeout: 2) {
             nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyArtwork] is MPMediaItemArtwork
         }
     }
@@ -190,7 +190,7 @@ final class PlaybackNowPlayingBridgeTests: XCTestCase {
             )
         ))
 
-        await waitUntil("first artwork load") {
+        await waitUntil(timeout: 2) {
             nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyArtwork] is MPMediaItemArtwork
         }
         let firstArtwork = try XCTUnwrap(nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork)
@@ -210,7 +210,7 @@ final class PlaybackNowPlayingBridgeTests: XCTestCase {
         XCTAssertEqual(nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyTitle] as? String, "Track Two")
         XCTAssertNil(nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyArtwork])
 
-        await waitUntil("fallback artwork load") {
+        await waitUntil(timeout: 2) {
             guard let artwork = nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork else {
                 return false
             }
@@ -245,7 +245,7 @@ final class PlaybackNowPlayingBridgeTests: XCTestCase {
             )
         ))
 
-        await waitUntil("first artwork load") {
+        await waitUntil(timeout: 2) {
             nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyArtwork] is MPMediaItemArtwork
         }
         let firstArtwork = try XCTUnwrap(nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork)
@@ -265,7 +265,7 @@ final class PlaybackNowPlayingBridgeTests: XCTestCase {
         XCTAssertEqual(nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyTitle] as? String, "Track Two")
         XCTAssertNil(nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyArtwork])
 
-        await waitUntil("second artwork load") {
+        await waitUntil(timeout: 2) {
             guard let artwork = nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork else {
                 return false
             }
@@ -323,7 +323,7 @@ final class PlaybackNowPlayingBridgeTests: XCTestCase {
         XCTAssertNil(nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyArtwork])
         XCTAssertEqual(nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyTitle] as? String, "Second")
 
-        await waitUntil("fallback artwork") {
+        await waitUntil(timeout: 2) {
             guard let artwork = nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork
             else {
                 return false
@@ -350,7 +350,7 @@ final class PlaybackNowPlayingBridgeTests: XCTestCase {
         bridge.updateNowPlayingInfo(makeState(track: track, playbackState: .playing))
         bridge.currentState = { self.makeState(track: track, playbackState: .paused, currentTime: 12) }
 
-        await waitUntil("artwork load") {
+        await waitUntil(timeout: 2) {
             nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyArtwork] is MPMediaItemArtwork
         }
         XCTAssertEqual(nowPlayingCenter.playbackState, .paused)
@@ -380,7 +380,7 @@ final class PlaybackNowPlayingBridgeTests: XCTestCase {
             )
         ))
 
-        await waitUntil("first artwork load") {
+        await waitUntil(timeout: 2) {
             nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyArtwork] is MPMediaItemArtwork
         }
 
@@ -422,7 +422,7 @@ final class PlaybackNowPlayingBridgeTests: XCTestCase {
             )
         ))
 
-        await waitUntil("first artwork load") {
+        await waitUntil(timeout: 2) {
             nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyArtwork] is MPMediaItemArtwork
         }
 
@@ -438,7 +438,7 @@ final class PlaybackNowPlayingBridgeTests: XCTestCase {
 
         XCTAssertEqual(nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyTitle] as? String, "Track Two")
         XCTAssertNil(nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyArtwork])
-        await waitUntil("second track-owned artwork load") { artworkLoader.requestCount == 2 }
+        await waitUntil(timeout: 2) { artworkLoader.requestCount == 2 }
     }
 
     func testBridgeReloadsArtworkWhenSharedPrimaryHasDifferentFallback() async throws {
@@ -460,7 +460,7 @@ final class PlaybackNowPlayingBridgeTests: XCTestCase {
                 fallbackThumbPath: "/thumb/album-1"
             )
         ))
-        await waitUntil("first artwork load") { artworkLoader.requestCount == 1 }
+        await waitUntil(timeout: 2) { artworkLoader.requestCount == 1 }
 
         bridge.updateNowPlayingInfo(makeState(
             track: makeTrack(
@@ -471,7 +471,7 @@ final class PlaybackNowPlayingBridgeTests: XCTestCase {
             )
         ))
 
-        await waitUntil("second artwork load") { artworkLoader.requestCount == 2 }
+        await waitUntil(timeout: 2) { artworkLoader.requestCount == 2 }
     }
 
     func testBridgeUsesFallbackArtworkWhenTrackHasNoArtworkPath() {
@@ -540,7 +540,7 @@ final class PlaybackNowPlayingBridgeTests: XCTestCase {
 
         XCTAssertNil(nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyArtwork])
 
-        await waitUntil("cached fallback artwork load") {
+        await waitUntil(timeout: 2) {
             nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyArtwork] is MPMediaItemArtwork
         }
 
@@ -730,20 +730,6 @@ final class PlaybackNowPlayingBridgeTests: XCTestCase {
         #endif
     }
 
-    private func waitUntil(
-        _ description: String,
-        timeout: TimeInterval = 2,
-        condition: () -> Bool
-    ) async {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            if condition() {
-                return
-            }
-            try? await Task.sleep(nanoseconds: 20_000_000)
-        }
-        XCTFail("Timed out waiting for \(description)")
-    }
 }
 
 private final class MockArtworkLoader: ArtworkLoaderProtocol, @unchecked Sendable {
@@ -818,8 +804,6 @@ private final class MockArtworkLoader: ArtworkLoaderProtocol, @unchecked Sendabl
 
     func invalidateURLCache() async {}
 
-    @MainActor
-    func clearCaches() async throws {}
 
     private func locked<T>(_ body: () -> T) -> T {
         lock.lock()

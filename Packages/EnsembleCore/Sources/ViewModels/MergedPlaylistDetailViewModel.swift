@@ -1,4 +1,3 @@
-import Combine
 import EnsemblePersistence
 import EnsembleSupport
 import Foundation
@@ -41,7 +40,6 @@ public final class MergedPlaylistDetailViewModel: MediaDetailViewModelProtocol {
     private let visibilityStore: LibraryVisibilityStore?
     private let hiddenMediaStore: HiddenMediaStore
     private let includesHidden: Bool
-    private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
     @ObservationIgnored private var isStarted = false
     private var shouldSkipNextLoadAfterLocalEdit = false
@@ -351,6 +349,7 @@ public final class MergedPlaylistDetailViewModel: MediaDetailViewModelProtocol {
         editedItems.remove(at: removalIndex)
 
         trackSnapshotRevision &+= 1
+        let editRevision = trackSnapshotRevision
         shouldSkipNextLoadAfterLocalEdit = true
         loadedItemsByPlaylistID[targetPlaylist.sourceScopedID] = editedItems
         var updatedMergedItems = mergedItems
@@ -364,8 +363,8 @@ public final class MergedPlaylistDetailViewModel: MediaDetailViewModelProtocol {
                 editedItems: editedItems
             )
             Task {
-                // Refresh from cache once the source playlist mutation has synced back.
                 try? await Task.sleep(nanoseconds: 500_000_000)
+                guard self.trackSnapshotRevision == editRevision else { return }
                 self.shouldSkipNextLoadAfterLocalEdit = false
                 await self.loadTracks()
             }

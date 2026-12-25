@@ -44,11 +44,6 @@ public struct CompactAlbumRow: View {
     let album: Album
     let displayAlbum: DisplayAlbum
 
-    public init(album: Album) {
-        self.album = album
-        self.displayAlbum = .single(album)
-    }
-
     public init(displayAlbum: DisplayAlbum) {
         self.album = displayAlbum.primaryAlbum
         self.displayAlbum = displayAlbum

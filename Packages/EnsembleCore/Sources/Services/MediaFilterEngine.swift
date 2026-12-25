@@ -2,7 +2,7 @@ import Foundation
 
 /// Shared media filtering rules for library and detail surfaces.
 /// Configurations make intentional per-surface differences explicit.
-public struct MediaFilterEngine {
+public enum MediaFilterEngine {
     public enum TrackSearchField: Hashable, Sendable {
         case title
         case artist
@@ -13,18 +13,15 @@ public struct MediaFilterEngine {
         public let searchFields: Set<TrackSearchField>
         public let filtersIncludedGenres: Bool
         public let filtersExcludedGenres: Bool
-        public let filtersDownloadedOnly: Bool
 
         public init(
             searchFields: Set<TrackSearchField>,
             filtersIncludedGenres: Bool = false,
-            filtersExcludedGenres: Bool = false,
-            filtersDownloadedOnly: Bool = true
+            filtersExcludedGenres: Bool = false
         ) {
             self.searchFields = searchFields
             self.filtersIncludedGenres = filtersIncludedGenres
             self.filtersExcludedGenres = filtersExcludedGenres
-            self.filtersDownloadedOnly = filtersDownloadedOnly
         }
 
         public static let library = TrackConfiguration(
@@ -48,7 +45,6 @@ public struct MediaFilterEngine {
         public let searchFields: Set<AlbumSearchField>
         public let filtersIncludedGenres: Bool
         public let filtersExcludedGenres: Bool
-        public let filtersYearRange: Bool
         public let filtersSelectedArtists: Bool
         public let filtersSingles: Bool
 
@@ -56,14 +52,12 @@ public struct MediaFilterEngine {
             searchFields: Set<AlbumSearchField>,
             filtersIncludedGenres: Bool = false,
             filtersExcludedGenres: Bool = false,
-            filtersYearRange: Bool = true,
             filtersSelectedArtists: Bool = false,
             filtersSingles: Bool = false
         ) {
             self.searchFields = searchFields
             self.filtersIncludedGenres = filtersIncludedGenres
             self.filtersExcludedGenres = filtersExcludedGenres
-            self.filtersYearRange = filtersYearRange
             self.filtersSelectedArtists = filtersSelectedArtists
             self.filtersSingles = filtersSingles
         }
@@ -77,8 +71,6 @@ public struct MediaFilterEngine {
         )
         public static let artistDetail = AlbumConfiguration(searchFields: [.title])
     }
-
-    public init() {}
 
     public static func filterTracks(
         _ tracks: [Track],
@@ -96,9 +88,9 @@ public struct MediaFilterEngine {
     ) -> [Track] {
         let searchLower = options.searchText.lowercased()
         guard !searchLower.isEmpty || options.favoriteFilter != nil ||
-                (configuration.filtersDownloadedOnly && options.showDownloadedOnly) else { return tracks }
+        options.showDownloadedOnly else { return tracks }
         return tracks.filter { track in
-            if configuration.filtersDownloadedOnly && options.showDownloadedOnly && !track.isDownloaded { return false }
+            if options.showDownloadedOnly && !track.isDownloaded { return false }
             if let favoriteFilter = options.favoriteFilter,
                !favoriteFilter.includes(rating: track.rating, isFavorite: track.isFavorite) { return false }
             return searchLower.isEmpty || trackMatchesSearch(track, searchLower: searchLower, fields: configuration.searchFields)
@@ -140,7 +132,7 @@ public struct MediaFilterEngine {
             filtered = filtered.filter { !$0.genres.isEmpty && options.excludedGenres.isDisjoint(with: $0.genres) }
         }
 
-        if configuration.filtersYearRange, let yearRange = options.yearRange {
+        if let yearRange = options.yearRange {
             filtered = filtered.filter {
                 guard let year = $0.year else { return false }
                 return yearRange.contains(year)

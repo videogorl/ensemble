@@ -129,17 +129,34 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
     }
 
     /// - Parameter imageData: a new image, or nil to keep or clear the current one.
-    public func saveProfile(displayName: String?, lastModified: Date, imageData: Data?, clearsImage: Bool) {
-        if let imageData {
-            try? imageData.write(to: profileImageURL, options: .atomic)
-        } else if clearsImage {
-            try? FileManager.default.removeItem(at: profileImageURL)
+    @discardableResult
+    public func saveProfile(displayName: String?, lastModified: Date, imageData: Data?, clearsImage: Bool) -> Bool {
+        do {
+            if let imageData {
+                try imageData.write(to: profileImageURL, options: .atomic)
+            } else if clearsImage {
+                do {
+                    try FileManager.default.removeItem(at: profileImageURL)
+                } catch let error as NSError
+                    where error.domain == NSCocoaErrorDomain && error.code == CocoaError.fileNoSuchFile.rawValue
+                {
+                }
+            }
+        } catch {
+            EnsembleCloudLogger.error(
+                "Settings cloud: could not stage profile image (\(CloudKitSupport.describe(error)))")
+            return false
         }
         let hasImage = FileManager.default.fileExists(atPath: profileImageURL.path)
+        guard clearsImage || hasImage else {
+            EnsembleCloudLogger.error("Settings cloud: could not retain a missing profile image")
+            return false
+        }
         save(
             .profile(displayName: displayName, lastModified: lastModified, hasImage: hasImage),
             for: SettingsCloudRecord.profileName
         )
+        return true
     }
 
     public func saveHiddenMedia(_ mutations: [HiddenMediaMutation]) {
@@ -280,22 +297,21 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         let epoch = accountEpoch
         // Only this zone, and a failure of the engine's fetch never skips the by-ID read below: the
         // read decides whether the settings are known. Another zone's fetch cannot hold this up.
-        var engineError: (any Error)?
         do {
             try await engine.fetchChanges(CKSyncEngine.FetchChangesOptions(scope: .zoneIDs([Self.zoneID])))
         } catch {
-            engineError = error
             EnsembleCloudLogger.debug("Settings cloud: engine fetch returned \(CloudKitSupport.describe(error))")
         }
         let names = SettingsCloudRecord.settingNames.union([
             SettingsCloudRecord.profileName, SettingsCloudRecord.hiddenMediaName,
             SettingsCloudRecord.sharedPlaylistPersonalName,
         ])
+        let ids = names.map(Self.recordID)
         let results: [CKRecord.ID: Result<CKRecord, any Error>]
         do {
-            results = try await container.privateCloudDatabase.records(for: names.map(Self.recordID))
-        } catch let error as CKError where error.code == .zoneNotFound {
-            results = [:] // Nothing migrated yet; the first save creates the zone.
+            results = try await container.privateCloudDatabase.records(for: ids)
+        } catch  where CloudKitSupport.code(for: error) == .zoneNotFound {
+            return
         }
         let receivesPersonal = await receivesPersonal()
         guard epoch == accountEpoch else {
@@ -303,14 +319,25 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
             return
         }
         var changed = Set<String>()
-        for case let (id, .success(record)) in results where receive(record, receivesPersonal: receivesPersonal) {
-            changed.insert(id.recordName)
+        var readError: (any Error)?
+        for id in ids {
+            switch results[id] {
+            case .success(let record):
+                if receive(record, receivesPersonal: receivesPersonal) { changed.insert(id.recordName) }
+            case .failure(let error) where [.unknownItem, .zoneNotFound].contains(CloudKitSupport.code(for: error)):
+                break
+            case .failure(let error):
+                readError = readError ?? error
+            case nil:
+                readError = readError ?? CKError(.partialFailure)
+            }
         }
         persist()
         if !changed.isEmpty {
             EnsembleCloudLogger.info("Settings cloud: read the zone directly, applied \(changed.sorted())")
         }
         notify(changed)
+        if let readError { throw readError }
     }
 
     public func accountStatus() async -> CKAccountStatus {
@@ -354,7 +381,12 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
             imageData = data
         }
         guard !state.hasRecord(name) else { return state.value(for: name) }
-        saveProfile(displayName: displayName, lastModified: lastModified, imageData: imageData, clearsImage: !hasImage)
+        guard
+            saveProfile(
+                displayName: displayName, lastModified: lastModified, imageData: imageData, clearsImage: !hasImage)
+        else {
+            throw CocoaError(.fileWriteUnknown)
+        }
         EnsembleCloudLogger.info("Settings cloud: copied the default-zone profile into the zone")
         return state.value(for: name)
     }
@@ -614,7 +646,8 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         case let .profile(displayName, lastModified, hasImage):
             record[ProfileField.displayName] = displayName
             record[ProfileField.lastModified] = lastModified
-            if hasImage, FileManager.default.fileExists(atPath: profileImageURL.path) {
+            if hasImage {
+                guard FileManager.default.isReadableFile(atPath: profileImageURL.path) else { return nil }
                 record[ProfileField.image] = CKAsset(fileURL: profileImageURL)
             } else {
                 record[ProfileField.image] = nil

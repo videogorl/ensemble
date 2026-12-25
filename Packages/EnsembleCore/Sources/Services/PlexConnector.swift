@@ -2,7 +2,6 @@ import EnsembleAPI
 import EnsemblePersistence
 import Foundation
 
-/// Syncs a single Plex server+library to CoreData
 public final class PlexConnector:
     MusicSourceConnector,
     MusicSourceChangeFetching,
@@ -26,8 +25,7 @@ public final class PlexConnector:
     private let enabledSectionKeys: [String]
     /// Whether the signed-in account owns the server. An owner's token sees every account's plays.
     private let isServerOwner: Bool
-    /// Library section key used for API calls. Internal for WebSocket-triggered sync matching.
-    let sectionKey: String
+    private let sectionKey: String
 
     public init(
         sourceIdentifier: MusicSourceIdentifier,
@@ -100,8 +98,14 @@ public final class PlexConnector:
 
     /// Creates a regular Plex audio playlist, including Plex's empty-playlist seed workaround.
     public func createPlaylist(title: String, tracks: [Track]) async throws -> Playlist? {
+        let existing = try await apiClient.getPlaylistList()
+        guard existing.isComplete else { throw PlexAPIError.invalidResponse }
+        guard !existing.playlists.contains(where: { $0.title.caseInsensitiveCompare(title) == .orderedSame }) else {
+            throw PlaylistMutationError.duplicateName
+        }
+
         let trackIDs = tracks.map(\.id)
-        var seededEmptyPlaylist = false
+        var seedTrackID: String?
         do {
             try await apiClient.createPlaylist(
                 title: title,
@@ -111,23 +115,38 @@ public final class PlexConnector:
         } catch let error as PlexAPIError {
             guard trackIDs.isEmpty,
                   case .httpError(statusCode: 400) = error,
-                  let seedTrackID = await playlistSeedTrackID() else {
+                let seed = try await playlistSeedTrackID()
+            else {
                 throw error
             }
 
             try await apiClient.createPlaylist(
                 title: title,
-                trackRatingKeys: [seedTrackID],
+                trackRatingKeys: [seed],
                 serverIdentifier: sourceIdentifier.serverId
             )
-            seededEmptyPlaylist = true
+            seedTrackID = seed
         }
 
         guard let playlist = try await Self.pollForCreatedPlaylist(
             title: title,
-            seededEmptyPlaylist: seededEmptyPlaylist,
-            fetchPlaylists: { try await self.apiClient.getPlaylists() },
-            clearPlaylistItems: { try await self.apiClient.clearPlaylistItems(playlistId: $0) }
+                seededEmptyPlaylist: seedTrackID != nil,
+                existingPlaylistIDs: Set(existing.playlists.map(\.ratingKey)),
+                fetchPlaylists: {
+                    let list = try await self.apiClient.getPlaylistList()
+                    guard list.isComplete else { throw PlexAPIError.invalidResponse }
+                    return list.playlists
+                },
+                removeSeed: { [seedTrackID] playlistID in
+                    let items = try await self.apiClient.getPlaylistTracks(playlistKey: playlistID)
+                    guard let seedTrackID, items.count == 1, let item = items.first,
+                        item.ratingKey == seedTrackID, let itemID = item.playlistItemID, !itemID.isEmpty
+                    else {
+                        throw PlexAPIError.invalidResponse
+                    }
+                    try Task.checkCancellation()
+                    try await self.apiClient.removePlaylistItem(playlistId: playlistID, playlistItemId: itemID)
+                }
         ) else { return nil }
         return Playlist(
             id: playlist.ratingKey,
@@ -153,9 +172,10 @@ public final class PlexConnector:
     static func pollForCreatedPlaylist(
         title: String,
         seededEmptyPlaylist: Bool,
+        existingPlaylistIDs: Set<String>,
         retryDelays: [UInt64] = [0, 100_000_000, 250_000_000, 500_000_000, 1_000_000_000],
         fetchPlaylists: @escaping @Sendable () async throws -> [PlexPlaylist],
-        clearPlaylistItems: @escaping @Sendable (String) async throws -> Void,
+        removeSeed: @escaping @Sendable (String) async throws -> Void,
         sleep: @escaping @Sendable (UInt64) async throws -> Void = { try await Task.sleep(nanoseconds: $0) }
     ) async throws -> PlexPlaylist? {
         for delay in retryDelays {
@@ -167,11 +187,15 @@ public final class PlexConnector:
                 if PlexErrorClassification.classify(error) == .cancelled { throw error }
                 continue
             }
-            guard let playlist = playlists.first(where: {
-                $0.title.caseInsensitiveCompare(title) == .orderedSame
-            }) else { continue }
+            let matches = playlists.filter {
+                !$0.ratingKey.isEmpty && !existingPlaylistIDs.contains($0.ratingKey)
+                    && $0.title.caseInsensitiveCompare(title) == .orderedSame
+            }
+            guard matches.count <= 1 else { throw PlexAPIError.invalidResponse }
+            guard let playlist = matches.first else { continue }
+            try Task.checkCancellation()
             if seededEmptyPlaylist {
-                try await clearPlaylistItems(playlist.ratingKey)
+                try await removeSeed(playlist.ratingKey)
             }
             return playlist
         }
@@ -276,22 +300,28 @@ public final class PlexConnector:
         }
     }
 
-    private func playlistSeedTrackID() async -> String? {
+    private func playlistSeedTrackID() async throws -> String? {
         for sectionKey in enabledSectionKeys {
-            if let inventory = try? await apiClient.getTrackInventory(sectionKey: sectionKey),
-               let trackID = inventory.first?.ratingKey {
-                return trackID
+            do {
+                if let first = try await apiClient.getTrackInventory(sectionKey: sectionKey).first {
+                    return first.ratingKey
+                }
+            } catch {
+                if PlexErrorClassification.classify(error) == .cancelled { throw error }
             }
         }
         return nil
     }
 
     public func getRecommendedTracks(basedOn track: Track, limit: Int) async -> [Track]? {
-        await PlexRadioProvider(
-            sourceKey: sourceIdentifier.compositeKey,
-            apiClient: apiClient,
-            sectionKey: sectionKey
-        ).getRecommendedTracks(basedOn: track, limit: limit)
+        do {
+            return try await apiClient.getTrackRadio(ratingKey: track.id)
+                .prefix(max(0, limit))
+                .map { Track(from: $0, sourceKey: sourceIdentifier.compositeKey) }
+        } catch {
+            EnsembleLogger.debug("Track Radio request failed: \(error.localizedDescription)")
+            return nil
+        }
     }
 
     public func nearestTracks(toTrackId trackId: String, limit: Int) async throws -> [String: Double] {
@@ -445,8 +475,8 @@ public final class PlexConnector:
             ratingKey: { $0.ratingKey },
             updatedAt: { $0.updatedAt }
         )
-        let releaseFormats = albumChanges.changedItems.isEmpty ? nil : await libraryAlbumReleaseFormats()
-        let albumInputs = albumChanges.changedItems.map {
+        let releaseFormats = albumChanges.isEmpty ? nil : await libraryAlbumReleaseFormats()
+        let albumInputs = albumChanges.map {
             Self.albumUpsertInput(from: $0, releaseFormat: releaseFormats?[$0.ratingKey], updatesReleaseFormat: releaseFormats != nil)
         }
         // A track's genre is its album's: a changed album's own, otherwise the stored album's.
@@ -466,7 +496,7 @@ public final class PlexConnector:
                 stored.tracks[track.ratingKey].map { $0.rating != Int16(track.userRating.map { Int($0) } ?? 0) } ?? false
             }
         )
-        let trackInputs = trackChanges.changedItems.map {
+        let trackInputs = trackChanges.map {
             Self.trackUpsertInput(from: $0, genreNames: $0.parentRatingKey.flatMap { albumGenres[$0] })
         }
 
@@ -601,11 +631,6 @@ public final class PlexConnector:
         )
     }
 
-    struct IncrementalChangeSet<Item> {
-        let uniqueItems: [Item]
-        let changedItems: [Item]
-    }
-
     static func deduplicatedChangedItems<Item>(
         added: [Item],
         updated: [Item],
@@ -613,7 +638,7 @@ public final class PlexConnector:
         ratingKey: (Item) -> String,
         updatedAt: (Item) -> Int?,
         hasAdditionalChange: (Item) -> Bool = { _ in false }
-    ) -> IncrementalChangeSet<Item> {
+    ) -> [Item] {
         var itemsByRatingKey: [String: Item] = [:]
         for item in added {
             itemsByRatingKey[ratingKey(item)] = item
@@ -638,7 +663,7 @@ public final class PlexConnector:
             return serverUpdated != Int(localDate.timeIntervalSince1970)
         }
 
-        return IncrementalChangeSet(uniqueItems: uniqueItems, changedItems: changedItems)
+        return changedItems
     }
 
     private static func artistUpsertInput(from artist: PlexArtist) -> ArtistUpsertInput {
@@ -1097,7 +1122,7 @@ public func getStreamURL(
             if sectionAlbums.count >= childAlbums.count {
                 let releaseFormats: [String: AlbumReleaseFormat]
                 do {
-                    releaseFormats = try await artistAlbumReleaseFormats(artistTitle: artistTitle)
+                    releaseFormats = try await albumReleaseFormats(artistTitle: artistTitle)
                 } catch {
                     EnsembleLogger.debug("PlexConnector: Album format query failed for \(artistKey): \(error.localizedDescription)")
                     releaseFormats = [:]
@@ -1115,10 +1140,6 @@ public func getStreamURL(
         }
 
         return childAlbums.map { Album(from: $0, sourceKey: sourceIdentifier.compositeKey) }
-    }
-
-    private func artistAlbumReleaseFormats(artistTitle: String) async throws -> [String: AlbumReleaseFormat] {
-        try await albumReleaseFormats(artistTitle: artistTitle)
     }
 
     private func libraryAlbumReleaseFormats() async -> [String: AlbumReleaseFormat]? {

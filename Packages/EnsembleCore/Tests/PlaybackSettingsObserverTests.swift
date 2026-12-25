@@ -11,7 +11,7 @@ final class PlaybackSettingsObserverTests: XCTestCase {
 
         let observer = PlaybackSettingsObserver(defaults: defaults)
 
-        XCTAssertEqual(observer.pollChanges(), PlaybackSettingsChange(streamingQuality: nil))
+        XCTAssertNil(observer.pollChanges())
     }
 
     func testPollChangesReportsOnlyChangedSettings() {
@@ -23,7 +23,7 @@ final class PlaybackSettingsObserverTests: XCTestCase {
         let observer = PlaybackSettingsObserver(defaults: defaults)
 
         defaults.set("low", forKey: AudioQualityPreference.streamingQualityKey)
-        XCTAssertEqual(observer.pollChanges(), PlaybackSettingsChange(streamingQuality: "low"))
+        XCTAssertEqual(observer.pollChanges(), "low")
     }
 
     func testUnsetPreferencesUseTheirDefaults() {
@@ -37,10 +37,6 @@ final class PlaybackSettingsObserverTests: XCTestCase {
         XCTAssertEqual(
             AudioQualityPreference.storedDownloadQuality(in: defaults),
             AudioQualityPreference.defaultDownloadQuality
-        )
-        XCTAssertEqual(
-            AuroraVisualizationPreference.storedEnabled(in: defaults),
-            AuroraVisualizationPreference.defaultEnabled
         )
     }
 

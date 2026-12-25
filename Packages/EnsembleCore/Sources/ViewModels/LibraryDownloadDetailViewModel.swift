@@ -137,7 +137,6 @@ public final class LibraryDownloadDetailViewModel {
                     fallbackThumbPath: track.album?.thumbPath,
                     albumRatingKey: track.album?.ratingKey,
                     status: status,
-                    progress: download.progress,
                     fileSize: download.fileSize,
                     errorMessage: download.error,
                     downloadedQuality: download.installedQuality,

@@ -173,7 +173,7 @@ struct TVTrackRow: View {
                 if shell.nowPlaying.isTrackFavorited(track) {
                     Image(systemName: "heart.fill").font(.caption).foregroundStyle(.pink)
                 }
-                Text(Self.clock(track.duration))
+                Text(MediaFormatters.trackClock(track.duration))
                     .font(.callout.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
@@ -197,11 +197,6 @@ struct TVTrackRow: View {
     private func subtitle(reason: String?) -> String {
         let detail = showsArtwork ? [track.artistName, track.albumName].compactMap { $0 }.joined(separator: " · ") : ""
         return [detail, reason].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-    }
-
-    private static func clock(_ seconds: TimeInterval) -> String {
-        let total = Int(max(0, seconds))
-        return String(format: "%d:%02d", total / 60, total % 60)
     }
 }
 

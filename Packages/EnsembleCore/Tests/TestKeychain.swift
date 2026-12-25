@@ -9,8 +9,11 @@ final class TestKeychain: KeychainServiceProtocol, @unchecked Sendable {
     private var storage: [String: String] = [:]
     private var syncStorage: [String: String] = [:]
     var localReadFailure: Failure?
+    var localWriteFailure: Failure?
+    var syncReadFailure: Failure?
 
     func save(_ value: String, forKey key: String) throws {
+        if let localWriteFailure { throw localWriteFailure }
         storage[key] = value
     }
 
@@ -30,7 +33,8 @@ final class TestKeychain: KeychainServiceProtocol, @unchecked Sendable {
     }
 
     func getSynchronizable(_ key: String) throws -> String? {
-        syncStorage[key]
+        if let syncReadFailure { throw syncReadFailure }
+        return syncStorage[key]
     }
 
     func deleteSynchronizable(_ key: String) throws {

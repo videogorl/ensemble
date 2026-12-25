@@ -39,21 +39,19 @@ public struct EasedAccentColor: Equatable, Sendable {
 extension View {
     public func easedAccent(
         _ accent: EasedAccentColor,
-        duration: TimeInterval = EnsembleDesign.Motion.accentEase,
         publishingTo environmentKey: WritableKeyPath<EnvironmentValues, Color?>? = nil
     ) -> some View {
-        modifier(EasedAccentScope(accent: accent, duration: duration, environmentKey: environmentKey))
+        modifier(EasedAccentScope(accent: accent, environmentKey: environmentKey))
     }
 }
 
 private struct EasedAccentScope: ViewModifier {
     let accent: EasedAccentColor
-    let duration: TimeInterval
     let environmentKey: WritableKeyPath<EnvironmentValues, Color?>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
-        content.animation(reduceMotion ? nil : .easeInOut(duration: duration)) {
+        content.animation(reduceMotion ? nil : .easeInOut(duration: EnsembleDesign.Motion.accentEase)) {
             $0.modifier(
                 EasedAccentTint(
                     red: accent.linearRed,

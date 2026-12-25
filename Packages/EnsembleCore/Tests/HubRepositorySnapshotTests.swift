@@ -142,41 +142,6 @@ final class HubRepositorySnapshotTests: XCTestCase {
         XCTAssertNil(oldScope)
     }
 
-    func testDeleteSnapshotsIsSourceScoped() async throws {
-        let repository = HubRepository(coreDataStack: .inMemory())
-        try await repository.saveHomeFeedSnapshot(
-            HomeFeedCachedSnapshot(
-                id: "snapshot-a",
-                sourceScopeKey: "plex:account:a",
-                sourceName: "A",
-                fetchedAt: Date(),
-                refreshReason: "network",
-                freshnessState: .fresh,
-                isLastGood: true,
-                hubs: [makeHub(id: "hub-a", context: nil)]
-            )
-        )
-        try await repository.saveHomeFeedSnapshot(
-            HomeFeedCachedSnapshot(
-                id: "snapshot-b",
-                sourceScopeKey: "plex:account:b",
-                sourceName: "B",
-                fetchedAt: Date(),
-                refreshReason: "network",
-                freshnessState: .fresh,
-                isLastGood: true,
-                hubs: [makeHub(id: "hub-b", context: nil)]
-            )
-        )
-
-        try await repository.deleteHomeFeedSnapshots(sourceScopeKey: "plex:account:a")
-
-        let deleted = try await repository.fetchLatestHomeFeedSnapshot(sourceScopeKey: "plex:account:a")
-        let preserved = try await repository.fetchLatestHomeFeedSnapshot(sourceScopeKey: "plex:account:b")
-        XCTAssertNil(deleted)
-        XCTAssertEqual(preserved?.id, "snapshot-b")
-    }
-
     func testFetchHubsPreservesLastGoodSnapshotOverNewerFailedSnapshot() async throws {
         let repository = HubRepository(coreDataStack: .inMemory())
         let lastGoodDate = Date().addingTimeInterval(-300)
@@ -209,29 +174,6 @@ final class HubRepositorySnapshotTests: XCTestCase {
         let hubs = try await repository.fetchHubs()
 
         XCTAssertEqual(hubs.map(\.id), ["last-good-hub"])
-    }
-
-    func testMarkLastGoodUpdatesFreshnessMetadata() async throws {
-        let repository = HubRepository(coreDataStack: .inMemory())
-        try await repository.saveHomeFeedSnapshot(
-            HomeFeedCachedSnapshot(
-                id: "stale-snapshot",
-                sourceScopeKey: "plex:account:a",
-                sourceName: "A",
-                fetchedAt: Date(),
-                refreshReason: "background-refresh",
-                freshnessState: .failed,
-                isLastGood: false,
-                hubs: [makeHub(id: "hub-a", context: nil)]
-            )
-        )
-
-        try await repository.markHomeFeedSnapshotLastGood(id: "stale-snapshot", freshnessState: .stale)
-
-        let fetched = try await repository.fetchLatestHomeFeedSnapshot(sourceScopeKey: "plex:account:a")
-        XCTAssertTrue(fetched?.isLastGood == true)
-        XCTAssertEqual(fetched?.freshnessState, .stale)
-        XCTAssertEqual(fetched?.refreshReason, "background-refresh")
     }
 
     func testDeletingSourceHubsPreservesOtherItemsInCombinedSnapshot() async throws {

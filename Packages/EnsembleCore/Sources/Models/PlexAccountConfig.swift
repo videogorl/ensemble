@@ -151,10 +151,6 @@ public struct PlexServerConfig: Codable, Sendable, Identifiable, Equatable {
         try container.encode(libraries, forKey: .libraries)
     }
     
-    /// Get the best connection using local-first secure routing.
-    public var preferredConnection: PlexConnectionConfig {
-        orderedConnections.first ?? PlexConnectionConfig(uri: url, local: false)
-    }
     
     /// Get all connections ordered by preference:
     /// local secure -> remote secure -> local insecure -> remote insecure -> relay.

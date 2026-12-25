@@ -130,7 +130,6 @@ struct PlaybackHandoffCoordinator {
         var category: SignalCategory
         var actions: [Action]
         var summary: String
-        var state: State
     }
 
     private(set) var state = State()
@@ -162,7 +161,7 @@ struct PlaybackHandoffCoordinator {
             handlePlaybackStopped()
             return makeOutcome(category: signal.category, summary: "playback stopped", actions: [])
         case .explicitPlaybackStart:
-            resetForExplicitPlaybackStart()
+            handlePlaybackStopped()
             return makeOutcome(category: signal.category, summary: "explicit playback start", actions: [])
         }
     }
@@ -331,7 +330,9 @@ struct PlaybackHandoffCoordinator {
         }
 
         state.interruption = .began
-        state.pauseReason = .interruption
+        if playbackState != .paused {
+            state.pauseReason = .interruption
+        }
 
         var actions: [Action] = []
         if playbackState == .playing || playbackState == .buffering {
@@ -382,7 +383,7 @@ struct PlaybackHandoffCoordinator {
             )
         }
 
-        if !shouldResume {
+        if !shouldResume || !state.hasSystemManagedPause {
             state.interruption = .none
         }
 
@@ -407,17 +408,11 @@ struct PlaybackHandoffCoordinator {
         state.routeTransition = .idle
     }
 
-    mutating func resetForExplicitPlaybackStart() {
-        state.pauseReason = nil
-        state.interruption = .none
-        state.routeTransition = .idle
-    }
-
     private func makeOutcome(
         category: SignalCategory,
         summary: String,
         actions: [Action]
     ) -> Outcome {
-        Outcome(category: category, actions: actions, summary: summary, state: state)
+        Outcome(category: category, actions: actions, summary: summary)
     }
 }

@@ -325,7 +325,8 @@ final class CloudPlaylistEditTests: XCTestCase {
             ("repeats within one add are skipped", [plex("3"), plex("3")], ["3"]),
         ]
         for testCase in cases {
-            let added = CloudPlaylistItem.itemsToAdd(from: testCase.tracks, existing: existing)
+            let added = CloudPlaylistItem.itemsToAdd(
+                testCase.tracks.map { CloudPlaylistItem(track: $0) }, existing: existing)
             XCTAssertEqual(added.compactMap(\.plexRatingKey), testCase.expected, testCase.name)
         }
         let item = CloudPlaylistItem(track: plex("1"))

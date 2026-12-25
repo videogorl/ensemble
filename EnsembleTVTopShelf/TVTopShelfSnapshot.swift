@@ -19,7 +19,6 @@ struct TVTopShelfSnapshot: Codable, Equatable {
         let id: String
         let sourceKey: String
         let title: String
-        let subtitle: String?
         /// A JPEG in `artworkDirectory`, copied there by the app; never a Plex URL, which would carry a token.
         let artworkFile: String?
 

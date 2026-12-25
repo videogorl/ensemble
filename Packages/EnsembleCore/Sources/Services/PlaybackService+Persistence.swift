@@ -1,21 +1,7 @@
-import AVFoundation
-import Combine
 import EnsembleAPI
 import EnsemblePersistence
-import EnsembleSiriShared
 import Foundation
 import EnsembleDomain
-import MediaPlayer
-import Nuke
-#if canImport(QuartzCore)
-    import QuartzCore
-#endif
-#if canImport(UIKit)
-    import UIKit
-#endif
-#if os(macOS)
-    import AppKit
-#endif
 
 // Saving and restoring the playback queue snapshot.
 extension PlaybackService {
@@ -81,7 +67,7 @@ extension PlaybackService {
             originalQueue,
             currentItemID: currentItemID
         )
-        queueController.saveSnapshot(
+        queueStore.save(
             queue: persistedQueue,
             history: playbackHistory,
             currentIndex: currentQueueIndex,
@@ -101,7 +87,7 @@ extension PlaybackService {
         }
 
         lastPlaybackSnapshotTime = time
-        queueController.saveProgress(time)
+        queueStore.saveProgress(time)
     }
 
     @MainActor
@@ -111,7 +97,7 @@ extension PlaybackService {
             return
         }
         savePlaybackState()
-        queueController.flushSnapshot()
+        queueStore.flush()
     }
 
     /// Starts the one-time launch restore if nothing has, then waits up to `timeout` for it to finish reading the saved
@@ -255,7 +241,7 @@ extension PlaybackService {
         comparedTo previous: PlaybackQueueSnapshot
     ) {
         guard snapshot != previous else { return }
-        queueController.saveSnapshot(
+        queueStore.save(
             queue: snapshot.queue,
             history: snapshot.history,
             currentIndex: snapshot.currentIndex,

@@ -396,7 +396,7 @@ struct ConnectionPolicySettingsView: View {
         Binding(
             get: { settingsManager.allowInsecureConnectionsPolicy },
             set: { newPolicy in
-                settingsManager.setAllowInsecureConnectionsPolicy(newPolicy)
+                settingsManager.allowInsecureConnectionsPolicy = newPolicy
             }
         )
     }

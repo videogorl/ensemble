@@ -1,5 +1,4 @@
 import AsyncAlgorithms
-import Combine
 import EnsemblePersistence
 import EnsembleSupport
 import Foundation
@@ -26,7 +25,6 @@ public final class PendingMutationsViewModel {
     private let repository: PendingMutationRepositoryProtocol
     private let libraryRepository: LibraryRepositoryProtocol
     private let playlistRepository: PlaylistRepositoryProtocol
-    private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
     @ObservationIgnored private var isStarted = false
 
@@ -92,7 +90,6 @@ public final class PendingMutationsViewModel {
         }
     }
 
-    /// Delete a single mutation
     public func deleteMutation(id: String) async {
         do {
             try await repository.deleteMutation(id: id)
@@ -103,7 +100,6 @@ public final class PendingMutationsViewModel {
         }
     }
 
-    /// Clear all failed mutations
     public func clearAllFailed() async {
         let failedIDs = rows.filter { $0.status == .failed }.map(\.id)
         for id in failedIDs {
@@ -167,7 +163,17 @@ public final class PendingMutationsViewModel {
         ) else {
             return "Update favorite"
         }
-        let item = "\(payload.kind.rawValue) \(payload.ratingKey)"
+        let item: String
+        switch payload.kind {
+        case .album:
+            let album = try? await libraryRepository.fetchAlbum(
+                ratingKey: payload.ratingKey, sourceCompositeKey: payload.sourceCompositeKey
+            )
+            item = album?.title ?? "album \(payload.ratingKey)"
+        case .playlist:
+            item = await resolvePlaylistTitle(
+                ratingKey: payload.ratingKey, sourceCompositeKey: payload.sourceCompositeKey)
+        }
         switch MediaRating(rating: payload.rating ?? 0) {
         case .favorite: return "Favorite \(item)"
         case .disliked: return "Dislike \(item)"

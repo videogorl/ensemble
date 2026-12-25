@@ -31,14 +31,11 @@ extension PlexAPIClient {
         let timeoutDeadline = Date().addingTimeInterval(120)
         var pollInterval: UInt64 = 1_000_000_000
         let maxPollInterval: UInt64 = 15_000_000_000
-        var statusPollCount = 0
-        defer { recordDownloadQueueTelemetry(statusPollCount: statusPollCount) }
         while Date() < timeoutDeadline {
             try Task.checkCancellation()
 
             let item: DownloadQueueItemRecord
             do {
-                statusPollCount += 1
                 item = try await getDownloadQueueItem(queueId: queueId, itemId: itemId)
             } catch PlexAPIError.httpError(statusCode: 404) {
                 interruptedDownloadQueueItems.removeValue(forKey: jobKey)
@@ -87,10 +84,7 @@ extension PlexAPIClient {
             ratingKey: ratingKey,
             quality: quality,
             sessionId: resolvedSessionId,
-            queryItems: queryItems,
-            logOriginalContentType: true,
-            unknownContentTypeContext: "original quality stream",
-            successLogPrefix: "Downloaded universal stream to file:"
+            queryItems: queryItems
         )
     }
 
@@ -98,10 +92,7 @@ extension PlexAPIClient {
         ratingKey: String,
         quality: StreamingQuality,
         sessionId: String,
-        queryItems: [URLQueryItem],
-        logOriginalContentType: Bool,
-        unknownContentTypeContext: String,
-        successLogPrefix: String
+        queryItems: [URLQueryItem]
     ) async throws -> URL {
         let attempt = try await authorizedServerAttempt()
         let currentQueryItems = queryItems.filter { $0.name != "X-Plex-Token" }
@@ -142,11 +133,9 @@ extension PlexAPIClient {
                 contentType: contentType
             )
             if fileExtension == "audio" {
-                EnsembleLogger.debug("⚠️ Unknown Content-Type for \(unknownContentTypeContext): '\(contentType)'")
+                EnsembleLogger.debug("⚠️ Unknown Content-Type for original quality stream: '\(contentType)'")
             }
-            if logOriginalContentType {
                 EnsembleLogger.debug("📦 Original quality Content-Type: '\(contentType)' → .\(fileExtension)")
-            }
         }
 
         let destURL = cacheDir.appendingPathComponent("\(ratingKey)_\(sessionId).\(fileExtension)")
@@ -156,7 +145,7 @@ extension PlexAPIClient {
         try FileManager.default.moveItem(at: tempURL, to: destURL)
 
         let fileSize = (try? FileManager.default.attributesOfItem(atPath: destURL.path)[.size] as? Int) ?? 0
-        EnsembleLogger.debug("\(successLogPrefix) \(destURL.lastPathComponent) (\(fileSize) bytes)")
+        EnsembleLogger.debug("Downloaded universal stream to file: \(destURL.lastPathComponent) (\(fileSize) bytes)")
 
         return destURL
     }
@@ -208,15 +197,12 @@ extension PlexAPIClient {
 
     func getOrCreateDownloadQueueID() async throws -> Int {
         if let cachedDownloadQueueID {
-            downloadQueueCacheHitCount += 1
             return cachedDownloadQueueID
         }
         if let downloadQueueIDTask {
-            downloadQueueCacheHitCount += 1
             return try await downloadQueueIDTask.value
         }
 
-        downloadQueueCacheMissCount += 1
         let task = Task { try await fetchDownloadQueueID() }
         downloadQueueIDTask = task
         do {
@@ -262,16 +248,6 @@ extension PlexAPIClient {
             )
             return (queueId, itemId)
         }
-    }
-
-    func recordDownloadQueueTelemetry(statusPollCount: Int) {
-        downloadQueueItemCount += 1
-        downloadQueueStatusPollCount += statusPollCount
-        guard downloadQueueItemCount == 1 || downloadQueueItemCount.isMultiple(of: 100) else { return }
-
-        EnsembleLogger.debug(
-            "DownloadQueue aggregate items=\(downloadQueueItemCount) statusPolls=\(downloadQueueStatusPollCount) queueCacheHits=\(downloadQueueCacheHitCount) queueCacheMisses=\(downloadQueueCacheMissCount)"
-        )
     }
 
     func addDownloadQueueItem(

@@ -58,8 +58,6 @@ final class AudioPlaybackEngineStreamingTests: XCTestCase {
             URLRequest(url: URL(string: "https://audio.test/start.mp3")!),
             metadata: PlaybackSourceMetadata(
                 trackId: "offset-source",
-                ratingKey: "1",
-                estimatedContentLength: nil,
                 duration: 10,
                 startTime: 4,
                 isSeekable: false,
@@ -83,8 +81,6 @@ final class AudioPlaybackEngineStreamingTests: XCTestCase {
             URLRequest(url: fixtureURL),
             metadata: PlaybackSourceMetadata(
                 trackId: trackId,
-                ratingKey: "1",
-                estimatedContentLength: nil,
                 duration: 1,
                 isSeekable: true,
                 cacheFileExtension: "m4a"
@@ -94,7 +90,7 @@ final class AudioPlaybackEngineStreamingTests: XCTestCase {
         try await engine.load(source: source, trackId: trackId)
 
         XCTAssertEqual(engine.currentTrackId, trackId)
-        try engine.play()
+        try engine.playLoadedSource()
         engine.stop()
     }
 
@@ -116,8 +112,6 @@ final class AudioPlaybackEngineStreamingTests: XCTestCase {
             URLRequest(url: fixtureURL),
             metadata: PlaybackSourceMetadata(
                 trackId: "streaming-resume-test",
-                ratingKey: "1",
-                estimatedContentLength: nil,
                 duration: 5,
                 isSeekable: true,
                 cacheFileExtension: "m4a"
@@ -129,7 +123,7 @@ final class AudioPlaybackEngineStreamingTests: XCTestCase {
             trackId: "streaming-resume-test",
             playbackGeneration: 42
         )
-        try engine.play()
+        try engine.playLoadedSource()
         await fulfillment(of: [rendered], timeout: 1)
         guard let sourceNode = streamingSourceNode(from: engine),
               let playingSampleTime = sourceNode.lastRenderTime?.sampleTime else {
@@ -161,7 +155,7 @@ final class AudioPlaybackEngineStreamingTests: XCTestCase {
             let source = PlaybackSource.directHTTP(
                 URLRequest(url: url),
                 metadata: PlaybackSourceMetadata(
-                    trackId: id, ratingKey: id, estimatedContentLength: nil,
+                    trackId: id,
                     duration: 1, isSeekable: true, cacheFileExtension: "wav"
                 )
             )
@@ -210,9 +204,8 @@ final class AudioPlaybackEngineStreamingTests: XCTestCase {
 
         let engine = AudioPlaybackEngine()
         let failed = expectation(description: "streaming failure reached engine")
-        engine.onError = { error, trackId, generation in
+        engine.onError = { error, generation in
             XCTAssertEqual((error as NSError).code, NSURLErrorNetworkConnectionLost)
-            XCTAssertNil(trackId)
             XCTAssertEqual(generation, 0)
             failed.fulfill()
         }
@@ -269,8 +262,6 @@ final class AudioPlaybackEngineStreamingTests: XCTestCase {
             URLRequest(url: fixtureURL),
             metadata: PlaybackSourceMetadata(
                 trackId: trackId,
-                ratingKey: "1",
-                estimatedContentLength: nil,
                 duration: 0.2,
                 isSeekable: true,
                 cacheFileExtension: "m4a"
@@ -282,7 +273,7 @@ final class AudioPlaybackEngineStreamingTests: XCTestCase {
             trackId: trackId,
             playbackGeneration: 55
         )
-        try engine.play()
+        try engine.playLoadedSource()
         await fulfillment(of: [completed], timeout: 2)
         engine.stop()
     }
@@ -300,8 +291,6 @@ final class AudioPlaybackEngineStreamingTests: XCTestCase {
             URLRequest(url: fixtureURL),
             metadata: PlaybackSourceMetadata(
                 trackId: trackId,
-                ratingKey: "1",
-                estimatedContentLength: nil,
                 duration: 5,
                 isSeekable: true,
                 cacheFileExtension: "m4a"
@@ -329,8 +318,6 @@ final class AudioPlaybackEngineStreamingTests: XCTestCase {
             URLRequest(url: fixtureURL),
             metadata: PlaybackSourceMetadata(
                 trackId: trackId,
-                ratingKey: "1",
-                estimatedContentLength: nil,
                 duration: 10,
                 startTime: 4,
                 isSeekable: true,
@@ -341,7 +328,7 @@ final class AudioPlaybackEngineStreamingTests: XCTestCase {
         try await engine.load(source: source, trackId: trackId)
         XCTAssertEqual(engine.currentTime(), 4, accuracy: 0.001)
         XCTAssertEqual(engine.currentTimeSubject.value.time, 4, accuracy: 0.001)
-        try engine.play()
+        try engine.playLoadedSource()
 
         XCTAssertEqual(engine.currentTime(), 4, accuracy: 0.5)
         engine.stop()

@@ -72,10 +72,6 @@ public final class NowPlayingPlaybackProjection {
         max(0, duration)
     }
 
-    public var formattedDuration: String {
-        MediaFormatters.trackClock(duration)
-    }
-
     func updateCurrentTrack(_ track: Track?) {
         guard currentTrack != track else { return }
         currentTrack = track
@@ -226,7 +222,6 @@ public final class NowPlayingArtworkProjection {
         isLoading: false
     )
 
-    public var currentTrack: Track? { state.currentTrack }
     public var artworkImage: PlatformImage? { state.artworkImage }
     public var blurredArtworkImage: PlatformImage? { state.blurredArtworkImage }
     public var artworkPalette: ArtworkPalette? { state.artworkPalette }
@@ -310,30 +305,7 @@ public final class NowPlayingArtworkProjection {
 public final class NowPlayingLyricsProjection {
     public private(set) var lyricsState: LyricsState = .notAvailable
     public private(set) var lyricsSource: LyricsSource = .none
-    public private(set) var instrumentalGapAfterIndices: Set<Int> = []
-    public private(set) var hasIntroInstrumentalGap = false
-    public private(set) var hasOutroInstrumentalGap = false
-    public private(set) var isInstrumentalModeActive = false
-    public private(set) var hasChordLyrics = false
-    public private(set) var isChordModeEnabled = false
-    public private(set) var isDisplayingChordLyrics = false
-    public let isInstrumentalModeSupported: Bool
-
-    private let currentLineIndexSubject = CurrentValueSubject<Int?, Never>(nil)
-    private let scrollTargetIndexSubject = CurrentValueSubject<Int?, Never>(nil)
-    private let instrumentalProgressSubject = CurrentValueSubject<Double?, Never>(nil)
-
-    public init(isInstrumentalModeSupported: Bool) {
-        self.isInstrumentalModeSupported = isInstrumentalModeSupported
-    }
-
-    public var currentLyricsLineIndex: Int? {
-        currentLineIndexSubject.value
-    }
-
-    public var lyricsScrollTargetIndex: Int? {
-        scrollTargetIndexSubject.value
-    }
+    public init() {}
 
     func updateLyricsState(_ state: LyricsState) {
         lyricsState = state
@@ -344,55 +316,6 @@ public final class NowPlayingLyricsProjection {
         lyricsSource = source
     }
 
-    func updateCurrentLyricsLineIndex(_ index: Int?) {
-        guard currentLineIndexSubject.value != index else { return }
-        currentLineIndexSubject.send(index)
-    }
-
-    func updateLyricsScrollTargetIndex(_ index: Int?) {
-        guard scrollTargetIndexSubject.value != index else { return }
-        scrollTargetIndexSubject.send(index)
-    }
-
-    func updateInstrumentalProgress(_ progress: Double?) {
-        guard instrumentalProgressSubject.value != progress else { return }
-        instrumentalProgressSubject.send(progress)
-    }
-
-    func updateInstrumentalGapAfterIndices(_ indices: Set<Int>) {
-        guard instrumentalGapAfterIndices != indices else { return }
-        instrumentalGapAfterIndices = indices
-    }
-
-    func updateHasIntroInstrumentalGap(_ hasGap: Bool) {
-        guard hasIntroInstrumentalGap != hasGap else { return }
-        hasIntroInstrumentalGap = hasGap
-    }
-
-    func updateHasOutroInstrumentalGap(_ hasGap: Bool) {
-        guard hasOutroInstrumentalGap != hasGap else { return }
-        hasOutroInstrumentalGap = hasGap
-    }
-
-    func updateInstrumentalModeActive(_ isActive: Bool) {
-        guard isInstrumentalModeActive != isActive else { return }
-        isInstrumentalModeActive = isActive
-    }
-
-    func updateHasChordLyrics(_ hasChords: Bool) {
-        guard hasChordLyrics != hasChords else { return }
-        hasChordLyrics = hasChords
-    }
-
-    func updateChordModeEnabled(_ isEnabled: Bool) {
-        guard isChordModeEnabled != isEnabled else { return }
-        isChordModeEnabled = isEnabled
-    }
-
-    func updateDisplayingChordLyrics(_ isDisplaying: Bool) {
-        guard isDisplayingChordLyrics != isDisplaying else { return }
-        isDisplayingChordLyrics = isDisplaying
-    }
 }
 
 @MainActor

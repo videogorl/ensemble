@@ -1,7 +1,6 @@
 import XCTest
 @testable import EnsembleCore
 
-/// Tests for the UserProfile model and serialization
 final class UserProfileTests: XCTestCase {
     private var temporaryDirectories: [URL] = []
 

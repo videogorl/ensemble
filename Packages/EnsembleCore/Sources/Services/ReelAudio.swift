@@ -3,6 +3,7 @@ import AVFoundation
 import Foundation
 import Observation
 #if os(iOS)
+import EnsembleSupport
 import MusicKit
 #endif
 
@@ -47,6 +48,13 @@ public enum ReelClipPlanner {
             } ?? []
             return songs + [own].compactMap { $0 }
         }
+        func tracks(for entry: StatsEntry, kind: StatsEntry.Kind) -> [Track] {
+            switch kind {
+            case .song: return [track(entry)].compactMap { $0 }
+            case .artist: return fromArtist(entry)
+            case .album: return fromAlbum(entry)
+            }
+        }
         func preferred(_ page: HighlightReel.Page) -> [Track] {
             switch page {
             case .song: return [track(reel.topSong)].compactMap { $0 }
@@ -54,20 +62,10 @@ public enum ReelClipPlanner {
             case .album: return fromAlbum(reel.topAlbum)
             case .insight(let card):
                 guard let entry = card.featuredEntry else { return [] }
-                switch entry.kind {
-                case .song: return [track(entry)].compactMap { $0 }
-                case .artist: return fromArtist(entry)
-                case .album: return fromAlbum(entry)
-                }
+                return tracks(for: entry, kind: entry.kind)
             case .byPart(let kind):
                 let leaders = (reel.partTiles[kind] ?? []).sorted { $0.part.seconds > $1.part.seconds }.compactMap(\.entry)
-                return leaders.flatMap { entry -> [Track] in
-                    switch kind {
-                    case .song: return [track(entry)].compactMap { $0 }
-                    case .artist: return fromArtist(entry)
-                    case .album: return fromAlbum(entry)
-                    }
-                }
+                return leaders.flatMap { tracks(for: $0, kind: kind) }
             case .busiestParts:
                 return reel.busiestParts.compactMap { track(reel.items.visible($0.songs).first) }
             case .total, .summary: return []
@@ -313,8 +311,6 @@ public final class ReelAudioController {
         cancelLoad()
         loadTask = Task { await load(tracks) }
     }
-
-    public func show(_ track: Track?) { show(track.map { [$0] } ?? []) }
 
     public func setHolding(_ holding: Bool) {
         isHolding = holding
@@ -716,19 +712,12 @@ final class ReelAudioSession: ReelAudioSessionManaging {
         defer { AudioServicesDisposeSystemSoundID(soundID) }
         let clock = ContinuousClock()
         let start = clock.now
-        let finished = await withTaskGroup(of: Bool.self) { group in
-            group.addTask { await withCheckedContinuation { continuation in
-                AudioServicesPlaySystemSoundWithCompletion(soundID) { continuation.resume(returning: true) }
-            } }
-            group.addTask {
-                try? await Task.sleep(for: .seconds(1))
-                return false
-            }
-            let first = await group.next() ?? false
-            group.cancelAll()
-            return first
-        }
-        guard finished else { return nil }
+        let (completion, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        let timeout = Debouncer(delay: .seconds(1), clock: clock)
+        timeout.schedule { continuation.finish() }
+        defer { timeout.cancel() }
+        AudioServicesPlaySystemSoundWithCompletion(soundID) { continuation.yield(()) }
+        guard await completion.first(where: { _ in true }) != nil else { return nil }
         let elapsed = start.duration(to: clock.now).components
         let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
         let silent = seconds < Self.silentSoundLength / 2

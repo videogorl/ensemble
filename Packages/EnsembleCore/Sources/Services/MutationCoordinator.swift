@@ -1,5 +1,4 @@
 import AsyncAlgorithms
-import Combine
 import EnsembleAPI
 import EnsemblePersistence
 import EnsembleSupport
@@ -15,7 +14,6 @@ public enum MutationOutcome: Sendable {
 
 // MARK: - Mutation Error
 
-/// Errors specific to the mutation coordination layer
 public enum MutationError: LocalizedError {
     case unavailableOffline(String)
 
@@ -75,7 +73,6 @@ public struct PlaylistMutationPayload: Codable, Sendable {
     }
 }
 
-/// Payload for a playlist rename mutation
 public struct PlaylistRenameMutationPayload: Codable, Sendable {
     public let playlistRatingKey: String
     public let playlistSourceCompositeKey: String
@@ -88,7 +85,6 @@ public struct PlaylistRenameMutationPayload: Codable, Sendable {
     }
 }
 
-/// Payload for a playlist delete mutation
 public struct PlaylistDeleteMutationPayload: Codable, Sendable {
     public let playlistRatingKey: String
     public let playlistSourceCompositeKey: String
@@ -144,9 +140,9 @@ public final class MutationCoordinator {
     private let playlistRepository: PlaylistRepositoryProtocol?
     private let networkMonitor: NetworkMonitor
     let syncCoordinator: SyncCoordinator
-    private var cancellables = Set<AnyCancellable>()
     private var subscriptions: [StreamSubscription] = []
     private var isDraining = false
+    private var needsAnotherDrain = false
     private var recoveryTask: Task<Void, Never>?
     private var recoveryDelay: TimeInterval = 30
 
@@ -158,9 +154,6 @@ public final class MutationCoordinator {
             return classification.isRetryable || classification == .cancelled ? .deferred : .rejected
         }
     }
-
-    /// Whether the device is currently offline
-    public var isOffline: Bool { syncCoordinator.isOffline }
 
     public init(
         repository: PendingMutationRepositoryProtocol,
@@ -332,14 +325,7 @@ public final class MutationCoordinator {
 
         if syncCoordinator.isOffline {
             let payload = try makePlaylistAddPayload(tracks: tracks, playlist: playlist, sourceKey: sourceKey)
-            guard try await playlistEdit({ await self.enqueueMutation(
-                type: .playlistAdd,
-                payload: payload,
-                sourceCompositeKey: sourceKey,
-                relatedSourceCompositeKeys: Set(payload.trackReferences.map(\.trackSourceCompositeKey))
-            ) }) else {
-                throw MusicSourceRoutingError.providerUnavailable(sourceKey: sourceKey)
-            }
+            try await enqueuePlaylistAdd(payload, sourceKey: sourceKey)
             return (nil, .queued)
         }
 
@@ -348,15 +334,23 @@ public final class MutationCoordinator {
             return (result, .completed)
         } catch where isConnectionFailure(error) && supportsQueuedMutations {
             let payload = try makePlaylistAddPayload(tracks: tracks, playlist: playlist, sourceKey: sourceKey)
-            guard try await playlistEdit({ await self.enqueueMutation(
+            try await enqueuePlaylistAdd(payload, sourceKey: sourceKey)
+            return (nil, .queued)
+        }
+    }
+
+    private func enqueuePlaylistAdd(_ payload: PlaylistMutationPayload, sourceKey: String) async throws {
+        guard
+            try await syncCoordinator.performPlaylistEdit({
+                await self.enqueueMutation(
                 type: .playlistAdd,
                 payload: payload,
                 sourceCompositeKey: sourceKey,
                 relatedSourceCompositeKeys: Set(payload.trackReferences.map(\.trackSourceCompositeKey))
-            ) }) else {
-                throw MusicSourceRoutingError.providerUnavailable(sourceKey: sourceKey)
-            }
-            return (nil, .queued)
+                )
+            })
+        else {
+            throw MusicSourceRoutingError.providerUnavailable(sourceKey: sourceKey)
         }
     }
 
@@ -401,6 +395,13 @@ public final class MutationCoordinator {
         _ tracks: [Track],
         playlist: Playlist
     ) async throws -> MutationOutcome {
+        try await enqueuePlaylistAddWithCount(tracks, playlist: playlist).outcome
+    }
+
+    func enqueuePlaylistAddWithCount(
+        _ tracks: [Track],
+        playlist: Playlist
+    ) async throws -> (outcome: MutationOutcome, count: Int) {
         let sourceKey = try requireSourceKey(for: playlist)
         guard playlist.supportsPlaylistTrackAdds else {
             throw PlaylistMutationError.smartPlaylistReadOnly
@@ -411,29 +412,22 @@ public final class MutationCoordinator {
             guard !syncCoordinator.isOffline else {
                 throw MutationError.unavailableOffline("Add to playlist")
             }
-            _ = try await syncCoordinator.addTracksToPlaylist(tracks, playlist: playlist)
-            return .completed
+            let result = try await syncCoordinator.addTracksToPlaylist(tracks, playlist: playlist)
+            return (.completed, result.addedCount)
         }
 
         let payload = try makePlaylistAddPayload(tracks: tracks, playlist: playlist, sourceKey: sourceKey)
-        guard try await playlistEdit({ await self.enqueueMutation(
-            type: .playlistAdd,
-            payload: payload,
-            sourceCompositeKey: sourceKey,
-            relatedSourceCompositeKeys: Set(payload.trackReferences.map(\.trackSourceCompositeKey))
-        ) }) else {
-            throw MusicSourceRoutingError.providerUnavailable(sourceKey: sourceKey)
-        }
+        try await enqueuePlaylistAdd(payload, sourceKey: sourceKey)
         rememberLastPlaylistTargetIfCurrent(playlist, sourceKey: sourceKey)
 
         if networkMonitor.isConnected {
             Task { @MainActor [weak self] in
                 await self?.drainQueue()
             }
-            return .completed
+            return (.completed, payload.trackReferences.count)
         }
 
-        return .queued
+        return (.queued, payload.trackReferences.count)
     }
 
     /// Rename a playlist. Queues when the source supports delayed mutations.
@@ -450,37 +444,35 @@ public final class MutationCoordinator {
         }
 
         if syncCoordinator.isOffline {
-            let payload = PlaylistRenameMutationPayload(
-                playlistRatingKey: playlist.id, playlistSourceCompositeKey: sourceKey, newTitle: newTitle
-            )
-            let queued = try await playlistEdit(editing: (playlist.id, sourceKey)) {
-                guard await self.enqueueMutation(type: .playlistRename, payload: payload, sourceCompositeKey: sourceKey) else { return false }
-                await self.persistPlaylistRename(playlist, title: newTitle, sourceKey: sourceKey)
-                return true
-            }
-            guard queued else { throw MusicSourceRoutingError.providerUnavailable(sourceKey: sourceKey) }
-            playlistCatalogChanged()
+            try await enqueuePlaylistRename(playlist, title: newTitle, sourceKey: sourceKey)
             return .queued
         }
 
         do {
             try await syncCoordinator.renamePlaylist(playlist, to: newTitle)
-            try await playlistEdit(editing: (playlist.id, sourceKey)) { await self.persistPlaylistRename(playlist, title: newTitle, sourceKey: sourceKey) }
+            try await syncCoordinator.performPlaylistEdit(editing: (playlist.id, sourceKey)) {
+                await self.persistPlaylistRename(playlist, title: newTitle, sourceKey: sourceKey)
+            }
             playlistCatalogChanged()
             return .completed
         } catch where isConnectionFailure(error) && supportsQueuedMutations {
-            let payload = PlaylistRenameMutationPayload(
-                playlistRatingKey: playlist.id, playlistSourceCompositeKey: sourceKey, newTitle: newTitle
-            )
-            let queued = try await playlistEdit(editing: (playlist.id, sourceKey)) {
-                guard await self.enqueueMutation(type: .playlistRename, payload: payload, sourceCompositeKey: sourceKey) else { return false }
-                await self.persistPlaylistRename(playlist, title: newTitle, sourceKey: sourceKey)
-                return true
-            }
-            guard queued else { throw MusicSourceRoutingError.providerUnavailable(sourceKey: sourceKey) }
-            playlistCatalogChanged()
+            try await enqueuePlaylistRename(playlist, title: newTitle, sourceKey: sourceKey)
             return .queued
         }
+    }
+
+    private func enqueuePlaylistRename(_ playlist: Playlist, title newTitle: String, sourceKey: String) async throws {
+        let payload = PlaylistRenameMutationPayload(
+            playlistRatingKey: playlist.id, playlistSourceCompositeKey: sourceKey, newTitle: newTitle
+        )
+        let queued = try await syncCoordinator.performPlaylistEdit(editing: (playlist.id, sourceKey)) {
+            guard await self.enqueueMutation(type: .playlistRename, payload: payload, sourceCompositeKey: sourceKey)
+            else { return false }
+            await self.persistPlaylistRename(playlist, title: newTitle, sourceKey: sourceKey)
+            return true
+        }
+        guard queued else { throw MusicSourceRoutingError.providerUnavailable(sourceKey: sourceKey) }
+        playlistCatalogChanged()
     }
 
     /// Siri and Shortcuts list playlists from the shared media index, so a local playlist change rebuilds it.
@@ -561,7 +553,7 @@ public final class MutationCoordinator {
         let payload = PlaylistDeleteMutationPayload(
             playlistRatingKey: playlist.id, playlistSourceCompositeKey: sourceKey
         )
-        let queued = try await playlistEdit {
+        let queued = try await syncCoordinator.performPlaylistEdit {
             await self.purgePlaylistMutations(playlistRatingKey: playlist.id, playlistSourceCompositeKey: sourceKey)
             return await self.enqueueMutation(type: .playlistDelete, payload: payload, sourceCompositeKey: sourceKey)
         }
@@ -584,23 +576,6 @@ public final class MutationCoordinator {
             return result
         } catch where isConnectionFailure(error) {
             throw MutationError.unavailableOffline("Create playlist")
-        }
-    }
-
-    /// Replace playlist contents. Throws `MutationError.unavailableOffline` when offline or
-    /// server unreachable — multi-step clear+add is ordering-sensitive and risks data loss if queued.
-    public func replacePlaylistContents(_ playlist: Playlist, with orderedTracks: [Track]) async throws {
-        _ = try requireSourceKey(for: playlist)
-        guard playlist.supportsPlaylistEditing else {
-            throw PlaylistMutationError.smartPlaylistReadOnly
-        }
-        if syncCoordinator.isOffline {
-            throw MutationError.unavailableOffline("Edit playlist tracks")
-        }
-        do {
-            try await syncCoordinator.replacePlaylistContents(playlist, with: orderedTracks)
-        } catch where isConnectionFailure(error) {
-            throw MutationError.unavailableOffline("Edit playlist tracks")
         }
     }
 
@@ -706,10 +681,21 @@ public final class MutationCoordinator {
 
     /// Drain queued mutations now (called on app launch when online, or after reconnect)
     public func drainQueue() async {
-        guard !isDraining, networkMonitor.isConnected else { return }
+        guard networkMonitor.isConnected, !Task.isCancelled else { return }
+        guard !isDraining else {
+            needsAnotherDrain = true
+            return
+        }
         isDraining = true
         defer { isDraining = false }
 
+        repeat {
+            needsAnotherDrain = false
+            await drainPendingMutations()
+        } while needsAnotherDrain && networkMonitor.isConnected && !Task.isCancelled
+    }
+
+    private func drainPendingMutations() async {
         do {
             let mutations = try await repository.fetchPendingMutationRecords()
             guard !mutations.isEmpty else { return }
@@ -768,7 +754,6 @@ public final class MutationCoordinator {
         }
     }
 
-    /// Refresh the published pending count from the repository
     public func refreshCount() async {
         pendingCount = (try? await repository.countPendingMutations()) ?? 0
     }
@@ -788,17 +773,6 @@ public final class MutationCoordinator {
 
     // MARK: - Private Enqueue Helpers
 
-    /// Runs a local playlist edit (queueing its mutation and caching its effect) in the writer's serial chain,
-    /// so a playlist pass that read the queued mutations at its start sees them unchanged to its end.
-    /// With `editing`, the playlist is also marked edited locally in the same operation (see `LibraryWriter.performPlaylistEdit`).
-    private func playlistEdit<Value: Sendable>(
-        editing target: (id: String, scope: String)? = nil,
-        _ edit: @escaping () async -> Value
-    ) async throws -> Value {
-        try await syncCoordinator.performPlaylistEdit(editing: target, edit)
-    }
-
-    /// Generic enqueue method for any Codable payload
     @discardableResult
     private func enqueueMutation<T: Codable>(
         type: CDPendingMutation.MutationType,
@@ -878,7 +852,6 @@ public final class MutationCoordinator {
             let pending = try await repository.fetchPendingMutationRecords()
             for mutation in pending {
                 guard playlistTypes.contains(mutation.mutationType) else { continue }
-                // Check if this mutation targets the playlist being deleted
                 if matchesPlaylist(
                     mutation: mutation,
                     playlistRatingKey: playlistRatingKey,
@@ -893,7 +866,6 @@ public final class MutationCoordinator {
         }
     }
 
-    /// Check if a queued mutation targets a specific playlist by decoding its payload
     private func matchesPlaylist(
         mutation: PendingMutationRecord,
         playlistRatingKey: String,
@@ -995,7 +967,6 @@ public final class MutationCoordinator {
 
     // MARK: - Replay
 
-    /// Attempt to replay a single persisted mutation against the server
     private func replayMutation(_ mutation: PendingMutationRecord) async -> ReplayResult {
         switch mutation.mutationType {
         case .trackRating:
@@ -1075,14 +1046,6 @@ public final class MutationCoordinator {
             id: payload.playlistRatingKey,
             key: "/playlists/\(payload.playlistRatingKey)",
             title: payload.playlistTitle ?? "",
-            summary: nil,
-            isSmart: false,
-            trackCount: 0,
-            duration: 0,
-            compositePath: nil,
-            dateAdded: nil,
-            dateModified: nil,
-            lastPlayed: nil,
             sourceCompositeKey: payload.playlistSourceCompositeKey
         )
 
@@ -1106,14 +1069,6 @@ public final class MutationCoordinator {
             id: payload.playlistRatingKey,
             key: "/playlists/\(payload.playlistRatingKey)",
             title: "",
-            summary: nil,
-            isSmart: false,
-            trackCount: 0,
-            duration: 0,
-            compositePath: nil,
-            dateAdded: nil,
-            dateModified: nil,
-            lastPlayed: nil,
             sourceCompositeKey: payload.playlistSourceCompositeKey
         )
 
@@ -1137,14 +1092,6 @@ public final class MutationCoordinator {
             id: payload.playlistRatingKey,
             key: "/playlists/\(payload.playlistRatingKey)",
             title: "",
-            summary: nil,
-            isSmart: false,
-            trackCount: 0,
-            duration: 0,
-            compositePath: nil,
-            dateAdded: nil,
-            dateModified: nil,
-            lastPlayed: nil,
             sourceCompositeKey: payload.playlistSourceCompositeKey
         )
 

@@ -63,18 +63,6 @@ struct MediaDragPayload: Codable, Equatable {
         ])
     }
 
-    static func playlist(_ playlist: Playlist) -> MediaDragPayload {
-        MediaDragPayload(items: [
-            Item(
-                kind: .playlist,
-                id: playlist.id,
-                sourceKey: playlist.sourceCompositeKey,
-                title: playlist.title,
-                isSmartPlaylist: playlist.isSmart
-            )
-        ])
-    }
-
     static func displayPlaylist(_ displayPlaylist: DisplayPlaylist) -> MediaDragPayload {
         MediaDragPayload(
             items: displayPlaylist.playlists.map { playlist in
@@ -170,22 +158,12 @@ struct MediaDragPayload: Codable, Equatable {
         )
     }
 
-    func pasteboardItem(fallbackFileURL: URL? = nil) -> NSPasteboardItem? {
+    func pasteboardItem() -> NSPasteboardItem? {
+        guard let data = encodedData() else { return nil }
         let item = NSPasteboardItem()
-        var wroteRepresentation = false
-
-        if let data = encodedData() {
-            item.setData(data, forType: NSPasteboard.PasteboardType(Self.typeIdentifier))
-            item.setData(data, forType: NSPasteboard.PasteboardType(Self.jsonContentType.identifier))
-            wroteRepresentation = true
-        }
-
-        if let fallbackFileURL {
-            item.setString(fallbackFileURL.absoluteString, forType: .fileURL)
-            wroteRepresentation = true
-        }
-
-        return wroteRepresentation ? item : nil
+        item.setData(data, forType: NSPasteboard.PasteboardType(Self.typeIdentifier))
+        item.setData(data, forType: NSPasteboard.PasteboardType(Self.jsonContentType.identifier))
+        return item
     }
 
     func filePromisePasteboardWriter(
@@ -211,28 +189,6 @@ struct MediaDragPayload: Codable, Equatable {
         )
     }
 
-    static func canLoad(from pasteboard: NSPasteboard) -> Bool {
-        acceptedTypeIdentifiers.contains { typeIdentifier in
-            pasteboard.data(forType: NSPasteboard.PasteboardType(typeIdentifier)) != nil ||
-                pasteboard.canReadItem(withDataConformingToTypes: [typeIdentifier])
-        }
-    }
-
-    static func debugRegisteredTypeIdentifiers(for pasteboard: NSPasteboard) -> String {
-        let identifiers = pasteboard.types?.map(\.rawValue) ?? []
-        return identifiers.isEmpty ? "none" : identifiers.joined(separator: ",")
-    }
-
-    static func load(from pasteboard: NSPasteboard) -> MediaDragPayload? {
-        for typeIdentifier in acceptedTypeIdentifiers {
-            guard let data = pasteboard.data(forType: NSPasteboard.PasteboardType(typeIdentifier)),
-                  let payload = try? JSONDecoder().decode(MediaDragPayload.self, from: data) else {
-                continue
-            }
-            return payload
-        }
-        return nil
-    }
     #endif
 
     static func canLoad(from providers: [NSItemProvider]) -> Bool {
@@ -465,14 +421,16 @@ private final class MediaDragFilePromiseDelegate: NSObject, NSFilePromiseProvide
                 return
             }
 
-            do {
-                if FileManager.default.fileExists(atPath: url.path) {
-                    try FileManager.default.removeItem(at: url)
+            filePromiseQueue.addOperation {
+                do {
+                    if FileManager.default.fileExists(atPath: url.path) {
+                        try FileManager.default.removeItem(at: url)
+                    }
+                    try FileManager.default.copyItem(at: sourceURL, to: url)
+                    completionHandler(nil)
+                } catch {
+                    completionHandler(error)
                 }
-                try FileManager.default.copyItem(at: sourceURL, to: url)
-                completionHandler(nil)
-            } catch {
-                completionHandler(error)
             }
         }
     }

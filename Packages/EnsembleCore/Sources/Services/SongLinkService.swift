@@ -15,6 +15,12 @@ public protocol MusicCatalogSearching: Sendable {
 }
 
 #if canImport(MusicKit)
+private enum MusicCatalogAuthorizationError: LocalizedError {
+    case notAuthorized
+
+    var errorDescription: String? { "Ensemble doesn’t have access to Apple Music." }
+}
+
 /// Production implementation using MusicKit's catalog search.
 /// No Apple Music subscription needed — catalog search is free.
 public struct MusicKitCatalogSearcher: MusicCatalogSearching {
@@ -23,7 +29,7 @@ public struct MusicKitCatalogSearcher: MusicCatalogSearching {
     public func searchSongs(query: String) async throws -> URL? {
         // Request MusicKit authorization if not yet granted
         let status = await MusicAuthorization.request()
-        guard status == .authorized else { return nil }
+        guard status == .authorized else { throw MusicCatalogAuthorizationError.notAuthorized }
 
         var request = MusicCatalogSearchRequest(term: query, types: [Song.self])
         request.limit = 1
@@ -33,7 +39,7 @@ public struct MusicKitCatalogSearcher: MusicCatalogSearching {
 
     public func searchAlbums(query: String) async throws -> URL? {
         let status = await MusicAuthorization.request()
-        guard status == .authorized else { return nil }
+        guard status == .authorized else { throw MusicCatalogAuthorizationError.notAuthorized }
 
         var request = MusicCatalogSearchRequest(term: query, types: [MusicKit.Album.self])
         request.limit = 1
@@ -86,30 +92,7 @@ public actor SongLinkService {
     /// Resolve a universal song.link URL for a track.
     /// Returns the song.link URL, or Apple Music URL as fallback, or nil if both fail.
     public func resolveTrackLink(title: String, artist: String?) async -> URL? {
-        let cacheKey = "track:\(artist ?? ""):\(title)"
-        if let cached = cache[cacheKey] {
-            return cached
-        }
-
-        let query = [artist, title].compactMap { $0 }.joined(separator: " ")
-        guard !query.isEmpty else { return nil }
-
-        do {
-            guard let appleMusicURL = try await searcher.searchSongs(query: query) else {
-                logger.debug("No Apple Music match for track: \(title)")
-                cache[cacheKey] = nil as URL?
-                return nil
-            }
-
-            let songLinkURL = await fetchSongLink(for: appleMusicURL)
-            let result = songLinkURL ?? appleMusicURL
-            cache[cacheKey] = result
-            return result
-        } catch {
-            logger.error("MusicKit search failed for track '\(title)': \(error.localizedDescription)")
-            cache[cacheKey] = nil as URL?
-            return nil
-        }
+        await resolveLink(kind: "track", title: title, artist: artist, search: searcher.searchSongs)
     }
 
     public func resolveAppleMusicURL(_ appleMusicURL: URL) async -> URL {
@@ -123,7 +106,16 @@ public actor SongLinkService {
     /// Resolve a universal song.link URL for an album.
     /// Returns the song.link URL, or Apple Music URL as fallback, or nil if both fail.
     public func resolveAlbumLink(title: String, artist: String?) async -> URL? {
-        let cacheKey = "album:\(artist ?? ""):\(title)"
+        await resolveLink(kind: "album", title: title, artist: artist, search: searcher.searchAlbums)
+    }
+
+    private func resolveLink(
+        kind: String,
+        title: String,
+        artist: String?,
+        search: (String) async throws -> URL?
+    ) async -> URL? {
+        let cacheKey = "\(kind):\(artist ?? ""):\(title)"
         if let cached = cache[cacheKey] {
             return cached
         }
@@ -132,8 +124,8 @@ public actor SongLinkService {
         guard !query.isEmpty else { return nil }
 
         do {
-            guard let appleMusicURL = try await searcher.searchAlbums(query: query) else {
-                logger.debug("No Apple Music match for album: \(title)")
+            guard let appleMusicURL = try await search(query) else {
+                logger.debug("No Apple Music match for \(kind): \(title)")
                 cache[cacheKey] = nil as URL?
                 return nil
             }
@@ -143,8 +135,7 @@ public actor SongLinkService {
             cache[cacheKey] = result
             return result
         } catch {
-            logger.error("MusicKit search failed for album '\(title)': \(error.localizedDescription)")
-            cache[cacheKey] = nil as URL?
+            logger.error("MusicKit search failed for \(kind) '\(title)': \(error.localizedDescription)")
             return nil
         }
     }

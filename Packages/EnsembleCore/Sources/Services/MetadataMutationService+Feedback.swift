@@ -11,7 +11,7 @@ extension MetadataMutationService {
         title: String,
         scope: MetadataMutationToastScope = .track
     ) async throws -> ToastPayload {
-        try await editTrack(track, request: MetadataEditRequest(title: title))
+        try await editTrack(track, requestedTitle: title)
         return editSuccessToast(noun: "Track", itemID: track.sourceScopedID, savedTitle: title, scope: scope)
     }
 
@@ -20,7 +20,7 @@ extension MetadataMutationService {
         title: String,
         scope: MetadataMutationToastScope = .album
     ) async throws -> ToastPayload {
-        try await editAlbum(album, request: MetadataEditRequest(title: title))
+        try await editAlbum(album, requestedTitle: title)
         return editSuccessToast(noun: "Album", itemID: album.sourceScopedID, savedTitle: title, scope: scope)
     }
 
@@ -29,7 +29,7 @@ extension MetadataMutationService {
         title: String,
         scope: MetadataMutationToastScope = .artist
     ) async throws -> ToastPayload {
-        try await editArtist(artist, request: MetadataEditRequest(title: title))
+        try await editArtist(artist, requestedTitle: title)
         return editSuccessToast(noun: "Artist", itemID: artist.sourceScopedID, savedTitle: title, scope: scope)
     }
 

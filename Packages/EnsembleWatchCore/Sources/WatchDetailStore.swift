@@ -49,8 +49,40 @@ actor WatchDetailStore {
         }
     }
 
+    func updateFavorite(_ isFavorite: Bool, for track: EnsembleTrack) {
+        guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        else { return }
+        for file in files where file.pathExtension == "json" {
+            guard let data = try? Data(contentsOf: file),
+                let entry = try? JSONDecoder().decode(Entry.self, from: data)
+            else { continue }
+            let tracks = entry.tracks.map { $0.updatingFavorite(isFavorite, for: track) }
+            guard tracks != entry.tracks,
+                let updated = try? JSONEncoder().encode(
+                    Entry(key: entry.key, fetchedAt: entry.fetchedAt, tracks: tracks))
+            else { continue }
+            try? updated.write(to: file, options: .atomic)
+        }
+    }
+
     private func url(for key: String) -> URL {
         let name = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
         return directory.appendingPathComponent(name).appendingPathExtension("json")
+    }
+}
+
+extension EnsembleTrack {
+    func matchesFavoriteSource(of track: EnsembleTrack) -> Bool {
+        id == track.id && sourceKey == track.sourceKey
+    }
+
+    func updatingFavorite(_ isFavorite: Bool, for track: EnsembleTrack) -> EnsembleTrack {
+        guard matchesFavoriteSource(of: track), isFavorite != self.isFavorite else { return self }
+        return EnsembleTrack(
+            id: id, playlistItemID: playlistItemID, title: title, artistName: artistName, albumID: albumID,
+            artistID: artistID, albumTitle: albumTitle, trackNumber: trackNumber, discNumber: discNumber,
+            duration: duration, artworkPath: artworkPath, streamKey: streamKey, sourceKey: sourceKey,
+            isFavorite: isFavorite
+        )
     }
 }

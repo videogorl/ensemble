@@ -13,7 +13,7 @@ final class AppleMusicCatalogRequestBoundaryTests: XCTestCase {
     }
 
     func testTimeoutDoesNotWaitForCancellationResistantRequest() async throws {
-        let gate = AsyncGate()
+        let gate = EntryGate()
         let lateCompletion = AsyncSignal()
         let startedAt = Date()
 
@@ -36,7 +36,7 @@ final class AppleMusicCatalogRequestBoundaryTests: XCTestCase {
     }
 
     func testCancellationDoesNotWaitForCancellationResistantRequest() async throws {
-        let gate = AsyncGate()
+        let gate = EntryGate()
         let request = Task {
             try await AppleMusicCatalogRequestBoundary.run(
                 timeoutNanoseconds: 5_000_000_000
@@ -61,7 +61,7 @@ final class AppleMusicCatalogRequestBoundaryTests: XCTestCase {
     }
 
     func testAlreadyCancelledCallerReturnsWithoutStartingARequest() async throws {
-        let startGate = AsyncGate()
+        let startGate = EntryGate()
         let didStartRequest = AsyncSignal()
         let request = Task {
             await startGate.enterAndWait()
@@ -85,29 +85,6 @@ final class AppleMusicCatalogRequestBoundaryTests: XCTestCase {
 
         let didStart = await didStartRequest.isSignaled
         XCTAssertFalse(didStart)
-    }
-}
-
-private actor AsyncGate {
-    private var didEnter = false
-    private var entryWaiters: [CheckedContinuation<Void, Never>] = []
-    private var releaseContinuation: CheckedContinuation<Void, Never>?
-
-    func enterAndWait() async {
-        didEnter = true
-        entryWaiters.forEach { $0.resume() }
-        entryWaiters.removeAll()
-        await withCheckedContinuation { releaseContinuation = $0 }
-    }
-
-    func waitUntilEntered() async {
-        guard !didEnter else { return }
-        await withCheckedContinuation { entryWaiters.append($0) }
-    }
-
-    func release() {
-        releaseContinuation?.resume()
-        releaseContinuation = nil
     }
 }
 

@@ -121,7 +121,7 @@ final class SettingsManagerConnectionPolicyTests: XCTestCase {
 
     func testPolicyPersistsAcrossManagerInstances() {
         let first = SettingsManager()
-        first.setAllowInsecureConnectionsPolicy(.never)
+        first.allowInsecureConnectionsPolicy = .never
 
         let second = SettingsManager()
         XCTAssertEqual(second.allowInsecureConnectionsPolicy, .never)
@@ -147,32 +147,6 @@ final class SettingsManagerConnectionPolicyTests: XCTestCase {
         manager.setSongsTableColumn(.artist, isVisible: true)
 
         XCTAssertEqual(manager.songsTableColumns.prefix(4), [.title, .time, .artist, .album])
-    }
-
-    func testTrackSwipeActionsCanRepeatAcrossOppositeEdges() {
-        let manager = SettingsManager()
-        manager.trackSwipeLayout = TrackSwipeLayout(
-            leading: [.playNext, .playLast],
-            trailing: [.favoriteToggle, .addToPlaylist]
-        )
-
-        XCTAssertTrue(manager.setTrackSwipeAction(.playNext, edge: .trailing, index: 0))
-
-        XCTAssertEqual(manager.trackSwipeLayout.leading, [.playNext, .playLast])
-        XCTAssertEqual(manager.trackSwipeLayout.trailing, [.playNext, .addToPlaylist])
-    }
-
-    func testTrackSwipeActionsRejectDuplicateWithinSameEdge() {
-        let manager = SettingsManager()
-        manager.trackSwipeLayout = TrackSwipeLayout(
-            leading: [.playNext, .playLast],
-            trailing: [.favoriteToggle, .addToPlaylist]
-        )
-
-        XCTAssertFalse(manager.setTrackSwipeAction(.playNext, edge: .leading, index: 1))
-
-        XCTAssertEqual(manager.trackSwipeLayout.leading, [.playNext, .playLast])
-        XCTAssertEqual(manager.trackSwipeLayout.trailing, [.favoriteToggle, .addToPlaylist])
     }
 
     func testSnapshotStreamTransitions() async {

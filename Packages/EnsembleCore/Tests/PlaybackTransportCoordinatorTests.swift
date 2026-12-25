@@ -118,7 +118,7 @@ final class PlaybackTransportCoordinatorTests: XCTestCase {
         let original = try register("original", .direct)
         let coordinator = makeFallbackCoordinator(cache: cache)
 
-        guard case let .cachedFile(servedFirst, _) = try await coordinator.resolvePlaybackSource(for: track) else {
+        guard case let .cachedFile(servedFirst) = try await coordinator.resolvePlaybackSource(for: track) else {
             return XCTFail("expected the cached original")
         }
         XCTAssertEqual(servedFirst, original)
@@ -126,7 +126,7 @@ final class PlaybackTransportCoordinatorTests: XCTestCase {
         let notCached = try await coordinator.resolvePlaybackSource(for: track)
         guard case .transcodedHTTP = notCached else { return XCTFail("the original was served to a fallen-back track") }
         let forced = try register("high+forced", .transcode)
-        guard case let .cachedFile(servedForced, _) = try await coordinator.resolvePlaybackSource(for: track) else {
+        guard case let .cachedFile(servedForced) = try await coordinator.resolvePlaybackSource(for: track) else {
             return XCTFail("expected the cached forced transcode")
         }
         XCTAssertEqual(servedForced, forced)
@@ -567,7 +567,6 @@ final class PlaybackTransportCoordinatorTests: XCTestCase {
         }
         XCTAssertEqual(resolvedRequest.url, remoteURL)
         XCTAssertFalse(metadata.isSeekable)
-        XCTAssertEqual(metadata.estimatedContentLength, 1024)
         XCTAssertEqual(metadata.cacheFileExtension, "mp3")
     }
 
@@ -882,7 +881,7 @@ final class PlaybackTransportCoordinatorTests: XCTestCase {
             }
             let resolved = try await seek.value
             switch (expected, resolved) {
-            case let (.cached, .cachedFile(url, _)):
+            case let (.cached, .cachedFile(url)):
                 XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), name)
             case let (.transcode, .transcodedHTTP(_, metadata)):
                 XCTAssertEqual(metadata.startTime, 12, name)

@@ -46,10 +46,12 @@ final class SiriPlaylistRowsTests: XCTestCase {
         let hiddenPreferred = playlist("focus-a", "focus", server: "a")
         let visible = playlist("focus-b", "focus", server: "b")
         let smart = playlist("focus-smart", "focus", server: "b", smart: true)
-        var twinA = playlist("twin-a", "twin", server: "a")
-        var twinB = playlist("twin-b", "twin", server: "b")
-        twinA = SiriMediaIndexItem(kind: .playlist, id: "twin-a", displayName: "twin", sourceCompositeKey: "plex:account-1:a", sourceName: "Home")
-        twinB = SiriMediaIndexItem(kind: .playlist, id: "twin-b", displayName: "twin", sourceCompositeKey: "plex:account-1:b", sourceName: "Home")
+        let twinA = SiriMediaIndexItem(
+            kind: .playlist, id: "twin-a", displayName: "twin", sourceCompositeKey: "plex:account-1:a",
+            sourceName: "Home")
+        let twinB = SiriMediaIndexItem(
+            kind: .playlist, id: "twin-b", displayName: "twin", sourceCompositeKey: "plex:account-1:b",
+            sourceName: "Home")
         let all = [hiddenPreferred, visible, smart, twinA, twinB]
         var preferA = EnsembleMergingPreferences.default
         preferA.preferredSourceKeys = ["plex:account-1:a"]
@@ -134,7 +136,7 @@ final class SiriPlaylistRowsTests: XCTestCase {
             ("nothing ranked", [], nil, [])
         ]
         for testCase in cases {
-            let rows = SiriPlaylistRows.presented(testCase.ranked, index: index, presentation: testCase.presentation, tieMargin: 0.1)
+            let rows = SiriPlaylistRows.presented(testCase.ranked, index: index, presentation: testCase.presentation)
             XCTAssertEqual(rows?.map(\.item.id), testCase.expected, testCase.name)
         }
     }

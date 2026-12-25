@@ -30,12 +30,10 @@ private final class BoundedContinuation<Value: Sendable>: @unchecked Sendable {
 @MainActor
 final class SyncCoordinatorExecutionTests: XCTestCase {
     private enum TestError: LocalizedError {
-        case unused
         case playlistSync
 
         var errorDescription: String? {
             switch self {
-            case .unused: "Unused test error."
             case .playlistSync: "Apple Music playlist body failed."
             }
         }
@@ -116,25 +114,10 @@ final class SyncCoordinatorExecutionTests: XCTestCase {
 
         func fetchPlaylistBodies(for headers: [PlaylistUpsertInput]) async throws -> [PlaylistEntry] { [] }
 
-        func getStreamURL(
-            for trackRatingKey: String,
-            trackStreamKey: String?,
-            quality: StreamingQuality,
-            metadataDurationSeconds: Double?
-        ) async throws -> StreamResolution {
-            throw TestError.unused
-        }
-
         func getArtworkURL(path: String?, size: Int) async throws -> URL? {
             URL(string: "https://example.com\(path ?? "/artwork")")
         }
 
-        func rateTrack(ratingKey: String, rating: Int?) async throws {}
-        func reportTimeline(ratingKey: String, key: String, state: String, time: Int, duration: Int) async throws {}
-        func scrobble(ratingKey: String) async throws {}
-        func getAlbumTracks(albumKey: String) async throws -> [Track] { [] }
-        func getArtistAlbums(artistKey: String) async throws -> [Album] { [] }
-        func getArtistTracks(artistKey: String) async throws -> [Track] { [] }
     }
 
     func testSourcePersistenceFenceDrainsWorkAndBlocksUntilCleanupFinishes() async throws {
@@ -265,7 +248,6 @@ final class SyncCoordinatorExecutionTests: XCTestCase {
             coordinator.setSyncProvidersForTesting([source.compositeKey: noOp])
             if incremental { await coordinator.syncIncremental(source: source) }
             else { _ = await coordinator.sync(source: source) }
-            await waitUntil { counter.count == 0 }
             XCTAssertEqual(counter.count, 0)
             XCTAssertNil(coordinator.lastContentChange)
 
@@ -736,7 +718,6 @@ final class SyncCoordinatorExecutionTests: XCTestCase {
         )
     }
 
-    @discardableResult
     private nonisolated func playlistHeader(path: String, modified: TimeInterval) -> PlaylistUpsertInput {
         PlaylistUpsertInput(
             ratingKey: "playlist-1", key: "/playlists/playlist-1", title: "Playlist", summary: nil, compositePath: path,

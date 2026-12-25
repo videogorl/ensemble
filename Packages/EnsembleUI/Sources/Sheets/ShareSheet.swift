@@ -15,10 +15,6 @@ import AppKit
 /// because context menus dismiss before callbacks fire, making SwiftUI sheet binding unreliable.
 public enum ShareSheetPresenter {
 
-    /// Present a share sheet with the given activity items.
-    /// - Parameters:
-    ///   - items: Items to share (URLs, strings, etc.)
-    ///   - completion: Called after the share sheet is dismissed
     @MainActor
     public static func present(items: [Any], completion: (() -> Void)? = nil) {
         #if os(iOS)
@@ -82,7 +78,6 @@ public enum ShareSheetPresenter {
         }
 
         let picker = NSSharingServicePicker(items: items)
-        // Present from center of the window
         let rect = CGRect(
             x: contentView.bounds.midX,
             y: contentView.bounds.midY,

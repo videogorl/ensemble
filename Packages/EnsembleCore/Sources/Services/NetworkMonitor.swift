@@ -73,8 +73,7 @@ public final class NetworkMonitor {
     public var networkState: NetworkState { snapshot.state }
     /// True once the running monitor has delivered a path of its own. Until then `networkState` may be the cached
     /// state from the previous process, which a background launch must not mistake for the current one.
-    public var hasLivePath: Bool { hasReceivedLivePath }
-    @ObservationIgnored private var hasReceivedLivePath = false
+    @ObservationIgnored public private(set) var hasLivePath = false
     public var isConnected: Bool { snapshot.isConnected }
     public var isConstrained: Bool { snapshot.isConstrained }
     @ObservationIgnored private let broadcast = Broadcast<NetworkSnapshot>()
@@ -106,7 +105,6 @@ public final class NetworkMonitor {
     private var isSimulatingOffline = false
     @ObservationIgnored private var debounceTask: Task<Void, Never>?
 
-    // UserDefaults key for persisting last-known network state across launches
     private static let cachedStateKey = "lastKnownNetworkState"
     private static let cachedConstrainedKey = "lastKnownNetworkWasConstrained"
 
@@ -179,7 +177,6 @@ public final class NetworkMonitor {
         defaults.set(isConstrained, forKey: Self.cachedConstrainedKey)
     }
 
-    /// Load cached network state from UserDefaults
     private func loadCachedState() -> NetworkState {
         guard let raw = defaults.string(forKey: Self.cachedStateKey) else {
             return .unknown
@@ -214,7 +211,7 @@ public final class NetworkMonitor {
         newMonitor.start(queue: monitorQueue)
         monitor = newMonitor
         isMonitoring = true
-        hasReceivedLivePath = false
+        hasLivePath = false
         monitorGeneration += 1
         routingGeneration &+= 1
         onRoutingChanged?()
@@ -296,7 +293,7 @@ public final class NetworkMonitor {
     private func debounceStateUpdate(state: NetworkState, isConstrained: Bool = false) {
         debounceTask?.cancel()
 
-        if isMonitoring && !hasReceivedLivePath, case .online = state {
+        if isMonitoring && !hasLivePath, case .online = state {
             applyLivePath(state, isConstrained: isConstrained)
             return
         }
@@ -311,7 +308,7 @@ public final class NetworkMonitor {
     }
 
     private func applyLivePath(_ state: NetworkState, isConstrained: Bool) {
-        hasReceivedLivePath = true
+        hasLivePath = true
         updateState(to: state, isConstrained: isConstrained)
         if pathChangePending {
             pathChangePending = false
@@ -333,7 +330,6 @@ public final class NetworkMonitor {
         onRoutingChanged?()
     }
 
-    /// Convert NWPath to NetworkState
     private func networkState(from path: NWPath) -> NetworkState {
         switch path.status {
         case .satisfied:
@@ -366,7 +362,6 @@ public final class NetworkMonitor {
         return .online(networkType)
     }
 
-    /// Determine the network type from NWPath
     private func networkType(from path: NWPath) -> NetworkType {
         if path.usesInterfaceType(.wifi) {
             return .wifi

@@ -19,9 +19,35 @@ final class ProcessLaunchKindTests: XCTestCase {
     }
 }
 
-#if !os(watchOS)
 @MainActor
 final class PersistentLogServiceTests: XCTestCase {
+    func testDeletingActiveSessionStartsAnotherLogWhenEnabled() throws {
+        let defaults = UserDefaults.standard
+        let key = PersistentLogService.enabledDefaultsKey
+        let originalValue = defaults.object(forKey: key)
+        let service = PersistentLogService()
+        let existingFiles = Set(service.sessions.map(\.fileURL))
+        defer {
+            service.endSession()
+            for session in service.sessions where !existingFiles.contains(session.fileURL) {
+                try? FileManager.default.removeItem(at: session.fileURL)
+            }
+            if let originalValue {
+                defaults.set(originalValue, forKey: key)
+            } else {
+                defaults.removeObject(forKey: key)
+            }
+        }
+        service.isEnabled = true
+        let active = try XCTUnwrap(service.sessions.first { !existingFiles.contains($0.fileURL) })
+
+        service.deleteSession(active)
+
+        let replacement = try XCTUnwrap(service.sessions.first { !existingFiles.contains($0.fileURL) })
+        XCTAssertNotEqual(replacement.id, active.id)
+        XCTAssertTrue(try String(contentsOf: replacement.fileURL, encoding: .utf8).contains("Source commit:"))
+    }
+
     func testReEnablingLoggingStartsANewSession() {
         let defaults = UserDefaults.standard
         let key = PersistentLogService.enabledDefaultsKey
@@ -53,4 +79,3 @@ final class PersistentLogServiceTests: XCTestCase {
         }
     }
 }
-#endif

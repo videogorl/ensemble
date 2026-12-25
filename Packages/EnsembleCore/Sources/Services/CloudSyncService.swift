@@ -36,8 +36,12 @@ public actor CloudSyncService {
     private var profileTransportState: ProfileTransportState = .unknown
     private var fetchTask: Task<Bool, Never>?
     private var lastSuccessfulFetch: Date?
+    private var lastFailedFetch: Date?
     /// One refresh pass (launch, foreground, manual) reads several records; fetch once for them.
     private static let fetchReuseInterval: TimeInterval = 5
+    private static let failureReuseInterval: TimeInterval = 2
+    private let fetchChanges: @Sendable () async throws -> Void
+    private var accountObserver: NSObjectProtocol?
 
     public var onRemoteProfileChanged: (@Sendable (UserProfile, Data?) async -> Void)?
     public var onRemoteHiddenMediaChanged: (@Sendable ([HiddenMediaMutation]) async -> Void)?
@@ -52,16 +56,18 @@ public actor CloudSyncService {
         containerIdentifier: String = "iCloud.com.videogorl.ensemble",
         isCloudKitAvailable: Bool? = nil,
         directory: URL = SettingsCloudStore.defaultDirectory,
-        listeningHistory: ListeningHistoryRepositoryProtocol? = nil
+        listeningHistory: ListeningHistoryRepositoryProtocol? = nil,
+        fetchChanges: (@Sendable () async throws -> Void)? = nil
     ) {
         let isAvailable = isCloudKitAvailable ?? Self.hasContainerEntitlement(containerIdentifier)
         isCloudKitEnabled = isAvailable
         let settings = SettingsCloudStore(
             containerIdentifier: containerIdentifier,
             directory: directory,
-            isEnabled: isAvailable
+            isEnabled: isAvailable && fetchChanges == nil
         )
         settingsStore = settings
+        self.fetchChanges = fetchChanges ?? { try await settings.fetchChanges() }
         // Without a readable author id (Keychain locked before first unlock) listening sync stays
         // off for this launch rather than making a second id.
         listeningSync = listeningHistory.flatMap { history in
@@ -128,6 +134,13 @@ public actor CloudSyncService {
         await settingsStore.setChangeHandler { [weak self] names in
             await self?.routeRemoteChanges(names)
         }
+        if accountObserver == nil {
+            accountObserver = NotificationCenter.default.addObserver(
+                forName: .CKAccountChanged, object: nil, queue: nil
+            ) {
+                [weak self] _ in Task { await self?.forgetFailedFetch() }
+            }
+        }
         await settingsStore.start()
         // The listening zone joins the running engine once the iCloud account is known; that wait
         // never holds up settings. Its first read follows, since the engine only fetches on a push.
@@ -161,6 +174,11 @@ public actor CloudSyncService {
         if let fetchTask {
             return await fetchTask.value
         }
+        if !force, let lastFailedFetch,
+            Date().timeIntervalSince(lastFailedFetch) < Self.failureReuseInterval
+        {
+            return false
+        }
         let task = Task { await self.performFetch() }
         fetchTask = task
         let result = await task.value
@@ -168,18 +186,24 @@ public actor CloudSyncService {
         return result
     }
 
+    private func forgetFailedFetch() {
+        lastFailedFetch = nil
+    }
+
     private func performFetch() async -> Bool {
         await waitForStart()
         let fetched: Bool
         do {
             if Self.simulatesUnreachableCloudKit { throw CKError(.networkUnavailable) }
-            try await settingsStore.fetchChanges()
+            try await fetchChanges()
             profileTransportState = .available
             lastSuccessfulFetch = Date()
+            lastFailedFetch = nil
             fetched = true
         } catch {
             await updateTransportState(for: error)
             Self.logCloudKitError(error, context: "fetchChanges")
+            lastFailedFetch = Date()
             fetched = false
         }
         // Not awaited: settings callers get their answer from settings alone, however large the

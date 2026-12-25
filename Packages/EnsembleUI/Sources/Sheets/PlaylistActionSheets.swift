@@ -439,9 +439,7 @@ public struct PlaylistPickerSheet: View {
 
     private var playlistCreationSourceKeys: [String] {
         if createsPlaylistAcrossSources {
-            return nowPlayingVM.playlistServerOptions()
-                .filter { nowPlayingVM.compatibleTrackCount(tracks, forServerSourceKey: $0.id) > 0 }
-                .map(\.id)
+            return compatibleServerOptions.map(\.id)
         }
         return inferredServerSourceKey.map { [$0] } ?? []
     }
@@ -511,11 +509,6 @@ public struct PlaylistPickerSheet: View {
     }
 
     private func addToPlaylist(_ playlist: Playlist) {
-        if createsPlaylistAcrossSources {
-            Task { await addAcrossSources(toNamedPlaylist: playlist) }
-            return
-        }
-
         let compatibleTracks = nowPlayingVM.tracks(tracks, compatibleWithServerSourceKey: playlist.sourceCompositeKey)
         guard !compatibleTracks.isEmpty else {
             deps.toastCenter.show(

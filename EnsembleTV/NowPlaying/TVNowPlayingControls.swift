@@ -55,9 +55,7 @@ struct TVNowPlayingControls: View {
                 .disabled(!isFavorite && !track.actionAvailability(for: .favorite, isFavorited: false).isAvailable)
                 Menu {
                     Picker(selection: Binding(get: { settings.tvVisualizerMode }, set: { settings.tvVisualizerMode = $0 })) {
-                        Text("Aurora").tag(TVVisualizerMode.aurora)
-                        Text("Spectrum").tag(TVVisualizerMode.spectrum)
-                        Text("Off").tag(TVVisualizerMode.off)
+                        ForEach(TVVisualizerMode.allCases) { Text($0.title).tag($0) }
                     } label: {
                         // Apple Music plays through MusicKit, which gives no samples to draw.
                         Label(track.sourceCapabilities.supportsWaveform == false ? "Visualizer Unavailable" : "Visualizer",

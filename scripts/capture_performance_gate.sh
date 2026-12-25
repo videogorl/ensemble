@@ -11,10 +11,10 @@ BUNDLE_ID="com.videogorl.ensemble"
 APP_NAME="Ensemble"
 OUTPUT_DIR="${TMPDIR:-/tmp}/ensemble-performance-gate-$(date +%Y%m%d-%H%M%S)"
 DERIVED_DATA_PATH=""
-DESTINATION="platform=iOS Simulator,name=iPhone 17 Pro"
+DESTINATION=""
 DEVICE_SELECTOR="iPhone 17 Pro"
 PLATFORM="simulator"
-SIMULATOR_UDID="booted"
+SIMULATOR_UDID=""
 ATTACH_NAME="Ensemble"
 FLOW_ARG="root,detail,now-playing,artists,playlists,mini-player,feed-launch,feed-refresh,downloads-queue"
 TEMPLATE_ARG="Time Profiler,SwiftUI"
@@ -74,8 +74,8 @@ Options:
   --device NAME_OR_UDID      xctrace device selector. Defaults to iPhone 17 Pro simulator.
   --platform simulator|device
                              Select launch/install commands. Defaults to simulator.
-  --simulator-udid UDID      simctl target when --platform simulator. Defaults to booted.
-  --destination DEST         xcodebuild destination. Defaults to iPhone 17 Pro simulator.
+  --simulator-udid UDID      Select a specific booted simulator for install, launch, and recording.
+  --destination DEST         xcodebuild destination. Defaults to the selected simulator.
   --bundle-id BUNDLE_ID      App bundle identifier. Defaults to com.videogorl.ensemble.
   --attach NAME_OR_PID       Process name or PID for non-launch flows. Defaults to Ensemble.
   --derived-data PATH        DerivedData path. Defaults to <output>/DerivedData.
@@ -93,7 +93,7 @@ Examples:
     --flows root,detail,now-playing --templates "Time Profiler,SwiftUI"
 
   scripts/capture_performance_gate.sh --platform simulator \
-    --simulator-udid booted --device "iPhone 17 Pro" --flows feed-launch
+    --device "iPhone 17 Pro" --flows feed-launch
 
 Notes:
   - Device feed-launch uses xctrace to launch the bundle. With --no-launch it
@@ -180,6 +180,32 @@ ensure_tools() {
   command -v python3 >/dev/null 2>&1 || die "python3 is required for JSON metrics"
 }
 
+select_simulator() {
+  local selector="${SIMULATOR_UDID:-$DEVICE_SELECTOR}"
+  if [[ "$selector" == booted ]]; then
+    selector="$DEVICE_SELECTOR"
+  fi
+  SIMULATOR_UDID="$(
+    xcrun simctl list devices booted -j | python3 -c '
+import json
+import sys
+
+selector = sys.argv[1]
+matches = [
+    device["udid"]
+    for devices in json.load(sys.stdin)["devices"].values()
+    for device in devices
+    if device["state"] == "Booted" and selector in (device["name"], device["udid"])
+]
+if len(matches) != 1:
+    sys.exit(f"Expected one booted simulator matching {selector!r}; found {len(matches)}.")
+print(matches[0])
+' "$selector"
+  )" || die "Select a booted simulator with --simulator-udid UDID."
+  DEVICE_SELECTOR="$SIMULATOR_UDID"
+  DESTINATION="${DESTINATION:-platform=iOS Simulator,id=$SIMULATOR_UDID}"
+}
+
 build_app() {
   if [[ "$BUILD_APP" -eq 0 ]]; then
     log "Skipping build"
@@ -219,16 +245,6 @@ write_symbol_manifest() {
   local symbols_dir="$OUTPUT_DIR/symbols"
   mkdir -p "$symbols_dir"
 
-  {
-    echo "workspace=$WORKSPACE"
-    echo "scheme=$SCHEME"
-    echo "configuration=$CONFIGURATION"
-    echo "destination=$DESTINATION"
-    echo "app_path=${app_path:-unavailable}"
-    echo "dsym_path=${dsym_path:-unavailable}"
-    echo "git_sha=$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || echo unavailable)"
-    echo "xcode=$(xcodebuild -version 2>/dev/null | tr '\n' ';' || echo unavailable)"
-  } >"$symbols_dir/build-metadata.txt"
 
   if [[ -n "$app_path" && -d "$app_path" ]]; then
     local executable="$app_path/$APP_NAME"
@@ -411,7 +427,6 @@ row_counts = {}
 thermal_states = []
 swiftui_hotspots = {}
 top_symbol_hits = Counter()
-memory_tables = {}
 
 hotspot_patterns = [
     "RootView",
@@ -420,10 +435,8 @@ hotspot_patterns = [
     "MiniPlayer",
     "MiniPlayerVerticalSwipeModifier",
     "GeometryReader&lt;ModifiedContent&gt;.Child",
-    "GeometryReader<ModifiedContent>.Child",
     "MergedEnvironment",
     "ChildEnvironment&lt;( NowPlayingViewModel) -&gt; Void&gt;",
-    "ChildEnvironment<( NowPlayingViewModel) -> Void>",
 ]
 
 symbol_patterns = [
@@ -455,8 +468,6 @@ for xml_path in sorted(export_path.glob("*.xml")):
     if xml_path.stem == "device-thermal-state-intervals":
         thermal_states.extend(re.findall(r'<thermal-state[^>]*fmt="([^"]+)"', text))
 
-    if "memory" in xml_path.stem.lower() or "allocation" in xml_path.stem.lower():
-        memory_tables[xml_path.stem] = row_counts[xml_path.stem]
 
     if xml_path.stem.startswith("swiftui") or xml_path.stem == "SwiftUIFilteredUpdates":
         for pattern in hotspot_patterns:
@@ -476,7 +487,6 @@ result = {
     "processSamples": samples,
     "rowCounts": row_counts,
     "thermalStates": sorted(set(thermal_states)),
-    "memoryTables": memory_tables,
     "swiftUIHotspots": dict(sorted(swiftui_hotspots.items())),
     "topAppSymbolMentions": [
         {"symbol": symbol, "mentions": count}
@@ -688,6 +698,11 @@ esac
 
 normalize_flows
 ensure_tools
+if [[ "$PLATFORM" == simulator ]]; then
+  select_simulator
+else
+  DESTINATION="${DESTINATION:-platform=iOS Simulator,name=iPhone 17 Pro}"
+fi
 
 DERIVED_DATA_PATH="${DERIVED_DATA_PATH:-$OUTPUT_DIR/DerivedData}"
 mkdir -p "$OUTPUT_DIR/traces" "$OUTPUT_DIR/exports" "$OUTPUT_DIR/metrics" "$OUTPUT_DIR/logs"
@@ -698,8 +713,8 @@ build_app
 APP_PATH="$(find_built_app)"
 DSYM_PATH="$(find_built_dsym)"
 write_symbol_manifest "$APP_PATH" "$DSYM_PATH"
-install_app_if_requested "$APP_PATH"
 write_manifest "$APP_PATH" "$DSYM_PATH"
+install_app_if_requested "$APP_PATH"
 
 IFS=',' read -r -a FLOWS <<< "$FLOW_ARG"
 IFS=',' read -r -a TEMPLATES <<< "$TEMPLATE_ARG"

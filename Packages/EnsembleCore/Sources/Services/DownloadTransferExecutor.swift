@@ -24,20 +24,6 @@ enum DownloadProcessingError: LocalizedError {
     }
 }
 
-/// Transport-level error for incomplete byte transfer.
-/// Separate from DownloadProcessingError because these are retryable —
-/// the download should be re-queued as pending, not permanently failed.
-enum DownloadTransferError: LocalizedError {
-    case incompleteTransfer(bytesReceived: Int64, bytesExpected: Int64, percentComplete: Int)
-
-    var errorDescription: String? {
-        switch self {
-        case .incompleteTransfer(let received, let expected, let pct):
-            return "Incomplete transfer: received \(received)/\(expected) bytes (\(pct)%)"
-        }
-    }
-}
-
 /// Value-type snapshot of CDDownload + CDTrack properties captured before async download begins.
 /// Prevents issues when viewContext.reset() invalidates managed objects mid-download
 /// or when cascade deletes remove the CDDownload from the store during sync.
@@ -471,15 +457,14 @@ final class DownloadTransferExecutor {
         quality: StreamingQuality,
         response: URLResponse
     ) -> URL {
-        let responseExtension = response.suggestedFilename.flatMap { URL(fileURLWithPath: $0).pathExtension }
-        let ext = responseExtension?.isEmpty == false
-            ? responseExtension!
-            : inferredFileExtension(
-                mimeType: (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type"),
-                payload: nil
-            )
-        let fileName = "\(ratingKey)_\(safeSourceKey)_\(quality.rawValue).\(ext)"
-        return DownloadManager.downloadsDirectory.appendingPathComponent(fileName, isDirectory: false)
+        localFileURL(
+            ratingKey: ratingKey,
+            safeSourceKey: safeSourceKey,
+            quality: quality,
+            suggestedFilename: response.suggestedFilename,
+            mimeType: (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type"),
+            payload: nil
+        )
     }
 
     static func localFileURL(
@@ -533,12 +518,6 @@ final class DownloadTransferExecutor {
         }
         if payload.starts(with: [0xFF, 0xFB]) || payload.starts(with: [0xFF, 0xF3]) || payload.starts(with: [0xFF, 0xF2]) {
             return "mp3"
-        }
-        if payload.count >= 12 {
-            let ftypMarker = Data([0x66, 0x74, 0x79, 0x70])
-            if payload.subdata(in: 4..<8) == ftypMarker {
-                return "m4a"
-            }
         }
 
         return "m4a"

@@ -50,12 +50,6 @@ final class PlaylistRepositoryTests: XCTestCase {
         XCTAssertEqual(playlist.playlistItemsArray.map(\.trackRatingKey), ["track-0", "track-1", "track-0"])
     }
 
-    func testScopedFetchOnEmptyStoreReturnsEmpty() async throws {
-        let repository = PlaylistRepository(coreDataStack: .inMemory())
-        let playlists = try await repository.fetchPlaylists(sourceCompositeKey: "plex:account:server")
-        XCTAssertTrue(playlists.isEmpty)
-    }
-
     func testTitleLookupWithExplicitEmptySourceSetReturnsNothing() async throws {
         let repository = PlaylistRepository(coreDataStack: .inMemory())
         _ = try await upsertPlaylist(

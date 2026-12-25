@@ -1,21 +1,5 @@
-import AVFoundation
-import Combine
-import EnsembleAPI
 import EnsemblePersistence
-import EnsembleSiriShared
 import Foundation
-import EnsembleDomain
-import MediaPlayer
-import Nuke
-#if canImport(QuartzCore)
-    import QuartzCore
-#endif
-#if canImport(UIKit)
-    import UIKit
-#endif
-#if os(macOS)
-    import AppKit
-#endif
 
 // Streaming-quality changes and download-state refreshes for queued items.
 extension PlaybackService {
@@ -32,7 +16,6 @@ extension PlaybackService {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             guard !Task.isCancelled, let self else { return }
             await self.reloadCurrentTrackForQualityChange()
-            // Invalidate prefetch items so they're re-fetched at the new quality
             self.invalidatePrefetchForQualityChange()
         }
     }
@@ -69,39 +52,30 @@ extension PlaybackService {
             removeCachedPlayerItem(for: track.playbackIdentity)
         }
 
-        // Replay from the saved position
-        await playCurrentQueueItem(forcingFreshItem: true, seekTo: seekPosition, caller: "qualityChange")
-
-        // If the user had paused, restore the paused state.
-        // playCurrentQueueItem always calls try? audioEngine?.resume(), so we pause after it completes.
-        if wasPaused {
-            await MainActor.run {
-                audioEngine?.pause()
-                playbackState = .paused
-                updateNowPlayingInfo()
-            }
-            EnsembleLogger.debug("🔄 Restored paused state after quality change reload")
-        }
+        await playCurrentQueueItem(
+            forcingFreshItem: true,
+            seekTo: seekPosition,
+            shouldStartPlayback: !wasPaused,
+            caller: "qualityChange"
+        )
     }
 
     /// Invalidate prefetched player items after a quality change so the normal
     /// prefetch cycle recreates them at the new quality setting.
     @MainActor
     func invalidatePrefetchForQualityChange() {
-        guard currentQueueIndex >= 0 else { return }
+        guard queue.indices.contains(currentQueueIndex) else { return }
         let currentId = queue[currentQueueIndex].track.playbackIdentity
 
         // Clear engine's gapless queue — those segments are at the old quality
         audioEngine?.clearScheduledFiles()
 
-        // Evict all cached items except the currently-playing track
         let idsToEvict = resolvedFileCache.trackIDs.filter { $0 != currentId }
         for id in idsToEvict {
             removeCachedPlayerItem(for: id)
         }
         cleanupStreamCacheFiles()
 
-        // Trigger prefetch refill at the new quality
         Task {
             await prefetchUpcomingItems(depth: 2)
         }
@@ -146,7 +120,8 @@ extension PlaybackService {
     /// download state changed. Non-scheduled track changes update metadata
     /// silently so bulk downloads don't stutter playback.
     func refreshQueueDownloadState() async {
-        var refreshedQueue = queue
+        let previousQueue = queue
+        var refreshedQueue = previousQueue
         let result = await queueController.refreshDownloadState(
             queue: &refreshedQueue,
             currentQueueIndex: currentQueueIndex,
@@ -154,18 +129,33 @@ extension PlaybackService {
             localFilePathForTrack: { [downloadManager] track in
                 guard let sourceCompositeKey = track.sourceCompositeKey,
                       MediaSourceIdentity.parse(sourceCompositeKey) != nil else { return nil }
-                return try? await downloadManager.getLocalFilePath(
-                    forTrackRatingKey: track.id,
-                    sourceCompositeKey: sourceCompositeKey
-                )
+                do {
+                    return try await downloadManager.getLocalFilePath(
+                        forTrackRatingKey: track.id,
+                        sourceCompositeKey: sourceCompositeKey
+                    )
+                } catch {
+                    return track.localFilePath
+                }
             }
         )
         // The refresh awaited; apply its results by item so edits made meanwhile survive.
         if result.changed {
-            let refreshedByID = Dictionary(refreshedQueue.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let changesByID = Dictionary(
+                zip(previousQueue, refreshedQueue)
+                    .filter { $0.0.track.localFilePath != $0.1.track.localFilePath }
+                    .map { ($0.0.id, (before: $0.0.track, after: $0.1.track)) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            let streamingQuality = AudioQualityPreference.storedStreamingQuality()
             queue = queue.map { item in
-                guard let refreshed = refreshedByID[item.id] else { return item }
-                return item.withTrack(refreshed.track, streamingQuality: refreshed.streamingQuality)
+                guard let change = changesByID[item.id],
+                    item.track.playbackIdentity == change.before.playbackIdentity,
+                    item.track.localFilePath == change.before.localFilePath
+                else { return item }
+                let path = change.after.localFilePath
+                return item.withTrack(
+                    item.track.withLocalFilePath(path), streamingQuality: path == nil ? streamingQuality : nil)
             }
         }
 

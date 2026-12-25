@@ -63,12 +63,10 @@ final class PlaybackResolvedFileCache {
         return removed
     }
 
-    func clear() -> [String] {
-        let removedTrackIDs = Array(resolvedFileURLs.keys)
+    func clear() {
         resolvedFileURLs.removeAll()
         resolvedFileURLsLRU.removeAll()
         prefetchingTrackIds.removeAll()
-        return removedTrackIDs
     }
 
     func evictNotIn(_ keepTrackIds: Set<String>) -> [String] {

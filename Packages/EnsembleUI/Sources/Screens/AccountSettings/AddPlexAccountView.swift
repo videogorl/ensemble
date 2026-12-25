@@ -126,7 +126,6 @@ public struct AddPlexAccountView: View {
 
     private var contentStack: some View {
         VStack(spacing: EnsembleScaffold.AccountSetup.contentSpacing) {
-            // App icon
             VStack(spacing: EnsembleScaffold.AccountSetup.sectionSpacing) {
                 Image(systemName: EnsembleDesign.Icon.library)
                     .font(.system(size: EnsembleScaffold.AccountSetup.iconSize))
@@ -136,10 +135,8 @@ public struct AddPlexAccountView: View {
                     .font(EnsembleDesign.Typography.stateTitle)
             }
 
-            // Auth content
             authContent
 
-            // Error message
             if let error = viewModel.error {
                 Text(error)
                     .font(EnsembleDesign.Typography.rowSecondary)
@@ -168,7 +165,10 @@ public struct AddPlexAccountView: View {
                     ProgressView()
                 }
             }
-            .task { await viewModel.startAuth() }
+            .task {
+                guard viewModel.error == nil else { return }
+                await viewModel.startAuth()
+            }
             #else
             signInButton
             #endif
@@ -177,9 +177,6 @@ public struct AddPlexAccountView: View {
             pinView(code: code, linkURL: linkURL)
 
         case .selectingServer:
-            serverLibrarySelectionView
-
-        case .selectingLibraries:
             serverLibrarySelectionView
 
         case .complete:

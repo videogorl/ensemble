@@ -116,7 +116,7 @@ struct PlaybackScrubber: View {
 
                 HStack(spacing: 4 * m.scale) {
                     Text(
-                        MediaFormatters.trackClock(dragProgress.map { $0 * displayDuration } ?? playbackCurrentTime)
+                        MediaFormatters.trackClock(dragProgress.map { $0 * playbackDuration } ?? playbackCurrentTime)
                     )
                     .lineLimit(1)
                     .fixedSize()
@@ -127,8 +127,8 @@ struct PlaybackScrubber: View {
                         .frame(maxWidth: .infinity)
 
                     Text(
-                        dragProgress.map { MediaFormatters.trackClock((1 - $0) * displayDuration) }
-                            ?? MediaFormatters.negativeTrackClock(max(0, displayDuration - playbackCurrentTime))
+                        dragProgress.map { MediaFormatters.trackClock((1 - $0) * playbackDuration) }
+                            ?? MediaFormatters.negativeTrackClock(max(0, playbackDuration - playbackCurrentTime))
                     )
                     .lineLimit(1)
                     .fixedSize()
@@ -179,13 +179,9 @@ struct PlaybackScrubber: View {
     }
 
     private var accessibilityValue: String {
-        let time = MediaFormatters.trackClock(accessibilityProgress * displayDuration)
+        let time = MediaFormatters.trackClock(accessibilityProgress * playbackDuration)
         guard let scanLabel else { return time }
         return String(localized: "\(time), \(scanLabel)")
-    }
-
-    private var displayDuration: TimeInterval {
-        max(0, playbackDuration)
     }
 
     private var accessibilityProgress: Double {
@@ -193,7 +189,7 @@ struct PlaybackScrubber: View {
     }
 
     private func adjustScrubber(_ direction: AccessibilityAdjustmentDirection) {
-        guard displayDuration > 0 else { return }
+        guard playbackDuration > 0 else { return }
 
         let adjustedProgress: Double
         switch direction {

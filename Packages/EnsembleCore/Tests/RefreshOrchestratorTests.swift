@@ -38,7 +38,7 @@ final class RefreshOrchestratorTests: XCTestCase {
 
         XCTAssertTrue(firstDidSchedule)
         XCTAssertFalse(secondDidSchedule)
-        await orchestrator.awaitHealthRefreshForTesting()
+        await orchestrator.waitForActiveHealthRefresh()
         XCTAssertEqual(runCount, 1)
     }
 
@@ -105,7 +105,7 @@ final class RefreshOrchestratorTests: XCTestCase {
         )
 
         XCTAssertTrue(didSchedule)
-        await orchestrator.awaitHealthRefreshForTesting()
+        await orchestrator.waitForActiveHealthRefresh()
         XCTAssertEqual(runCount, 1)
     }
 

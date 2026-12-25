@@ -44,12 +44,12 @@ public struct DownloadTargetDetailView: View {
             .toolbar {
                 #if os(iOS)
                     ToolbarItem(placement: .navigationBarTrailing) {
-                        downloadActionsToolbarItem
+                downloadActionsMenu
                     }
                 #else
                     EnsembleToolbarLeadingSpacer()
                     ToolbarItem(placement: .primaryActionIfAvailable) {
-                        downloadActionsToolbarItem
+                downloadActionsMenu
                     }
                 #endif
             }
@@ -147,10 +147,6 @@ public struct DownloadTargetDetailView: View {
     }
 
     // MARK: - Download Actions
-
-    private var downloadActionsToolbarItem: some View {
-        downloadActionsMenu
-    }
 
     private var downloadActionsMenu: some View {
         Menu {

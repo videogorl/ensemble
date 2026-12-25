@@ -93,7 +93,6 @@ final class TrackDownloadRowStatsTests: XCTestCase {
             fallbackThumbPath: nil,
             albumRatingKey: nil,
             status: status,
-            progress: status == .completed ? 1 : 0,
             fileSize: fileSize,
             errorMessage: nil,
             downloadedQuality: downloadedQuality,

@@ -14,15 +14,7 @@ enum NowPlayingVisualizer {
     }
 
     static func supports(track: Track?) -> Bool {
-        track?.sourceCapabilities.supportsWaveform == true && isRendererAvailable
-    }
-
-    private static var isRendererAvailable: Bool {
-        #if canImport(MetalKit)
-        return VisualizerMetalRenderer.isAvailable
-        #else
-        return false
-        #endif
+        track?.sourceCapabilities.supportsWaveform == true && VisualizerMetalRenderer.isAvailable
     }
 }
 

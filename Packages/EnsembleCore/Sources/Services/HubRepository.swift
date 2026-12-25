@@ -57,8 +57,6 @@ public protocol HubRepositoryProtocol: Sendable {
     func deleteAllHubs() async throws
     func fetchLatestHomeFeedSnapshot(sourceScopeKey: String?) async throws -> HomeFeedCachedSnapshot?
     func saveHomeFeedSnapshot(_ snapshot: HomeFeedCachedSnapshot) async throws
-    func markHomeFeedSnapshotLastGood(id: String, freshnessState: HomeFeedSnapshotFreshnessState) async throws
-    func deleteHomeFeedSnapshots(sourceScopeKey: String?) async throws
 }
 
 public extension HubRepositoryProtocol {
@@ -195,24 +193,6 @@ public final class HubRepository: HubRepositoryProtocol, @unchecked Sendable {
                 hubsSet.add(cdHub)
             }
             cdSnapshot.hubs = hubsSet
-        }
-    }
-
-    public func markHomeFeedSnapshotLastGood(id: String, freshnessState: HomeFeedSnapshotFreshnessState) async throws {
-        try await performWrite { context in
-            let request = CDHomeFeedSnapshot.fetchRequest()
-            request.fetchLimit = 1
-            request.predicate = NSPredicate(format: "id == %@", id)
-
-            guard let snapshot = try context.fetch(request).first else { return }
-            snapshot.isLastGood = true
-            snapshot.freshnessState = freshnessState.rawValue
-        }
-    }
-
-    public func deleteHomeFeedSnapshots(sourceScopeKey: String?) async throws {
-        try await performWrite { context in
-            try Self.deleteSnapshots(in: context, sourceScopeKey: sourceScopeKey)
         }
     }
 

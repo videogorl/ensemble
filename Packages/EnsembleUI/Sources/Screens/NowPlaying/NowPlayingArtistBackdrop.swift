@@ -67,6 +67,12 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
                         ? $0.photo : nil
                 }
         }
+        let updateAdvanceAction = {
+            slideshowController.onAdvance = {
+                guard let reference else { return }
+                advanceSlide(for: reference)
+            }
+        }
         content
             .environment(\.nowPlayingArtistPhoto, activePhoto)
             .environment(\.nowPlayingArtistSlideshow, slideshowController)
@@ -86,15 +92,11 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
                     await loadArtist(for: reference)
                 }
             }
-            .onChange(of: reference, initial: true) { _, currentReference in
-                slideshowController.onAdvance = {
-                    guard let currentReference else { return }
-                    advanceSlide(for: currentReference)
-                }
-            }
-            .onChange(of: reduceMotion) { _, isReduced in
+            .onChange(of: reference, initial: true, updateAdvanceAction)
+            .onChange(of: reduceMotion) {
+                updateAdvanceAction()
                 guard let reference else { return }
-                if isReduced {
+                if reduceMotion {
                     preloadTask?.cancel()
                     preloadTask = nil
                     nextPhoto = nil
@@ -104,7 +106,9 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
                     schedulePreloadNext(for: reference)
                 }
             }
+            .onAppear(perform: updateAdvanceAction)
             .onDisappear {
+                slideshowController.onAdvance = nil
                 preloadTask?.cancel()
                 preloadTask = nil
                 nextPhoto = nil
@@ -252,8 +256,7 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
                 if let loaded = await loadUsableSlide(
                     item: candidate,
                     reference: reference,
-                    name: name,
-                    requireMinimumSize: true
+                    name: name
                 ) {
                     guard !Task.isCancelled,
                         viewModel.artistBackdropReference == reference,
@@ -277,11 +280,10 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
     private func loadUsableSlide(
         item: NowPlayingViewModel.ArtistBackdropItem,
         reference: NowPlayingViewModel.ArtistBackdropReference,
-        name: String,
-        requireMinimumSize: Bool
+        name: String
     ) async -> NowPlayingArtistPhoto? {
         guard let image = await viewModel.image(for: item), !Task.isCancelled else { return nil }
-        if requireMinimumSize && !ArtistPhotoFocus.isUsablePhoto(image) { return nil }
+        if !ArtistPhotoFocus.isUsablePhoto(image) { return nil }
         let analysis = await ArtistPhotoFocus.resolveAnalysis(image, key: item.cacheKey)
         guard !Task.isCancelled else { return nil }
         if let fingerprint = analysis.fingerprint {
@@ -588,7 +590,7 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
                 name: slide.photo.name,
                 nameY: frame.nameY,
                 size: size,
-                time: max(0, time - slide.startedAt)
+                time: time
             )
         }
     }

@@ -48,7 +48,6 @@ public struct MarqueeText: View {
                 }
             )
             .overlay(
-                // Measurement view for textWidth
                 Text(text)
                     .font(font)
                     .fontWeight(fontWeight)
@@ -62,7 +61,6 @@ public struct MarqueeText: View {
             .overlay(
                 ZStack(alignment: .leading) {
                     if textWidth > containerWidth {
-                        // Scrolling text
                         HStack(spacing: EnsembleScaffold.Marquee.duplicateTextSpacing) {
                             Text(text)
                                 .font(font)
@@ -86,7 +84,6 @@ public struct MarqueeText: View {
                             )
                         }
                     } else {
-                        // Static text
                         Text(text)
                             .font(font)
                             .fontWeight(fontWeight)

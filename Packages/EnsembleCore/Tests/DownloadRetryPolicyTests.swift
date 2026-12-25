@@ -76,7 +76,7 @@ final class DownloadRetryPolicyTests: XCTestCase {
                 errorDescription: "short read"
             )
         )
-        XCTAssertEqual(first, .retryPending(attempt: 1, maxAttempts: 3, blockDirectFallback: true))
+        XCTAssertEqual(first, .retryPending(attempt: 1, maxAttempts: 3))
 
         _ = policy.resolveFailure(
             .init(
@@ -112,7 +112,7 @@ final class DownloadRetryPolicyTests: XCTestCase {
 
         XCTAssertEqual(
             fourth,
-            .fail(message: "Transfer incomplete after 3 attempts", blockDirectFallback: true)
+            .fail(message: "Transfer incomplete after 3 attempts")
         )
     }
 
@@ -145,7 +145,7 @@ final class DownloadRetryPolicyTests: XCTestCase {
 
         XCTAssertEqual(
             otherSourceFirstFailure,
-            .retryPending(attempt: 1, maxAttempts: 3, blockDirectFallback: false)
+            .retryPending(attempt: 1, maxAttempts: 3)
         )
     }
 

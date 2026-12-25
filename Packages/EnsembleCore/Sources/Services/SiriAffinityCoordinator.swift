@@ -35,7 +35,6 @@ public final class SiriAffinityCoordinator {
         }
     }
 
-    /// Executes a Siri affinity payload.
     public func execute(payload: SiriAffinityRequestPayload) async throws {
         guard payload.schemaVersion == SiriAffinityRequestPayload.currentSchemaVersion else {
             return
@@ -51,8 +50,6 @@ public final class SiriAffinityCoordinator {
             return
         }
 
-        // Map affinity type directly to Plex rating.
-        // love = 10 (loved), dislike = 2 (hated), remove = nil (unrated)
         let rating: Int?
         let toastTitle: String
         let toastIcon: String
@@ -72,7 +69,19 @@ public final class SiriAffinityCoordinator {
             toastIcon = "heart.slash"
         }
 
-        let outcome = try await mutationCoordinator.rateTrack(currentTrack, rating: rating)
+        let outcome: MutationOutcome
+        do {
+            outcome = try await mutationCoordinator.rateTrack(currentTrack, rating: rating)
+        } catch {
+            toastCenter.show(
+                ToastPayload(
+                    style: .error,
+                    iconSystemName: "exclamationmark.triangle",
+                    title: "Couldn’t update rating",
+                    message: error.localizedDescription
+                ))
+            throw error
+        }
 
         // Update in-memory model, CoreData, and Now Playing feedback commands
         // so the UI reflects the change immediately (heart icon, etc.)

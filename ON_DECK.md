@@ -5,12 +5,35 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
-## Confirmed: the tvOS app does not compile on develop (2026-12-24)
+## Audit, 2026-12-24: bugs found and left open
 
-- Evidence: `python3 scripts/remote_compile.py tvos` at 807151483 fails with `MediaShelf.swift:39:14: error:
-  'scrollContentBackground' is unavailable in tvOS`. The line arrived in e926718a8.
-- Impact: no Apple TV build can be made from develop.
-- Next step: apply that modifier only where it exists, then rerun the tvOS compile for any errors behind this one.
+Read from the code by two readers each; none was reproduced. All are low impact unless marked.
+
+- **Siri "add to playlist", love and dislike are lost when the app isn't running** (medium, `AppDelegate+Siri.swift:90`).
+  The request file is read only by a running app. Next step: see on a device what Siri passes when it opens the app.
+- **The Watch can show the old song for a moment after a command** (`WatchCompanionBridge.swift`). The reply is built
+  before the player changes. Next step: give the shared player a completion signal the bridge can wait for.
+- **A failed read says "Nothing Hidden"** (`HiddenMediaViewModel.swift:94`). Next step: add an error state to the screen.
+- **A mood with no songs and a failed load look the same** (`MoodTracksView.swift:165`). Next step: have the Core
+  lookup throw instead of returning an empty list.
+- **Artwork showing from a local file never reloads when its server returns** (`ArtworkView.swift:243`). The restarted
+  task stops at its guard. Next step: let that retry past the guard when the server image is newer.
+- **The Favorites list doesn't follow live changes** while it is open. Next step: publish membership from Core.
+- **The visualizer may stay black when opened while paused** (suspected, `VisualizerMetalRenderer.swift:158`), and
+  **Mac sidebar playlists may not highlight during a drag** (suspected, `MacNativeTrackTableView.swift:450`). Run both.
+- **A download test fails now and then** (confirmed, `DownloadManagerTests.swift:66`, one failure in four runs). It checks
+  a row right after a background save, before the main context merges it. Next step: refresh the row before the check.
+- **The Songs alphabet index covers the last filter chip** (confirmed on the iPhone 17 Pro simulator, also on `develop`).
+  Next step: end the chip row before the index.
+- **The empty Now Playing scrubber's accessibility value reads `nan`** (confirmed in Device MCP, also on `develop`).
+  Next step: check what VoiceOver says, then give the empty scrubber a zero value.
+- **Two Stats walkthrough checks fail though the screens look right** (confirmed, also on `develop`): the month page
+  measures 12 points too wide, and `insights.detail.calendar` is hidden inside `insights.detail.breakdown`. The full
+  walkthrough also outlasts the 15-minute limit. Next step: fix the two identifiers, then split the test.
+- **Held for the web app work (PR #126), which moves these files:** playlist equality ignores ratings
+  (`DomainModels.swift:1050`); names lose digits, `#` and `*` (`DomainModels.swift:1257`); accented titles sort after Z
+  on the Watch (`EnsembleDomain.swift:359`); Apple Music fallback keys depend on the device language
+  (`AppleMusicLibraryFetcher.swift:446`, needs an identity migration).
 
 ## Suspected: shared-cache path mapping breaks signed iPhone builds (2026-12-24)
 
@@ -131,14 +154,12 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Impact: extra redraws of `MiniPlayer`, `QueueCard` and drawer views (performance only, as far as known).
 - Next step: convert the three keys the same way and compare body re-run counts with `_logChanges`.
 
-## Confirmed by code trace: the Watch appends autoplay with no lookahead cap (2026-12-15)
+## Suspected: the Watch does not extend Autoplay when a new queue starts (2026-12-24)
 
-- Evidence: `EnsembleWatchCore.swift:2129` `refreshAutoplayQueue()` appends up to 10 recommendations every time a
-  track ends (`advanceAfterPlaybackEnded`, :2098), with no check of how many autoplay items are already upcoming. The
-  phone caps this with `maxQueueLookahead` through `EnsembleQueuePolicy.autoplayLookaheadCount`.
-- Impact: with autoplay on, the Watch queue grows by about 10 tracks per song played, which costs memory and makes the
-  queue list long.
-- Next step: guard the Watch refresh with `EnsembleQueuePolicy.autoplayLookaheadCount` and the phone's cap.
+- Evidence: by code trace, `replacePlaybackQueue` in `EnsembleWatchCore.swift` never calls `refreshAutoplayQueue()`.
+  With Autoplay already on, a one-song queue has nothing to play next when it ends. Not run on a Watch.
+- Impact: playback may stop after that song, with Autoplay's songs added but not playing.
+- Next step: check on a Watch, then refresh when a new queue starts.
 
 ## Suspected: the Plex loudness fetch never returns on the simulator (2026-12-15)
 
@@ -588,15 +609,6 @@ Evidence: ListeningCloudStore.swift:219-225,401-445 stores an own-day change tag
 - Next step: check what `hasCurrentSearchProjection` gates, then wait for the backoff before starting the task, or
   leave the wait out of `isRefreshing`.
 
-## Suspected: settings sync retries CloudKit with no delay when the daemon is unreachable (2026-12-02)
-
-- Evidence: on a simulator with no iCloud services, the existing settings sync logged `CloudKit fetchChanges error:
-  Error connecting to CloudKit daemon` 16 times within 150 ms at 19:17:23, then about 100 `XPC connection interrupted`
-  lines at 19:17:53. File: `/private/tmp/claude-501/-Users-felicity--t3-worktrees-projects-t3-0bad30e5-f436d566f3ecde68-ensemble/8e027cb8-79f6-4e94-8b66-953f86a6629b/scratchpad/repro1-app.log`
-  (may be cleared by a reboot).
-- Impact: a retry loop with no delay would spin the CPU and the log whenever the daemon is unreachable.
-- Next step: find the caller that logs `fetchChanges error` and check whether it backs off.
-
 ## Suspected: NowPlayingViewModelFavoriteTests fail at random under load (2026-12-02)
 
 - Evidence: the focused Core run (`--filter 'CloudPlaylist|PlaylistDetailViewModelTests|MergedPlaylist|NowPlayingViewModel|Playlist'`)
@@ -686,14 +698,6 @@ Evidence: ordinary starts await queue resolution before assignment (PlaybackServ
 ## Suspected: removing the playing source briefly requests playback of the successor (2026-12-02)
 
 Evidence: PlaybackService+Queue.swift:1425-1427 requests playback in the paused-source-prune branch before pausing. Impact: paused playback can flash as playing and send a Plex timeline update. Next: use shouldStartPlayback=false and test prune-while-paused behavior.
-
-## Suspected: a call ending resumes a queue that was already paused (2026-12-02)
-
-- Evidence: `PlaybackHandoffCoordinator.handleInterruptionBegan` (~:333) sets `pauseReason = .interruption` even when
-  the queue is already paused (by the user or anything else), so `interruptionEnded(shouldResume: true)` then resumes it.
-  Read from the code, not reproduced. Independent of the reel, which now gives up its claim on an interruption.
-- Impact: a queue the user paused may restart when a call or Siri ends.
-- Next step: keep the existing pause reason when already paused; add a coordinator test.
 
 ## Suspected: listening iCloud sync, what is still open after the Clear marker (2026-12-02)
 
@@ -1402,14 +1406,6 @@ Evidence: NowPlayingIntents.swift:188-190 lacks the reported Apple Music wording
 
 Evidence: SyncCoordinator.swift:886-894 cancels per-source sync during provider refresh; the add-account flow launches sync before that refresh settles. Impact: the library can stay empty until manual sync or foreground. Next: await provider refresh or retry one cancellation and cover account addition in the journey.
 
-## Confirmed: a failed keychain write leaves the old credential, so removing an account can silently not stick (2026-11-19)
-
-- Evidence: `AccountManager.saveAccounts` and `saveAccountsFromSync` use `try? keychain.save(...)` and report nothing.
-  `removePlexAccount` already dropped the account from memory, so a failed write restores it on the next launch.
-- Impact: sign-out (TV and iOS) can appear to work and the account returns after a relaunch. The TV cannot detect it
-  because the API returns no result.
-- Next step: have `saveAccounts` return or throw the keychain error and surface it from account removal.
-
 ## Suspected: `-EnsembleTVOpenTab search` does not select the Search tab in the simulator (2026-11-19)
 
 - Evidence: step 7 UI tests. The other four tabs select from the launch option; Search, the one declared with
@@ -1542,7 +1538,7 @@ Evidence: ListeningSyncService.swift:135-155 stores device identity in restorabl
   (not in git). Captures came from the seeded fixture on an iOS 27.0 simulator. Batch 4
   (`feat/stats-critique-batch4`) fixed the Month axis, the filtered empty state, Sources wording, the share card
   type, thin-data claims, extreme comparisons and the inert #1 artist tile; these remain:
-- P3s: All Time never says when it starts; the calendar draws tomorrow as a day without listening; the recentred
+- P3s: All Time never says when it starts; the recentred
   orbit shrinks the top artist and hides its reset behind the mini player; "Orchard 2 3 times"; "Jan–May" wraps on
   a reel page; Listening Clock detail repeats its data three ways and gives VoiceOver 168 stops; reel pages may
   report an accessibility value of "nan" (suspected); low-contrast trend bars in dark mode.

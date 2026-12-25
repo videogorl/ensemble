@@ -86,6 +86,7 @@ struct TVScrubber: View {
 
     private func nudge(_ seconds: TimeInterval) {
         guard duration > 0 else { return }
+        swipeProgress = nil
         let target = min(max(0, time + seconds), duration)
         time = target
         viewModel.seek(to: target)

@@ -56,31 +56,6 @@ final class StreamingPCMBuffer {
         return storedFrames
     }
 
-    var remainingCapacity: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return capacityFrames - storedFrames
-    }
-
-    @discardableResult
-    func write(_ buffer: AVAudioPCMBuffer) throws -> Int {
-        guard buffer.format.commonFormat == .pcmFormatFloat32,
-              !buffer.format.isInterleaved,
-              buffer.format.channelCount == format.channelCount,
-              let sourceChannels = buffer.floatChannelData else {
-            throw BufferError.unsupportedFormat
-        }
-
-        lock.lock()
-        defer { lock.unlock() }
-
-        let framesToWrite = min(Int(buffer.frameLength), capacityFrames - storedFrames)
-        guard framesToWrite > 0 else { return 0 }
-
-        writeLocked(sourceChannels: sourceChannels, sourceOffset: 0, frameCount: framesToWrite)
-        return framesToWrite
-    }
-
     func writeBlocking(
         _ buffer: AVAudioPCMBuffer,
         shouldContinue: () -> Bool
@@ -112,20 +87,6 @@ final class StreamingPCMBuffer {
             writeLocked(sourceChannels: sourceChannels, sourceOffset: writtenFrames, frameCount: framesToWrite)
             writtenFrames += framesToWrite
         }
-    }
-
-    @discardableResult
-    func read(into buffer: AVAudioPCMBuffer, frameCount: AVAudioFrameCount) throws -> Int {
-        guard buffer.format.commonFormat == .pcmFormatFloat32,
-            !buffer.format.isInterleaved,
-            buffer.format.channelCount == format.channelCount,
-            buffer.floatChannelData != nil
-        else {
-            throw BufferError.unsupportedFormat
-        }
-
-        buffer.frameLength = min(frameCount, buffer.frameCapacity)
-        return read(into: buffer.mutableAudioBufferList, frameCount: buffer.frameLength).frameCount
     }
 
     enum RenderResult: Equatable {
@@ -191,18 +152,6 @@ final class StreamingPCMBuffer {
         guard writerWaiting else { return }
         writerWaiting = false
         spaceAvailable.signal()
-    }
-
-    func clear() {
-        lock.lock()
-        defer { lock.unlock() }
-        readIndex = 0
-        writeIndex = 0
-        storedFrames = 0
-        consumedFrames = 0
-        missingFrames = 0
-        rebuffering = false
-        wakeWriterLocked()
     }
 
     func wakeWaiters() {

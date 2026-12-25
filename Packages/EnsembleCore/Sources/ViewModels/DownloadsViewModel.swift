@@ -48,7 +48,6 @@ public struct DownloadedItemSummary: Identifiable, Equatable {
 public final class DownloadsViewModel {
     public private(set) var items: [DownloadedItemSummary] = []
     public private(set) var isLoading = false
-    public private(set) var error: String?
     /// Per-target removal progress — mirrors OfflineDownloadService state
     public private(set) var removalInProgress: [String: RemovalProgress] = [:]
     /// Number of pending offline mutations (favorites, playlist adds) awaiting sync
@@ -72,6 +71,8 @@ public final class DownloadsViewModel {
     @ObservationIgnored private var isStarted = false
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
     @ObservationIgnored private var summaryRebuildTask: Task<Void, Never>?
+    @ObservationIgnored private var needsSummaryRebuild = false
+    @ObservationIgnored private var visibleScreens: Set<UUID> = []
 
     public init(
         offlineDownloadService: OfflineDownloadService,
@@ -114,12 +115,27 @@ public final class DownloadsViewModel {
     private func targetsOrAccountsChanged(_ snapshots: [OfflineDownloadTargetSnapshot]) {
         applyTargets(snapshots)
         publishLibrarySummaryShells()
-        // Fill in heavier counts and size estimates after the stable shell rows exist.
+        needsSummaryRebuild = true
+        scheduleSummaryRebuild()
+    }
+
+    public func setVisible(_ isVisible: Bool, screenID: UUID) {
+        if isVisible {
+            visibleScreens.insert(screenID)
+            scheduleSummaryRebuild()
+        } else {
+            visibleScreens.remove(screenID)
+        }
+    }
+
+    private func scheduleSummaryRebuild() {
+        guard needsSummaryRebuild, !visibleScreens.isEmpty else { return }
         summaryRebuildTask?.cancel()
         summaryRebuildTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(200))
-            guard !Task.isCancelled else { return }
-            await self?.rebuildLibrarySummaries()
+            guard let self, !Task.isCancelled, !self.visibleScreens.isEmpty else { return }
+            self.needsSummaryRebuild = false
+            await self.rebuildLibrarySummaries()
         }
     }
 
@@ -170,7 +186,6 @@ public final class DownloadsViewModel {
 
     public func refresh() async {
         isLoading = true
-        error = nil
         // Use healing variant: verifies download files on disk and
         // reconciles orphaned targets with missing memberships.
         await offlineDownloadService.refreshStateWithHealing()
@@ -360,10 +375,8 @@ public final class DownloadsViewModel {
                     let durationSeconds = Double(totalDurationMs) / 1000.0
                     let estimatedTotalBytes = Self.estimateBytes(durationSeconds: durationSeconds, quality: downloadQuality, actualBytes: downloadedBytes)
 
-                    // Determine status from library-level target snapshot
                     let targetSnapshot = libraryTargetsBySource[sourceCompositeKey]
 
-                    // Compute progress
                     let progress: Float
                     if totalTrackCount > 0 {
                         progress = Float(completedDownloads.count) / Float(totalTrackCount)
@@ -467,8 +480,8 @@ public final class DownloadsViewModel {
 
     /// Resolves missing artwork thumb paths from library/playlist repositories and updates the published list.
     private func resolveThumbPaths() async {
-        var updated = items
-        let unresolvedItems = updated.filter { $0.thumbPath == nil }
+        let unresolvedItems = items.filter { $0.thumbPath == nil }
+        guard !unresolvedItems.isEmpty else { return }
         let albumReferences = artworkReferences(from: unresolvedItems, kind: .album)
         let artistReferences = artworkReferences(from: unresolvedItems, kind: .artist)
         let playlistReferences = artworkReferences(from: unresolvedItems, kind: .playlist)
@@ -480,6 +493,7 @@ public final class DownloadsViewModel {
         let artistThumbPaths = (try? await artistThumbPathsTask) ?? [:]
         let playlistCompositePaths = (try? await playlistCompositePathsTask) ?? [:]
 
+        var updated = items
         for i in updated.indices where updated[i].thumbPath == nil {
             guard let reference = artworkReference(for: updated[i]) else { continue }
             switch updated[i].kind {

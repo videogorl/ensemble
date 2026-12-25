@@ -370,12 +370,6 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
         return artworkURL
     }
     
-    // MARK: - Album Artwork
-    
-    // MARK: - Artist Artwork
-    
-    // MARK: - Playlist Artwork
-
     public func getLocalArtworkPath(
         ratingKey: String,
         type: ArtworkType,
@@ -481,7 +475,7 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
         if case .deferred(let date) = await remoteArtworkRequestDecision(for: identity) {
             throw ArtworkDownloadError.requestDeferred(until: date)
         }
-        try await downloadAndCacheArtwork(from: url, identity: identity, ratingKey: identity.ratingKey, type: identity.type)
+        try await downloadAndCacheArtwork(at: url, identity: identity)
     }
 
     public func remoteArtworkRequestDecision(for identity: ArtworkIdentity) async -> ArtworkRemoteRequestDecision {
@@ -511,15 +505,13 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
     }
 
     private func downloadAndCacheArtwork(
-        from url: URL,
-        identity: ArtworkIdentity?,
-        ratingKey: String,
-        type: ArtworkType
+        at url: URL,
+        identity: ArtworkIdentity
     ) async throws {
         let localURL = Self.artworkFileURL(
-            ratingKey: ratingKey,
-            type: type,
-            sourceCompositeKey: identity?.sourceCompositeKey,
+            ratingKey: identity.ratingKey,
+            type: identity.type,
+            sourceCompositeKey: identity.sourceCompositeKey,
             in: storageDirectory
         )
         
@@ -527,9 +519,7 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
             let (tempURL, response) = try await session.download(from: url)
 
             guard let httpResponse = response as? HTTPURLResponse else {
-                if let identity {
-                    recordRemoteFailure(.transient, for: identity)
-                }
+                recordRemoteFailure(.transient, for: identity)
                 throw ArtworkDownloadError.downloadFailed(
                     NSError(
                         domain: "ArtworkDownload",
@@ -540,8 +530,7 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
             }
             guard (200...299).contains(httpResponse.statusCode) else {
                 let retryAfter = Self.retryAfterDate(from: httpResponse, now: now())
-                if let identity,
-                   httpResponse.statusCode != 401,
+                if httpResponse.statusCode != 401,
                    httpResponse.statusCode != 403 {
                     recordRemoteFailure(
                         Self.failureKind(statusCode: httpResponse.statusCode, retryAfter: retryAfter),
@@ -554,9 +543,7 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
                 )
             }
             guard ArtworkFileInspector.fileExists(at: tempURL) else {
-                if let identity {
-                    recordRemoteFailure(.transient, for: identity)
-                }
+                recordRemoteFailure(.transient, for: identity)
                 throw ArtworkDownloadError.downloadFailed(
                     NSError(
                         domain: "ArtworkDownload",
@@ -572,12 +559,8 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
                 }
                 try FileManager.default.moveItem(at: tempURL, to: localURL)
 
-                if let identity {
-                    try Self.writeIdentity(identity, for: localURL)
-                    Self.removeRemoteOutcome(for: localURL)
-                } else {
-                    try? FileManager.default.removeItem(at: Self.identityURL(for: localURL))
-                }
+                try Self.writeIdentity(identity, for: localURL)
+                Self.removeRemoteOutcome(for: localURL)
             }
         } catch is CancellationError {
             throw CancellationError()
@@ -586,14 +569,10 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
         } catch let error as ArtworkDownloadError {
             throw error
         } catch {
-            if let identity {
-                recordRemoteFailure(.transient, for: identity)
-            }
+            recordRemoteFailure(.transient, for: identity)
             throw ArtworkDownloadError.downloadFailed(error)
         }
     }
-    
-
     
     // MARK: - Single Artwork Deletion
 
@@ -620,7 +599,15 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
         forRatingKeys ratingKeys: Set<String>,
         sourceCompositeKey: String
     ) {
-        deleteArtwork(forRatingKeys: ratingKeys, sourceCompositeKey: Optional(sourceCompositeKey))
+        for key in ratingKeys {
+            for type in [ArtworkType.album, .artist, .track, .playlist] {
+                deleteArtwork(
+                    ratingKey: key,
+                    type: type,
+                    sourceCompositeKey: sourceCompositeKey
+                )
+            }
+        }
     }
 
     /// Whether any durable artwork entry is owned by one source.
@@ -666,21 +653,6 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
             if remaining.contains(where: { $0.lastPathComponent.hasPrefix(prefix) }) {
                 throw ArtworkDownloadError.fileSystemError(
                     CocoaError(.fileWriteUnknown)
-                )
-            }
-        }
-    }
-
-    private func deleteArtwork(
-        forRatingKeys ratingKeys: Set<String>,
-        sourceCompositeKey: String?
-    ) {
-        for key in ratingKeys {
-            for type in [ArtworkType.album, .artist, .track, .playlist] {
-                deleteArtwork(
-                    ratingKey: key,
-                    type: type,
-                    sourceCompositeKey: sourceCompositeKey
                 )
             }
         }
@@ -771,24 +743,26 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
 
     private static func loadRemoteOutcomesIfNeeded(in directory: URL) {
         let directoryPath = directory.standardizedFileURL.path
-        guard loadedRemoteOutcomeDirectories.insert(directoryPath).inserted else { return }
-        guard let urls = try? FileManager.default.contentsOfDirectory(
+        guard !loadedRemoteOutcomeDirectories.contains(directoryPath),
+            let urls = try? FileManager.default.contentsOfDirectory(
             at: directory,
             includingPropertiesForKeys: nil,
             options: [.skipsHiddenFiles]
         ) else { return }
+        loadedRemoteOutcomeDirectories.insert(directoryPath)
 
         let decoder = JSONDecoder()
         for url in urls {
             let name = url.lastPathComponent
+            let key = directory.appendingPathComponent(name).path
             if name.hasSuffix(".remote.json"),
                let data = try? Data(contentsOf: url),
                let outcome = try? decoder.decode(RemoteOutcome.self, from: data) {
-                remoteOutcomes[url.path] = outcome
+                remoteOutcomes[key] = outcome
             } else if name.hasSuffix("_remote-source.json"),
                       let data = try? Data(contentsOf: url),
                       let outcome = try? decoder.decode(SourceRemoteOutcome.self, from: data) {
-                sourceRemoteOutcomes[url.path] = outcome
+                sourceRemoteOutcomes[key] = outcome
             }
         }
     }

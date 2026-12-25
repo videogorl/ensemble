@@ -45,7 +45,7 @@ final class ListeningRecorder {
     private let defaults: UserDefaults
     private let repository: ListeningHistoryRepositoryProtocol
     private let device: Device
-    private let sync: ListeningSyncing?
+    private let sync: ListeningSyncService?
     private let now: () -> Date
     /// Where the current queue came from; each listen takes it when it begins.
     var context: Context?
@@ -56,7 +56,7 @@ final class ListeningRecorder {
     init(
         repository: ListeningHistoryRepositoryProtocol,
         device: Device,
-        sync: ListeningSyncing? = nil,
+        sync: ListeningSyncService? = nil,
         defaults: UserDefaults = .standard,
         now: @escaping () -> Date = Date.init
     ) {

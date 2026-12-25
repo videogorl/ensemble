@@ -9,25 +9,13 @@ import Foundation
 @Observable
 public final class PowerStateMonitor {
     public private(set) var isLowPowerMode: Bool {
-        didSet { if isLowPowerMode != oldValue { broadcast.send(snapshot) } }
+        didSet { if isLowPowerMode != oldValue { broadcast.send(isLowPowerMode) } }
     }
-    public private(set) var thermalState: ProcessInfo.ThermalState {
-        didSet { if thermalState != oldValue { broadcast.send(snapshot) } }
-    }
+    public private(set) var thermalState: ProcessInfo.ThermalState
+    @ObservationIgnored private let broadcast = Broadcast<Bool>()
 
-    public struct Snapshot: Equatable, Sendable {
-        public var isLowPowerMode: Bool
-        public var thermalState: ProcessInfo.ThermalState
-    }
-
-    public var snapshot: Snapshot {
-        Snapshot(isLowPowerMode: isLowPowerMode, thermalState: thermalState)
-    }
-    @ObservationIgnored private let broadcast = Broadcast<Snapshot>()
-
-    /// The current snapshot, then each change.
-    public func snapshots() -> AsyncStream<Snapshot> {
-        broadcast.stream(startingWith: snapshot)
+    public func lowPowerModeChanges() -> AsyncStream<Bool> {
+        broadcast.stream(startingWith: isLowPowerMode)
     }
 
     // NotificationCenter publishers are Apple's transport for these system signals.

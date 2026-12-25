@@ -35,12 +35,11 @@ mkdir -p "$ARTIFACT_ROOT"/{iphone,ipad,macos,logs}
 ```
 
 3. Confirm the app has usable local state and record every enabled source type. If there are no accounts or enabled libraries, still sweep onboarding/empty states, but mark library-dependent coverage as blocked. If provider-aware behavior is in scope, record whether live credentials, a subscription, and a physical device are available.
-4. Build before touching UI. Resolve current UUIDs first and never target a
-   device name or `booted` during a multi-runner sweep:
+4. Build before touching UI, then install the one iOS simulator build on both the iPhone and the iPad. Boot them only
+   after the build. Resolve current UUIDs first and never target a device name or `booted` during a multi-runner sweep:
 
 ```bash
-python3 scripts/build_serial.py -workspace Ensemble.xcworkspace -scheme Ensemble -destination 'platform=iOS Simulator,id=<iphone-uuid>' -derivedDataPath /tmp/ensemble-derived-iphone build
-python3 scripts/build_serial.py -workspace Ensemble.xcworkspace -scheme Ensemble -destination 'platform=iOS Simulator,id=<ipad-uuid>' -derivedDataPath /tmp/ensemble-derived-ipad build
+python3 scripts/build_serial.py -workspace Ensemble.xcworkspace -scheme Ensemble -destination 'generic/platform=iOS Simulator' -derivedDataPath /tmp/ensemble-derived-ios build
 python3 scripts/build_serial.py -workspace Ensemble.xcworkspace -scheme Ensemble -destination 'platform=macOS,arch=arm64' build
 ```
 
@@ -78,7 +77,7 @@ Keep runners read-only against source files. They may create artifacts under the
 - Keep data-dependent coverage honest: if there are no playlists, pins, downloads, lyrics, queue items, or search results, record the blocker instead of inventing coverage.
 - When two providers are available, test each alone before testing merged views. Record the source identity of every representative item and verify provider-specific unavailable actions are visibly disabled with a reason instead of omitted or allowed to fail late.
 - Use a physical iPhone/iPad for MusicKit authorization, DRM playback, AirPlay, Siri, background system-player transitions, and remote Apple library mutations. A simulator pass can verify cached UI but cannot close those journeys.
-- Compare observed behavior against the expected behavior (code, tests, `PRODUCT.md`, `ON_DECK.md`). Record contradictions as policy discrepancies and record missing policy coverage when a behavior is important but not covered by a policy.
+- Compare observed behavior against the expected behavior (code, tests, `PRODUCT.md`, `ON_DECK.md`). Record discrepancies and gaps on the relevant finding.
 
 ## Issue Loop
 
@@ -86,9 +85,9 @@ Every suspected issue gets a short closed loop before it becomes a finding:
 1. Reproduce it once from a clean nearby state.
 2. Capture screenshot/accessibility/log evidence.
 3. Inspect the likely owning source files with `rg` and focused reads.
-4. Compare the observed behavior against the expected behavior (code, tests, `PRODUCT.md`, `ON_DECK.md`). If no relevant policy exists, record the missing policy gap.
+4. Compare the observed behavior against the expected behavior (code, tests, `PRODUCT.md`, `ON_DECK.md`). Record any gap in the expected behavior.
 5. Classify severity and confidence.
-6. Write an agent-readable JSON finding with suspected files, policy status, root-cause hypothesis, patch strategy, and verification commands.
+6. Write an agent-readable JSON finding with suspected files, expected-behavior status, root-cause hypothesis, patch strategy, and verification commands.
 
 Use [fix-report-template.md](references/fix-report-template.md) for both `fix-report.json` and the optional Markdown companion. If the issue cannot be reproduced, record it under `needs_recheck` instead of promoted `findings`.
 
@@ -114,7 +113,7 @@ Minimum final handoff:
 - artifact root,
 - completed surfaces,
 - blocked surfaces with exact reason,
-- policy discrepancies or missing policy coverage,
+- expected-behavior discrepancies or gaps on each finding,
 - visual defects or regressions with screenshot/log paths,
 - `fix-report.json` path with per-issue reproduction steps and suspected code owners,
 - risky actions intentionally not completed.

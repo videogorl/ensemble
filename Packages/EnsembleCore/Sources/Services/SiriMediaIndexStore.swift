@@ -369,25 +369,13 @@ public final class SiriMediaIndexStore {
     private nonisolated static func trackArtworkDescriptor(for track: CDTrack) -> ArtworkDescriptor {
         let path = track.thumbPath ?? track.album?.thumbPath
         let cacheKey = track.album?.ratingKey
-            ?? ratingKey(fromArtworkPath: track.thumbPath)
-            ?? ratingKey(fromArtworkPath: track.album?.thumbPath)
+            ?? track.thumbPath.flatMap(ArtworkLoader.extractRatingKey(from:))
+            ?? (track.album?.thumbPath).flatMap(ArtworkLoader.extractRatingKey(from:))
 
         return ArtworkDescriptor(
             path: path,
             cacheKey: cacheKey,
             cacheType: cacheKey == nil ? nil : .album
         )
-    }
-
-    /// Extract ratingKey from artwork paths like `/library/metadata/{ratingKey}/thumb/...`.
-    private nonisolated static func ratingKey(fromArtworkPath path: String?) -> String? {
-        guard let path else { return nil }
-        let components = path.split(separator: "/")
-        guard components.count >= 3,
-              components[0] == "library",
-              components[1] == "metadata" else {
-            return nil
-        }
-        return String(components[2])
     }
 }
