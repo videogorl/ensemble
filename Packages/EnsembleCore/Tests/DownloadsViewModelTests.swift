@@ -21,9 +21,6 @@ final class DownloadsViewModelTests: XCTestCase {
         func handleBackgroundURLSessionEvents(identifier: String, completionHandler: @escaping () -> Void) {
             onBackgroundURLSessionEvents?(identifier, completionHandler)
         }
-        func completeBackgroundURLSessionEvents(identifier: String) {}
-        func handleSystemWillSleep() { onSystemWillSleep?() }
-        func handleSystemDidWake() { onSystemDidWake?() }
     }
 
     func testArtistDownloadItemsIncludeSourceDisplayText() {

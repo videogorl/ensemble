@@ -1,5 +1,4 @@
 import AsyncAlgorithms
-import Combine
 import EnsemblePersistence
 import EnsembleSupport
 import Foundation
@@ -13,8 +12,6 @@ public final class MusicSourceAccountDetailViewModel {
         public let id: String
         public let serverName: String
         public let serverPlatform: String?
-        public let capabilities: PlexServerCapabilities?
-        public let hasPlexPass: Bool
         public let plexPassSupport: PlexFeatureSupport
         public let lyricsSupport: PlexFeatureSupport
         public let radioSupport: PlexFeatureSupport
@@ -24,21 +21,17 @@ public final class MusicSourceAccountDetailViewModel {
             id: String,
             serverName: String,
             serverPlatform: String?,
-            capabilities: PlexServerCapabilities? = nil,
-            hasPlexPass: Bool = false,
-            plexPassSupport: PlexFeatureSupport? = nil,
-            lyricsSupport: PlexFeatureSupport? = nil,
-            radioSupport: PlexFeatureSupport? = nil,
+            plexPassSupport: PlexFeatureSupport,
+            lyricsSupport: PlexFeatureSupport,
+            radioSupport: PlexFeatureSupport,
             libraries: [LibraryRow]
         ) {
             self.id = id
             self.serverName = serverName
             self.serverPlatform = serverPlatform
-            self.capabilities = capabilities
-            self.plexPassSupport = plexPassSupport ?? (hasPlexPass ? .supported : capabilities?.plexPassSupport ?? .unknown)
-            self.lyricsSupport = lyricsSupport ?? capabilities?.lyricsSupport ?? .unknown
-            self.radioSupport = radioSupport ?? capabilities?.radioSupport ?? .unknown
-            self.hasPlexPass = self.plexPassSupport.isSupported
+            self.plexPassSupport = plexPassSupport
+            self.lyricsSupport = lyricsSupport
+            self.radioSupport = radioSupport
             self.libraries = libraries
         }
     }
@@ -96,7 +89,6 @@ public final class MusicSourceAccountDetailViewModel {
     private let webSocketCoordinator: PlexWebSocketCoordinator
     private var sourceStatuses: [MusicSourceIdentifier: MusicSourceStatus] = [:]
     private var syncedTrackCounts: [MusicSourceIdentifier: Int] = [:]
-    private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored private var isStarted = false
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
     private var hasPerformedInitialRefresh = false
@@ -178,12 +170,7 @@ public final class MusicSourceAccountDetailViewModel {
     public func performInitialRefreshIfNeeded() async {
         guard !hasPerformedInitialRefresh else { return }
         hasPerformedInitialRefresh = true
-        await refreshAccountInventory()
-    }
-
-    /// Manually refreshes discovered servers/libraries for this account.
-    public func refreshAvailableLibraries() async {
-        await refreshAccountInventory()
+        await refreshAvailableLibraries()
     }
 
     /// Toggles whether a single library is enabled for syncing under this account.
@@ -277,16 +264,7 @@ public final class MusicSourceAccountDetailViewModel {
         error = nil
         defer { isRemovingAccount = false }
 
-        let accountSources = account.servers.flatMap { server in
-            server.libraries.compactMap { library -> MusicSourceIdentifier? in
-                return MusicSourceIdentifier(
-                    type: .plex,
-                    accountId: account.id,
-                    serverId: server.id,
-                    libraryId: library.key
-                )
-            }
-        }
+        let accountSources = currentLibrarySourceIdentifiers()
         let serverIDs = account.servers.map(\.id)
 
         guard accountManager.removePlexAccount(id: account.id) else {
@@ -318,7 +296,7 @@ public final class MusicSourceAccountDetailViewModel {
         return cleanupSucceeded
     }
 
-    private func refreshAccountInventory() async {
+    public func refreshAvailableLibraries() async {
         guard let account = accountManager.plexAccounts.first(where: { $0.id == accountId }) else {
             isAccountMissing = true
             return
@@ -543,7 +521,6 @@ public final class MusicSourceAccountDetailViewModel {
                 id: server.id,
                 serverName: server.name,
                 serverPlatform: server.platform,
-                capabilities: server.capabilities,
                 plexPassSupport: serverPlexPassSupport,
                 lyricsSupport: server.capabilities?.lyricsSupport ?? .unknown,
                 radioSupport: server.capabilities?.radioSupport ?? .unknown,

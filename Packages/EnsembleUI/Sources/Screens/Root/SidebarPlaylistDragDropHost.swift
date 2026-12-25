@@ -205,7 +205,7 @@ struct SidebarPlaylistDragDropHost<Content: View>: View {
     }
 
     private func dropTargetIdentity(id: String, sourceKey: String?) -> String {
-        "\(MediaTrackResolver.normalizedSourceKey(sourceKey) ?? "")|\(id)"
+        "\(PinnedItem.normalizedSourceKey(sourceKey) ?? "")|\(id)"
     }
 
     private func handleSidebarDropResolutionError(

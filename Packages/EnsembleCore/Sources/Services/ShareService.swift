@@ -208,7 +208,6 @@ public final class ShareService {
             }
         }
 
-        // Download to temp directory for non-downloaded tracks
         do {
             let downloadedURL: URL
             let responseByteCount: Int?
@@ -240,7 +239,6 @@ public final class ShareService {
             let tempFileURL = Self.tempShareDirectory
                 .appendingPathComponent(exportMetadata.fileName)
 
-            // Clean up any previous temp file at this path
             try? FileManager.default.removeItem(at: tempFileURL)
 
             let actualByteCount = try downloadedURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0

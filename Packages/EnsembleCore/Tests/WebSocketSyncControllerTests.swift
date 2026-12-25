@@ -123,7 +123,6 @@ struct WebSocketSyncControllerTests {
 
     @Test
     func refreshServerPlaylistsReturnsProviderAndResult() async throws {
-        let controller = WebSocketSyncController()
         let refreshController = PlaylistRefreshController()
         let sourceId = MusicSourceIdentifier(
             type: .plex,
@@ -133,11 +132,11 @@ struct WebSocketSyncControllerTests {
         )
         let provider = MockWebSocketProvider(sourceIdentifier: sourceId, playlists: .writing(3))
 
-        let resolution = try await controller.refreshServerPlaylists(
-            serverKey: "account:server",
+        let resolution = try await refreshController.refreshServer(
+            serverSourceKey: "plex:account:server",
             providers: [sourceId.compositeKey: provider],
             writer: Self.makeWriter(),
-            playlistRefreshController: refreshController
+            trigger: .webSocket
         )
 
         #expect(resolution?.sourceId == sourceId)
@@ -148,7 +147,6 @@ struct WebSocketSyncControllerTests {
 
     @Test
     func refreshServerPlaylistsReturnsNilWhenServerNotFound() async throws {
-        let controller = WebSocketSyncController()
         let refreshController = PlaylistRefreshController()
         let sourceId = MusicSourceIdentifier(
             type: .plex,
@@ -158,11 +156,11 @@ struct WebSocketSyncControllerTests {
         )
         let provider = MockWebSocketProvider(sourceIdentifier: sourceId)
 
-        let resolution = try await controller.refreshServerPlaylists(
-            serverKey: "account:other",
+        let resolution = try await refreshController.refreshServer(
+            serverSourceKey: "plex:account:other",
             providers: [sourceId.compositeKey: provider],
             writer: Self.makeWriter(),
-            playlistRefreshController: refreshController
+            trigger: .webSocket
         )
 
         #expect(resolution == nil)

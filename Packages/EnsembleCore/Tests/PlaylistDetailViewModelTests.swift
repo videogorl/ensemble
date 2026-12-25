@@ -587,45 +587,26 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         XCTAssertEqual(Set(model.filteredRowIDs ?? []).count, 3)
     }
 
-    func testDeletePlaylistSuccessReturnsTrue() async {
+    func testPlaylistDeleteCommandDeletesSourcePlaylist() async throws {
         let provider = makeRecordingPlaylistProvider()
         let syncCoordinator = makeSyncCoordinator(providers: [provider])
         syncCoordinator.refreshServerPlaylistsHandlerForTesting = { _ in }
+        let coordinator = makeMutationCoordinator(syncCoordinator: syncCoordinator)
 
-        let playlist = makePlaylist()
+        _ = try await coordinator.finishDelete(playlist: makePlaylist())
 
-        let viewModel = PlaylistDetailViewModel(
-            playlist: playlist,
-            playlistRepository: MockPlaylistRepository(),
-            syncCoordinator: syncCoordinator,
-            mutationCoordinator: makeMutationCoordinator(syncCoordinator: syncCoordinator)
-        )
-
-        viewModel.start()
-
-        let didDelete = await viewModel.deletePlaylist()
-        XCTAssertTrue(didDelete)
-        XCTAssertNil(viewModel.error)
         let events = await provider.eventsSnapshot()
         XCTAssertEqual(events, [.delete(playlistID: "playlist-1")])
     }
 
-    func testDeletePlaylistFailureSetsErrorAndReturnsFalse() async {
-        let syncCoordinator = makeSyncCoordinator()
-        let smartPlaylist = makePlaylist(isSmart: true)
-
-        let viewModel = PlaylistDetailViewModel(
-            playlist: smartPlaylist,
-            playlistRepository: MockPlaylistRepository(),
-            syncCoordinator: syncCoordinator,
-            mutationCoordinator: makeMutationCoordinator(syncCoordinator: syncCoordinator)
-        )
-
-        viewModel.start()
-
-        let didDelete = await viewModel.deletePlaylist()
-        XCTAssertFalse(didDelete)
-        XCTAssertEqual(viewModel.error, PlaylistMutationError.smartPlaylistReadOnly.localizedDescription)
+    func testPlaylistDeleteCommandRefusesSmartPlaylist() async {
+        let coordinator = makeMutationCoordinator(syncCoordinator: makeSyncCoordinator())
+        do {
+            _ = try await coordinator.finishDelete(playlist: makePlaylist(isSmart: true))
+            XCTFail("Expected the delete command to reject a smart playlist")
+        } catch {
+            XCTAssertEqual(error as? PlaylistMutationError, .smartPlaylistReadOnly)
+        }
     }
 
     func testOfflinePlaylistDeletePurgesPendingMutationsForMatchingSourceOnly() async throws {
@@ -1360,7 +1341,8 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         XCTAssertEqual(result.resultToast.style, .warning)
         XCTAssertNil(result.resultToast.action)
         XCTAssertEqual(viewModel.playlists.map(\.sourceCompositeKey), [successfulSource])
-        XCTAssertTrue(viewModel.playlists.allSatisfy(viewModel.isPlaylistPendingCreation))
+        XCTAssertTrue(
+            viewModel.playlists.map(DisplayPlaylist.single).allSatisfy(viewModel.isDisplayPlaylistPendingCreation))
 
         let materialized = makePlaylist(id: "created", title: "Batch Audit", sourceCompositeKey: successfulSource)
         let stack = CoreDataStack.inMemory()
@@ -1369,10 +1351,11 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         await viewModel.loadPlaylists()
 
         XCTAssertEqual(viewModel.playlists.map(\.id), ["created"])
-        XCTAssertFalse(viewModel.playlists.contains(where: viewModel.isPlaylistPendingCreation))
+        XCTAssertFalse(
+            viewModel.playlists.map(DisplayPlaylist.single).contains(where: viewModel.isDisplayPlaylistPendingCreation))
     }
 
-    func testPlaylistViewModelKeepsCompletedDeleteHiddenWhenCacheReloadIsStale() async {
+    func testPlaylistViewModelKeepsCompletedDeleteHiddenWhenCacheReloadIsStale() async throws {
         PlaylistViewModel.resetLastGoodSnapshotForTesting()
         let provider = makeRecordingPlaylistProvider()
         let syncCoordinator = makeSyncCoordinator(providers: [provider])
@@ -1397,10 +1380,11 @@ final class PlaylistDetailViewModelTests: XCTestCase {
             sourceCompositeKey: remainingPlaylist.sourceCompositeKey
         )] = makeCachedPlaylist(remainingPlaylist, tracks: [], context: context)
 
+        let mutationCoordinator = makeMutationCoordinator(syncCoordinator: syncCoordinator)
         let viewModel = PlaylistViewModel(
             playlistRepository: playlistRepository,
             syncCoordinator: syncCoordinator,
-            mutationCoordinator: makeMutationCoordinator(syncCoordinator: syncCoordinator),
+            mutationCoordinator: mutationCoordinator,
             toastCenter: ToastCenter()
         )
 
@@ -1412,9 +1396,8 @@ final class PlaylistDetailViewModelTests: XCTestCase {
             [deletedPlaylist.sourceScopedID, sameIDApplePlaylist.sourceScopedID, remainingPlaylist.sourceScopedID]
         )
 
-        let didDelete = await viewModel.deletePlaylist(deletedPlaylist)
-
-        XCTAssertTrue(didDelete)
+        _ = try await mutationCoordinator.finishDelete(playlist: deletedPlaylist)
+        viewModel.applyOptimisticDelete(for: deletedPlaylist)
         XCTAssertEqual(
             Set(viewModel.playlists.map(\.sourceScopedID)),
             [sameIDApplePlaylist.sourceScopedID, remainingPlaylist.sourceScopedID]
@@ -3019,8 +3002,12 @@ extension PlaylistDetailViewModelTests {
                 switch operation {
                 case "rename": return try XCTUnwrap(coordinator.beginRename(playlist: playlist, to: "Renamed")?.pendingToast)
                 case "delete": return try XCTUnwrap(coordinator.beginDelete(playlist: playlist))
-                case "rename-error": return coordinator.renameFailureToast(playlist: playlist, errorMessage: "Failed")
-                default: return coordinator.deleteFailureToast(playlist: playlist, errorMessage: "Failed")
+                case "rename-error":
+                    return coordinator.renameFailureToast(
+                        playlist: playlist, error: PlaylistMutationError.invalidSource)
+                default:
+                    return coordinator.deleteFailureToast(
+                        playlist: playlist, error: PlaylistMutationError.invalidSource)
                 }
             }
             let center = ToastCenter()
@@ -3031,40 +3018,6 @@ extension PlaylistDetailViewModelTests {
             center.dismiss(id: firstToast.id)
             XCTAssertEqual(center.currentToast?.id, secondToast.id, "Feedback for account B must not be suppressed by account A's matching PMS item")
             center.dismissCurrent()
-        }
-    }
-
-    func testMergedPlaylistCommandsKeepEligibleCopiesAndTruthfulPartialOutcomes() async throws {
-        for deleting in [false, true] {
-            let firstProvider = makeRecordingPlaylistProvider(libraryID: "lib-1")
-            let secondProvider = makeRecordingPlaylistProvider(accountID: "account-2", serverID: "server-2", libraryID: "lib-2")
-            await secondProvider.setMutationError(PlaylistMutationError.invalidSource)
-            let sync = makeSyncCoordinator(providers: [firstProvider, secondProvider])
-            sync.networkMonitor.injectNetworkStateForTesting(.online(.wifi), debounced: false)
-            let coordinator = makeMutationCoordinator(syncCoordinator: sync)
-            let first = makePlaylist(id: "shared", title: "Mix")
-            let second = makePlaylist(id: "shared", title: "Mix", sourceCompositeKey: "plex:account-2:server-2")
-            let smart = makePlaylist(id: "smart", isSmart: true)
-            let apple = makePlaylist(id: "apple", isSmart: true, sourceCompositeKey: MusicSourceIdentifier.appleMusic.compositeKey)
-            let display = DisplayPlaylist.merged(title: "Mix", isSmart: false, playlists: [first, second, smart, apple])
-            let result: PlaylistBatchMutationResult
-            if deleting {
-                XCTAssertEqual(coordinator.beginDeleteAll(displayPlaylist: display)?.title, "Deleting from 2 sources...")
-                result = await coordinator.finishDeleteAll(displayPlaylist: display)
-            } else {
-                let start = try XCTUnwrap(coordinator.beginRenameAll(displayPlaylist: display, to: "  New Mix  "))
-                XCTAssertEqual(start.trimmedTitle, "New Mix")
-                result = await coordinator.finishRenameAll(displayPlaylist: display, trimmedTitle: start.trimmedTitle)
-            }
-            XCTAssertEqual(result.succeededCount, 1)
-            XCTAssertEqual(result.totalCount, 2)
-            XCTAssertFalse(result.completedAll)
-            XCTAssertEqual(result.resultToast.style, deleting ? .error : .warning)
-            XCTAssertEqual(result.resultToast.title, deleting ? "Could not delete all copies" : "Renamed on 1/2 sources")
-            let firstEvents = await firstProvider.eventsSnapshot()
-            let secondEvents = await secondProvider.eventsSnapshot()
-            XCTAssertEqual(firstEvents, deleting ? [.delete(playlistID: "shared")] : [.rename(playlistID: "shared", title: "New Mix")])
-            XCTAssertTrue(secondEvents.isEmpty)
         }
     }
 

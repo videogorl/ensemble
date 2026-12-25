@@ -305,19 +305,19 @@ final class LibraryVisibilityProfileTests: XCTestCase {
                 id: "mood:acerbic",
                 key: "/library/sections/1/mood/11",
                 title: "Acerbic",
-                sourceCompositeKey: SearchViewModel.mergedMoodSourceCompositeKey(
-                    from: [
-                        "plex:a:s:hidden": "/library/sections/1/mood/11",
-                        "plex:a:s:visible": "/library/sections/2/mood/22",
-                    ]
-                )
+                sourceCompositeKey: [
+                    Mood.sourceReference(sourceCompositeKey: "plex:a:s:hidden", moodKey: "/library/sections/1/mood/11"),
+                    Mood.sourceReference(
+                        sourceCompositeKey: "plex:a:s:visible", moodKey: "/library/sections/2/mood/22"),
+                ].joined(separator: "|")
             ),
             Mood(
                 id: "mood:hidden-only",
                 key: "/library/sections/1/mood/12",
                 title: "Hidden Only",
-                sourceCompositeKey: SearchViewModel.mergedMoodSourceCompositeKey(
-                    from: ["plex:a:s:hidden": "/library/sections/1/mood/12"]
+                sourceCompositeKey: Mood.sourceReference(
+                    sourceCompositeKey: "plex:a:s:hidden",
+                    moodKey: "/library/sections/1/mood/12"
                 )
             ),
         ]
@@ -332,8 +332,8 @@ final class LibraryVisibilityProfileTests: XCTestCase {
 
     func testMoodTitleNormalizationDedupesCaseAndDiacritics() {
         XCTAssertEqual(
-            SearchViewModel.normalizedMoodTitleKey("  ÁCERBIC "),
-            SearchViewModel.normalizedMoodTitleKey("acerbic")
+            Mood.normalizedTitleKey("  ÁCERBIC "),
+            Mood.normalizedTitleKey("acerbic")
         )
     }
 
@@ -362,13 +362,14 @@ final class LibraryVisibilityProfileTests: XCTestCase {
         XCTAssertEqual(merged.count, 1)
         XCTAssertEqual(merged[0].id, "mood:acerbic")
         XCTAssertEqual(
-            SearchViewModel.moodSourceCompositeKeys(from: merged[0].sourceCompositeKey),
+            Mood.sourceCompositeKeys(from: merged[0].sourceCompositeKey),
             ["plex:a:s:one", "plex:a:s:two"]
         )
         XCTAssertEqual(
             Dictionary(
-                uniqueKeysWithValues: SearchViewModel
-                    .moodSourceReferences(from: merged[0].sourceCompositeKey)
+                uniqueKeysWithValues:
+                    Mood
+                    .sourceReferences(from: merged[0].sourceCompositeKey)
                     .compactMap { reference in
                         reference.moodKey.map { (reference.sourceCompositeKey, $0) }
                     }

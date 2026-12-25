@@ -196,7 +196,7 @@ final class SystemMediaIntegrationServiceTests: XCTestCase {
         )
 
         XCTAssertEqual(
-            SystemMediaIntegrationService.localArtworkURL(for: item, artworkDirectory: artworkDirectory),
+            SystemMediaIntegrationService.localArtworkURL(for: item.reference, artworkDirectory: artworkDirectory),
             expectedURL
         )
     }
@@ -229,7 +229,7 @@ final class SystemMediaIntegrationServiceTests: XCTestCase {
         )
 
         XCTAssertEqual(
-            SystemMediaIntegrationService.localArtworkURL(for: item, artworkDirectory: artworkDirectory),
+            SystemMediaIntegrationService.localArtworkURL(for: item.reference, artworkDirectory: artworkDirectory),
             urlB
         )
         XCTAssertNotEqual(urlA, urlB)
@@ -249,7 +249,7 @@ final class SystemMediaIntegrationServiceTests: XCTestCase {
         )
 
         XCTAssertNil(
-            SystemMediaIntegrationService.localArtworkURL(for: item, artworkDirectory: artworkDirectory)
+            SystemMediaIntegrationService.localArtworkURL(for: item.reference, artworkDirectory: artworkDirectory)
         )
     }
 
@@ -267,7 +267,7 @@ final class SystemMediaIntegrationServiceTests: XCTestCase {
         )
 
         XCTAssertEqual(
-            SystemMediaIntegrationService.localArtworkURL(for: item, artworkDirectory: artworkDirectory),
+            SystemMediaIntegrationService.localArtworkURL(for: item.reference, artworkDirectory: artworkDirectory),
             expectedURL
         )
     }
@@ -308,7 +308,7 @@ final class SystemMediaIntegrationServiceTests: XCTestCase {
         )
 
         XCTAssertEqual(
-            SystemMediaIntegrationService.localArtworkURL(for: item, artworkDirectory: artworkDirectory),
+            SystemMediaIntegrationService.localArtworkURL(for: item.reference, artworkDirectory: artworkDirectory),
             expectedURL
         )
     }

@@ -25,24 +25,6 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
         func saveHomeFeedSnapshot(_ snapshot: HomeFeedCachedSnapshot) async throws {
             cachedSnapshot = snapshot
         }
-        func markHomeFeedSnapshotLastGood(id: String, freshnessState: HomeFeedSnapshotFreshnessState) async throws {
-            guard let snapshot = cachedSnapshot, snapshot.id == id else { return }
-            cachedSnapshot = HomeFeedCachedSnapshot(
-                id: snapshot.id,
-                sourceScopeKey: snapshot.sourceScopeKey,
-                sourceName: snapshot.sourceName,
-                createdAt: snapshot.createdAt,
-                fetchedAt: snapshot.fetchedAt,
-                refreshReason: snapshot.refreshReason,
-                freshnessState: freshnessState,
-                schemaVersion: snapshot.schemaVersion,
-                isLastGood: true,
-                hubs: snapshot.hubs
-            )
-        }
-        func deleteHomeFeedSnapshots(sourceScopeKey: String?) async throws {
-            cachedSnapshot = nil
-        }
     }
 
     private final class MockHomeHubLoader: HomeHubLoaderProtocol, @unchecked Sendable {
@@ -86,7 +68,6 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
             return networkSnapshot
         }
 
-        func clearFailedHubKeys() {}
 
         private static func snapshot(
             hubs: [Hub],
@@ -96,12 +77,8 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
         ) -> HomeHubSnapshot {
             HomeHubSnapshot(
                 orderedHubs: hubs,
-                failedHubKeys: [],
                 metadata: HomeHubSnapshotMetadata(
-                    currentSourceKey: "plex:account-enabled:server-enabled",
                     currentSourceName: "Editing Music",
-                    fetchTaskCount: 1,
-                    usedGlobalFallback: false,
                     networkFetchCompletedAt: networkFetchCompletedAt,
                     cacheFetchedAt: cacheFetchedAt,
                     freshnessState: freshnessState
@@ -757,14 +734,14 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
             appleSource.compositeKey: MockSyncProvider(sourceIdentifier: appleSource, homeFetchFails: true),
         ])
         let failed = await harness.hubLoader.loadSnapshot(applySavedOrder: false, hubCount: "12")
-        XCTAssertEqual(failed?.failedHubKeys, [appleSource.compositeKey])
+        XCTAssertEqual(failed?.metadata.freshnessState, .stale)
 
         harness.coordinator.setSyncProvidersForTesting([
             plexSource.compositeKey: MockSyncProvider(sourceIdentifier: plexSource, homeHubs: [plexHub]),
             appleSource.compositeKey: MockSyncProvider(sourceIdentifier: appleSource),
         ])
         let recovered = await harness.hubLoader.loadSnapshot(applySavedOrder: false, hubCount: "12")
-        XCTAssertTrue(recovered?.failedHubKeys.isEmpty == true)
+        XCTAssertEqual(recovered?.metadata.freshnessState, .fresh)
     }
 
     func testEmptyProviderRetainsFeedWithoutRefreshingLastGoodSnapshot() async {
@@ -784,9 +761,7 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
         let snapshot = await harness.hubLoader.loadSnapshot(applySavedOrder: false, hubCount: "12")
 
         XCTAssertEqual(snapshot?.orderedHubs.first?.items.map(\.id), ["track-1"])
-        XCTAssertEqual(snapshot?.failedHubKeys, [source.compositeKey])
         XCTAssertEqual(snapshot?.metadata.freshnessState, .stale)
-        XCTAssertEqual(snapshot?.metadata.refreshReason, "partial-network")
         XCTAssertNil(snapshot?.metadata.networkFetchCompletedAt)
         XCTAssertEqual(snapshot?.metadata.cacheFetchedAt, cached.fetchedAt)
         XCTAssertEqual(harness.hubRepository.cachedSnapshot, cached)
@@ -849,7 +824,6 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
 
         let snapshot = await harness.hubLoader.loadSnapshot(applySavedOrder: false, hubCount: "12")
 
-        XCTAssertEqual(snapshot?.failedHubKeys, [appleSource.compositeKey])
         XCTAssertEqual(Set(snapshot?.orderedHubs.first?.items.map(\.id) ?? []), ["fresh-plex", "cached-apple"])
         XCTAssertEqual(snapshot?.metadata.freshnessState, .stale)
         XCTAssertEqual(
@@ -908,7 +882,6 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
 
         XCTAssertEqual(itemsByKind[.recentlyAdded], ["fresh-added"])
         XCTAssertEqual(itemsByKind[.recentlyPlayed], ["cached-played"])
-        XCTAssertEqual(snapshot?.failedHubKeys, [source.compositeKey])
         XCTAssertEqual(snapshot?.metadata.freshnessState, .stale)
     }
 
@@ -1163,12 +1136,8 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
         func snapshot(hub: Hub, sourceName: String) -> HomeHubSnapshot {
             HomeHubSnapshot(
                 orderedHubs: [hub],
-                failedHubKeys: [],
                 metadata: HomeHubSnapshotMetadata(
-                    currentSourceKey: nil,
                     currentSourceName: sourceName,
-                    fetchTaskCount: 1,
-                    usedGlobalFallback: false,
                     networkFetchCompletedAt: Date()
                 )
             )
@@ -1757,7 +1726,7 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
         ]
 
         let filtered = await HomeViewModel.filterHubsForLocalAvailability(hubs) { item in
-            available.contains("\(item.id)|\(item.sourceCompositeKey)")
+            available.contains("\(item.id)|\(item.sourceCompositeKey)") ? item : nil
         }
 
         XCTAssertEqual(filtered.count, 2)

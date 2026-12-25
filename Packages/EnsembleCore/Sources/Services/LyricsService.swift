@@ -707,11 +707,6 @@ public final class LyricsService {
         )
         let allAssets = metadata.normalAssets + metadata.chordCandidateAssets
         EnsembleLogger.debug("Lyrics: source returned \(allAssets.count) lyrics assets")
-        for asset in allAssets {
-            EnsembleLogger.debug(
-                "Lyrics: asset id=\(asset.id) codec=\(asset.codec ?? "nil") timed=\(asset.isTimed) provider=\(asset.provider ?? "nil") file=\(asset.file ?? "nil")"
-            )
-        }
 
         guard !allAssets.isEmpty else {
             await saveNoAssetsOutcome(for: signatureTrack)

@@ -12,7 +12,6 @@ public struct ArtistBackdropFrame: Equatable {
     public let scale: CGFloat
     public let scaleAnchor: CGPoint
     public let offset: CGSize
-    let nameOffsetX: CGFloat
     public let nameY: CGFloat
 
     public static let sweepDuration: TimeInterval = 24
@@ -36,26 +35,6 @@ public struct ArtistBackdropFrame: Equatable {
         maxPanSpeed(for: viewport) * (sweepDuration / .pi)
     }
 
-    static func compute(
-        imageSize: CGSize,
-        viewport: CGSize,
-        focalPoint: CGPoint?,
-        time: TimeInterval,
-        reduceMotion: Bool,
-        reversePan: Bool = false,
-        allowsMirroredBottomExtension: Bool = false
-    ) -> Self {
-        compute(
-            imageSize: imageSize,
-            viewport: viewport,
-            faces: focalPoint.map { [ArtistDetectedFace(center: $0, area: 0.1)] } ?? [],
-            time: time,
-            reduceMotion: reduceMotion,
-            reversePan: reversePan,
-            allowsMirroredBottomExtension: allowsMirroredBottomExtension
-        )
-    }
-
     public static func compute(
         imageSize: CGSize,
         viewport: CGSize,
@@ -71,7 +50,6 @@ public struct ArtistBackdropFrame: Equatable {
         let baseHeight = max(viewport.height, imageSize.height * fill)
         let baseSize = CGSize(width: baseWidth, height: baseHeight)
         let phase = time * .pi / sweepDuration
-        let nameTravel = min(viewport.width * 0.22, maxSineHalfSpan(for: viewport))
         let allowedBottom = allowsMirroredBottomExtension ? viewport.height * mirroredSeamMinYFraction : viewport.height
 
         if faces.count == 1 {
@@ -81,7 +59,6 @@ public struct ArtistBackdropFrame: Equatable {
                 viewport: viewport,
                 allowedBottom: allowedBottom,
                 phase: phase,
-                nameTravel: nameTravel,
                 reduceMotion: reduceMotion
             )
         }
@@ -106,7 +83,6 @@ public struct ArtistBackdropFrame: Equatable {
                     viewport: viewport,
                     allowedBottom: allowedBottom,
                     phase: phase,
-                    nameTravel: nameTravel,
                     reduceMotion: reduceMotion
                 )
             }
@@ -159,15 +135,12 @@ public struct ArtistBackdropFrame: Equatable {
             let midOffset = samplePolyline(waypoints, progress: 0.5)
             let groupScreenY = originY + groupCenter.y * scaledH + midOffset.height
             let nameY = groupScreenY < viewport.height * 0.48 ? viewport.height * 0.56 : viewport.height * 0.18
-            let direction: CGFloat = reversePan ? -1 : 1
-            let nameOffsetX = reduceMotion ? 0 : sin(phase) * direction * nameTravel
 
             return Self(
                 baseSize: baseSize,
                 scale: scale,
                 scaleAnchor: CGPoint(x: 0.5, y: 0.5),
                 offset: offset,
-                nameOffsetX: nameOffsetX,
                 nameY: nameY
             )
         }
@@ -195,7 +168,6 @@ public struct ArtistBackdropFrame: Equatable {
             scale: scale,
             scaleAnchor: CGPoint(x: 0.5, y: 0.5),
             offset: offset,
-            nameOffsetX: wave * nameTravel,
             nameY: viewport.height * 0.44
         )
     }
@@ -206,7 +178,6 @@ public struct ArtistBackdropFrame: Equatable {
         viewport: CGSize,
         allowedBottom: CGFloat,
         phase: Double,
-        nameTravel: CGFloat,
         reduceMotion: Bool
     ) -> Self {
         let baseWidth = baseSize.width
@@ -230,13 +201,11 @@ public struct ArtistBackdropFrame: Equatable {
         let dy = clamp(viewport.height * 0.34 - anchorY, min: minDy, max: maxDy)
         let faceScreenY = anchorY + dy
         let nameY = faceScreenY < viewport.height * 0.48 ? viewport.height * 0.56 : viewport.height * 0.18
-        let nameOffsetX = reduceMotion ? 0 : sin(phase) * nameTravel
         return Self(
             baseSize: baseSize,
             scale: scale,
             scaleAnchor: anchor,
             offset: CGSize(width: dx, height: dy),
-            nameOffsetX: nameOffsetX,
             nameY: nameY
         )
     }
@@ -309,21 +278,16 @@ public struct ArtistBackdropFrame: Equatable {
             if backward.count > 1 { return backward }
         }
 
-        let leftCandidate = anchorIndex > 0 ? anchorIndex - 1 : nil
-        let rightCandidate = anchorIndex + 1 < targets.count ? anchorIndex + 1 : nil
-        let neighborIndex: Int?
-        switch (leftCandidate, rightCandidate) {
-        case (let l?, let r?):
-            neighborIndex = importances[l] >= importances[r] ? l : r
-        case (let l?, nil):
-            neighborIndex = l
-        case (nil, let r?):
-            neighborIndex = r
-        case (nil, nil):
-            neighborIndex = nil
+        let left = anchorIndex - 1
+        let right = anchorIndex + 1
+        let neighborIndex: Int
+        if left < 0 {
+            neighborIndex = right
+        } else if right >= targets.count {
+            neighborIndex = left
+        } else {
+            neighborIndex = importances[left] >= importances[right] ? left : right
         }
-
-        guard let neighborIndex else { return [targets[anchorIndex]] }
         let start = targets[anchorIndex]
         let neighbor = targets[neighborIndex]
         let span = distance(start, neighbor)

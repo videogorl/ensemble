@@ -19,7 +19,6 @@ final class ProcessLaunchKindTests: XCTestCase {
     }
 }
 
-#if !os(watchOS)
 @MainActor
 final class PersistentLogServiceTests: XCTestCase {
     func testDeletingActiveSessionStartsAnotherLogWhenEnabled() throws {
@@ -80,4 +79,3 @@ final class PersistentLogServiceTests: XCTestCase {
         }
     }
 }
-#endif

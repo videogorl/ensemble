@@ -98,8 +98,7 @@ final class PlexConnectorTests: XCTestCase {
             updatedAt: { $0.updatedAt }
         )
 
-        XCTAssertEqual(changes.uniqueItems.count, 1)
-        XCTAssertEqual(changes.changedItems, [updated])
+        XCTAssertEqual(changes, [updated])
     }
 
     func testIncrementalChangeSelectionSkipsUnchangedAndMissingServerTimestampWhenLocalExists() {
@@ -122,7 +121,7 @@ final class PlexConnectorTests: XCTestCase {
             updatedAt: { $0.updatedAt }
         )
 
-        XCTAssertTrue(changes.changedItems.isEmpty)
+        XCTAssertTrue(changes.isEmpty)
     }
 
     func testIncrementalChangeSelectionSyncsMissingTimestampWhenLocalIsAbsent() {
@@ -141,7 +140,7 @@ final class PlexConnectorTests: XCTestCase {
             updatedAt: { $0.updatedAt }
         )
 
-        XCTAssertEqual(changes.changedItems, [missingTimestampNew])
+        XCTAssertEqual(changes, [missingTimestampNew])
     }
 
     func testIncrementalChangeSelectionAllowsAdditionalChangePredicate() {
@@ -161,7 +160,7 @@ final class PlexConnectorTests: XCTestCase {
             hasAdditionalChange: { $0.ratingChanged }
         )
 
-        XCTAssertEqual(changes.changedItems, [ratingOnly])
+        XCTAssertEqual(changes, [ratingOnly])
     }
 
     func testTrackUpsertInputPreservesPlexTrackMetadata() throws {

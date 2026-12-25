@@ -804,8 +804,6 @@ private final class MockArtworkLoader: ArtworkLoaderProtocol, @unchecked Sendabl
 
     func invalidateURLCache() async {}
 
-    @MainActor
-    func clearCaches() async throws {}
 
     private func locked<T>(_ body: () -> T) -> T {
         lock.lock()

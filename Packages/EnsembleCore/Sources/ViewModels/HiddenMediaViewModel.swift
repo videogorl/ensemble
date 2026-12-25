@@ -1,4 +1,3 @@
-import Combine
 import EnsembleCloud
 import EnsemblePersistence
 import EnsembleSupport
@@ -41,7 +40,6 @@ public final class HiddenMediaViewModel {
     private let playlistRepository: PlaylistRepositoryProtocol
     private let accountManager: AccountManager
     private let cloudPlaylistService: CloudPlaylistService?
-    private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
     @ObservationIgnored private var isStarted = false
 

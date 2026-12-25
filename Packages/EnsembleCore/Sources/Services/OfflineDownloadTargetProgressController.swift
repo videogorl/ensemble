@@ -29,10 +29,6 @@ final class OfflineDownloadTargetProgressController {
     private let dependencies: Dependencies
     private var downloadedBytesByTargetKey: [String: Int64] = [:]
     private var failedTracksByTargetKey: [String: Int] = [:]
-    private var targetedRefreshCount = 0
-    private var targetedRefreshTargetCount = 0
-    private var targetedRefreshReferenceCount = 0
-    private var targetedRefreshElapsedMs = 0
 
     init(dependencies: Dependencies) {
         self.dependencies = dependencies
@@ -53,21 +49,14 @@ final class OfflineDownloadTargetProgressController {
         sourceCompositeKey: String
     ) async -> OfflineDownloadTargetedProgressRefreshResult {
         do {
-            let startedAt = ProcessInfo.processInfo.systemUptime
             let reference = OfflineTrackReference(
                 trackRatingKey: ratingKey,
                 trackSourceCompositeKey: sourceCompositeKey
             )
             let targetKeys = try await dependencies.targetRepository.fetchTargetKeys(containing: reference)
-            var referenceCount = 0
             for key in targetKeys {
-                referenceCount += await refreshTargetProgress(forTargetKey: key)
+                await refreshTargetProgress(forTargetKey: key)
             }
-            recordTargetedRefreshTelemetry(
-                targetCount: targetKeys.count,
-                referenceCount: referenceCount,
-                elapsedMs: Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1_000)
-            )
             return .snapshots(try await makeTargetSnapshots())
         } catch {
             EnsembleLogger.debug("Failed targeted refresh for track \(ratingKey): \(error.localizedDescription)")
@@ -144,18 +133,6 @@ final class OfflineDownloadTargetProgressController {
             EnsembleLogger.debug("Failed refreshing target progress for \(targetKey): \(error.localizedDescription)")
             return nil
         }
-    }
-
-    private func recordTargetedRefreshTelemetry(targetCount: Int, referenceCount: Int, elapsedMs: Int) {
-        targetedRefreshCount += 1
-        targetedRefreshTargetCount += targetCount
-        targetedRefreshReferenceCount += referenceCount
-        targetedRefreshElapsedMs += elapsedMs
-        guard targetedRefreshCount == 1 || targetedRefreshCount.isMultiple(of: 100) else { return }
-
-        EnsembleLogger.debug(
-            "Offline target progress aggregate trackRefreshes=\(targetedRefreshCount) owningTargets=\(targetedRefreshTargetCount) referencesScanned=\(targetedRefreshReferenceCount) elapsedMs=\(targetedRefreshElapsedMs)"
-        )
     }
 
     private func makeTargetSnapshots() async throws -> [OfflineDownloadTargetSnapshot] {

@@ -81,9 +81,18 @@ final class DownloadTransferExecutorTests: XCTestCase {
         let queue = DownloadArtifactQueue()
         let probe = ArtifactProbe()
 
-        await queue.enqueue(key: "same") { await probe.run() }
-        await queue.enqueue(key: "same") { await probe.run() }
-        await queue.enqueue(key: "other") { await probe.run() }
+        await queue.enqueueMeasured(key: "same") {
+            await probe.run()
+            return DownloadArtifactWorkMetrics()
+        }
+        await queue.enqueueMeasured(key: "same") {
+            await probe.run()
+            return DownloadArtifactWorkMetrics()
+        }
+        await queue.enqueueMeasured(key: "other") {
+            await probe.run()
+            return DownloadArtifactWorkMetrics()
+        }
 
         for _ in 0..<20 {
             if await probe.snapshot().completed == 2 { break }

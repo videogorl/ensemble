@@ -69,8 +69,9 @@ final class AppleMusicLibraryFetcherTests: XCTestCase {
 
     private func native(_ ids: [String], playCount: Int? = nil) -> NativeLibraryMetadataSnapshot {
         NativeLibraryMetadataSnapshot(
-            songs: ids.map { NativeLibrarySongMetadata(itemID: $0, dateAdded: nil, lastPlayed: nil, playCount: playCount) },
-            albums: [], artists: [], elapsedMilliseconds: 0
+            songs: ids.map {
+                NativeLibrarySongMetadata(itemID: $0, dateAdded: nil, lastPlayed: nil, playCount: playCount)
+            }
         )
     }
 

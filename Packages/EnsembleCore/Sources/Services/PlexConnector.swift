@@ -2,7 +2,6 @@ import EnsembleAPI
 import EnsemblePersistence
 import Foundation
 
-/// Syncs a single Plex server+library to CoreData
 public final class PlexConnector:
     MusicSourceConnector,
     MusicSourceChangeFetching,
@@ -26,8 +25,7 @@ public final class PlexConnector:
     private let enabledSectionKeys: [String]
     /// Whether the signed-in account owns the server. An owner's token sees every account's plays.
     private let isServerOwner: Bool
-    /// Library section key used for API calls. Internal for WebSocket-triggered sync matching.
-    let sectionKey: String
+    private let sectionKey: String
 
     public init(
         sourceIdentifier: MusicSourceIdentifier,
@@ -474,8 +472,8 @@ public final class PlexConnector:
             ratingKey: { $0.ratingKey },
             updatedAt: { $0.updatedAt }
         )
-        let releaseFormats = albumChanges.changedItems.isEmpty ? nil : await libraryAlbumReleaseFormats()
-        let albumInputs = albumChanges.changedItems.map {
+        let releaseFormats = albumChanges.isEmpty ? nil : await libraryAlbumReleaseFormats()
+        let albumInputs = albumChanges.map {
             Self.albumUpsertInput(from: $0, releaseFormat: releaseFormats?[$0.ratingKey], updatesReleaseFormat: releaseFormats != nil)
         }
         // A track's genre is its album's: a changed album's own, otherwise the stored album's.
@@ -495,7 +493,7 @@ public final class PlexConnector:
                 stored.tracks[track.ratingKey].map { $0.rating != Int16(track.userRating.map { Int($0) } ?? 0) } ?? false
             }
         )
-        let trackInputs = trackChanges.changedItems.map {
+        let trackInputs = trackChanges.map {
             Self.trackUpsertInput(from: $0, genreNames: $0.parentRatingKey.flatMap { albumGenres[$0] })
         }
 
@@ -630,11 +628,6 @@ public final class PlexConnector:
         )
     }
 
-    struct IncrementalChangeSet<Item> {
-        let uniqueItems: [Item]
-        let changedItems: [Item]
-    }
-
     static func deduplicatedChangedItems<Item>(
         added: [Item],
         updated: [Item],
@@ -642,7 +635,7 @@ public final class PlexConnector:
         ratingKey: (Item) -> String,
         updatedAt: (Item) -> Int?,
         hasAdditionalChange: (Item) -> Bool = { _ in false }
-    ) -> IncrementalChangeSet<Item> {
+    ) -> [Item] {
         var itemsByRatingKey: [String: Item] = [:]
         for item in added {
             itemsByRatingKey[ratingKey(item)] = item
@@ -667,7 +660,7 @@ public final class PlexConnector:
             return serverUpdated != Int(localDate.timeIntervalSince1970)
         }
 
-        return IncrementalChangeSet(uniqueItems: uniqueItems, changedItems: changedItems)
+        return changedItems
     }
 
     private static func artistUpsertInput(from artist: PlexArtist) -> ArtistUpsertInput {
@@ -1126,7 +1119,7 @@ public func getStreamURL(
             if sectionAlbums.count >= childAlbums.count {
                 let releaseFormats: [String: AlbumReleaseFormat]
                 do {
-                    releaseFormats = try await artistAlbumReleaseFormats(artistTitle: artistTitle)
+                    releaseFormats = try await albumReleaseFormats(artistTitle: artistTitle)
                 } catch {
                     EnsembleLogger.debug("PlexConnector: Album format query failed for \(artistKey): \(error.localizedDescription)")
                     releaseFormats = [:]
@@ -1144,10 +1137,6 @@ public func getStreamURL(
         }
 
         return childAlbums.map { Album(from: $0, sourceKey: sourceIdentifier.compositeKey) }
-    }
-
-    private func artistAlbumReleaseFormats(artistTitle: String) async throws -> [String: AlbumReleaseFormat] {
-        try await albumReleaseFormats(artistTitle: artistTitle)
     }
 
     private func libraryAlbumReleaseFormats() async -> [String: AlbumReleaseFormat]? {

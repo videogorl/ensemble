@@ -2,7 +2,6 @@ import EnsemblePersistence
 import Foundation
 import Observation
 
-/// Types of cache that can be managed
 public enum CacheType: String, CaseIterable {
     case libraryMetadata = "Library Metadata"
     case albumArtwork = "Album Artwork"
@@ -10,26 +9,10 @@ public enum CacheType: String, CaseIterable {
     case playbackAudio = "Playback Audio Cache"
     case nukeImageCache = "Image Cache (Nuke)"
     
-    public var description: String {
-        return rawValue
-    }
 }
 
-/// Information about a cache type
 public struct CacheInfo {
-    public let type: CacheType
     public let size: Int64
-    public let itemCount: Int?
-    
-    public init(type: CacheType, size: Int64, itemCount: Int? = nil) {
-        self.type = type
-        self.size = size
-        self.itemCount = itemCount
-    }
-    
-    public var formattedSize: String {
-        MediaFormatters.fileBytes(size)
-    }
 }
 
 /// Privacy-safe cleanup snapshot used to verify destructive cache operations.
@@ -60,24 +43,20 @@ public final class CacheManager {
     @ObservationIgnored private let libraryChanges: LibraryChanges?
 
     public private(set) var cacheInfos: [CacheType: CacheInfo] = [:]
-    public private(set) var isRefreshing = false
-    public private(set) var totalCacheSize: Int64 = 0
     public private(set) var artworkCacheInvalidationGeneration: UInt64 = 0
     
     private let libraryRepository: LibraryRepositoryProtocol
     private let artworkDownloadManager: ArtworkDownloadManagerProtocol
     private let downloadManager: DownloadManagerProtocol
-    private let lyricsService: LyricsService
     private let artworkCacheClear: @MainActor () async throws -> Void
     private let playbackArtifactCache = PlaybackArtifactCache.shared
-    public var onDownloadsRemoved: () async -> Void = {}
-    public var sourceCacheCleanupService: SourceCacheCleaning?
+    private let sourceCacheCleanupService: SourceCacheCleaning
 
     public init(
         libraryRepository: LibraryRepositoryProtocol,
         artworkDownloadManager: ArtworkDownloadManagerProtocol,
         downloadManager: DownloadManagerProtocol,
-        lyricsService: LyricsService,
+        sourceCacheCleanupService: SourceCacheCleaning,
         artworkCacheClear: (@MainActor () async throws -> Void)? = nil,
         libraryChanges: LibraryChanges? = nil
     ) {
@@ -85,53 +64,36 @@ public final class CacheManager {
         self.libraryRepository = libraryRepository
         self.artworkDownloadManager = artworkDownloadManager
         self.downloadManager = downloadManager
-        self.lyricsService = lyricsService
+        self.sourceCacheCleanupService = sourceCacheCleanupService
         self.artworkCacheClear = artworkCacheClear ?? {
             try await ArtworkLoader.resetSharedPipelineCaches()
             try await artworkDownloadManager.clearArtworkCache()
         }
     }
     
-    /// Refresh cache size information for all cache types
     public func refreshCacheInfo() async {
-        isRefreshing = true
-        defer { isRefreshing = false }
         
         var infos: [CacheType: CacheInfo] = [:]
         
-        // Library metadata (CoreData store size)
         do {
             let metadataSize = try await getLibraryMetadataSize()
-            let itemCount = try await getLibraryItemCount()
-            infos[.libraryMetadata] = CacheInfo(
-                type: .libraryMetadata,
-                size: metadataSize,
-                itemCount: itemCount
-            )
+            _ = try await libraryRepository.countLibraryMetadataItems()
+            infos[.libraryMetadata] = CacheInfo(size: metadataSize)
         } catch {
             EnsembleLogger.debug("Failed to get library metadata size: \(error)")
         }
         
-        // Album artwork cache
         do {
             let artworkSize = try await artworkDownloadManager.getArtworkCacheSize()
-            infos[.albumArtwork] = CacheInfo(
-                type: .albumArtwork,
-                size: artworkSize
-            )
+            infos[.albumArtwork] = CacheInfo(size: artworkSize)
         } catch {
             EnsembleLogger.debug("Failed to get artwork cache size: \(error)")
         }
         
-        // Downloaded tracks
         do {
-            let downloadSize = try getDownloadDirectorySize()
-            let downloadCount = try await downloadManager.countCompletedDownloads()
-            infos[.downloadedTracks] = CacheInfo(
-                type: .downloadedTracks,
-                size: downloadSize,
-                itemCount: downloadCount
-            )
+            let downloadSize = try getDownloadDirectoryStats().size
+            _ = try await downloadManager.countCompletedDownloads()
+            infos[.downloadedTracks] = CacheInfo(size: downloadSize)
         } catch {
             EnsembleLogger.debug("Failed to get download size: \(error)")
         }
@@ -139,22 +101,15 @@ public final class CacheManager {
         // Nuke image cache (estimate)
         do {
             let nukeSize = try await getNukeImageCacheSize()
-            infos[.nukeImageCache] = CacheInfo(
-                type: .nukeImageCache,
-                size: nukeSize
-            )
+            infos[.nukeImageCache] = CacheInfo(size: nukeSize)
         } catch {
             EnsembleLogger.debug("Failed to get Nuke cache size: \(error)")
         }
 
         let playbackAudioSize = playbackArtifactCache.size()
-        infos[.playbackAudio] = CacheInfo(
-            type: .playbackAudio,
-            size: playbackAudioSize
-        )
+        infos[.playbackAudio] = CacheInfo(size: playbackAudioSize)
         
         cacheInfos = infos
-        totalCacheSize = infos.values.reduce(0) { $0 + $1.size }
     }
     
     /// Completed download size and song count per library, keyed by `sourceCompositeKey`.
@@ -175,32 +130,25 @@ public final class CacheManager {
         EnsembleLogger.info("CacheManager: cleared artwork caches (after: \(after.logDescription))")
     }
 
-    /// Clear all caches
     public func clearAllCaches() async throws {
         let before = try await cleanupSnapshot()
         EnsembleLogger.info("CacheManager: clearAllCaches starting (before: \(before.logDescription))")
 
-        if let sourceCacheCleanupService {
-            let sourceKeys = Set(try await libraryRepository.fetchMusicSources().compactMap(\.compositeKey))
-            let result = try await sourceCacheCleanupService.cleanupAllLibraryData(cachedSourceKeys: sourceKeys)
-            EnsembleLogger.info("CacheManager: source cleanup worker finished (\(result.logDescription))")
-        } else {
-            try await clearAllDownloads()
-            try await clearLibraryMetadata()
-            try await artworkDownloadManager.clearArtworkCache()
-        }
+        let sourceKeys = Set(try await libraryRepository.fetchMusicSources().compactMap(\.compositeKey))
+        let result = try await sourceCacheCleanupService.cleanupAllLibraryData(cachedSourceKeys: sourceKeys)
+        EnsembleLogger.info("CacheManager: source cleanup worker finished (\(result.logDescription))")
         try await clearNukeImageCache()
         await refreshCacheInfo()
 
         let after = try await cleanupSnapshot()
         EnsembleLogger.info("CacheManager: clearAllCaches finished (after: \(after.logDescription))")
-        notifyLibraryDataDidClear()
+        libraryChanges?.send(.libraryDataCleared)
     }
 
     /// Captures cache counts and file sizes for verification logs and tests.
     public func cleanupSnapshot() async throws -> CacheCleanupSnapshot {
-        async let libraryCount = getLibraryItemCount()
-        async let sourceCount = getMusicSourceCount()
+        async let libraryCount = libraryRepository.countLibraryMetadataItems()
+        async let sourceCount = libraryRepository.countMusicSources()
         async let allDownloadCount = downloadManager.countDownloads()
         async let completedDownloadCount = downloadManager.countCompletedDownloads()
         let downloadDirectoryStats = try getDownloadDirectoryStats()
@@ -224,7 +172,6 @@ public final class CacheManager {
     // MARK: - Private Cache Size Calculations
     
     private func getLibraryMetadataSize() async throws -> Int64 {
-        // Get CoreData store file size
         let storeURL = CoreDataStack.shared.persistentContainer.persistentStoreCoordinator.persistentStores.first?.url
         guard let url = storeURL else { return 0 }
         
@@ -251,18 +198,6 @@ public final class CacheManager {
         libraryChanges?.send(.artworkCachesCleared)
     }
 
-    private func notifyLibraryDataDidClear() {
-        libraryChanges?.send(.libraryDataCleared)
-    }
-    
-    private func getLibraryItemCount() async throws -> Int {
-        try await libraryRepository.countLibraryMetadataItems()
-    }
-
-    private func getDownloadDirectorySize() throws -> Int64 {
-        try getDownloadDirectoryStats().size
-    }
-
     private func getDownloadDirectoryStats() throws -> (size: Int64, fileCount: Int) {
         let directory = DownloadManager.downloadsDirectory
         guard FileManager.default.fileExists(atPath: directory.path) else {
@@ -286,10 +221,6 @@ public final class CacheManager {
         return (totalSize, fileCount)
     }
 
-    private func getMusicSourceCount() async throws -> Int {
-        try await libraryRepository.countMusicSources()
-    }
-    
     private func getNukeImageCacheSize() async throws -> Int64 {
         let cacheDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         var totalSize: Int64 = 0
@@ -316,19 +247,6 @@ public final class CacheManager {
     }
     
     // MARK: - Private Clear Methods
-    
-    private func clearLibraryMetadata() async throws {
-        // This is destructive - delete all CoreData entities
-        // We should confirm with user before calling this
-        try await libraryRepository.deleteAllLibraryData()
-        // Also clear persistent lyrics cache
-        await lyricsService.clearAllCaches()
-    }
-    
-    private func clearAllDownloads() async throws {
-        try await downloadManager.deleteAllDownloads()
-        await onDownloadsRemoved()
-    }
     
     private func clearNukeImageCache() async throws {
         try await ArtworkLoader.resetSharedPipelineCaches()

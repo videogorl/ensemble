@@ -21,19 +21,13 @@ public struct OfflineDownloadTargetSnapshot: Identifiable, Equatable, Sendable {
     public let progress: Float
     /// Number of tracks in a failed state
     public let failedTrackCount: Int
-
-    public var isComplete: Bool {
-        totalTrackCount > 0 && completedTrackCount >= totalTrackCount
-    }
 }
 
 public struct OfflineDownloadQualityRefreshResult: Sendable {
     public let requeuedCount: Int
-    public let skippedUnsupportedCount: Int
 
-    public init(requeuedCount: Int, skippedUnsupportedCount: Int) {
+    public init(requeuedCount: Int) {
         self.requeuedCount = requeuedCount
-        self.skippedUnsupportedCount = skippedUnsupportedCount
     }
 }
 
@@ -302,9 +296,7 @@ public final class OfflineDownloadService {
         didSet { publishSnapshot() }
     }
     /// Track source-scoped identities currently pending or actively downloading, used by track-list rows to show spinners.
-    public private(set) var activeDownloadTrackIdentities: Set<String> = [] {
-        didSet { publishSnapshot() }
-    }
+    public private(set) var activeDownloadTrackIdentities: Set<String> = []
 
     /// Download state other services and views watch.
     public struct Snapshot: Equatable, Sendable {
@@ -312,7 +304,6 @@ public final class OfflineDownloadService {
         public var isQueueRunning: Bool
         public var queueStatusReason: QueueStatusReason
         public var removalInProgress: [String: RemovalProgress]
-        public var activeDownloadTrackIdentities: Set<String>
     }
 
     public var snapshot: Snapshot {
@@ -320,8 +311,7 @@ public final class OfflineDownloadService {
             targets: targets,
             isQueueRunning: isQueueRunning,
             queueStatusReason: queueStatusReason,
-            removalInProgress: removalInProgress,
-            activeDownloadTrackIdentities: activeDownloadTrackIdentities
+            removalInProgress: removalInProgress
         )
     }
     @ObservationIgnored private let snapshotBroadcast = Broadcast<Snapshot>()
@@ -653,7 +643,8 @@ public final class OfflineDownloadService {
         if let powerStateMonitor {
             isLowPowerSuspended = powerStateMonitor.isLowPowerMode
             refreshQueueStatusReason()
-            subscriptions.append(powerStateMonitor.snapshots().map(\.isLowPowerMode).removeDuplicates().dropFirst().observe(self) { service, isLowPower in
+            subscriptions.append(
+                powerStateMonitor.lowPowerModeChanges().dropFirst().observe(self) { service, isLowPower in
                 Task { await service.setLowPowerModePaused(isLowPower) }
             })
         }
@@ -763,7 +754,7 @@ public final class OfflineDownloadService {
                 displayName: "Favorites"
             )
         } else {
-            await disableTarget(key: key)
+            await removeTarget(key: key)
         }
     }
 
@@ -825,7 +816,7 @@ public final class OfflineDownloadService {
                 displayName: displayName
             )
         } else {
-            await disableTarget(key: key)
+            await removeTarget(key: key)
         }
     }
 
@@ -841,7 +832,6 @@ public final class OfflineDownloadService {
                 sourceCompositeKey: sourceCompositeKey,
                 displayName: album.title
             )
-            // Cache album artwork for offline use
             await cacheArtworkForTarget(
                 ratingKey: album.id,
                 thumbPath: album.thumbPath,
@@ -849,7 +839,7 @@ public final class OfflineDownloadService {
                 type: .album
             )
         } else {
-            await disableTarget(key: key)
+            await removeTarget(key: key)
         }
     }
 
@@ -865,7 +855,6 @@ public final class OfflineDownloadService {
                 sourceCompositeKey: sourceCompositeKey,
                 displayName: artist.name
             )
-            // Cache artist artwork for offline use
             await cacheArtworkForTarget(
                 ratingKey: artist.id,
                 thumbPath: artist.thumbPath,
@@ -873,7 +862,7 @@ public final class OfflineDownloadService {
                 type: .artist
             )
         } else {
-            await disableTarget(key: key)
+            await removeTarget(key: key)
         }
     }
 
@@ -895,7 +884,6 @@ public final class OfflineDownloadService {
                 displayName: playlist.title,
                 cloudAccount: cloudAccount
             )
-            // Cache playlist composite artwork for offline use
             await cacheArtworkForTarget(
                 ratingKey: playlist.id,
                 thumbPath: playlist.compositePath,
@@ -903,12 +891,8 @@ public final class OfflineDownloadService {
                 type: .playlist
             )
         } else {
-            await disableTarget(key: key)
+            await removeTarget(key: key)
         }
-    }
-
-    public func removeTarget(key: String) async {
-        await disableTarget(key: key)
     }
 
     /// Remove all download targets, memberships, and downloaded files.
@@ -922,14 +906,11 @@ public final class OfflineDownloadService {
         refreshQueueStatusReason()
 
         do {
-            // Delete all targets and memberships from CoreData
             try await targetRepository.deleteAllTargets()
 
-            // Delete all download records and files from disk
             try await downloadManager.deleteAllDownloads()
             await backgroundDownloads.retain(identities: [])
 
-            // Clear local state
             removalInProgress.removeAll()
             targets.removeAll()
 
@@ -944,7 +925,9 @@ public final class OfflineDownloadService {
     /// Re-download completed tracks in a target whose stored quality differs from
     /// the current download quality setting. Failed tracks remain owned by retry.
     public func redownloadTargetAtCurrentQuality(key: String) async -> OfflineDownloadQualityRefreshResult {
-        guard PlatformCapabilities.supportsOfflineDownloads else { return OfflineDownloadQualityRefreshResult(requeuedCount: 0, skippedUnsupportedCount: 0) }
+        guard PlatformCapabilities.supportsOfflineDownloads else {
+            return OfflineDownloadQualityRefreshResult(requeuedCount: 0)
+        }
         do {
             try await reconcileTarget(key: key)
 
@@ -1006,13 +989,10 @@ public final class OfflineDownloadService {
                 "🔄 Redownload target at current quality: key=\(key) quality=\(desiredQuality) requeued=\(requeuedCount)"
             )
 
-            return OfflineDownloadQualityRefreshResult(
-                requeuedCount: requeuedCount,
-                skippedUnsupportedCount: 0
-            )
+            return OfflineDownloadQualityRefreshResult(requeuedCount: requeuedCount)
         } catch {
             EnsembleLogger.debug("❌ OfflineDownloadService: Failed redownloading target \(key): \(error.localizedDescription)")
-            return OfflineDownloadQualityRefreshResult(requeuedCount: 0, skippedUnsupportedCount: 0)
+            return OfflineDownloadQualityRefreshResult(requeuedCount: 0)
         }
     }
 
@@ -1197,7 +1177,7 @@ public final class OfflineDownloadService {
         }
     }
 
-    private func disableTarget(key: String) async {
+    public func removeTarget(key: String) async {
         let startedAt = ProcessInfo.processInfo.systemUptime
         do {
             let targetTitle = (try? await targetRepository.fetchTarget(key: key))?.displayName ?? key
@@ -1294,7 +1274,7 @@ public final class OfflineDownloadService {
     public func resumeQueue() async {
         guard PlatformCapabilities.supportsOfflineDownloads else { return }
         isUserPaused = false
-        if temporaryNetworkPolicyReason != nil {
+        if temporaryResumeQueueReason != nil {
             startNetworkPolicyOverride()
         }
         try? await applyNetworkPolicy()
@@ -1304,10 +1284,6 @@ public final class OfflineDownloadService {
         await requestBackgroundExecutionIfNeeded()
     }
 
-    /// The connected network restriction that Play can temporarily override.
-    public var temporaryResumeQueueReason: QueueStatusReason? {
-        temporaryNetworkPolicyReason
-    }
 
     /// Applies the Low Power Mode policy without overwriting the user's manual pause state.
     public func setLowPowerModePaused(_ isPaused: Bool) async {
@@ -1514,8 +1490,7 @@ public final class OfflineDownloadService {
                 // Claim a single pending download (atomic, sets status to .downloading)
                 retryDeadlines = retryDeadlines.filter { $0.value > Date() }
                 guard let nextDownload = try await downloadManager.fetchNextPendingDownload(excluding: Set(retryDeadlines.keys)) else {
-                    let pendingCount = (try? await downloadManager.countPendingDownloads()) ?? -1
-                    EnsembleLogger.debug("📥 Worker exit: no pending download (pendingCount=\(pendingCount), didProcess=\(didProcess))")
+                    EnsembleLogger.debug("📥 Worker exit: no pending download (didProcess=\(didProcess))")
                     return didProcess
                 }
 
@@ -1643,7 +1618,7 @@ public final class OfflineDownloadService {
                     sourceCompositeKey: ctx.sourceCompositeKey,
                     attemptedDirectFallback: executionError?.attemptedDirectFallback ?? false,
                     isTransientFailure: PlexErrorClassification.classify(underlyingError).isRetryable || isTemporaryDownloadServerError(underlyingError),
-                    isRetryableTransfer: underlyingError is DownloadTransferError || isRetryableTruncation(underlyingError),
+                    isRetryableTransfer: isRetryableTruncation(underlyingError),
                     errorDescription: underlyingError.localizedDescription
                 )
             )
@@ -1656,7 +1631,7 @@ public final class OfflineDownloadService {
                 EnsembleLogger.debug(
                     "⏸️ Offline download deferred (transient failure): track=\(ctx.trackRatingKey) source=\(ctx.sourceCompositeKey) retrySeconds=\(Int(retryDelays[ctx.downloadObjectID] ?? 0)) reason=\(underlyingError.localizedDescription)"
                 )
-            case .retryPending(let attempt, let maxAttempts, _):
+            case .retryPending(let attempt, let maxAttempts):
                 deferDownloadRetry(ctx.downloadObjectID)
                 // Incomplete transfer or truncated payload — re-queue as pending so the
                 // download worker automatically retries. These are transient failures.
@@ -1664,7 +1639,7 @@ public final class OfflineDownloadService {
                 EnsembleLogger.debug(
                     "🔄 Offline download re-queued (attempt \(attempt)/\(maxAttempts)): track=\(ctx.trackRatingKey) reason=\(underlyingError.localizedDescription)"
                 )
-            case .fail(let message, _):
+            case .fail(let message):
                 retryDeadlines.removeValue(forKey: ctx.downloadObjectID)
                 retryDelays.removeValue(forKey: ctx.downloadObjectID)
                 try? await downloadManager.failDownload(ctx.downloadObjectID, error: message)
@@ -1779,7 +1754,6 @@ public final class OfflineDownloadService {
     }
 
     private func reconcileCompletedDownloadArtifacts(_ snapshot: DownloadVerificationCache.Snapshot) async throws {
-        let startedAt = ProcessInfo.processInfo.systemUptime
         let completed = try await downloadManager.fetchCompletedDownloads()
         let candidates = completed.compactMap { download -> (DownloadTransferContext, String, DownloadFileStamp)? in
             guard let track = download.track, let source = track.sourceCompositeKey,
@@ -1807,9 +1781,6 @@ public final class OfflineDownloadService {
         for (ctx, filename, stamp) in candidates {
             await enqueueArtifactReconciliation(ctx: ctx, filename: filename, stamp: stamp)
         }
-        EnsembleLogger.debug(
-            "[Performance] downloadArtifactEnqueue completed=\(completed.count) candidates=\(candidates.count) elapsedMs=\(Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1_000))"
-        )
     }
 
     /// Scan all completed downloads for truncated audio files and mark them as failed.
@@ -1817,7 +1788,6 @@ public final class OfflineDownloadService {
     /// that passed the basic HTML/empty payload checks but have significantly shorter audio
     /// duration than expected (e.g. interrupted network transfer that closed cleanly).
     private func scanForTruncatedDownloads(_ snapshot: DownloadVerificationCache.Snapshot) async throws {
-        let startedAt = ProcessInfo.processInfo.systemUptime
         let completed = try await downloadManager.fetchCompletedDownloads()
         let candidates = completed.compactMap { download -> TruncationScanCandidate? in
             guard let filename = download.filePath, let stamp = snapshot.files[filename], let track = download.track,
@@ -1830,9 +1800,6 @@ public final class OfflineDownloadService {
         }
 
         let truncatedDownloads = await Self.findTruncatedDownloads(candidates, cache: verificationCache)
-        EnsembleLogger.debug(
-            "[Performance] downloadTruncationScan completed=\(completed.count) candidates=\(candidates.count) truncated=\(truncatedDownloads.count) elapsedMs=\(Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1_000))"
-        )
 
         for result in truncatedDownloads {
             EnsembleLogger.debug(
@@ -1888,7 +1855,6 @@ public final class OfflineDownloadService {
         ) else { return }
         defer { syncCoordinator.finishSourcePersistenceWork(persistenceWork) }
 
-        // Skip if already cached
         if let cachedPath = try? await artworkDownloadManager.getLocalArtworkPath(
             ratingKey: ratingKey,
             type: type,
@@ -1975,7 +1941,7 @@ public final class OfflineDownloadService {
         switch networkMonitor.networkState {
         case .online(.wifi), .online(.wired): return policy
         case .online(.cellular): return policy.allowsCellularAccess ? policy : nil
-        case .online(.other): return override && temporaryNetworkPolicyReason != nil ? policy : nil
+        case .online(.other): return override && temporaryResumeQueueReason != nil ? policy : nil
         case .offline, .limited, .unknown: return nil
         }
     }
@@ -1992,7 +1958,7 @@ public final class OfflineDownloadService {
             && (!isAppInBackground || allowsBackgroundContinuation)
     }
 
-    private var temporaryNetworkPolicyReason: QueueStatusReason? {
+    public var temporaryResumeQueueReason: QueueStatusReason? {
         if networkMonitor.isConstrained,
            case .online = networkMonitor.networkState {
             return .lowDataMode
@@ -2022,7 +1988,7 @@ public final class OfflineDownloadService {
 
     /// Maps current network state to a user-facing queue pause reason
     private func queueReasonForCurrentState() -> QueueStatusReason {
-        if isNetworkPolicyOverridden && temporaryNetworkPolicyReason != nil {
+        if isNetworkPolicyOverridden && temporaryResumeQueueReason != nil {
             return .idle
         }
 
@@ -2145,27 +2111,19 @@ public final class OfflineDownloadService {
         }
 
         let runStartedAt = Date()
-        let startedAt = ProcessInfo.processInfo.systemUptime
         do {
             let snapshot = try await verificationCache.inspect()
             guard force || !snapshot.recentlyHealed else { return }
             try await downloadManager.repairDownloads(
                 files: snapshot.files, verified: snapshot.verified.mapValues(\.stamp))
-            let repairFinishedAt = ProcessInfo.processInfo.systemUptime
             try await scanForTruncatedDownloads(snapshot)
-            let scanFinishedAt = ProcessInfo.processInfo.systemUptime
             let removedCount = try await cleanupCoordinator.removeOrphanedCompletedDownloads()
-            let cleanupFinishedAt = ProcessInfo.processInfo.systemUptime
             try await reconcileCompletedDownloadArtifacts(snapshot)
             await verificationCache.finish(snapshot)
             lastHealingSummary = OfflineDownloadHealingSummary(
                 ranAt: runStartedAt,
                 orphanedCompletedDownloadsRemoved: removedCount,
                 errorDescription: nil
-            )
-            let finishedAt = ProcessInfo.processInfo.systemUptime
-            EnsembleLogger.debug(
-                "[Performance] downloadHealing repairMs=\(Int((repairFinishedAt - startedAt) * 1_000)) scanMs=\(Int((scanFinishedAt - repairFinishedAt) * 1_000)) cleanupMs=\(Int((cleanupFinishedAt - scanFinishedAt) * 1_000)) enqueueMs=\(Int((finishedAt - cleanupFinishedAt) * 1_000)) elapsedMs=\(Int((finishedAt - startedAt) * 1_000))"
             )
         } catch {
             lastHealingSummary = OfflineDownloadHealingSummary(
@@ -2563,7 +2521,7 @@ public final class OfflineDownloadService {
         }
         let librarySourceKeys = Set(updatedSources.keys)
         let playlistServerSourceKeys = Set(
-            librarySourceKeys.compactMap(Self.serverSourceKey(fromLibrarySourceKey:))
+            librarySourceKeys.compactMap(MediaSourceIdentity.serverSourceKey(from:))
         )
 
         guard await reconcileAfterRefresh(
@@ -2590,23 +2548,9 @@ public final class OfflineDownloadService {
     }
 
     private func streamingQuality(from raw: String?) -> StreamingQuality {
-        switch raw {
-        case "high":
-            return .high
-        case "medium":
-            return .medium
-        case "low":
-            return .low
-        case "original":
-            return .original
-        default:
-            return .original
-        }
+        raw.flatMap(StreamingQuality.init(rawValue:)) ?? .original
     }
 
-    private static func serverSourceKey(fromLibrarySourceKey sourceCompositeKey: String) -> String? {
-        MediaSourceIdentity.serverSourceKey(from: sourceCompositeKey)
-    }
 
     public static func targetKey(
         kind: CDOfflineDownloadTarget.Kind,
@@ -2662,7 +2606,6 @@ struct DownloadArtifactWorkMetrics: Sendable {
 }
 
 actor DownloadArtifactQueue {
-    typealias Work = @MainActor @Sendable () async -> Void
     typealias MeasuredWork = @MainActor @Sendable () async -> DownloadArtifactWorkMetrics
 
     private let onDrain: @Sendable () async -> Void
@@ -2673,13 +2616,6 @@ actor DownloadArtifactQueue {
 
     init(onDrain: @escaping @Sendable () async -> Void = {}) {
         self.onDrain = onDrain
-    }
-
-    func enqueue(key: String, work: @escaping Work) {
-        enqueueMeasured(key: key) {
-            await work()
-            return DownloadArtifactWorkMetrics()
-        }
     }
 
     func enqueueMeasured(key: String, work: @escaping MeasuredWork) {

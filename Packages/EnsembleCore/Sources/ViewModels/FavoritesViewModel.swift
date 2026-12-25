@@ -1,5 +1,4 @@
 import AsyncAlgorithms
-import Combine
 import EnsembleDomain
 import EnsemblePersistence
 import EnsembleSupport
@@ -45,7 +44,6 @@ public final class FavoritesViewModel: MediaDetailViewModelProtocol {
     private let visibilityStore: LibraryVisibilityStore
     private let hiddenMediaStore: HiddenMediaStore
     private let settingsManager: SettingsManager
-    private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
     private var allTracks: [Track] = []
     private var isStarted = false
@@ -108,8 +106,6 @@ public final class FavoritesViewModel: MediaDetailViewModelProtocol {
         }
     }
 
-    /// Reactive pipeline: recompute filteredTracks whenever inputs change.
-    /// Runs filter+sort on a background queue with debouncing.
     /// Recomputes the filtered, sorted, merged tracks off the main actor,
     /// coalescing changes that arrive within 100 ms.
     private func scheduleFilteredTracks() {

@@ -64,7 +64,6 @@ struct AppleMusicLibraryFetcher: Sendable {
         // The source row's names are written with every batch, so every batch carries them.
         batch.sourceDisplayName = "Apple Music"
         batch.sourceAccountName = "This Device"
-        // A pass that last read everything less than a day ago (inventory proved or not) reads nothing.
         if plan.since != nil, !(plan.inventoryDue && plan.fullMetadataDue) { return AppleMusicLibraryFetch(batch: batch) }
 
         guard await source.isAuthorized() else { throw AppleMusicLibraryError.notAuthorized }
@@ -75,17 +74,13 @@ struct AppleMusicLibraryFetcher: Sendable {
 
         var seen = Set<String>()
         let songs = list.songs.filter { seen.insert($0.id).inserted }
-        let representatives = Self.albumRepresentativesByKey(from: songs)
         let candidateAlbums = Self.albumUpsertInputs(
             from: songs,
-            representatives: representatives,
-            dateAddedByLibraryID: native.albumDateAddedByID,
             songMetadataByLibraryID: native.songsByID
         )
         let candidateArtists = Self.artistUpsertInputs(
             from: songs,
             owningArtistKeys: Set(candidateAlbums.compactMap(\.artistRatingKey)),
-            dateAddedByLibraryID: native.artistDateAddedByID,
             songMetadataByLibraryID: native.songsByID
         )
         let inventory = Self.inventory(
@@ -105,7 +100,6 @@ struct AppleMusicLibraryFetcher: Sendable {
             artists = Self.artistUpsertInputs(
                 from: songs,
                 owningArtistKeys: Set(albums.compactMap(\.artistRatingKey)),
-                dateAddedByLibraryID: native.artistDateAddedByID,
                 songMetadataByLibraryID: native.songsByID
             )
         }
@@ -181,7 +175,6 @@ struct AppleMusicLibraryFetcher: Sendable {
     static func artistUpsertInputs(
         from songs: [LibrarySong],
         owningArtistKeys: Set<String>? = nil,
-        dateAddedByLibraryID: [String: Date] = [:],
         songMetadataByLibraryID: [String: NativeLibrarySongMetadata] = [:]
     ) -> [ArtistUpsertInput] {
         let albumOwnerKeys = owningArtistKeys ?? Set(albumRepresentativesByKey(from: songs).values.map(\.artistKey))
@@ -194,11 +187,7 @@ struct AppleMusicLibraryFetcher: Sendable {
                 summary: nil,
                 thumbPath: nil,
                 artPath: nil,
-                dateAdded: song.artistLibraryID.flatMap { dateAddedByLibraryID[$0] }
-                    ?? Self.earliestSongAddedDate(
-                        in: songs,
-                        metadataByLibraryID: songMetadataByLibraryID
-                    ),
+                dateAdded: earliestSongAddedDate(in: songs, metadataByLibraryID: songMetadataByLibraryID),
                 dateModified: nil,
                 updatesDateAdded: true
             )
@@ -207,14 +196,11 @@ struct AppleMusicLibraryFetcher: Sendable {
 
     static func albumUpsertInputs(
         from songs: [LibrarySong],
-        representatives: [String: LibrarySong]? = nil,
-        dateAddedByLibraryID: [String: Date] = [:],
         songMetadataByLibraryID: [String: NativeLibrarySongMetadata] = [:]
     ) -> [AlbumUpsertInput] {
         let songsByAlbumKey = Dictionary(grouping: songs, by: \.albumKey)
-        let resolvedRepresentatives = representatives ?? albumRepresentativesByKey(from: songs)
         return songsByAlbumKey.compactMap { key, albumSongs -> AlbumUpsertInput? in
-            guard let song = resolvedRepresentatives[key] ?? representativeAlbumSong(in: albumSongs) else { return nil }
+            guard let song = representativeAlbumSong(in: albumSongs) else { return nil }
             return AlbumUpsertInput(
                 ratingKey: key,
                 key: key,
@@ -228,11 +214,7 @@ struct AppleMusicLibraryFetcher: Sendable {
                 artPath: nil,
                 year: song.year ?? albumSongs.compactMap(\.year).first,
                 trackCount: albumSongs.count,
-                dateAdded: song.albumLibraryID.flatMap { dateAddedByLibraryID[$0] }
-                    ?? Self.earliestSongAddedDate(
-                        in: albumSongs,
-                        metadataByLibraryID: songMetadataByLibraryID
-                    ),
+                dateAdded: earliestSongAddedDate(in: albumSongs, metadataByLibraryID: songMetadataByLibraryID),
                 dateModified: nil,
                 rating: nil,
                 genreNames: (song.attributes.genreNames ?? albumSongs.compactMap(\.attributes.genreNames).first)?
@@ -351,36 +333,14 @@ struct NativeLibrarySongMetadata: Sendable, Equatable {
     let playCount: Int?
 }
 
-struct NativeLibraryDateMetadata: Sendable, Equatable {
-    let itemID: String
-    let dateAdded: Date?
-}
-
 struct NativeLibraryMetadataSnapshot: Sendable {
     let songsByID: [String: NativeLibrarySongMetadata]
-    let albumDateAddedByID: [String: Date]
-    let artistDateAddedByID: [String: Date]
-    let elapsedMilliseconds: Int
 
-    init(
-        songs: [NativeLibrarySongMetadata],
-        albums: [NativeLibraryDateMetadata],
-        artists: [NativeLibraryDateMetadata],
-        elapsedMilliseconds: Int
-    ) {
+    init(songs: [NativeLibrarySongMetadata]) {
         songsByID = Dictionary(
             songs.map { ($0.itemID, $0) },
             uniquingKeysWith: { first, _ in first }
         )
-        albumDateAddedByID = Dictionary(
-            albums.compactMap { item in item.dateAdded.map { (item.itemID, $0) } },
-            uniquingKeysWith: { first, _ in first }
-        )
-        artistDateAddedByID = Dictionary(
-            artists.compactMap { item in item.dateAdded.map { (item.itemID, $0) } },
-            uniquingKeysWith: { first, _ in first }
-        )
-        self.elapsedMilliseconds = elapsedMilliseconds
     }
 }
 

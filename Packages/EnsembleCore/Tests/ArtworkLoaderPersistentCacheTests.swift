@@ -934,19 +934,15 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
         )
 
         let resolvedA = await artworkLoader.artworkURLAsync(
-            for: nil,
+            for: sourcePath,
             sourceKey: sourceA,
-            ratingKey: "track-a",
-            fallbackPath: sourcePath,
-            fallbackRatingKey: ratingKey,
+            ratingKey: ratingKey,
             size: 100
         )
         let resolvedB = await artworkLoader.artworkURLAsync(
-            for: nil,
+            for: sourcePath,
             sourceKey: sourceB,
-            ratingKey: "track-b",
-            fallbackPath: sourcePath,
-            fallbackRatingKey: ratingKey,
+            ratingKey: ratingKey,
             size: 100
         )
 
@@ -984,32 +980,20 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
             sourceCompositeKey: sourceKey
         )).write(to: identityURL)
 
-        let syncCoordinator = await makeOfflineSyncCoordinator(artworkManager: artworkManager)
-        let artworkLoader = ArtworkLoader(
-            syncCoordinator: syncCoordinator,
-            artworkDownloadManager: artworkManager
-        )
-        let bestAvailable = await artworkLoader.localArtworkURLAsync(
-            for: sourcePath,
-            sourceKey: sourceKey,
+        let request = ArtworkIdentity(
             ratingKey: ratingKey,
-            fallbackPath: nil,
-            fallbackRatingKey: nil,
-            minimumPixelDimension: 1_000,
-            allowStaleIdentity: false
+            type: .album,
+            sourcePath: sourcePath,
+            dateModifiedSeconds: nil,
+            requestedPixelDimension: 1_000,
+            sourceCompositeKey: sourceKey
         )
-        XCTAssertEqual(bestAvailable, cachedURL)
+        let bestAvailable = await artworkManager.localArtwork(for: request, allowStale: false)
+        XCTAssertEqual(bestAvailable?.url, cachedURL)
+        XCTAssertTrue(bestAvailable?.satisfiesRequest == true)
 
         try Data("not-an-image".utf8).write(to: cachedURL)
-        let corrupt = await artworkLoader.localArtworkURLAsync(
-            for: sourcePath,
-            sourceKey: sourceKey,
-            ratingKey: ratingKey,
-            fallbackPath: nil,
-            fallbackRatingKey: nil,
-            minimumPixelDimension: 1_000,
-            allowStaleIdentity: false
-        )
+        let corrupt = await artworkManager.localArtwork(for: request, allowStale: false)
         XCTAssertNil(corrupt)
         XCTAssertFalse(FileManager.default.fileExists(atPath: cachedURL.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: identityURL.path))

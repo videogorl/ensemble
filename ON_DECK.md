@@ -21,6 +21,8 @@ Read from the code by two readers each; none was reproduced. All are low impact 
 - **The Favorites list doesn't follow live changes** while it is open. Next step: publish membership from Core.
 - **The visualizer may stay black when opened while paused** (suspected, `VisualizerMetalRenderer.swift:158`), and
   **Mac sidebar playlists may not highlight during a drag** (suspected, `MacNativeTrackTableView.swift:450`). Run both.
+- **A download test fails now and then** (confirmed, `DownloadManagerTests.swift:66`, one failure in four runs). It checks
+  a row right after a background save, before the main context merges it. Next step: refresh the row before the check.
 - **Held for the web app work (PR #126), which moves these files:** playlist equality ignores ratings
   (`DomainModels.swift:1050`); names lose digits, `#` and `*` (`DomainModels.swift:1257`); accented titles sort after Z
   on the Watch (`EnsembleDomain.swift:359`); Apple Music fallback keys depend on the device language

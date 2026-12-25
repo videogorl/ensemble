@@ -78,15 +78,7 @@ final class MetadataMutationServiceTests: XCTestCase {
     func testEditTrackSendsFieldUpdatesAndRefreshesLocalTitle() async throws {
         let harness = try await makeHarness()
 
-        try await harness.service.editTrack(
-            harness.track,
-            request: MetadataEditRequest(
-                title: "New Track Title",
-                sortTitle: "Track Title, New",
-                titleLocked: true,
-                sortTitleLocked: false
-            )
-        )
+        _ = try await harness.service.editTrack(harness.track, title: "  New Track Title  ")
 
         XCTAssertEqual(harness.client.updatedSectionID, "lib")
         XCTAssertEqual(harness.client.updatedMetadataType, 10)
@@ -94,8 +86,7 @@ final class MetadataMutationServiceTests: XCTestCase {
         XCTAssertEqual(
             harness.client.updatedFields,
             [
-                PlexMetadataFieldUpdate(fieldName: "title", value: "New Track Title", isLocked: true),
-                PlexMetadataFieldUpdate(fieldName: "titleSort", value: "Track Title, New", isLocked: false),
+                PlexMetadataFieldUpdate(fieldName: "title", value: "New Track Title")
             ]
         )
 

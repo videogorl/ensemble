@@ -16,7 +16,6 @@ final class DownloadTargetReconciler {
     struct ReconcileResult: Equatable {
         let trackReferenceCount: Int
         let newPendingCount: Int
-        let downloadQuality: String
         let targetWasRemoved: Bool
     }
 
@@ -72,7 +71,7 @@ final class DownloadTargetReconciler {
         let downloadQuality = dependencies.currentDownloadQuality()
         guard let trackReferences = try await resolveTrackReferences(for: target) else {
             return try await removeTarget(
-                target, previousReferences: previousReferences, downloadQuality: downloadQuality)
+                target, previousReferences: previousReferences)
         }
         let membershipsChanged = previousReferences != trackReferences
         if membershipsChanged {
@@ -89,30 +88,24 @@ final class DownloadTargetReconciler {
 
         if membershipsChanged {
             let removedReferences = Array(Set(previousReferences).subtracting(Set(trackReferences)))
-            let unreferenced = try await dependencies.targetRepository.unreferencedTrackReferences(
-                from: removedReferences
-            )
-            try await dependencies.downloadManager.deleteDownloads(forReferences: unreferenced)
-            await dependencies.didRemoveDownloads(unreferenced)
+            try await release(removedReferences)
         }
 
         return ReconcileResult(
             trackReferenceCount: trackReferences.count,
             newPendingCount: newPendingCount,
-            downloadQuality: downloadQuality,
             targetWasRemoved: false
         )
     }
 
     private func removeTarget(
-        _ target: TargetDescriptor, previousReferences: [OfflineTrackReference], downloadQuality: String
+        _ target: TargetDescriptor, previousReferences: [OfflineTrackReference]
     ) async throws -> ReconcileResult {
         try await dependencies.targetRepository.deleteTarget(key: target.key)
         try await release(previousReferences)
         return ReconcileResult(
             trackReferenceCount: 0,
             newPendingCount: 0,
-            downloadQuality: downloadQuality,
             targetWasRemoved: true
         )
     }
@@ -161,7 +154,7 @@ final class DownloadTargetReconciler {
                 case .removed(removedFrom) = await dependencies.committedSharedPlaylist(rowID)
             else { throw ReconcileError.sharedPlaylistUnavailable }
             let previous = try await repository.fetchTrackReferences(targetKey: target.key)
-            return try await removeTarget(target, previousReferences: previous, downloadQuality: downloadQuality)
+            return try await removeTarget(target, previousReferences: previous)
         case let .items(contents, complete, readFrom):
             guard try await repository.cloudAccount(ofTarget: target.key) == readFrom
             else { throw ReconcileError.sharedPlaylistUnavailable }
@@ -210,7 +203,6 @@ final class DownloadTargetReconciler {
         return ReconcileResult(
             trackReferenceCount: references.count,
             newPendingCount: newPendingCount,
-            downloadQuality: downloadQuality,
             targetWasRemoved: false
         )
     }

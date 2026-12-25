@@ -107,7 +107,6 @@ public struct DownloadManagerSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .task {
-            viewModel.start()
             await viewModel.refresh()
         }
         .onChange(of: allowCellularDownloads) { _ in
