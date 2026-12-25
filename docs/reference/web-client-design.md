@@ -176,8 +176,9 @@ official Swift 6.4.4 WebAssembly SDK and run in Node 26, not in a browser.
   strings, in English, Turkish and Azeri. The before-and-after comparison of the merge rules is
   identical on 18,614 lines, apart from how accents are encoded in names taken from a file name (201 lines). Swift
   treats both encodings as equal.
-- Accepted differences: Tangut and Todhri titles index under their own letter instead of `#`, a track with no title and
-  a path like `.` or `~/` is named differently, and full-width `ＥＰ` counts as an EP.
+- Accepted differences: Tangut and Todhri titles index under their own letter instead of `#`, and full-width `ＥＰ` counts
+  as an EP. Some songs with no title that were called `Unknown Track`, `/` or a folder name now get their file name.
+  Paths like `.` have no file name, so those songs become `Unknown Track`.
 - Not tested: a real browser, the cost of calls between JavaScript and Swift, or the artwork and bio cascade.
 
 ### 4.3 Rejected: a TypeScript port
