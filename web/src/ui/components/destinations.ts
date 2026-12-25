@@ -11,17 +11,7 @@ import Settings from 'lucide-svelte/icons/settings'
 import type { IconComponent } from '../state/overlays.svelte'
 import { paths } from '../state/paths'
 
-interface Destination {
-  href: string
-  title: string
-  icon: IconComponent
-}
-
-const destination = (href: string, title: string, icon: unknown): Destination => ({
-  href,
-  title,
-  icon: icon as IconComponent,
-})
+const destination = (href: string, title: string, icon: IconComponent) => ({ href, title, icon })
 
 const songs = destination(paths.songs, 'Songs', Music)
 const artists = destination(paths.artists, 'Artists', MicVocal)

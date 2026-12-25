@@ -1,7 +1,6 @@
-import type { Component } from 'svelte'
-import type { SVGAttributes } from 'svelte/elements'
+import type { Icon } from 'lucide-svelte'
 
-export type IconComponent = Component<SVGAttributes<SVGSVGElement> & { size?: number | string }>
+export type IconComponent = typeof Icon
 
 export interface MenuItem {
   label: string

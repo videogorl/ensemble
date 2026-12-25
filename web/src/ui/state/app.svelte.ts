@@ -29,8 +29,6 @@ interface TrackMenuOptions {
   onremove?: { label: string; run(): void }
 }
 
-const icon = (component: unknown) => component as IconComponent
-
 class AppModel {
   readonly router = new Router()
   readonly overlays = new Overlays()
@@ -187,15 +185,15 @@ class AppModel {
         this.overlays.show(message)
       })
     return [
-      { label: 'Play', icon: icon(Play), run: play },
-      { label: 'Play Next', icon: icon(ListStart), run: () => queue('playNext', `“${title}” plays next`) },
-      { label: 'Play Last', icon: icon(ListEnd), run: () => queue('playLast', `“${title}” plays last`) },
+      { label: 'Play', icon: Play, run: play },
+      { label: 'Play Next', icon: ListStart, run: () => queue('playNext', `“${title}” plays next`) },
+      { label: 'Play Last', icon: ListEnd, run: () => queue('playLast', `“${title}” plays last`) },
     ]
   }
 
-  #goTo(label: string, component: unknown, path?: string): MenuGroup {
+  #goTo(label: string, icon: IconComponent, path?: string): MenuGroup {
     if (!path || (this.router.path === path && !this.router.nowPlayingOpen)) return []
-    return [{ label, icon: icon(component), run: () => this.router.go(path) }]
+    return [{ label, icon, run: () => this.router.go(path) }]
   }
 
   #addGroup(title: string, trackIDs: () => Promise<string[]>): MenuGroup {
@@ -203,13 +201,13 @@ class AppModel {
     const run = () => {
       this.overlays.addingToPlaylist = { title, trackIDs }
     }
-    return [{ label: 'Add to Shared Playlist…', icon: icon(ListPlus), run }]
+    return [{ label: 'Add to Shared Playlist…', icon: ListPlus, run }]
   }
 
   #hideItem(kind: HideableKind, id: string, title: string, hidden: boolean): MenuItem {
     return {
       label: hidden ? 'Unhide' : 'Hide',
-      icon: icon(hidden ? Eye : EyeOff),
+      icon: hidden ? Eye : EyeOff,
       run: () => void this.setHidden(kind, id, title, !hidden),
     }
   }
@@ -225,14 +223,14 @@ class AppModel {
       [
         {
           label: favorite ? 'Remove Favorite' : 'Favorite',
-          icon: icon(favorite ? HeartOff : Heart),
+          icon: favorite ? HeartOff : Heart,
           run: () => void this.toggleFavorite(track),
         },
         ...this.#addGroup(track.title, async () => [track.id]),
       ],
       [
         this.#hideItem('track', track.id, track.title, hidden),
-        ...(onremove ? [{ label: onremove.label, icon: icon(CircleX), run: onremove.run }] : []),
+        ...(onremove ? [{ label: onremove.label, icon: CircleX, run: onremove.run }] : []),
       ],
     ]
   }
