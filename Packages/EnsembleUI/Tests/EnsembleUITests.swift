@@ -2717,10 +2717,6 @@ private final class RecordingForegroundWorkScheduler: ForegroundWorkScheduling, 
 
     func endInteraction(_ state: ForegroundInteractionState) {}
 
-    func setStartupSyncInFlight(_ inFlight: Bool) {}
-
-    func setForegroundActive(_ active: Bool) {}
-
     func waitUntilAllowed(_ kind: ForegroundWorkKind, policy: ForegroundWorkPolicy) async -> Bool {
         waitCalls.append(WaitCall(kind: kind, policy: policy))
         return true

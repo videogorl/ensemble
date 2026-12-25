@@ -643,7 +643,8 @@ public final class OfflineDownloadService {
         if let powerStateMonitor {
             isLowPowerSuspended = powerStateMonitor.isLowPowerMode
             refreshQueueStatusReason()
-            subscriptions.append(powerStateMonitor.snapshots().map(\.isLowPowerMode).removeDuplicates().dropFirst().observe(self) { service, isLowPower in
+            subscriptions.append(
+                powerStateMonitor.lowPowerModeChanges().dropFirst().observe(self) { service, isLowPower in
                 Task { await service.setLowPowerModePaused(isLowPower) }
             })
         }

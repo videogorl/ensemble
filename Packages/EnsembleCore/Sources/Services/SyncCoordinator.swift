@@ -2961,12 +2961,12 @@ public final class SyncCoordinator {
     }
 
     internal func awaitHealthRefreshForTesting() async {
-        await refreshOrchestrator.awaitHealthRefreshForTesting()
+        await refreshOrchestrator.waitForActiveHealthRefresh()
     }
 
     internal func awaitSourceConfigurationHealthRefreshForTesting() async {
         await Task.yield()
-        await refreshOrchestrator.awaitHealthRefreshForTesting()
+        await refreshOrchestrator.waitForActiveHealthRefresh()
     }
 
     internal func setLastHealthRefreshForTesting(_ date: Date?) {

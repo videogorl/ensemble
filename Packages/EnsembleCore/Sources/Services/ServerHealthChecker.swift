@@ -21,18 +21,14 @@ public final class ServerHealthChecker {
     public private(set) var serverStates: [String: ServerConnectionState] = [:] {
         didSet { publishSnapshot() }
     }
-    public private(set) var serverFailureReasons: [String: ServerConnectionFailureReason] = [:] {
-        didSet { publishSnapshot() }
-    }
+    public private(set) var serverFailureReasons: [String: ServerConnectionFailureReason] = [:]
 
-    /// Each server's connection state and, when unreachable, why.
     public struct Snapshot: Equatable, Sendable {
         public var serverStates: [String: ServerConnectionState]
-        public var serverFailureReasons: [String: ServerConnectionFailureReason]
     }
 
     public var snapshot: Snapshot {
-        Snapshot(serverStates: serverStates, serverFailureReasons: serverFailureReasons)
+        Snapshot(serverStates: serverStates)
     }
     @ObservationIgnored private let broadcast = Broadcast<Snapshot>()
     @ObservationIgnored private var publishedSnapshot: Snapshot?

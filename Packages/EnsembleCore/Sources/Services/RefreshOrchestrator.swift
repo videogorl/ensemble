@@ -32,9 +32,9 @@ final class RefreshOrchestrator {
     typealias RefreshRunner = @MainActor (_ request: HealthRefreshRequest, _ eligibleServerKeys: Set<String>, _ startedAt: Date) async -> Void
     typealias CompletionHandler = @MainActor (_ completionTime: Date) -> Void
 
-    private let healthRefreshCooldown: TimeInterval
-    private let foregroundHealthStalenessThreshold: TimeInterval
-    private let foregroundHealthLoadDeferralThreshold: TimeInterval
+    private let healthRefreshCooldown: TimeInterval = 30
+    private let foregroundHealthStalenessThreshold: TimeInterval = 60
+    private let foregroundHealthLoadDeferralThreshold: TimeInterval = 5 * 60
     private let postRatingPlaylistDebounceNanoseconds: UInt64
     private let postRatingFavoritesDebounceNanoseconds: UInt64
     private var lastHealthRefreshAt: Date?
@@ -47,15 +47,9 @@ final class RefreshOrchestrator {
     private let postRatingFavoritesReconciliationTasks = DebouncedTaskRegistry<String>()
 
     init(
-        healthRefreshCooldown: TimeInterval = 30,
-        foregroundHealthStalenessThreshold: TimeInterval = 60,
-        foregroundHealthLoadDeferralThreshold: TimeInterval = 5 * 60,
         postRatingPlaylistDebounceNanoseconds: UInt64 = 5_000_000_000,
         postRatingFavoritesDebounceNanoseconds: UInt64 = 2_000_000_000
     ) {
-        self.healthRefreshCooldown = healthRefreshCooldown
-        self.foregroundHealthStalenessThreshold = foregroundHealthStalenessThreshold
-        self.foregroundHealthLoadDeferralThreshold = foregroundHealthLoadDeferralThreshold
         self.postRatingPlaylistDebounceNanoseconds = postRatingPlaylistDebounceNanoseconds
         self.postRatingFavoritesDebounceNanoseconds = postRatingFavoritesDebounceNanoseconds
     }
@@ -221,10 +215,6 @@ final class RefreshOrchestrator {
             EnsembleLogger.debug("🔄 RefreshOrchestrator: Post-rating favorites reconciliation")
             await action()
         }
-    }
-
-    internal func awaitHealthRefreshForTesting() async {
-        await waitForActiveHealthRefresh()
     }
 
     var hasScheduledHealthRefresh: Bool {
