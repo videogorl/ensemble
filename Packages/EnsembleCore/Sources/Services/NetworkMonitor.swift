@@ -106,7 +106,6 @@ public final class NetworkMonitor {
     private var isSimulatingOffline = false
     @ObservationIgnored private var debounceTask: Task<Void, Never>?
 
-    // UserDefaults key for persisting last-known network state across launches
     private static let cachedStateKey = "lastKnownNetworkState"
     private static let cachedConstrainedKey = "lastKnownNetworkWasConstrained"
 
@@ -179,7 +178,6 @@ public final class NetworkMonitor {
         defaults.set(isConstrained, forKey: Self.cachedConstrainedKey)
     }
 
-    /// Load cached network state from UserDefaults
     private func loadCachedState() -> NetworkState {
         guard let raw = defaults.string(forKey: Self.cachedStateKey) else {
             return .unknown
@@ -333,7 +331,6 @@ public final class NetworkMonitor {
         onRoutingChanged?()
     }
 
-    /// Convert NWPath to NetworkState
     private func networkState(from path: NWPath) -> NetworkState {
         switch path.status {
         case .satisfied:
@@ -366,7 +363,6 @@ public final class NetworkMonitor {
         return .online(networkType)
     }
 
-    /// Determine the network type from NWPath
     private func networkType(from path: NWPath) -> NetworkType {
         if path.usesInterfaceType(.wifi) {
             return .wifi

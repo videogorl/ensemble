@@ -2,7 +2,6 @@ import EnsemblePersistence
 import Foundation
 import Observation
 
-/// Types of cache that can be managed
 public enum CacheType: String, CaseIterable {
     case libraryMetadata = "Library Metadata"
     case albumArtwork = "Album Artwork"
@@ -15,7 +14,6 @@ public enum CacheType: String, CaseIterable {
     }
 }
 
-/// Information about a cache type
 public struct CacheInfo {
     public let type: CacheType
     public let size: Int64
@@ -92,14 +90,12 @@ public final class CacheManager {
         }
     }
     
-    /// Refresh cache size information for all cache types
     public func refreshCacheInfo() async {
         isRefreshing = true
         defer { isRefreshing = false }
         
         var infos: [CacheType: CacheInfo] = [:]
         
-        // Library metadata (CoreData store size)
         do {
             let metadataSize = try await getLibraryMetadataSize()
             let itemCount = try await getLibraryItemCount()
@@ -112,7 +108,6 @@ public final class CacheManager {
             EnsembleLogger.debug("Failed to get library metadata size: \(error)")
         }
         
-        // Album artwork cache
         do {
             let artworkSize = try await artworkDownloadManager.getArtworkCacheSize()
             infos[.albumArtwork] = CacheInfo(
@@ -123,7 +118,6 @@ public final class CacheManager {
             EnsembleLogger.debug("Failed to get artwork cache size: \(error)")
         }
         
-        // Downloaded tracks
         do {
             let downloadSize = try getDownloadDirectorySize()
             let downloadCount = try await downloadManager.countCompletedDownloads()
@@ -175,7 +169,6 @@ public final class CacheManager {
         EnsembleLogger.info("CacheManager: cleared artwork caches (after: \(after.logDescription))")
     }
 
-    /// Clear all caches
     public func clearAllCaches() async throws {
         let before = try await cleanupSnapshot()
         EnsembleLogger.info("CacheManager: clearAllCaches starting (before: \(before.logDescription))")
@@ -224,7 +217,6 @@ public final class CacheManager {
     // MARK: - Private Cache Size Calculations
     
     private func getLibraryMetadataSize() async throws -> Int64 {
-        // Get CoreData store file size
         let storeURL = CoreDataStack.shared.persistentContainer.persistentStoreCoordinator.persistentStores.first?.url
         guard let url = storeURL else { return 0 }
         

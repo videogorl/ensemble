@@ -205,7 +205,6 @@ public final class PlaylistViewModel {
         self.filterOptions = savedFilters
         self.presentedSearchText = savedFilters.searchText
 
-        // Load sort option from filters
         if let savedSort = PlaylistSortOption(rawValue: savedFilters.sortBy) {
             self.playlistSortOption = savedSort
         }
@@ -297,14 +296,12 @@ public final class PlaylistViewModel {
     /// Sync playlists from server, then reload from cache. Shared Playlists refresh alongside.
     public func refreshFromServer() async {
         cloudPlaylistService?.scheduleRefresh(.pullToRefresh)
-        // Check if offline
         if syncCoordinator.isOffline {
             EnsembleLogger.debug("📴 Offline - loading playlists from cache only")
             await loadPlaylists()
             return
         }
 
-        // Check if sync is already in progress
         if syncCoordinator.isSyncing {
             EnsembleLogger.debug("⏳ Sync already in progress - loading playlists from cache")
             toastCenter.show(
@@ -423,7 +420,7 @@ public final class PlaylistViewModel {
         Self.isOptimisticCreatingPlaylistID(playlist.id)
     }
     
-    // MARK: - Sort & Filter (static, used by Combine pipeline)
+    // MARK: - Sort & Filter
 
     nonisolated public static func sortDisplayPlaylists(
         _ playlists: [DisplayPlaylist],
@@ -451,8 +448,6 @@ public final class PlaylistViewModel {
         let searchLower = searchText.lowercased()
         return playlists.filter { $0.title.lowercased().contains(searchLower) }
     }
-
-    /// Background queue for sort/filter computation so the main thread stays responsive
 
     /// Rebuilds the merge-aware presentation off the main actor, coalescing
     /// changes within 50 ms and dropping results a newer change superseded.

@@ -77,7 +77,6 @@ public final class SyncSettingsManager {
 
         public var id: String { rawValue }
 
-        /// Human-readable display name
         public var displayName: String {
             switch self {
             case .sources: return "Sources"
@@ -169,10 +168,8 @@ public final class SyncSettingsManager {
     // MARK: - Initialization
 
     public init() {
-        // Default: master sync ON, all features ON
         let defaults = UserDefaults.standard
 
-        // Register defaults (all true on first launch)
         var defaultValues: [String: Any] = [Keys.masterSync: true]
         for feature in SyncFeature.allCases {
             defaultValues[Keys.feature(feature)] = true
@@ -190,11 +187,9 @@ public final class SyncSettingsManager {
 
     // MARK: - Feature Toggle API
 
-    /// Whether a specific feature's sync is enabled
     public func isFeatureEnabled(_ feature: SyncFeature) -> Bool {
         guard isMasterSyncEnabled else { return false }
 
-        // Check dependencies — if any dependency is disabled, this feature is disabled
         for dep in feature.dependencies {
             if !UserDefaults.standard.bool(forKey: Keys.feature(dep)) {
                 return false
@@ -204,7 +199,6 @@ public final class SyncSettingsManager {
         return UserDefaults.standard.bool(forKey: Keys.feature(feature))
     }
 
-    /// Set a feature's sync toggle
     public func setFeatureEnabled(_ feature: SyncFeature, enabled: Bool) {
         let key = Keys.feature(feature)
         let oldValue = UserDefaults.standard.bool(forKey: key)
@@ -221,7 +215,6 @@ public final class SyncSettingsManager {
             }
         }
 
-        // If re-enabling, trigger pull from iCloud for that feature
         if enabled {
             onFeatureReEnabled?(feature)
         }
@@ -237,7 +230,6 @@ public final class SyncSettingsManager {
     public func isFeatureToggleable(_ feature: SyncFeature) -> Bool {
         guard isMasterSyncEnabled else { return false }
 
-        // Check all dependencies are enabled
         for dep in feature.dependencies {
             if !UserDefaults.standard.bool(forKey: Keys.feature(dep)) {
                 return false
@@ -248,7 +240,6 @@ public final class SyncSettingsManager {
 
     // MARK: - First Connect Tracking
 
-    /// Mark that first iCloud connect has been completed
     public func markFirstConnectComplete() {
         guard !hasCompletedFirstConnect else { return }
         hasCompletedFirstConnect = true
@@ -304,7 +295,6 @@ public final class SyncSettingsManager {
         featureActivities = updatedActivities
     }
 
-    /// Updates the last known CloudKit profile sync outcome.
     public func setProfileStatus(
         phase: ProfileSyncPhase,
         direction: SyncDirection?,

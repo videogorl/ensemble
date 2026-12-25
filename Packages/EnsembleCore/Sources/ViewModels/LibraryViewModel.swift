@@ -79,7 +79,6 @@ public final class LibraryViewModel {
     public private(set) var hasEnabledLibraries = false
     public private(set) var isRestoringCloudSources = false
     
-    // Sort preferences
     public var trackSortOption: TrackSortOption = .title {
         didSet { tracksFilterOptions.sortBy = trackSortOption.rawValue }
     }
@@ -96,7 +95,6 @@ public final class LibraryViewModel {
         didSet { genreDetailAlbumFilterOptions.sortBy = genreDetailAlbumSortOption.rawValue }
     }
 
-    // Filter options
     public var tracksFilterOptions: FilterOptions {
         didSet {
             FilterPersistence.save(tracksFilterOptions, for: "Songs")
@@ -270,7 +268,6 @@ public final class LibraryViewModel {
         self.appReadinessCoordinator = appReadinessCoordinator
         self.isRestoringCloudSources = accountManager.isAwaitingCloudSources
 
-        // Load saved filter options
         let savedTracks = FilterPersistence.load(for: "Songs")
         let savedArtists = FilterPersistence.load(for: "Artists")
         let savedAlbums = FilterPersistence.load(for: "Albums")
@@ -283,7 +280,6 @@ public final class LibraryViewModel {
         self.genresFilterOptions = savedGenres
         self.genreDetailAlbumFilterOptions = savedGenreDetailAlbums
         
-        // Load sort options from filters
         if let saved = TrackSortOption(rawValue: savedTracks.sortBy) { self.trackSortOption = saved }
         if let saved = ArtistSortOption(rawValue: savedArtists.sortBy) { self.artistSortOption = saved }
         if let saved = AlbumSortOption(rawValue: savedAlbums.sortBy) { self.albumSortOption = saved }
@@ -301,12 +297,10 @@ public final class LibraryViewModel {
     public func start() {
         guard !isStarted else { return }
         isStarted = true
-        // Observe sync state
         subscriptions.append(syncCoordinator.snapshots().map(\.isSyncing).removeDuplicates().dropFirst().observe(self) { model, syncing in
             model.isSyncing = syncing
         })
 
-        // Observe provider-neutral source state.
         subscriptions.append(accountManager.sourceConfigurations().dropFirst().observe(self) { model, configuration in
             model.hasAnySources = configuration.hasAnySources
             model.hasEnabledLibraries = !configuration.enabledSources.isEmpty
@@ -340,7 +334,6 @@ public final class LibraryViewModel {
                     await model.loadLibrary()
                 })
 
-        // Recompute merge-aware collections when merging preferences change.
         subscriptions.append(settingsManager.snapshots().map(\.mergingPreferences).removeDuplicates().dropFirst().observe(self) { model, _ in
             model.scheduleTracks()
             model.scheduleTrackMutationIndex()
@@ -533,7 +526,6 @@ public final class LibraryViewModel {
         }
     }
 
-    /// Artist genres, derived from album genres.
     private func scheduleArtistGenres() {
         let albums = albums
         scheduleComputation(&artistGenresTask) {
@@ -879,7 +871,6 @@ public final class LibraryViewModel {
 
         return try await context.perform {
             let sourcePredicate = NSPredicate(format: "sourceCompositeKey IN %@", Array(sourceCompositeKeys))
-            // Fetch artists with prefetched albums
             let artistRequest = CDArtist.fetchRequest()
             artistRequest.predicate = sourcePredicate
             artistRequest.sortDescriptors = [
@@ -890,7 +881,6 @@ public final class LibraryViewModel {
             let cdArtists = try context.fetch(artistRequest)
             let artists = cdArtists.map { Artist(from: $0) }
 
-            // Fetch albums with prefetched artist
             let albumRequest = CDAlbum.fetchRequest()
             albumRequest.predicate = sourcePredicate
             albumRequest.sortDescriptors = [
@@ -901,7 +891,6 @@ public final class LibraryViewModel {
             albumRequest.fetchBatchSize = 100
             let cdAlbums = try context.fetch(albumRequest)
 
-            // Fetch tracks with prefetched album and artist
             let trackRequest = CDTrack.fetchRequest()
             trackRequest.predicate = sourcePredicate
             trackRequest.relationshipKeyPathsForPrefetching = ["album", "album.artist", "download"]
@@ -923,7 +912,6 @@ public final class LibraryViewModel {
                 )
             }
 
-            // Fetch genres
             let genreRequest = CDGenre.fetchRequest()
             genreRequest.predicate = sourcePredicate
             genreRequest.sortDescriptors = [NSSortDescriptor(key: "title", ascending: true)]
@@ -950,14 +938,12 @@ public final class LibraryViewModel {
     public func refreshFromServer() async {
         EnsembleLogger.debug("🔄 LibraryViewModel.refreshFromServer() called")
 
-        // Check if offline
         if syncCoordinator.isOffline {
             EnsembleLogger.debug("📴 Offline - loading from cache only")
             await loadLibrary()
             return
         }
 
-        // Check if sync is already in progress
         if syncCoordinator.isSyncing {
             EnsembleLogger.debug("⏳ Sync already in progress - waiting for it to complete")
             toastCenter.show(
@@ -984,7 +970,6 @@ public final class LibraryViewModel {
         }.value
         EnsembleLogger.debug("✅ Incremental sync complete")
 
-        // Reload from updated cache
         await loadLibrary()
     }
     

@@ -15,7 +15,6 @@ public enum MutationOutcome: Sendable {
 
 // MARK: - Mutation Error
 
-/// Errors specific to the mutation coordination layer
 public enum MutationError: LocalizedError {
     case unavailableOffline(String)
 
@@ -75,7 +74,6 @@ public struct PlaylistMutationPayload: Codable, Sendable {
     }
 }
 
-/// Payload for a playlist rename mutation
 public struct PlaylistRenameMutationPayload: Codable, Sendable {
     public let playlistRatingKey: String
     public let playlistSourceCompositeKey: String
@@ -88,7 +86,6 @@ public struct PlaylistRenameMutationPayload: Codable, Sendable {
     }
 }
 
-/// Payload for a playlist delete mutation
 public struct PlaylistDeleteMutationPayload: Codable, Sendable {
     public let playlistRatingKey: String
     public let playlistSourceCompositeKey: String
@@ -787,7 +784,6 @@ public final class MutationCoordinator {
         }
     }
 
-    /// Refresh the published pending count from the repository
     public func refreshCount() async {
         pendingCount = (try? await repository.countPendingMutations()) ?? 0
     }
@@ -817,7 +813,6 @@ public final class MutationCoordinator {
         try await syncCoordinator.performPlaylistEdit(editing: target, edit)
     }
 
-    /// Generic enqueue method for any Codable payload
     @discardableResult
     private func enqueueMutation<T: Codable>(
         type: CDPendingMutation.MutationType,
@@ -897,7 +892,6 @@ public final class MutationCoordinator {
             let pending = try await repository.fetchPendingMutationRecords()
             for mutation in pending {
                 guard playlistTypes.contains(mutation.mutationType) else { continue }
-                // Check if this mutation targets the playlist being deleted
                 if matchesPlaylist(
                     mutation: mutation,
                     playlistRatingKey: playlistRatingKey,
@@ -912,7 +906,6 @@ public final class MutationCoordinator {
         }
     }
 
-    /// Check if a queued mutation targets a specific playlist by decoding its payload
     private func matchesPlaylist(
         mutation: PendingMutationRecord,
         playlistRatingKey: String,
@@ -1014,7 +1007,6 @@ public final class MutationCoordinator {
 
     // MARK: - Replay
 
-    /// Attempt to replay a single persisted mutation against the server
     private func replayMutation(_ mutation: PendingMutationRecord) async -> ReplayResult {
         switch mutation.mutationType {
         case .trackRating:

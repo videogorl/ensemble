@@ -190,7 +190,6 @@ public final class SearchViewModel {
         self.appleMusicCatalogSearch = appleMusicCatalogSearch
         self.mergingPreferences = settingsManager.mergingPreferences
         
-        // Load recent searches
         self.recentSearches = UserDefaults.standard.stringArray(forKey: recentSearchesKey) ?? []
     }
 
@@ -549,9 +548,6 @@ public final class SearchViewModel {
         
         var current = recentSearches
         
-        // Combine similar searches: if existing search is a prefix or contains the new search, 
-        // or if new search is a prefix of an existing one, consolidate.
-        // User specifically asked: "if I search for tricia, and then tricia brock, just save tricia"
         if let existingIndex = current.firstIndex(where: { existing in
             let e = existing.lowercased()
             let q = trimmed.lowercased()
@@ -570,7 +566,6 @@ public final class SearchViewModel {
                 current.insert(item, at: 0)
             }
         } else {
-            // Brand new search
             current.insert(trimmed, at: 0)
         }
         
@@ -585,7 +580,6 @@ public final class SearchViewModel {
         
         recentSearches = unique
         
-        // Persist
         UserDefaults.standard.set(recentSearches, forKey: recentSearchesKey)
     }
     
@@ -808,7 +802,6 @@ public final class SearchViewModel {
     
     /// Load explore content only if data is empty (avoids reloading on each navigation)
     public func loadExploreContentIfNeeded() async {
-        // Don't reload if we already have data
         guard recentlyPlayedAlbums.isEmpty &&
               recentlyPlayedArtists.isEmpty &&
               recentlyAddedAlbums.isEmpty &&
@@ -824,18 +817,15 @@ public final class SearchViewModel {
     public func loadExploreContent() async {
         hasLoadedExploreContent = true
 
-        // Check if we should debounce
         if let lastLoad = lastExploreLoadTime,
            Date().timeIntervalSince(lastLoad) < exploreDebounceInterval {
             return
         }
         
-        // Cancel any existing load task
         exploreTask?.cancel()
         exploreGeneration &+= 1
         let generation = exploreGeneration
         
-        // Record load time for debouncing
         lastExploreLoadTime = Date()
 
         exploreTask = Task { [weak self, generation] in

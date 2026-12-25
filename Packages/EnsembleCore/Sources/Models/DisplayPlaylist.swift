@@ -12,7 +12,6 @@ public struct DisplayPlaylist: Identifiable, Equatable {
     public let isSmart: Bool
     public let playlists: [Playlist]
 
-    /// Whether this entry represents multiple playlists merged together
     public var isMerged: Bool { playlists.count > 1 }
 
     public var editablePlaylists: [Playlist] { playlists.filter(\.supportsPlaylistEditing) }
@@ -41,24 +40,18 @@ public struct DisplayPlaylist: Identifiable, Equatable {
 
     // MARK: - Aggregated Properties
 
-    /// Sum of all constituent playlists' track counts
     public var trackCount: Int { playlists.reduce(0) { $0 + $1.trackCount } }
 
-    /// Sum of all constituent playlists' durations
     public var duration: TimeInterval { playlists.reduce(0) { $0 + $1.duration } }
 
-    /// Most recent dateAdded across all constituent playlists
     public var dateAdded: Date? { playlists.compactMap(\.dateAdded).max() }
 
-    /// Most recent dateModified across all constituent playlists
     public var dateModified: Date? { playlists.compactMap(\.dateModified).max() }
 
-    /// Most recent lastPlayed across all constituent playlists
     public var lastPlayed: Date? { playlists.compactMap(\.lastPlayed).max() }
 
     public var compositePath: String? { artworkPlaylist.compositePath }
 
-    /// Source composite key from the primary playlist
     public var sourceCompositeKey: String? { primaryPlaylist.sourceCompositeKey }
 
     /// All constituent playlist source keys (for server name resolution)
@@ -66,7 +59,6 @@ public struct DisplayPlaylist: Identifiable, Equatable {
 
     // MARK: - Formatted Display
 
-    /// Formatted total duration string
     public var formattedDuration: String {
         MediaFormatters.collectionDuration(duration)
     }
@@ -82,7 +74,6 @@ public struct DisplayPlaylist: Identifiable, Equatable {
 
     // MARK: - Factory Methods
 
-    /// Wraps a single playlist as a non-merged DisplayPlaylist
     public static func single(_ playlist: Playlist) -> DisplayPlaylist {
         DisplayPlaylist(
             id: playlist.cloudPlaylistID != nil
@@ -93,7 +84,6 @@ public struct DisplayPlaylist: Identifiable, Equatable {
         )
     }
 
-    /// Creates a merged DisplayPlaylist from multiple same-named playlists
     public static func merged(title: String, isSmart: Bool, playlists: [Playlist]) -> DisplayPlaylist {
         DisplayPlaylist(
             id: "merged:\(title):\(isSmart)",

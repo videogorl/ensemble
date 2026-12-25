@@ -561,7 +561,6 @@ public final class SyncCoordinator {
         self.lastPlaylistTarget = Self.loadLastPlaylistTarget()
 
         applyNetworkState(networkMonitor.networkState)
-        // Observe network state changes
         setupNetworkMonitoring()
         enabledServerRevisions = serverRevisionsForHealthChecks()
         setupSourceConfigurationMonitoring()
@@ -610,7 +609,6 @@ public final class SyncCoordinator {
 
                     syncProviders[sourceId.compositeKey] = provider
 
-                    // Initialize status with last sync timestamp if available
                     if sourceStatuses[sourceId] == nil {
                         Task {
                             let syncStatus: MusicSourceStatus.SyncStatus
@@ -841,7 +839,6 @@ public final class SyncCoordinator {
         return date
     }
 
-    /// Sync all enabled sources
     public func syncAll() async {
         let registrations = configuredSourceProviderRegistrations
         await syncAll(registrations: registrations)
@@ -1996,7 +1993,6 @@ public final class SyncCoordinator {
         try await provider.scrobble(ratingKey: track.id)
     }
 
-    /// Get tracks for an album from the music source
     public func getAlbumTracks(albumId: String, sourceKey: String) async throws -> [Track] {
         let detailProvider = try providerResolver.requireCapability(
             sourceKey: sourceKey,
@@ -2071,7 +2067,6 @@ public final class SyncCoordinator {
         return (artistName, requests)
     }
 
-    /// Get albums for an artist from the music source
     public func getArtistAlbums(artistId: String, sourceKey: String) async throws -> [Album] {
         let detailProvider = try providerResolver.requireCapability(
             sourceKey: sourceKey,
@@ -2081,7 +2076,6 @@ public final class SyncCoordinator {
         return try await detailProvider.getArtistAlbums(artistKey: artistId)
     }
 
-    /// Get all tracks for an artist from the music source
     public func getArtistTracks(artistId: String, sourceKey: String) async throws -> [Track] {
         let detailProvider = try providerResolver.requireCapability(
             sourceKey: sourceKey,
@@ -2188,7 +2182,6 @@ public final class SyncCoordinator {
                 return true
             }
 
-            // Remove from status tracking
             sourceStatuses.removeValue(forKey: sourceId)
 
             emit(.sourceCleanedUp(sourceKey: sourceId.compositeKey))
@@ -2313,7 +2306,6 @@ public final class SyncCoordinator {
                 return
             }
 
-            // Delete cached playlist artwork files
             if !playlistKeys.isEmpty {
                 artworkDownloadManager.deleteArtwork(
                     forRatingKeys: playlistKeys,
@@ -2772,7 +2764,6 @@ public final class SyncCoordinator {
     
     // MARK: - Network Monitoring
     
-    /// Set up observation of network state changes
     private func setupNetworkMonitoring() {
         subscriptions.append(networkMonitor.snapshots().dropFirst().observe(self) { coordinator, snapshot in
             Task { await coordinator.handleObservedNetworkState(snapshot.state) }
@@ -3064,7 +3055,6 @@ public final class SyncCoordinator {
         await readiness.value
     }
 
-    /// Update source statuses with current connection states from health checker
     private func updateSourceConnectionStates() {
         for account in accountManager.plexAccounts {
             for server in account.servers {
@@ -3076,13 +3066,11 @@ public final class SyncCoordinator {
                         libraryId: library.key
                     )
                     
-                    // Get connection state from health checker
                     let connectionState = serverHealthChecker.getServerState(
                         accountId: account.id,
                         serverId: server.id
                     )
                     
-                    // Update status preserving sync state
                     if let currentStatus = sourceStatuses[sourceId] {
                         sourceStatuses[sourceId] = MusicSourceStatus(
                             syncStatus: currentStatus.syncStatus,

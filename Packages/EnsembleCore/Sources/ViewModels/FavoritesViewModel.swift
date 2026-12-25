@@ -108,8 +108,6 @@ public final class FavoritesViewModel: MediaDetailViewModelProtocol {
         }
     }
 
-    /// Reactive pipeline: recompute filteredTracks whenever inputs change.
-    /// Runs filter+sort on a background queue with debouncing.
     /// Recomputes the filtered, sorted, merged tracks off the main actor,
     /// coalescing changes that arrive within 100 ms.
     private func scheduleFilteredTracks() {

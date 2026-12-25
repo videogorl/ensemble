@@ -155,7 +155,6 @@ public final class PersistentLogService {
         }
         currentSessionURL = fileURL
 
-        // Build session header
         let header = buildSessionHeader(startDate: now, launch: launch)
 
         writer.open(fileURL: fileURL, header: header)
@@ -227,12 +226,10 @@ public final class PersistentLogService {
         }
     }
 
-    /// Delete a specific session file.
     public func deleteSession(_ session: LogSession) {
         deleteSessions(at: [session.fileURL])
     }
 
-    /// Delete all session files.
     public func deleteAllSessions() {
         var urls = Set(sessions.map(\.fileURL))
         if let currentSessionURL { urls.insert(currentSessionURL) }
@@ -261,13 +258,10 @@ public final class PersistentLogService {
     public func installHandlers() {
         let handler = writer.makeHandler()
 
-        // EnsembleCore's own logger
         EnsembleLogger.fileLogHandler = handler
 
-        // EnsembleAPI logger (imported at top of file)
         EnsembleAPI.EnsembleLogger.fileLogHandler = handler
 
-        // EnsemblePersistence logger (imported at top of file)
         EnsemblePersistence.EnsembleLogger.fileLogHandler = handler
 
         EnsembleCloudLogger.fileLogHandler = handler
@@ -377,7 +371,6 @@ private final class LogFileWriter: @unchecked Sendable {
     /// Open a new log file and write the session header.
     func open(fileURL: URL, header: String) {
         queue.sync {
-            // Close any existing handle first
             fileHandle?.synchronizeFile()
             fileHandle?.closeFile()
 

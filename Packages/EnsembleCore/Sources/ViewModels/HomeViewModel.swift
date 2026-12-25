@@ -282,7 +282,6 @@ public final class HomeViewModel {
         await waitForStartupHealthChecksIfNeeded()
         guard !Task.isCancelled else { return }
 
-        // Check if we should debounce
         if let lastLoad = lastLoadTime,
            Date().timeIntervalSince(lastLoad) < debounceInterval {
             return
@@ -294,7 +293,6 @@ public final class HomeViewModel {
         let generation = contentGeneration
         loadTask?.cancel()
         
-        // Record load time for debouncing
         lastLoadTime = Date()
 
         if let loadHubsRunnerForTesting {

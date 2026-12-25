@@ -360,10 +360,8 @@ public final class DownloadsViewModel {
                     let durationSeconds = Double(totalDurationMs) / 1000.0
                     let estimatedTotalBytes = Self.estimateBytes(durationSeconds: durationSeconds, quality: downloadQuality, actualBytes: downloadedBytes)
 
-                    // Determine status from library-level target snapshot
                     let targetSnapshot = libraryTargetsBySource[sourceCompositeKey]
 
-                    // Compute progress
                     let progress: Float
                     if totalTrackCount > 0 {
                         progress = Float(completedDownloads.count) / Float(totalTrackCount)

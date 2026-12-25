@@ -19,23 +19,18 @@ public final class UserProfileStore {
 
     // MARK: - File Paths
 
-    /// Base directory for profile data
     private let profileDirectory: URL
 
-    /// Path to the JSON profile metadata file
     private var profileJSONURL: URL {
         profileDirectory.appendingPathComponent("profile.json")
     }
 
-    /// Path to the avatar image file
     private var avatarImageURL: URL {
         profileDirectory.appendingPathComponent("avatar.jpg")
     }
 
-    /// Maximum avatar dimension (width and height)
     private static let avatarMaxSize: CGFloat = 400
 
-    /// JPEG compression quality for avatar
     private static let avatarCompressionQuality: CGFloat = 0.8
 
     // MARK: - Callbacks
@@ -52,17 +47,14 @@ public final class UserProfileStore {
     init(profileDirectory: URL) {
         self.profileDirectory = profileDirectory
 
-        // Load existing profile or create empty one
         profile = UserProfile()
 
-        // Ensure directory exists and load profile
         createDirectoryIfNeeded()
         loadProfile()
     }
 
     // MARK: - Public API
 
-    /// Update the user's display name
     public func updateName(_ name: String?) {
         let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalName = (trimmed?.isEmpty == true) ? nil : trimmed
@@ -90,7 +82,6 @@ public final class UserProfileStore {
         }
     }
 
-    /// Remove the profile image
     public func clearProfileImage() {
         guard profile.profileImagePath != nil else { return }
 
@@ -129,7 +120,6 @@ public final class UserProfileStore {
         profile.displayName = remoteProfile.displayName
         profile.lastModified = remoteProfile.lastModified
 
-        // Update image if provided
         if let imageData = imageData {
             if let processed = Self.processImageData(imageData) {
                 try? processed.write(to: avatarImageURL)

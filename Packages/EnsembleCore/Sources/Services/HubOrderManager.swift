@@ -15,7 +15,6 @@ public final class HubOrderManager {
         self.userDefaults = userDefaults
     }
     
-    /// Generate a unique key for storing order per source
     private func orderKey(for sourceKey: String) -> String {
         "hub_order_\(sourceKey)"
     }
@@ -24,21 +23,18 @@ public final class HubOrderManager {
         "hub_default_order_\(sourceKey)"
     }
 
-    /// Save the current hub order for a specific source
     public func saveOrder(_ hubIds: [String], for sourceKey: String) {
         let key = orderKey(for: sourceKey)
         EnsembleLogger.debug("[HubOrder] Save order key=\(key) count=\(hubIds.count)")
         store(hubIds, forKey: key)
     }
 
-    /// Save the default (server) order for a specific source
     public func saveDefaultOrder(_ hubIds: [String], for sourceKey: String) {
         let key = defaultOrderKey(for: sourceKey)
         EnsembleLogger.debug("[HubOrder] Save default order key=\(key) count=\(hubIds.count)")
         store(hubIds, forKey: key)
     }
     
-    /// Load the saved order for a specific source
     public func loadOrder(for sourceKey: String) -> [String]? {
         load(orderKey(for: sourceKey))
     }
@@ -63,7 +59,6 @@ public final class HubOrderManager {
     /// - Returns: Hubs reordered according to saved order, with any new hubs appended at the end
     public func applyOrder(to hubs: [Hub], for sourceKey: String) -> [Hub] {
         guard let savedOrder = loadOrder(for: sourceKey) else {
-            // No saved order, return hubs as-is
             return hubs
         }
 
@@ -77,7 +72,6 @@ public final class HubOrderManager {
         var reorderedHubs: [Hub] = []
         var processedIds = Set<String>()
         
-        // Add hubs in the saved order (which may no longer exist)
         for savedId in savedOrder {
             if let hub = hubMap[savedId] {
                 reorderedHubs.append(hub)
@@ -85,7 +79,6 @@ public final class HubOrderManager {
             }
         }
         
-        // Append any new hubs that weren't in the saved order
         for hub in hubs {
             if !processedIds.contains(hub.id) {
                 reorderedHubs.append(hub)
@@ -162,7 +155,6 @@ public final class HubOrderManager {
         saveOrder(remapped, for: sourceKey)
     }
 
-    /// Reset the saved order for a specific source
     public func resetOrder(for sourceKey: String) {
         let key = orderKey(for: sourceKey)
         EnsembleLogger.debug("[HubOrder] Reset order key=\(key)")

@@ -107,7 +107,6 @@ public final class NavigationCoordinator {
         case appleMusicReplay(AppleMusicReplay)
     }
     
-    /// The currently selected tab
     public var selectedTab: TabItem = .home {
         didSet {
             guard oldValue != selectedTab else { return }
@@ -124,7 +123,6 @@ public final class NavigationCoordinator {
     /// Whether hidden tab destinations should route through the More tab path.
     public var routesHiddenTabsThroughMore = false
 
-    // Per-tab navigation paths (strictly typed as [Destination] for iOS 15+ compatibility)
     public var homePath: [Destination] = []
     public var songsPath: [Destination] = []
     public var artistsPath: [Destination] = []
@@ -281,9 +279,7 @@ public final class NavigationCoordinator {
     
     // MARK: - Navigation Methods
     
-    /// Push a destination onto a specific tab's stack
     public func push(_ destination: Destination, in tab: TabItem) {
-        // No-op if already viewing same item as last in stack
         guard path(for: tab).last != destination else { return }
 
         let previousDepth = path(for: tab).count
@@ -368,7 +364,6 @@ public final class NavigationCoordinator {
         }
     }
 
-    /// Pop to root for a specific tab
     public func popToRoot(tab: TabItem) {
         let previousDepth = path(for: tab).count
         guard previousDepth > 0 else { return }

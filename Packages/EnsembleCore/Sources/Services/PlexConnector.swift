@@ -2,7 +2,6 @@ import EnsembleAPI
 import EnsemblePersistence
 import Foundation
 
-/// Syncs a single Plex server+library to CoreData
 public final class PlexConnector:
     MusicSourceConnector,
     MusicSourceChangeFetching,
@@ -26,8 +25,7 @@ public final class PlexConnector:
     private let enabledSectionKeys: [String]
     /// Whether the signed-in account owns the server. An owner's token sees every account's plays.
     private let isServerOwner: Bool
-    /// Library section key used for API calls. Internal for WebSocket-triggered sync matching.
-    let sectionKey: String
+    private let sectionKey: String
 
     public init(
         sourceIdentifier: MusicSourceIdentifier,

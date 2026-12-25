@@ -64,7 +64,6 @@ struct AppleMusicLibraryFetcher: Sendable {
         // The source row's names are written with every batch, so every batch carries them.
         batch.sourceDisplayName = "Apple Music"
         batch.sourceAccountName = "This Device"
-        // A pass that last read everything less than a day ago (inventory proved or not) reads nothing.
         if plan.since != nil, !(plan.inventoryDue && plan.fullMetadataDue) { return AppleMusicLibraryFetch(batch: batch) }
 
         guard await source.isAuthorized() else { throw AppleMusicLibraryError.notAuthorized }

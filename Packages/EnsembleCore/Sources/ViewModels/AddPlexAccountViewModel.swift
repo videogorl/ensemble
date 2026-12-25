@@ -243,14 +243,12 @@ public final class AddPlexAccountViewModel {
         }
         error = nil
         
-        // Refresh sync providers to include the new account
         if let refreshProvidersHandlerForTesting {
             refreshProvidersHandlerForTesting()
         } else {
             syncCoordinator.refreshProviders()
         }
         
-        // Trigger initial sync in the background
         Task {
             if let syncAllHandlerForTesting {
                 await syncAllHandlerForTesting()

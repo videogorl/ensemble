@@ -469,7 +469,6 @@ public protocol MusicSourceConnector: Sendable {
     /// Fetch normalized Feed sections plus any individual section failures.
     func getHomeHubResult(limit: Int) async throws -> MusicSourceHubFetchResult
 
-    /// Get an artwork URL
     func getArtworkURL(path: String?, size: Int) async throws -> URL?
 }
 

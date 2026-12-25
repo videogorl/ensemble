@@ -92,7 +92,6 @@ public final class PendingMutationsViewModel {
         }
     }
 
-    /// Delete a single mutation
     public func deleteMutation(id: String) async {
         do {
             try await repository.deleteMutation(id: id)
@@ -103,7 +102,6 @@ public final class PendingMutationsViewModel {
         }
     }
 
-    /// Clear all failed mutations
     public func clearAllFailed() async {
         let failedIDs = rows.filter { $0.status == .failed }.map(\.id)
         for id in failedIDs {

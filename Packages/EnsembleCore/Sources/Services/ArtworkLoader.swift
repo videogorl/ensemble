@@ -253,7 +253,6 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
 
     private let stalePersistentArtworkTracker = StalePersistentArtworkTracker()
 
-    // Using an actor for thread-safe cache access in Swift 6
     private actor URLCacheActor {
         private struct Entry {
             let url: URL
@@ -739,9 +738,6 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
         return result
     }
 
-    /// Async version for modern Swift concurrency
-    /// Checks local cache first if ratingKey is provided, otherwise fetches from network
-    /// Supports fallback artwork (e.g., album artwork for tracks without specific artwork)
     func artworkURLAsync(
         for path: String?, 
         sourceKey: String? = nil, 

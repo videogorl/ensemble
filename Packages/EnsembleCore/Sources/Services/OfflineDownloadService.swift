@@ -841,7 +841,6 @@ public final class OfflineDownloadService {
                 sourceCompositeKey: sourceCompositeKey,
                 displayName: album.title
             )
-            // Cache album artwork for offline use
             await cacheArtworkForTarget(
                 ratingKey: album.id,
                 thumbPath: album.thumbPath,
@@ -865,7 +864,6 @@ public final class OfflineDownloadService {
                 sourceCompositeKey: sourceCompositeKey,
                 displayName: artist.name
             )
-            // Cache artist artwork for offline use
             await cacheArtworkForTarget(
                 ratingKey: artist.id,
                 thumbPath: artist.thumbPath,
@@ -895,7 +893,6 @@ public final class OfflineDownloadService {
                 displayName: playlist.title,
                 cloudAccount: cloudAccount
             )
-            // Cache playlist composite artwork for offline use
             await cacheArtworkForTarget(
                 ratingKey: playlist.id,
                 thumbPath: playlist.compositePath,
@@ -922,14 +919,11 @@ public final class OfflineDownloadService {
         refreshQueueStatusReason()
 
         do {
-            // Delete all targets and memberships from CoreData
             try await targetRepository.deleteAllTargets()
 
-            // Delete all download records and files from disk
             try await downloadManager.deleteAllDownloads()
             await backgroundDownloads.retain(identities: [])
 
-            // Clear local state
             removalInProgress.removeAll()
             targets.removeAll()
 
@@ -1888,7 +1882,6 @@ public final class OfflineDownloadService {
         ) else { return }
         defer { syncCoordinator.finishSourcePersistenceWork(persistenceWork) }
 
-        // Skip if already cached
         if let cachedPath = try? await artworkDownloadManager.getLocalArtworkPath(
             ratingKey: ratingKey,
             type: type,
