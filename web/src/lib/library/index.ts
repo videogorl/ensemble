@@ -1,4 +1,5 @@
 import type { LibraryState, PlexSignIn } from '../contract'
+import { serverPath } from './plex'
 import type { BrowserLibrary, LibraryPreferences } from './preferences'
 import type { Bootstrap, LibraryWorker, Session, WorkerEvent } from './worker'
 
@@ -186,7 +187,7 @@ export function createLibrary(): BrowserLibrary {
       try {
         const [server, path] = JSON.parse(ref) as [string, string]
         const template = art.get(server)
-        if (!template || !/^\/(?!\/)[^\\\u0000-\u0020]*$/.test(path)) return
+        if (!template || !serverPath(path)) return
         const size = [64, 128, 256, 384, 512, 768, 1024, 1536, 2048].find(size => size >= pixels) ?? 2048
         const url = new URL(template)
         url.searchParams.set('url', path)
