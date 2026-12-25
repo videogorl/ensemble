@@ -1,0 +1,49 @@
+import type { AccentColor, Cloud, CloudState } from '../contract'
+import type { SampleLibrary } from './library'
+import type { Scenario } from './scenario'
+import { Store, wait } from './store'
+
+const accentKey = 'ensemble.sample.accent'
+
+export class SampleCloud extends Store<CloudState> implements Cloud {
+  #library: SampleLibrary
+
+  constructor(library: SampleLibrary, scenario: Scenario) {
+    super({
+      phase: scenario === 'signedOut' ? 'signedOut' : 'signedIn',
+      accent: (localStorage.getItem(accentKey) as AccentColor | null) ?? 'blue',
+    })
+    this.#library = library
+  }
+
+  async signIn() {
+    this.set({ ...this.state, phase: 'opening' })
+    await wait(900)
+    this.set({ ...this.state, phase: 'signedIn' })
+  }
+
+  async signOut() {
+    this.set({ ...this.state, phase: 'signedOut' })
+  }
+
+  async setAccent(accent: AccentColor) {
+    localStorage.setItem(accentKey, accent)
+    this.set({ ...this.state, accent })
+  }
+
+  async openShareLink(url: string) {
+    await wait(700)
+    if (!url.includes('icloud.com')) throw new Error('Not a share link')
+    return { playlistID: 'playlist-1' }
+  }
+
+  async addToSharedPlaylist(playlistID: string, trackIDs: string[]) {
+    await wait(150)
+    this.#library.editPlaylist(playlistID, { add: trackIDs })
+  }
+
+  async removeFromSharedPlaylist(playlistID: string, entryIDs: string[]) {
+    await wait(150)
+    this.#library.editPlaylist(playlistID, { remove: entryIDs })
+  }
+}
