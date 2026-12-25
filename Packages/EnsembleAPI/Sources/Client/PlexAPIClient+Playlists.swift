@@ -63,7 +63,10 @@ extension PlexAPIClient {
     }
 
     /// Create a new audio playlist
-    public func createPlaylist(title: String, trackRatingKeys: [String], serverIdentifier: String) async throws {
+    @discardableResult
+    public func createPlaylist(title: String, trackRatingKeys: [String], serverIdentifier: String) async throws
+        -> PlexPlaylist?
+    {
         guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw PlexAPIError.invalidURL
         }
@@ -78,7 +81,15 @@ extension PlexAPIClient {
         }
 
         // PMS may have created the playlist even if its acknowledgment was lost.
-        _ = try await serverRequestPOST(path: "/playlists", query: query, retryAfterFailover: false)
+        let data = try await serverRequestPOST(path: "/playlists", query: query, retryAfterFailover: false)
+        guard
+            let items = try? JSONDecoder().decode(PlexMediaContainer<PlexPlaylist>.self, from: data).mediaContainer
+                .items,
+            items.count == 1,
+            let playlist = items.first,
+            !playlist.ratingKey.isEmpty
+        else { return nil }
+        return playlist
     }
 
     /// Rename an existing playlist

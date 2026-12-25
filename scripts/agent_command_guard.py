@@ -19,7 +19,19 @@ WRAPPERS = {"time", "exec", "command", "nohup", "env", "caffeinate"}
 
 def commands(text):
     """Yield the argument list of each simple command in a shell string."""
-    for part in re.split(r"&&|\|\||[;|&\n()`]|\$\(", text):
+    separators = r"&&|\|\||[;|&\n()`]|\$\("
+    tokens = re.compile(r"""'[^']*'|"(?:\\.|[^"\\])*"|\\.|""" + separators)
+    parts = []
+    start = 0
+    for match in tokens.finditer(text):
+        token = match.group()
+        if re.fullmatch(separators, token):
+            parts.append(text[start:match.start()])
+            start = match.end()
+        elif token.startswith('"') and re.search(r"\$\(|`", token):
+            yield from commands(token[1:-1])
+    parts.append(text[start:])
+    for part in parts:
         try:
             words = shlex.split(part, comments=True)
         except ValueError:

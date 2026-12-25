@@ -3,6 +3,31 @@ import XCTest
 
 final class PlexResourcesSpecTests: XCTestCase {
 
+    func testDuplicateConnectionAddressesKeepTheHighestRankedConnection() {
+        let address = "http://192.168.1.2:32400"
+        let device = PlexDevice(
+            name: "Server",
+            product: "Plex Media Server",
+            productVersion: nil,
+            platform: nil,
+            platformVersion: nil,
+            device: nil,
+            clientIdentifier: "server-id",
+            provides: "server",
+            owned: true,
+            accessToken: nil,
+            connections: [
+                PlexConnection(uri: address, local: false, relay: false, address: nil, port: nil, protocol: "http"),
+                PlexConnection(uri: address, local: true, relay: false, address: nil, port: nil, protocol: "http"),
+                PlexConnection(uri: address, local: true, relay: false, address: nil, port: nil, protocol: "http"),
+            ]
+        )
+
+        let connections = device.orderedConnections(selectionPolicy: .plexSpecBalanced, allowInsecure: .sameNetwork)
+        XCTAssertEqual(connections.map(\.uri), [address])
+        XCTAssertEqual(connections.first?.local, true)
+    }
+
     func testResourcesRequestIncludesIPv6RelayAndHTTPSFlags() async throws {
         let client = PlexAPIClient(
             connection: PlexServerConnection(

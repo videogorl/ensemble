@@ -417,12 +417,14 @@ public struct SiriPlaybackIntentFields: Sendable, Equatable {
     }
 
     public var queryText: String? {
-        Self.firstNonEmpty(
+        let kind = searchKind.mediaKind ?? mediaContainerKind.mediaKind ?? mediaItemKind.mediaKind
+        let albumFirst = kind == nil || kind == .album
+        return Self.firstNonEmpty(
             mediaItemTitle,
             mediaContainerTitle,
             searchMediaName,
-            searchArtistName,
-            searchAlbumName,
+            albumFirst ? searchAlbumName : searchArtistName,
+            albumFirst ? searchArtistName : searchAlbumName,
             searchGenreName,
             searchMoodName,
             searchMediaIdentifier
@@ -441,11 +443,11 @@ public struct SiriPlaybackIntentFields: Sendable, Equatable {
         }
 
         let hasMediaName = Self.firstNonEmpty(searchMediaName) != nil
-        if artistHint != nil, !hasMediaName {
-            return .artist
-        }
         if Self.firstNonEmpty(searchAlbumName) != nil, !hasMediaName {
             return .album
+        }
+        if artistHint != nil, !hasMediaName {
+            return .artist
         }
 
         if let query = Self.firstNonEmpty(fallbackQuery, queryText),

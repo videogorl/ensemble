@@ -194,9 +194,10 @@ extension LibraryRepository {
                     }
 
                     let oldName = artist.name
+                    let now = Date()
                     artist.name = trimmed
-                    artist.dateModified = Date()
-                    artist.updatedAt = Date()
+                    artist.dateModified = now
+                    artist.updatedAt = now
 
                     if let albums = artist.albums as? Set<CDAlbum> {
                         for album in albums {
@@ -205,6 +206,11 @@ extension LibraryRepository {
                             }
                             if album.albumArtist == oldName {
                                 album.albumArtist = trimmed
+                            }
+                            for track in (album.tracks as? Set<CDTrack>) ?? [] where track.artistName == oldName {
+                                track.artistName = trimmed
+                                track.dateModified = now
+                                track.updatedAt = now
                             }
                         }
                     }

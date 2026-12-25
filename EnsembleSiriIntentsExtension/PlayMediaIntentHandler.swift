@@ -493,11 +493,11 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
             // When both mediaName and artistName are present (e.g., "Play Orange County
             // by Gorillaz"), the user wants a specific song/album — not the artist.
             // Return .unknown so rankCandidates searches across all kinds.
-            if let artistName = mediaSearch.artistName, !artistName.isEmpty, !hasMediaName {
-                return .artist
-            }
             if let albumName = mediaSearch.albumName, !albumName.isEmpty, !hasMediaName {
                 return .album
+            }
+            if let artistName = mediaSearch.artistName, !artistName.isEmpty, !hasMediaName {
+                return .artist
             }
         }
 

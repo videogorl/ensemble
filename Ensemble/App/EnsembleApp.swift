@@ -490,12 +490,6 @@ struct EnsembleApp: App {
                     hasStartedPlaybackRestore = true
 
                     Task.detached(priority: .utility) {
-                        defer {
-                            Task { @MainActor in
-                                hasCompletedPlaybackRestore = true
-                            }
-                        }
-
                         let dependencyContainer = await MainActor.run { AppRoot.container }
 
                         await dependencyContainer.accountManager.loadAccountsAsync()
@@ -523,6 +517,7 @@ struct EnsembleApp: App {
                         AppLogger.debug("💻 macOS: Running startup health checks after local playback restore...")
                         let syncCoordinator = await MainActor.run { dependencyContainer.syncCoordinator }
                         await syncCoordinator.performStartupHealthChecks()
+                    await MainActor.run { hasCompletedPlaybackRestore = true }
                         // Like the iPhone launch: refresh what Shortcuts, Spotlight and Siri read about the library.
                         await refreshSystemMediaSurfaces()
                     }
