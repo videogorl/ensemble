@@ -193,18 +193,6 @@ final class StreamingPCMBuffer {
         spaceAvailable.signal()
     }
 
-    func clear() {
-        lock.lock()
-        defer { lock.unlock() }
-        readIndex = 0
-        writeIndex = 0
-        storedFrames = 0
-        consumedFrames = 0
-        missingFrames = 0
-        rebuffering = false
-        wakeWriterLocked()
-    }
-
     func wakeWaiters() {
         lock.lock()
         wakeWriterLocked()

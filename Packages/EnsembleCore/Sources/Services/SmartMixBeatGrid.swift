@@ -30,10 +30,6 @@ public struct SmartMixBeatGrid: Equatable, Sendable, Codable {
         index >= firstDownbeatIndex && (index - firstDownbeatIndex) % Self.beatsPerBar == 0
     }
 
-    public var downbeatTimes: [TimeInterval] {
-        stride(from: firstDownbeatIndex, to: beatTimes.count, by: Self.beatsPerBar).map { beatTimes[$0] }
-    }
-
     public static func analyze(monoSamples: [Float], sampleRate: Double) -> SmartMixBeatGrid? {
         guard sampleRate > 0, monoSamples.count >= Int(sampleRate * 8) else { return nil }
         let factor = max(1, Int((sampleRate / SmartMixTempoEstimator.analysisRate).rounded()))

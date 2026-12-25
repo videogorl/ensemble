@@ -93,27 +93,6 @@ public final class SiriPlaybackCoordinator {
         self.hiddenMediaStore = hiddenMediaStore ?? .shared
     }
 
-    /// Decodes and executes a Siri payload routed through NSUserActivity.
-    @discardableResult
-    public func handle(userActivity: NSUserActivity) async -> Bool {
-        EnsembleLogger.debug("Siri playback coordinator received activity type: \(userActivity.activityType)")
-        guard userActivity.activityType == SiriPlaybackActivityCodec.activityType,
-              let payload = SiriPlaybackActivityCodec.payload(from: userActivity.userInfo)
-        else {
-            EnsembleLogger.debug("Siri playback coordinator rejected activity (type/payload mismatch)")
-            return false
-        }
-
-        do {
-            EnsembleLogger.debug("Siri playback coordinator executing payload kind=\(payload.kind.rawValue), entity=\(payload.entityID)")
-            try await execute(payload: payload)
-            return true
-        } catch {
-            EnsembleLogger.debug("Siri playback handling failed: \(error.localizedDescription)")
-            return false
-        }
-    }
-
     /// Executes a versioned Siri payload by media kind.
     public func execute(payload: SiriPlaybackRequestPayload) async throws {
         guard payload.schemaVersion == SiriPlaybackRequestPayload.currentSchemaVersion else {
@@ -149,11 +128,6 @@ public final class SiriPlaybackCoordinator {
 
     /// Plays the best match for a name Siri gave no kind for, across songs, albums, artists and playlists among visible
     /// items only, ranked by the resolver the extension ranks with when the index is current (artist hint included).
-    public func executePlayUnspecifiedKind(request: SiriPlaybackRequest) async throws {
-        let (kind, resolvedRequest) = try await bestUnspecifiedKindMatch(for: request)
-        try await play(kind, request: resolvedRequest)
-    }
-
     private func bestUnspecifiedKindMatch(
         for request: SiriPlaybackRequest
     ) async throws -> (SiriMediaKind, SiriPlaybackRequest) {
@@ -502,7 +476,7 @@ public final class SiriPlaybackCoordinator {
                 throw SiriPlaybackCoordinatorError.mediaNotFound(.album)
             }
             tracks = try await playableTracksForAlbum(
-                album: album, request: request, enabledSourceKeys: enabledSourceKeys
+                album: album, enabledSourceKeys: enabledSourceKeys
             )
             context = playbackContext(
                 kind: .album,
@@ -516,7 +490,7 @@ public final class SiriPlaybackCoordinator {
                 throw SiriPlaybackCoordinatorError.mediaNotFound(.artist)
             }
             tracks = try await playableTracksForArtist(
-                artist: artist, request: request, enabledSourceKeys: enabledSourceKeys
+                artist: artist, enabledSourceKeys: enabledSourceKeys
             )
             context = playbackContext(
                 kind: .artist,
@@ -1044,7 +1018,6 @@ public final class SiriPlaybackCoordinator {
 
     private func playableTracksForAlbum(
         album: CDAlbum,
-        request: SiriPlaybackRequest,
         enabledSourceKeys: Set<String>
     ) async throws -> [Track] {
         guard let sourceKey = album.sourceCompositeKey,
@@ -1059,7 +1032,6 @@ public final class SiriPlaybackCoordinator {
 
     private func playableTracksForArtist(
         artist: CDArtist,
-        request: SiriPlaybackRequest,
         enabledSourceKeys: Set<String>
     ) async throws -> [Track] {
         guard let sourceKey = artist.sourceCompositeKey,

@@ -1,4 +1,3 @@
-#if canImport(SoundAnalysis)
 import AVFoundation
 import Foundation
 import SoundAnalysis
@@ -104,4 +103,3 @@ public struct SmartMixVocals: Equatable, Sendable {
         }
     }
 }
-#endif

@@ -148,7 +148,6 @@ final class LockScreenMetalBackdrop: @unchecked Sendable {
     final class VisualizerSession: @unchecked Sendable {
         private let backdrop: LockScreenMetalBackdrop
         private let style: VisualizerStyle
-        private let accent: SIMD4<Float>
         private let fieldTextures: [MTLTexture]
         private let outputTexture: MTLTexture
         private let outputSize: CGSize
@@ -205,7 +204,6 @@ final class LockScreenMetalBackdrop: @unchecked Sendable {
 
             self.backdrop = backdrop
             self.style = style
-            self.accent = accent
             self.fieldTextures = [f0, f1]
             self.outputTexture = outputTexture
             self.outputSize = CGSize(width: width, height: height)
@@ -266,7 +264,7 @@ final class LockScreenMetalBackdrop: @unchecked Sendable {
             if !isPrepared {
                 try prepare(warmUpFrames: 0)
             }
-            try step(frame: frame, present: true)
+            try step(frame: frame)
             guard
                 let base = CIImage(mtlTexture: outputTexture, options: [.colorSpace: backdrop.colorSpace])?
                     .oriented(.downMirrored)
@@ -309,7 +307,7 @@ final class LockScreenMetalBackdrop: @unchecked Sendable {
             currentField = 1 - currentField
         }
 
-        private func step(frame: Int, present: Bool) throws {
+        private func step(frame: Int) throws {
             guard let commandBuffer = backdrop.commandQueue.makeCommandBuffer() else {
                 failed = true
                 backdrop.logFailureOnce(&didLogFailure, message: "visualizerStep failed to create command buffer")
@@ -317,27 +315,25 @@ final class LockScreenMetalBackdrop: @unchecked Sendable {
             }
             try encodeFieldPass(into: commandBuffer, frame: frame)
 
-            if present {
-                let next = fieldTextures[currentField]
-                let presentPass = MTLRenderPassDescriptor()
-                presentPass.colorAttachments[0].texture = outputTexture
-                presentPass.colorAttachments[0].loadAction = .dontCare
-                presentPass.colorAttachments[0].storeAction = .store
-                guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: presentPass) else {
-                    failed = true
-                    backdrop.logFailureOnce(
-                        &didLogFailure, message: "visualizerPresent failed to create render encoder"
-                    )
-                    throw MetalError.encoderCreationFailed
-                }
-                encoder.setRenderPipelineState(backdrop.visualizerPresentPipeline)
-                encoder.setFragmentBytes(
-                    &uniforms, length: MemoryLayout<VisualizerMetalShader.Uniforms>.stride, index: 0)
-                encoder.setFragmentTexture(next, index: 0)
-                encoder.setFragmentSamplerState(backdrop.sampler, index: 0)
-                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-                encoder.endEncoding()
+            let next = fieldTextures[currentField]
+            let presentPass = MTLRenderPassDescriptor()
+            presentPass.colorAttachments[0].texture = outputTexture
+            presentPass.colorAttachments[0].loadAction = .dontCare
+            presentPass.colorAttachments[0].storeAction = .store
+            guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: presentPass) else {
+                failed = true
+                backdrop.logFailureOnce(
+                    &didLogFailure, message: "visualizerPresent failed to create render encoder"
+                )
+                throw MetalError.encoderCreationFailed
             }
+            encoder.setRenderPipelineState(backdrop.visualizerPresentPipeline)
+            encoder.setFragmentBytes(
+                &uniforms, length: MemoryLayout<VisualizerMetalShader.Uniforms>.stride, index: 0)
+            encoder.setFragmentTexture(next, index: 0)
+            encoder.setFragmentSamplerState(backdrop.sampler, index: 0)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            encoder.endEncoding()
 
             do {
                 try backdrop.commitAndVerify(

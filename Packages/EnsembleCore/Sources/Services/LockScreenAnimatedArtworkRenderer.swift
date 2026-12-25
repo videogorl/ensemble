@@ -215,7 +215,7 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
         try Task.checkCancellation()
         guard shouldContinue() else { throw CancellationError() }
         let timing = LoopTiming.forContent(scene.content)
-        let session = try makeFrameSession(scene: scene, variant: variant, timing: timing, warmUpVisualizer: true)
+        let session = try makeFrameSession(scene: scene, variant: variant, timing: timing)
         guard shouldContinue() else { throw CancellationError() }
         let frame = try compositeFrame(
             scene: scene, variant: variant, frame: 0, frameCount: timing.frameCount, session: session
@@ -330,7 +330,7 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
         writer.startSession(atSourceTime: .zero)
         guard let pool = adaptor.pixelBufferPool else { throw RenderError.frame }
 
-        let session = try makeFrameSession(scene: scene, variant: variant, timing: timing, warmUpVisualizer: true)
+        let session = try makeFrameSession(scene: scene, variant: variant, timing: timing)
         try Task.checkCancellation()
         guard shouldContinue() else { throw CancellationError() }
         try await writeFrames(
@@ -360,8 +360,7 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
     private func makeFrameSession(
         scene: PreparedScene,
         variant: LockScreenAnimatedArtworkVariant,
-        timing: LoopTiming,
-        warmUpVisualizer: Bool
+        timing: LoopTiming
     ) throws -> FrameSession {
         switch scene.content {
         case .artistSlideshow, .blurredArtwork:
@@ -386,7 +385,7 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
                     fps: timing.fps
                 )
             else { throw RenderError.frame }
-            try session.prepare(warmUpFrames: warmUpVisualizer ? Self.visualizerWarmupFrames : 0)
+            try session.prepare(warmUpFrames: Self.visualizerWarmupFrames)
             return .visualizer(session)
         }
     }

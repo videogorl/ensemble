@@ -876,11 +876,7 @@ public final class SmartMixAnalysisService {
     }
 
     private static func vocalFreeUntil(fileURL: URL, firstSound: TimeInterval) -> TimeInterval? {
-        #if canImport(SoundAnalysis)
         return (try? SmartMixVocals.analyze(url: fileURL, range: firstSound ..< firstSound + openingVocalsDuration))?.vocalFreeUntil
-        #else
-        return nil
-        #endif
     }
 
 

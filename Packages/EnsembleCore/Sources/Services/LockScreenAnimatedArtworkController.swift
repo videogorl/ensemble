@@ -162,15 +162,6 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
         }
     }
 
-    private var isEnabled: Bool {
-        #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("-EnsembleLockScreenAnimatedArtwork") {
-            return true
-        }
-        #endif
-        return isSettingEnabled
-    }
-
     private var isForegroundActive: Bool {
         renderGate.withLock { $0.isForegroundActive }
     }
@@ -189,10 +180,8 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
                 needsPrepareRetry = true
             }
         }
-        if retryEncodeTask != nil {
-            retryEncodeTask?.cancel()
-            retryEncodeTask = nil
-        }
+        retryEncodeTask?.cancel()
+        retryEncodeTask = nil
         let cache = self.cache
         Task.detached(priority: .utility) {
             await cache.cancelInFlightEncodes()
@@ -303,7 +292,7 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
         }
 
         let variants = LockScreenAnimatedArtworkVariant.supportedVariants()
-        guard isEnabled,
+        guard isSettingEnabled,
             !variants.isEmpty,
             let source = track.sourceCompositeKey,
             track.sourceCapabilities.supportsAnimatedLockScreenArtwork
