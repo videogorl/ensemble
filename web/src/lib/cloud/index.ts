@@ -27,7 +27,7 @@ interface Account {
 export function createCloud(library: BrowserLibrary): Cloud {
   const config = configuration(import.meta.env)
   const restoreKey = config && `ensemble.icloud.restore.${config.containerIdentifier}.${config.environment}`
-  const restoring = restoreKey ? readLocal(restoreKey) === 'yes' : false
+  const restoring = canRestore()
   let browserAccent = accentColor(readLocal(browserAccentKey)) ?? 'blue'
   let state: CloudState = {
     phase: !config ? 'unavailable' : restoring ? 'opening' : 'signedOut',
@@ -46,6 +46,10 @@ export function createCloud(library: BrowserLibrary): Cloud {
   function publish(patch: Partial<CloudState>) {
     state = { ...state, ...patch }
     for (const subscriber of subscribers) subscriber(state)
+  }
+
+  function canRestore() {
+    return !!restoreKey && readLocal(restoreKey) === 'yes'
   }
 
   function requireAccount() {
@@ -274,7 +278,7 @@ export function createCloud(library: BrowserLibrary): Cloud {
   function resume() {
     const active = account
     if (!active) {
-      if (restoreKey && readLocal(restoreKey) === 'yes') void initialize()
+      if (canRestore()) void initialize()
       return
     }
     active.refreshing ??= enqueue(active, () => refresh(active)).catch(error => {

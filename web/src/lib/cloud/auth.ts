@@ -1,4 +1,5 @@
 import type { Container } from './transport'
+import { readLocal, saveLocal } from './cache'
 
 export interface Configuration {
   containerIdentifier: string
@@ -9,7 +10,13 @@ export interface Configuration {
 interface SDK {
   configure(config: {
     locale: string
-    services: { logger: Record<'log' | 'warn' | 'info' | 'error', () => void> }
+    services: {
+      logger: Record<'log' | 'warn' | 'info' | 'error', () => void>
+      authTokenStore: {
+        putToken(container: string, token: string | null): void
+        getToken(container: string): string | null
+      }
+    }
     containers: {
       containerIdentifier: string
       environment: Configuration['environment']
@@ -92,9 +99,16 @@ export async function loadCloudKit(config: Configuration, controls: ReturnType<t
   if (!browser.CloudKit) throw new Error('iCloud sign-in could not load.')
   const silent = () => {}
   const { containerIdentifier, environment, apiToken } = config
+  const sessionKey = `ensemble.icloud.session.${containerIdentifier}.${environment}`
   browser.CloudKit.configure({
     locale: navigator.language,
-    services: { logger: { log: silent, warn: silent, info: silent, error: silent } },
+    services: {
+      logger: { log: silent, warn: silent, info: silent, error: silent },
+      authTokenStore: {
+        putToken: (_container, token) => saveLocal(sessionKey, token ?? undefined),
+        getToken: () => readLocal(sessionKey) ?? null,
+      },
+    },
     containers: [{
       containerIdentifier, environment,
       apiTokenAuth: {

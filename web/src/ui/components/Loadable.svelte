@@ -21,7 +21,7 @@
 
   const hasContent = $derived(resource.loaded && !isEmpty(resource.value as Value))
   const libraryFailed = $derived(app.library.sources.some((source) => source.enabled && source.status === 'failed'))
-  const settled = $derived(resource.loaded && app.library.phase === 'ready')
+  const settled = $derived(resource.loaded && app.library.phase === 'ready' && app.cloud.phase !== 'opening')
   const outcome = $derived.by(() => {
     if (hasContent) return 'content'
     if (resource.failed || (settled && libraryFailed)) return online.current === false ? 'offline' : 'failed'

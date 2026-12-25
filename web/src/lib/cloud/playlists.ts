@@ -344,8 +344,8 @@ export class PlaylistSync {
       if (error instanceof AccountCheckError) throw error
       failure = { error }
     }
-    const { loaded } = await this.refresh()
     if (!failure) return
+    const { loaded } = await this.refresh()
     const readback = loaded.find(list => list.id === id)
     const present = new Set(readback?.items.map(item => item.id))
     markSaved(requestedIDs.filter(name => present.has(name)))
