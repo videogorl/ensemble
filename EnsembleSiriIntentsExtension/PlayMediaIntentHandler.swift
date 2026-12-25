@@ -46,7 +46,7 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
             completion([.needsValue()])
             return
         }
-        let normalizedQuery = bestQueryVariant(from: query) ?? query
+        let normalizedQuery = SiriPhraseNormalizer.bestQueryVariant(for: query) ?? query
 
         let requestedMediaType = resolvedMediaType(from: intent, query: query)
         let requestedShuffle = effectivePlayShuffled(from: intent, mediaType: requestedMediaType)
@@ -221,7 +221,7 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
         let requestedShuffle = effectivePlayShuffled(from: intent, mediaType: mediaType)
 
         if let query = fields.queryText {
-            let fallbackQuery = bestQueryVariant(from: query) ?? query
+            let fallbackQuery = SiriPhraseNormalizer.bestQueryVariant(for: query) ?? query
 
             let artistHintForPayload = fields.artistHint
             if let index = SiriMatchingHelpers.loadIndex(),
