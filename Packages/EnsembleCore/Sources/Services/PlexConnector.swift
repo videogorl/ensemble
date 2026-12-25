@@ -316,11 +316,14 @@ public final class PlexConnector:
     }
 
     public func getRecommendedTracks(basedOn track: Track, limit: Int) async -> [Track]? {
-        await PlexRadioProvider(
-            sourceKey: sourceIdentifier.compositeKey,
-            apiClient: apiClient,
-            sectionKey: sectionKey
-        ).getRecommendedTracks(basedOn: track, limit: limit)
+        do {
+            return try await apiClient.getTrackRadio(ratingKey: track.id)
+                .prefix(max(0, limit))
+                .map { Track(from: $0, sourceKey: sourceIdentifier.compositeKey) }
+        } catch {
+            EnsembleLogger.debug("Track Radio request failed: \(error.localizedDescription)")
+            return nil
+        }
     }
 
     public func nearestTracks(toTrackId trackId: String, limit: Int) async throws -> [String: Double] {

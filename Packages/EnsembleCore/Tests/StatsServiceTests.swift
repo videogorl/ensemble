@@ -275,11 +275,11 @@ final class StatsServiceTests: XCTestCase {
         let previousWeek = try await stats.snapshot(for: StatsPeriod(range: .week, offset: -1), now: now)
         let allTime = try await stats.snapshot(for: StatsPeriod(range: .allTime), now: now)
 
-        XCTAssertEqual(thisWeek.previousSeconds, 300)
+        XCTAssertEqual(thisWeek.previousInterval, previousWeek.interval)
         XCTAssertEqual(thisWeek.totalSeconds, 600)
         // Nothing was listened to before the week of 17 November.
-        XCTAssertNil(previousWeek.previousSeconds)
-        XCTAssertNil(allTime.previousSeconds)
+        XCTAssertNil(previousWeek.previousInterval)
+        XCTAssertNil(allTime.previousInterval)
         XCTAssertEqual(allTime.totalSeconds, 900)
     }
 

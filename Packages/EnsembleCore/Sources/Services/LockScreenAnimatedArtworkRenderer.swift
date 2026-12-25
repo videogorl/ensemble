@@ -367,7 +367,8 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
             return .none
         case .colorMesh:
             guard let metalBackdrop,
-                let session = metalBackdrop.makeColorMeshSession(
+                let session = LockScreenMetalBackdrop.ColorMeshSession(
+                    backdrop: metalBackdrop,
                     width: variant.width,
                     height: variant.height,
                     palette: scene.palette.albumPalette
@@ -376,7 +377,8 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
             return .colorMesh(session)
         case .visualizer(let style):
             guard let metalBackdrop,
-                let session = metalBackdrop.makeVisualizerSession(
+                let session = LockScreenMetalBackdrop.VisualizerSession(
+                    backdrop: metalBackdrop,
                     style: style,
                     accent: scene.palette.userAccent.simd4,
                     width: variant.width,

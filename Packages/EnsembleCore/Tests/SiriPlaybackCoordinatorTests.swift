@@ -189,7 +189,8 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
     func testExecutePlayTrackPlaysRequestedTrack() async throws {
         let fixture = try await makeFixture()
 
-        try await fixture.coordinator.executePlayTrack(
+        try await fixture.coordinator.play(
+            .track,
             request: SiriPlaybackRequest(
                 entityID: "track-1",
                 sourceCompositeKey: fixture.librarySourceKey,
@@ -204,7 +205,8 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
     func testExecutePlayAlbumQueuesAlbumTracksFromFirstTrack() async throws {
         let fixture = try await makeFixture()
 
-        try await fixture.coordinator.executePlayAlbum(
+        try await fixture.coordinator.play(
+            .album,
             request: SiriPlaybackRequest(
                 entityID: "album-1",
                 sourceCompositeKey: fixture.librarySourceKey,
@@ -274,7 +276,7 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
         )
 
         do {
-            try await fixture.coordinator.executePlayAlbum(request: album)
+            try await fixture.coordinator.play(.album, request: album)
             XCTFail("A failed start must not report success")
         } catch {
             XCTAssertEqual(error as? SiriPlaybackCoordinatorError, .playbackFailed("Offline"))
@@ -362,7 +364,8 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
     func testExecutePlayAlbumFallsBackToFuzzyDisplayNameMatch() async throws {
         let fixture = try await makeFixture()
 
-        try await fixture.coordinator.executePlayAlbum(
+        try await fixture.coordinator.play(
+            .album,
             request: SiriPlaybackRequest(
                 entityID: "unknown-album-id",
                 sourceCompositeKey: fixture.librarySourceKey,
@@ -377,7 +380,8 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
     func testExecutePlayArtistQueuesArtistTracks() async throws {
         let fixture = try await makeFixture()
 
-        try await fixture.coordinator.executePlayArtist(
+        try await fixture.coordinator.play(
+            .artist,
             request: SiriPlaybackRequest(
                 entityID: "artist-1",
                 sourceCompositeKey: fixture.librarySourceKey,
@@ -392,7 +396,8 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
     func testExecutePlayArtistFallsBackToDisplayNameWhenEntityIDMissing() async throws {
         let fixture = try await makeFixture()
 
-        try await fixture.coordinator.executePlayArtist(
+        try await fixture.coordinator.play(
+            .artist,
             request: SiriPlaybackRequest(
                 entityID: "unknown-artist-id",
                 sourceCompositeKey: fixture.librarySourceKey,
@@ -408,7 +413,8 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
     func testTrackNameMatchesAcrossAmpersandAndAnd() async throws {
         let fixture = try await makeFixture()
 
-        try await fixture.coordinator.executePlayTrack(
+        try await fixture.coordinator.play(
+            .track,
             request: SiriPlaybackRequest(entityID: "kim and jessie", sourceCompositeKey: nil, displayName: "kim and jessie")
         )
 
@@ -433,7 +439,9 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
         ]
         for testCase in cases {
             let fixture = try await makeFixture(mergingPreferences: testCase.preferences, hiddenMediaStore: testCase.hidden)
-            try await fixture.coordinator.executePlayPlaylist(request: SiriPlaybackRequest(
+            try await fixture.coordinator.play(
+                .playlist,
+                request: SiriPlaybackRequest(
                 entityID: "focus-a", sourceCompositeKey: fixture.serverSourceKey, displayName: "Focus Mix"
             ))
             XCTAssertEqual(fixture.playbackService.lastQueuedTracks.map(\.id).sorted(), testCase.expected.sorted(), testCase.name)
@@ -491,7 +499,9 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
         for preferences in [EnsembleMergingPreferences.default, off] {
             let fixture = try await makeFixture(mergingPreferences: preferences, hiddenMediaStore: hidden)
             do {
-                try await fixture.coordinator.executePlayPlaylist(request: SiriPlaybackRequest(
+                try await fixture.coordinator.play(
+                    .playlist,
+                    request: SiriPlaybackRequest(
                     entityID: "focus-a", sourceCompositeKey: fixture.serverSourceKey, displayName: "Focus Mix"
                 ))
                 XCTFail("a hidden playlist must not play")
@@ -507,7 +517,8 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
         for (preferences, expected) in [(EnsembleMergingPreferences.default, ["track-1", "other-1"]), (off, ["track-1"])] {
             for shuffle in [false, true] {
                 let fixture = try await makeFixture(mergingPreferences: preferences)
-                try await fixture.coordinator.executePlayPlaylist(
+                try await fixture.coordinator.play(
+                    .playlist,
                     request: SiriPlaybackRequest(
                         entityID: "Focus Mix", sourceCompositeKey: fixture.serverSourceKey, displayName: "Focus Mix", shuffle: shuffle
                     )
@@ -521,7 +532,8 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
     func testExecutePlayPlaylistUsesSavedPlaylistOrder() async throws {
         let fixture = try await makeFixture()
 
-        try await fixture.coordinator.executePlayPlaylist(
+        try await fixture.coordinator.play(
+            .playlist,
             request: SiriPlaybackRequest(
                 entityID: "playlist-1",
                 sourceCompositeKey: fixture.serverSourceKey,
@@ -551,7 +563,8 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
                 sourceCompositeKey: fixture.serverSourceKey
             )
             for shuffle in [false, true] {
-                try await fixture.coordinator.executePlayPlaylist(
+                try await fixture.coordinator.play(
+                    .playlist,
                     request: SiriPlaybackRequest(
                         entityID: "playlist-1", sourceCompositeKey: fixture.serverSourceKey,
                         displayName: "Playlist One", shuffle: shuffle
@@ -570,7 +583,8 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
     func testExecutePlayPlaylistHonorsShuffleRequest() async throws {
         let fixture = try await makeFixture()
 
-        try await fixture.coordinator.executePlayPlaylist(
+        try await fixture.coordinator.play(
+            .playlist,
             request: SiriPlaybackRequest(
                 entityID: "playlist-1",
                 sourceCompositeKey: fixture.serverSourceKey,
@@ -587,7 +601,8 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
     func testExecutePlayPlaylistFallsBackToDisplayNameWhenEntityIDMissing() async throws {
         let fixture = try await makeFixture()
 
-        try await fixture.coordinator.executePlayPlaylist(
+        try await fixture.coordinator.play(
+            .playlist,
             request: SiriPlaybackRequest(
                 entityID: "unknown-playlist-id",
                 sourceCompositeKey: fixture.serverSourceKey,
@@ -602,7 +617,8 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
     func testExecutePlayPlaylistStripsAppNameSuffixFromDisplayName() async throws {
         let fixture = try await makeFixture()
 
-        try await fixture.coordinator.executePlayPlaylist(
+        try await fixture.coordinator.play(
+            .playlist,
             request: SiriPlaybackRequest(
                 entityID: "unknown-playlist-id",
                 sourceCompositeKey: fixture.serverSourceKey,
@@ -617,7 +633,8 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
     func testSourceLessRequestsResolveByNameWithinEnabledSources() async throws {
         let fixture = try await makeFixture()
 
-        try await fixture.coordinator.executePlayTrack(
+        try await fixture.coordinator.play(
+            .track,
             request: SiriPlaybackRequest(
                 entityID: "unknown-track-id",
                 displayName: "Track One"
@@ -625,7 +642,8 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
         )
         XCTAssertEqual(fixture.playbackService.lastPlayedTrack?.id, "track-1")
 
-        try await fixture.coordinator.executePlayAlbum(
+        try await fixture.coordinator.play(
+            .album,
             request: SiriPlaybackRequest(
                 entityID: "unknown-album-id",
                 displayName: "Album One"
@@ -633,7 +651,8 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
         )
         XCTAssertEqual(fixture.playbackService.lastQueuedTracks.map(\.id), ["track-1", "track-2"])
 
-        try await fixture.coordinator.executePlayArtist(
+        try await fixture.coordinator.play(
+            .artist,
             request: SiriPlaybackRequest(
                 entityID: "unknown-artist-id",
                 displayName: "Artist One"
@@ -641,7 +660,8 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
         )
         XCTAssertEqual(fixture.playbackService.lastQueuedTracks.map(\.id), ["track-1", "track-2"])
 
-        try await fixture.coordinator.executePlayPlaylist(
+        try await fixture.coordinator.play(
+            .playlist,
             request: SiriPlaybackRequest(
                 entityID: "unknown-playlist-id",
                 displayName: "Playlist One"
@@ -665,7 +685,8 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
             source: source)
         hidden.setHidden(true, identity: .init(kind: .track, itemID: "hidden-copy", sourceCompositeKey: source))
 
-        try await fixture.coordinator.executePlayTrack(
+        try await fixture.coordinator.play(
+            .track,
             request: SiriPlaybackRequest(entityID: "unpinned", displayName: "Shared Song", artistHint: "Hidden Band")
         )
 
@@ -676,7 +697,8 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
         let fixture = try await makeFixture()
 
         do {
-            try await fixture.coordinator.executePlayTrack(
+            try await fixture.coordinator.play(
+                .track,
                 request: SiriPlaybackRequest(entityID: "track-1")
             )
             XCTFail("Expected source-less direct ID lookup to fail closed")
@@ -694,7 +716,8 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
             "malformed-source"
         ] {
             do {
-                try await fixture.coordinator.executePlayTrack(
+                try await fixture.coordinator.play(
+                    .track,
                     request: SiriPlaybackRequest(
                         entityID: "unknown-track-id",
                         sourceCompositeKey: sourceKey,
@@ -854,7 +877,8 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
         ]
         for testCase in cases {
             do {
-                try await fixture.coordinator.executePlayTrack(
+                try await fixture.coordinator.play(
+                    .track,
                     request: SiriPlaybackRequest(entityID: testCase.id, sourceCompositeKey: hiddenKey, displayName: testCase.title)
                 )
                 XCTAssertEqual(fixture.playbackService.lastPlayedTrack?.id, testCase.expected, testCase.id)
@@ -880,7 +904,8 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
         ]
         for testCase in cases {
             do {
-                try await fixture.coordinator.executePlayTrack(
+                try await fixture.coordinator.play(
+                    .track,
                     request: SiriPlaybackRequest(entityID: "unpinned", displayName: testCase.title, artistHint: testCase.hint)
                 )
                 XCTAssertEqual(fixture.playbackService.lastPlayedTrack?.id, testCase.expected, testCase.title)
@@ -894,14 +919,16 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
     func testPlaybackExcludesHiddenSources() async throws {
         let fixture = try await makeFixture(hiddenSourceKeys: ["plex:account-1:server-2:library-2"])
         do {
-            try await fixture.coordinator.executePlayTrack(
+            try await fixture.coordinator.play(
+                .track,
                 request: SiriPlaybackRequest(entityID: "other-1", sourceCompositeKey: fixture.otherLibrarySourceKey, displayName: "Other One")
             )
             XCTFail("A hidden source's song must not play")
         } catch {
             XCTAssertNil(fixture.playbackService.lastPlayedTrack)
         }
-        try await fixture.coordinator.executePlayTrack(
+        try await fixture.coordinator.play(
+            .track,
             request: SiriPlaybackRequest(entityID: "track-1", sourceCompositeKey: fixture.librarySourceKey, displayName: "Track One")
         )
         XCTAssertEqual(fixture.playbackService.lastPlayedTrack?.id, "track-1")

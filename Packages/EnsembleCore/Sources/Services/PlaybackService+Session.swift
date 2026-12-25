@@ -5,16 +5,9 @@ import EnsemblePersistence
 import EnsembleSiriShared
 import Foundation
 import EnsembleDomain
-import MediaPlayer
-import Nuke
-#if canImport(QuartzCore)
-    import QuartzCore
-#endif
+import QuartzCore
 #if canImport(UIKit)
     import UIKit
-#endif
-#if os(macOS)
-    import AppKit
 #endif
 
 // Playback commands, engine events, item failure, and the transition background task.

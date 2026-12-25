@@ -315,8 +315,6 @@ public final class ReelAudioController {
         loadTask = Task { await load(tracks) }
     }
 
-    public func show(_ track: Track?) { show(track.map { [$0] } ?? []) }
-
     public func setHolding(_ holding: Bool) {
         isHolding = holding
         applyPause()

@@ -189,8 +189,8 @@ final class PlaybackNowPlayingBridge {
     }
 
     private let artworkLoader: ArtworkLoaderProtocol
-    private let nowPlayingCenter: PlaybackNowPlayingInfoCenter?
-    private let commandCenter: PlaybackRemoteCommandCenter?
+    private let nowPlayingCenter: PlaybackNowPlayingInfoCenter
+    private let commandCenter: PlaybackRemoteCommandCenter
     private var commandHandlerTokens: [RemoteCommandHandlerToken] = []
     var publishedPlaybackRate: Double? { lastPublishedState?.playbackRate }
     private var artworkTask: Task<Void, Never>?
@@ -228,7 +228,6 @@ final class PlaybackNowPlayingBridge {
     }
 
     func installRemoteCommands(handlers: PlaybackNowPlayingCommandHandlers) {
-        guard let commandCenter else { return }
         removeRemoteCommandHandlers()
 
         register(commandCenter.playCommand) { _ in
@@ -344,7 +343,6 @@ final class PlaybackNowPlayingBridge {
             return
         }
 
-        guard let nowPlayingCenter else { return }
         guard state != lastPublishedState else {
             return
         }
@@ -435,7 +433,6 @@ final class PlaybackNowPlayingBridge {
         #if os(iOS)
         animatedArtworkController?.clear()
         #endif
-        guard let nowPlayingCenter else { return }
         nowPlayingCenter.nowPlayingInfo = nil
         nowPlayingCenter.playbackState = .stopped
         updateFeedbackCommandState(isLiked: false, isDisliked: false)
@@ -469,13 +466,11 @@ final class PlaybackNowPlayingBridge {
     }
 
     func updateFeedbackCommandState(isLiked: Bool, isDisliked: Bool) {
-        guard let commandCenter else { return }
         commandCenter.likeCommand.isActive = isLiked
         commandCenter.dislikeCommand.isActive = isDisliked
     }
 
     func updateCommandAvailability(_ state: PlaybackNowPlayingState) {
-        guard let commandCenter else { return }
         commandCenter.playCommand.isEnabled = state.canPlay
         commandCenter.pauseCommand.isEnabled = state.canPause
         commandCenter.togglePlayPauseCommand.isEnabled = state.canPlay || state.canPause
@@ -759,7 +754,6 @@ final class PlaybackNowPlayingBridge {
     }
 
     private func syncNowPlayingPlaybackState(_ playbackState: PlaybackState, intendsToPlay: Bool) {
-        guard let nowPlayingCenter else { return }
         let mpState = Self.systemPlaybackState(for: playbackState, intendsToPlay: intendsToPlay)
 
         nowPlayingCenter.playbackState = mpState

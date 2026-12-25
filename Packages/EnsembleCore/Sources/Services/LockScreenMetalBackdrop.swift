@@ -157,7 +157,6 @@ final class LockScreenMetalBackdrop: @unchecked Sendable {
         private let fps: Float
 
         private var currentField = 0
-        private var isPrepared = false
         private var failed = false
         private var didLogFailure = false
         private var uniforms = VisualizerMetalShader.Uniforms()
@@ -256,14 +255,10 @@ final class LockScreenMetalBackdrop: @unchecked Sendable {
                 failed = true
                 throw error
             }
-            isPrepared = true
         }
 
         func renderFrame(frame: Int) throws -> CIImage {
             guard !failed else { throw MetalError.sessionFailed }
-            if !isPrepared {
-                try prepare(warmUpFrames: 0)
-            }
             try step(frame: frame)
             guard
                 let base = CIImage(mtlTexture: outputTexture, options: [.colorSpace: backdrop.colorSpace])?
@@ -418,38 +413,6 @@ final class LockScreenMetalBackdrop: @unchecked Sendable {
         guard !didLogFailure else { return }
         didLogFailure = true
         EnsembleLogger.error("[LockScreenArtwork] Metal \(message)")
-    }
-
-    func makeColorMeshSession(
-        width: Int,
-        height: Int,
-        palette: [ArtworkPalette.RGB]
-    ) -> ColorMeshSession? {
-        ColorMeshSession(
-            backdrop: self,
-            width: width,
-            height: height,
-            palette: palette
-        )
-    }
-
-    func makeVisualizerSession(
-        style: VisualizerStyle,
-        accent: SIMD4<Float>,
-        width: Int,
-        height: Int,
-        frameCount: Int,
-        fps: Int32
-    ) -> VisualizerSession? {
-        VisualizerSession(
-            backdrop: self,
-            style: style,
-            accent: accent,
-            width: width,
-            height: height,
-            frameCount: frameCount,
-            fps: fps
-        )
     }
 
     private static let colorMeshSource = """

@@ -7,16 +7,8 @@ import EnsembleSiriShared
 import EnsembleSupport
 import Foundation
 import EnsembleDomain
-import MediaPlayer
-import Nuke
-#if canImport(QuartzCore)
-    import QuartzCore
-#endif
 #if canImport(UIKit)
     import UIKit
-#endif
-#if os(macOS)
-    import AppKit
 #endif
 
 // MARK: - Playback State

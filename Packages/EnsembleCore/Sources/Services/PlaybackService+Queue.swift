@@ -1,21 +1,8 @@
-import AVFoundation
-import Combine
 import EnsembleAPI
 import EnsemblePersistence
 import EnsembleSiriShared
 import Foundation
 import EnsembleDomain
-import MediaPlayer
-import Nuke
-#if canImport(QuartzCore)
-    import QuartzCore
-#endif
-#if canImport(UIKit)
-    import UIKit
-#endif
-#if os(macOS)
-    import AppKit
-#endif
 
 // What plays next, queue navigation and edits, shuffle and repeat, and autoplay.
 extension PlaybackService {
@@ -464,11 +451,6 @@ extension PlaybackService {
                     let generation = self.sessionGeneration
                     do {
                         try await self.appleMusicPlaybackController?.skipToNextEntry()
-                        guard generation == self.sessionGeneration,
-                              self.currentTrack?.isAppleMusic == true,
-                              self.appleMusicPlaybackController?.isStationActive == true,
-                              self.appleMusicPlaybackController?.activeQueueGeneration != nil
-                        else { return }
                     } catch {
                         guard generation == self.sessionGeneration,
                               self.currentTrack?.isAppleMusic == true else { return }

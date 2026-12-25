@@ -1,21 +1,10 @@
 import AVFoundation
-import Combine
 import EnsembleAPI
 import EnsemblePersistence
 import EnsembleSiriShared
 import Foundation
 import EnsembleDomain
-import MediaPlayer
-import Nuke
-#if canImport(QuartzCore)
-    import QuartzCore
-#endif
-#if canImport(UIKit)
-    import UIKit
-#endif
-#if os(macOS)
-    import AppKit
-#endif
+import QuartzCore
 
 // Resolving, loading, and prefetching sources, and the resolved-file cache.
 extension PlaybackService {
@@ -93,13 +82,11 @@ extension PlaybackService {
                 )
             }
         )
-        if evictedCount > 0 {
-            cleanupStreamCacheFiles()
-        }
         guard evictedCount > 0 else {
             EnsembleLogger.debug("[Cache] Fully overlaps new queue — nothing to evict")
             return
         }
+        cleanupStreamCacheFiles()
         EnsembleLogger.debug("[Cache] Evicted \(evictedCount) cached URLs + decisions, kept \(resolvedFileCache.count)")
     }
 
@@ -699,11 +686,8 @@ extension PlaybackService {
         let trackId = currentTrack.playbackIdentity
         let codec: String? = {
             switch fileURL.pathExtension.lowercased() {
-            case "mp3": return "mp3"
             case "m4a", "aac": return "aac"
-            case "flac": return "flac"
             case "wav": return "pcm"
-            case "alac": return "alac"
             case "": return nil
             default: return fileURL.pathExtension.lowercased()
             }

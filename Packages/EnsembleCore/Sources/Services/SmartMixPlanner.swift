@@ -726,11 +726,11 @@ public final class SmartMixAnalysisService {
     /// and each result is saved, so a file is analysed once.
     public func analysis(for trackId: String, fileURL: URL) async -> SmartMixAnalysis {
         let cacheKey = Self.cacheKey(trackId: trackId, fileURL: fileURL)
-        if let cached = withLock({ cachedAnalyses[cacheKey] }) {
+        if let cached = lock.withLock({ cachedAnalyses[cacheKey] }) {
             return cached
         }
 
-        if let task = withLock({ analysisTasks[cacheKey] }) {
+        if let task = lock.withLock({ analysisTasks[cacheKey] }) {
             return await task.value
         }
 
@@ -741,11 +741,11 @@ public final class SmartMixAnalysisService {
             if analysis.analyzedDuration > 0 { store.save(analysis, key: cacheKey) }
             return analysis
         }
-        withLock { analysisTasks[cacheKey] = task }
+        lock.withLock { analysisTasks[cacheKey] = task }
 
         let analysis = await task.value
         if analysis.analyzedDuration > 0 { profiles.record(SmartShuffleProfile(analysis), for: trackId) }
-        withLock {
+        lock.withLock {
             if cachedAnalyses.count >= Self.maximumCachedAnalyses { cachedAnalyses.removeAll(keepingCapacity: true) }
             cachedAnalyses[cacheKey] = analysis
             analysisTasks.removeValue(forKey: cacheKey)
@@ -990,11 +990,5 @@ public final class SmartMixAnalysisService {
             vDSP_vsmul(monoSamples, 1, &scale, &monoSamples, 1, vDSP_Length(frames))
         }
         return monoSamples
-    }
-
-    private func withLock<T>(_ body: () -> T) -> T {
-        lock.lock()
-        defer { lock.unlock() }
-        return body()
     }
 }

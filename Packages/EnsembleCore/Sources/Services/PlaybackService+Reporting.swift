@@ -1,21 +1,10 @@
-import AVFoundation
-import Combine
 import EnsembleAPI
 import EnsemblePersistence
 import EnsembleSiriShared
 import Foundation
 import EnsembleDomain
 import MediaPlayer
-import Nuke
-#if canImport(QuartzCore)
-    import QuartzCore
-#endif
-#if canImport(UIKit)
-    import UIKit
-#endif
-#if os(macOS)
-    import AppKit
-#endif
+import QuartzCore
 
 // System Now Playing, remote commands, ratings, and playback-start donations.
 extension PlaybackService {

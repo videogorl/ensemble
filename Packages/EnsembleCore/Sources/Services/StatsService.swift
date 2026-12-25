@@ -103,8 +103,6 @@ public struct StatsSnapshot: Equatable, Sendable {
     /// Nil when the log holds nothing to build a range from.
     public let interval: DateInterval?
     public let totalSeconds: TimeInterval
-    /// Nil when there is no earlier period to compare with.
-    public let previousSeconds: TimeInterval?
     public let songCount: Int
     public let artistCount: Int
     public let buckets: [StatsBucket]
@@ -149,7 +147,7 @@ public struct StatsSnapshot: Equatable, Sendable {
 
     static func empty(_ period: StatsPeriod, interval: DateInterval? = nil) -> StatsSnapshot {
         StatsSnapshot(
-            period: period, interval: interval, totalSeconds: 0, previousSeconds: nil,
+            period: period, interval: interval, totalSeconds: 0,
             songCount: 0, artistCount: 0, buckets: [], songs: [], artists: [], albums: [],
             sources: nil, previousInterval: nil, artistNames: ArtistNameResolver(names: [String?]())
         )
@@ -219,7 +217,6 @@ public struct StatsService: Sendable {
         let bars = buckets(for: period.range, in: barInterval)
         let barSeconds = try await reader.secondsTotals(in: bars, sources: sources)
 
-        var previousSeconds: TimeInterval?
         var previousInterval: DateInterval?
         var previousNames: [String?] = []
         var comparison: StatsPeriodComparison?
@@ -227,7 +224,6 @@ public struct StatsService: Sendable {
            let previous = self.interval(for: StatsPeriod(range: period.range, offset: period.offset - 1), now: now, earliest: earliest) {
             previousInterval = previous
             let seconds = try await reader.secondsTotals(in: [previous], sources: sources).first
-            previousSeconds = seconds
             previousNames = try await reader.groups(by: ["artistName"], matching: .all, in: previous, sources: sources)
                 .map { $0.values["artistName"] }
             comparison = try await self.comparison(
@@ -243,7 +239,6 @@ public struct StatsService: Sendable {
             period: period,
             interval: interval,
             totalSeconds: totals.reduce(0) { $0 + $1.seconds },
-            previousSeconds: previousSeconds,
             songCount: songs.count,
             artistCount: artists.count,
             buckets: zip(bars, barSeconds).map { StatsBucket(start: $0.start, seconds: $1) },
