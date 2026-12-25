@@ -368,32 +368,13 @@ public actor EnsemblePlexDiscoveryService {
         _ hints: [EnsembleLibraryReference],
         sections: [PlexLibrarySection]
     ) -> [EnsembleLibraryReference] {
-        if hints.isEmpty {
-            return sections.map { section in
-                EnsembleLibraryReference(
-                    id: section.key,
-                    key: section.key,
-                    title: section.title,
-                    isEnabled: true
-                )
-            }
-        }
-
         let hintedByKey = Dictionary(uniqueKeysWithValues: hints.map { ($0.key, $0) })
         return sections.map { section in
-            if let hint = hintedByKey[section.key] {
-                return EnsembleLibraryReference(
-                    id: section.key,
-                    key: section.key,
-                    title: section.title,
-                    isEnabled: hint.isEnabled
-                )
-            }
-            return EnsembleLibraryReference(
+            EnsembleLibraryReference(
                 id: section.key,
                 key: section.key,
                 title: section.title,
-                isEnabled: false
+                isEnabled: hints.isEmpty || hintedByKey[section.key]?.isEnabled == true
             )
         }
     }
@@ -434,6 +415,7 @@ public actor EnsemblePlexCatalogService {
         libraries: [EnsemblePlexLibrary],
         previousSnapshot: EnsemblePlexCatalogSnapshot? = nil
     ) async throws -> EnsemblePlexCatalogSnapshot {
+        let recentlyAddedLimit = 24
         let selectedSourceKeys = Set(libraries.map(\.sourceKey))
         var libraryRefs = previousSnapshot?.libraries ?? []
         var albums = previousSnapshot?.albums.filter { !selectedSourceKeys.contains($0.sourceKey) } ?? []
@@ -458,7 +440,7 @@ public actor EnsemblePlexCatalogService {
             async let libraryGenres = client.getGenreInventory(sectionKey: library.key)
             let shouldFetchPlaylists = !fetchedPlaylistSourceKeys.contains(library.server.sourceKey)
             async let serverPlaylists = shouldFetchPlaylists ? client.getPlaylistList() : nil
-            async let hubItems = recentlyAddedItems(client: client, library: library, limit: 24)
+            async let hubItems = recentlyAddedItems(client: client, library: library, limit: recentlyAddedLimit)
 
             do {
                 let sourceKey = library.sourceKey
@@ -532,7 +514,7 @@ public actor EnsemblePlexCatalogService {
                     if $0.addedAt != $1.addedAt { return $0.addedAt > $1.addedAt }
                     return $0.summary.title.localizedStandardCompare($1.summary.title) == .orderedAscending
                 }
-                .prefix(24)
+                .prefix(recentlyAddedLimit)
                 .map(\.summary),
             tracks: tracks,
             genres: genres
@@ -732,17 +714,7 @@ public actor EnsemblePlexCatalogService {
     }
 
     public nonisolated func artworkURL(for track: EnsembleTrack, in libraries: [EnsemblePlexLibrary], size: Int = 96) -> URL? {
-        guard let artworkPath = track.artworkPath,
-              let library = Self.library(for: track.sourceKey, in: libraries) else {
-            return nil
-        }
-
-        return PlexAPIClient.artworkURL(
-            serverURL: library.server.url,
-            token: library.server.token,
-            path: artworkPath,
-            size: size
-        )
+        artworkURL(for: track.summary, in: libraries, size: size)
     }
 
     public func streamURL(for track: EnsembleTrack, in libraries: [EnsemblePlexLibrary]) async throws -> URL {
