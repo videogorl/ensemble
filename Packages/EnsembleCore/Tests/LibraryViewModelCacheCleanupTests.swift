@@ -1540,9 +1540,8 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
             libraryRepository: harness.libraryRepository,
             artworkDownloadManager: ArtworkDownloadManager(),
             downloadManager: harness.downloadManager,
-            lyricsService: LyricsService(syncCoordinator: harness.syncCoordinator)
+            sourceCacheCleanupService: harness.sourceCacheCleanupService
         )
-        cacheManager.sourceCacheCleanupService = harness.sourceCacheCleanupService
 
         try await cacheManager.clearAllCaches()
 
@@ -1572,9 +1571,8 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
             libraryRepository: harness.libraryRepository,
             artworkDownloadManager: ArtworkDownloadManager(),
             downloadManager: harness.downloadManager,
-            lyricsService: LyricsService(syncCoordinator: harness.syncCoordinator)
+            sourceCacheCleanupService: harness.sourceCacheCleanupService
         )
-        cacheManager.sourceCacheCleanupService = harness.sourceCacheCleanupService
 
         try await cacheManager.clearAllCaches()
 
@@ -1592,10 +1590,9 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
             libraryRepository: harness.libraryRepository,
             artworkDownloadManager: ArtworkDownloadManager(),
             downloadManager: harness.downloadManager,
-            lyricsService: LyricsService(syncCoordinator: harness.syncCoordinator),
+            sourceCacheCleanupService: harness.sourceCacheCleanupService,
             libraryChanges: libraryChanges
         )
-        cacheManager.sourceCacheCleanupService = harness.sourceCacheCleanupService
         let notification = expectation(description: "library data clear notification")
         let events = libraryChanges.events([.libraryDataCleared])
         let listener = Task {
@@ -1619,7 +1616,7 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
             libraryRepository: harness.libraryRepository,
             artworkDownloadManager: artworkDownloadManager,
             downloadManager: harness.downloadManager,
-            lyricsService: LyricsService(syncCoordinator: harness.syncCoordinator),
+            sourceCacheCleanupService: harness.sourceCacheCleanupService,
             libraryChanges: libraryChanges
         )
 
@@ -1660,7 +1657,7 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
             libraryRepository: harness.libraryRepository,
             artworkDownloadManager: RecordingArtworkDownloadManager(),
             downloadManager: harness.downloadManager,
-            lyricsService: LyricsService(syncCoordinator: harness.syncCoordinator),
+            sourceCacheCleanupService: harness.sourceCacheCleanupService,
             libraryChanges: libraryChanges
         )
         let notification = expectation(description: "library data clear notification should not fire")
@@ -1684,7 +1681,7 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
             libraryRepository: harness.libraryRepository,
             artworkDownloadManager: artworkDownloadManager,
             downloadManager: harness.downloadManager,
-            lyricsService: LyricsService(syncCoordinator: harness.syncCoordinator),
+            sourceCacheCleanupService: harness.sourceCacheCleanupService,
             artworkCacheClear: { loaderClearCount += 1 }
         )
 

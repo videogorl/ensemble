@@ -148,11 +148,10 @@ public final class DependencyContainer: @unchecked Sendable {
 
     private struct PlaybackBootstrap {
         let lyricsService: LyricsService
-        let artworkLoader: ArtworkLoaderProtocol
+        let artworkLoader: ArtworkLoader
         let visibleCatalogPool: VisibleCatalogPool
         let mergedAssetResolver: MergedAssetResolver
         let playbackService: PlaybackService
-        let cacheManager: CacheManager
         let shareService: ShareService
     }
 
@@ -274,7 +273,6 @@ public final class DependencyContainer: @unchecked Sendable {
         visibleCatalogPool = playback.visibleCatalogPool
         mergedAssetResolver = playback.mergedAssetResolver
         playbackService = playback.playbackService
-        cacheManager = playback.cacheManager
         shareService = playback.shareService
         let builtSourceCacheCleanupService = SourceCacheCleanupService(
             libraryRepository: libraryRepository,
@@ -331,8 +329,17 @@ public final class DependencyContainer: @unchecked Sendable {
             }
         )
         sourceCacheCleanupService = builtSourceCacheCleanupService
-        MainActor.assumeIsolated {
-            playback.cacheManager.sourceCacheCleanupService = builtSourceCacheCleanupService
+        cacheManager = MainActor.assumeIsolated {
+            CacheManager(
+                libraryRepository: core.libraryRepository,
+                artworkDownloadManager: core.artworkDownloadManager,
+                downloadManager: core.downloadManager,
+                sourceCacheCleanupService: builtSourceCacheCleanupService,
+                artworkCacheClear: {
+                    try await playback.artworkLoader.clearCaches()
+                },
+                libraryChanges: core.libraryChanges
+            )
         }
         let builtHomeHubLoader = HomeHubLoader(
             accountManager: accountManager,
@@ -344,11 +351,6 @@ public final class DependencyContainer: @unchecked Sendable {
 
         offlineBackgroundExecutionCoordinator = mutation.offlineBackgroundExecutionCoordinator
         offlineDownloadService = mutation.offlineDownloadService
-        MainActor.assumeIsolated {
-            playback.cacheManager.onDownloadsRemoved = { [weak service = mutation.offlineDownloadService] in
-                await service?.reconcileNativeTransfers()
-            }
-        }
         mutationCoordinator = mutation.mutationCoordinator
         metadataMutationService = mutation.metadataMutationService
 
@@ -587,19 +589,6 @@ public final class DependencyContainer: @unchecked Sendable {
                 mergedAssetResolver: mergedAssetResolver
             )
         }
-        let cacheManager = MainActor.assumeIsolated {
-            CacheManager(
-                libraryRepository: core.libraryRepository,
-                artworkDownloadManager: core.artworkDownloadManager,
-                downloadManager: core.downloadManager,
-                lyricsService: lyricsService,
-                artworkCacheClear: {
-                    try await artworkLoader.clearCaches()
-                },
-                libraryChanges: core.libraryChanges
-            )
-        }
-
         #if canImport(MusicKit)
         let songLinkService = SongLinkService(searcher: MusicKitCatalogSearcher())
         #else
@@ -619,7 +608,6 @@ public final class DependencyContainer: @unchecked Sendable {
             visibleCatalogPool: visibleCatalogPool,
             mergedAssetResolver: mergedAssetResolver,
             playbackService: playbackService,
-            cacheManager: cacheManager,
             shareService: shareService
         )
     }
