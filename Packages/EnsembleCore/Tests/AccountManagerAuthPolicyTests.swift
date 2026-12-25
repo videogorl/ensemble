@@ -69,7 +69,7 @@ final class AccountManagerAuthPolicyTests: XCTestCase {
         XCTAssertEqual(manager.sourcePresentation(for: "plex:account:server:1")?.libraryName, "Music")
     }
 
-    func testLoadAccountsAppliesMigrationAndForcesRelogin() throws {
+    func testLoadAccountsPreservesCredentialsWhenMigrationVersionIsMissing() throws {
         let keychain = TestKeychain()
         let existing = PlexAccountConfig(
             id: "account-1",
@@ -83,8 +83,8 @@ final class AccountManagerAuthPolicyTests: XCTestCase {
         let manager = AccountManager(keychain: keychain)
         manager.loadAccounts()
 
-        XCTAssertTrue(manager.plexAccounts.isEmpty)
-        XCTAssertNil(try keychain.get(KeychainKey.plexAccounts))
+        XCTAssertEqual(manager.plexAccounts, [existing])
+        XCTAssertEqual(try keychain.get(KeychainKey.plexAccounts), String(decoding: encoded, as: UTF8.self))
         XCTAssertEqual(UserDefaults.standard.integer(forKey: migrationDefaultsKey), 2)
     }
 
@@ -115,6 +115,75 @@ final class AccountManagerAuthPolicyTests: XCTestCase {
 
         XCTAssertEqual(manager.plexAccounts.map(\.id), ["account-1"])
         XCTAssertEqual(manager.credentialLoadState, .loaded)
+    }
+
+    func testMalformedLocalAccountPayloadIsPreservedDuringAccountChanges() throws {
+        let keychain = TestKeychain()
+        let malformed = #"[{"id":"broken","servers":[]}]"#
+        for version in [nil, 2] as [Int?] {
+            UserDefaults.standard.set(version, forKey: migrationDefaultsKey)
+            try keychain.save(malformed, forKey: KeychainKey.plexAccounts)
+            let manager = AccountManager(keychain: keychain)
+
+            manager.loadAccounts()
+            XCTAssertEqual(manager.credentialLoadState, .unavailable)
+            let account = PlexAccountConfig(id: "new", authToken: "token", servers: [])
+            XCTAssertFalse(manager.addPlexAccount(account, fromCloudSync: true))
+            manager.removePlexAccount(id: "broken")
+
+            XCTAssertEqual(try keychain.get(KeychainKey.plexAccounts), malformed)
+            XCTAssertNil(try keychain.getSynchronizable(KeychainKey.plexAccountsSync))
+
+            XCTAssertTrue(manager.addPlexAccount(account))
+            XCTAssertEqual(manager.plexAccounts.map(\.id), ["new"])
+        }
+    }
+
+    func testMalformedSyncedAccountPayloadIsPreservedDuringLocalSave() throws {
+        let keychain = TestKeychain()
+        let malformed = #"[{"accountId":"broken"}]"#
+        try keychain.saveSynchronizable(malformed, forKey: KeychainKey.plexAccountsSync)
+        let manager = AccountManager(keychain: keychain)
+
+        XCTAssertTrue(manager.addPlexAccount(PlexAccountConfig(id: "new", authToken: "token", servers: [])))
+        XCTAssertEqual(manager.plexAccounts.map(\.id), ["new"])
+        XCTAssertFalse(manager.seedCloudSyncCredentialsFromLocal())
+        XCTAssertEqual(try keychain.getSynchronizable(KeychainKey.plexAccountsSync), malformed)
+    }
+
+    func testLocalAccountChangesPreserveUndiscoveredCloudCredentials() throws {
+        let keychain = TestKeychain()
+        let sameDevice = PlexAccountConfig(id: "local", authToken: "local-token", servers: [])
+        let otherDevice = SyncableAccountCredential(
+            from: PlexAccountConfig(id: "remote", authToken: "remote-token", servers: []))
+        let manager = AccountManager(keychain: keychain)
+        let data = try JSONEncoder().encode([otherDevice])
+        try keychain.saveSynchronizable(String(decoding: data, as: UTF8.self), forKey: KeychainKey.plexAccountsSync)
+        func syncedIDs() throws -> [String] {
+            let json = try XCTUnwrap(keychain.getSynchronizable(KeychainKey.plexAccountsSync))
+            return try JSONDecoder().decode([SyncableAccountCredential].self, from: Data(json.utf8)).map(\.accountId)
+        }
+
+        XCTAssertTrue(manager.addPlexAccount(sameDevice))
+        XCTAssertEqual(try syncedIDs(), ["local", "remote"])
+        manager.removePlexAccount(id: "local")
+        XCTAssertEqual(try syncedIDs(), ["remote"])
+    }
+
+    func testFailedLocalSaveDoesNotApplyOrSyncAccountChanges() throws {
+        let keychain = TestKeychain()
+        let manager = AccountManager(keychain: keychain)
+        let first = PlexAccountConfig(id: "first", authToken: "token", servers: [])
+        XCTAssertTrue(manager.addPlexAccount(first))
+        let stored = try keychain.get(KeychainKey.plexAccounts)
+        let synced = try keychain.getSynchronizable(KeychainKey.plexAccountsSync)
+        keychain.localWriteFailure = .unavailable
+
+        XCTAssertFalse(manager.addPlexAccount(PlexAccountConfig(id: "other", authToken: "token", servers: [])))
+        XCTAssertEqual(manager.plexAccounts, [first])
+        XCTAssertEqual(manager.credentialLoadState, .unavailable)
+        XCTAssertEqual(try keychain.get(KeychainKey.plexAccounts), stored)
+        XCTAssertEqual(try keychain.getSynchronizable(KeychainKey.plexAccountsSync), synced)
     }
 
     func testLoadAccountsReportsUnavailableWithoutClearingExistingAccounts() {

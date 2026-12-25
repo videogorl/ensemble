@@ -100,8 +100,14 @@ public final class PlexConnector:
 
     /// Creates a regular Plex audio playlist, including Plex's empty-playlist seed workaround.
     public func createPlaylist(title: String, tracks: [Track]) async throws -> Playlist? {
+        let existing = try await apiClient.getPlaylistList()
+        guard existing.isComplete else { throw PlexAPIError.invalidResponse }
+        guard !existing.playlists.contains(where: { $0.title.caseInsensitiveCompare(title) == .orderedSame }) else {
+            throw PlaylistMutationError.duplicateName
+        }
+
         let trackIDs = tracks.map(\.id)
-        var seededEmptyPlaylist = false
+        var seedTrackID: String?
         do {
             try await apiClient.createPlaylist(
                 title: title,
@@ -111,23 +117,38 @@ public final class PlexConnector:
         } catch let error as PlexAPIError {
             guard trackIDs.isEmpty,
                   case .httpError(statusCode: 400) = error,
-                  let seedTrackID = await playlistSeedTrackID() else {
+                let seed = try await playlistSeedTrackID()
+            else {
                 throw error
             }
 
             try await apiClient.createPlaylist(
                 title: title,
-                trackRatingKeys: [seedTrackID],
+                trackRatingKeys: [seed],
                 serverIdentifier: sourceIdentifier.serverId
             )
-            seededEmptyPlaylist = true
+            seedTrackID = seed
         }
 
         guard let playlist = try await Self.pollForCreatedPlaylist(
             title: title,
-            seededEmptyPlaylist: seededEmptyPlaylist,
-            fetchPlaylists: { try await self.apiClient.getPlaylists() },
-            clearPlaylistItems: { try await self.apiClient.clearPlaylistItems(playlistId: $0) }
+                seededEmptyPlaylist: seedTrackID != nil,
+                existingPlaylistIDs: Set(existing.playlists.map(\.ratingKey)),
+                fetchPlaylists: {
+                    let list = try await self.apiClient.getPlaylistList()
+                    guard list.isComplete else { throw PlexAPIError.invalidResponse }
+                    return list.playlists
+                },
+                removeSeed: { [seedTrackID] playlistID in
+                    let items = try await self.apiClient.getPlaylistTracks(playlistKey: playlistID)
+                    guard let seedTrackID, items.count == 1, let item = items.first,
+                        item.ratingKey == seedTrackID, let itemID = item.playlistItemID, !itemID.isEmpty
+                    else {
+                        throw PlexAPIError.invalidResponse
+                    }
+                    try Task.checkCancellation()
+                    try await self.apiClient.removePlaylistItem(playlistId: playlistID, playlistItemId: itemID)
+                }
         ) else { return nil }
         return Playlist(
             id: playlist.ratingKey,
@@ -153,9 +174,10 @@ public final class PlexConnector:
     static func pollForCreatedPlaylist(
         title: String,
         seededEmptyPlaylist: Bool,
+        existingPlaylistIDs: Set<String>,
         retryDelays: [UInt64] = [0, 100_000_000, 250_000_000, 500_000_000, 1_000_000_000],
         fetchPlaylists: @escaping @Sendable () async throws -> [PlexPlaylist],
-        clearPlaylistItems: @escaping @Sendable (String) async throws -> Void,
+        removeSeed: @escaping @Sendable (String) async throws -> Void,
         sleep: @escaping @Sendable (UInt64) async throws -> Void = { try await Task.sleep(nanoseconds: $0) }
     ) async throws -> PlexPlaylist? {
         for delay in retryDelays {
@@ -167,11 +189,15 @@ public final class PlexConnector:
                 if PlexErrorClassification.classify(error) == .cancelled { throw error }
                 continue
             }
-            guard let playlist = playlists.first(where: {
-                $0.title.caseInsensitiveCompare(title) == .orderedSame
-            }) else { continue }
+            let matches = playlists.filter {
+                !$0.ratingKey.isEmpty && !existingPlaylistIDs.contains($0.ratingKey)
+                    && $0.title.caseInsensitiveCompare(title) == .orderedSame
+            }
+            guard matches.count <= 1 else { throw PlexAPIError.invalidResponse }
+            guard let playlist = matches.first else { continue }
+            try Task.checkCancellation()
             if seededEmptyPlaylist {
-                try await clearPlaylistItems(playlist.ratingKey)
+                try await removeSeed(playlist.ratingKey)
             }
             return playlist
         }
@@ -276,11 +302,14 @@ public final class PlexConnector:
         }
     }
 
-    private func playlistSeedTrackID() async -> String? {
+    private func playlistSeedTrackID() async throws -> String? {
         for sectionKey in enabledSectionKeys {
-            if let inventory = try? await apiClient.getTrackInventory(sectionKey: sectionKey),
-               let trackID = inventory.first?.ratingKey {
-                return trackID
+            do {
+                if let first = try await apiClient.getTrackInventory(sectionKey: sectionKey).first {
+                    return first.ratingKey
+                }
+            } catch {
+                if PlexErrorClassification.classify(error) == .cancelled { throw error }
             }
         }
         return nil

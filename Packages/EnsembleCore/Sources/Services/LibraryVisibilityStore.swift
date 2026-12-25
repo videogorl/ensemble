@@ -75,25 +75,21 @@ public final class LibraryVisibilityStore {
     }
 
     private let userDefaults: UserDefaults
+    private let canPersistProfiles: Bool
     private let profilesKey = "library_visibility_profiles_v1"
     private let activeProfileKey = "library_visibility_active_profile_id_v1"
     private let encoder = JSONEncoder()
-    private let decoder = JSONDecoder()
 
     public init(userDefaults: UserDefaults = .standard) {
         self.userDefaults = userDefaults
 
-        let decodedProfiles: [LibraryVisibilityProfile]
-        if
-            let data = userDefaults.data(forKey: profilesKey),
-            let parsed = try? decoder.decode([LibraryVisibilityProfile].self, from: data)
-        {
-            decodedProfiles = parsed
-        } else {
-            decodedProfiles = []
+        let storedProfiles = userDefaults.object(forKey: profilesKey)
+        let decodedProfiles = (storedProfiles as? Data).flatMap {
+            try? JSONDecoder().decode([LibraryVisibilityProfile].self, from: $0)
         }
+        canPersistProfiles = storedProfiles == nil || decodedProfiles != nil
 
-        let normalizedProfiles = Self.normalizedProfiles(from: decodedProfiles)
+        let normalizedProfiles = Self.normalizedProfiles(from: decodedProfiles ?? [])
         let storedActiveProfileID = userDefaults.string(forKey: activeProfileKey) ?? LibraryVisibilityProfile.defaultProfileID
         let validActiveProfileID = normalizedProfiles.contains(where: { $0.id == storedActiveProfileID })
             ? storedActiveProfileID
@@ -233,6 +229,7 @@ public final class LibraryVisibilityStore {
     }
 
     private func persist() {
+        guard canPersistProfiles else { return }
         if let encoded = try? encoder.encode(profiles) {
             userDefaults.set(encoded, forKey: profilesKey)
         }

@@ -180,22 +180,30 @@ public final class UserProfileStore {
         }
     }
 
+    private static func avatarCropRect(for imageSize: CGSize, canvas: CGSize) -> CGRect {
+        let scale = max(canvas.width / imageSize.width, canvas.height / imageSize.height)
+        let width = imageSize.width * scale
+        let height = imageSize.height * scale
+        return CGRect(x: (canvas.width - width) / 2, y: (canvas.height - height) / 2, width: width, height: height)
+    }
+
     /// Resize and compress image data to a square JPEG thumbnail
     private static func processImageData(_ data: Data) -> Data? {
         #if canImport(UIKit)
-        guard let image = UIImage(data: data) else { return nil }
+        guard let image = UIImage(data: data), image.size.width > 0, image.size.height > 0 else { return nil }
         let size = CGSize(width: avatarMaxSize, height: avatarMaxSize)
         let renderer = UIGraphicsImageRenderer(size: size)
         let resized = renderer.image { _ in
-            image.draw(in: CGRect(origin: .zero, size: size))
+            image.draw(in: avatarCropRect(for: image.size, canvas: size))
         }
         return resized.jpegData(compressionQuality: avatarCompressionQuality)
         #elseif canImport(AppKit)
-        guard let nsImage = NSImage(data: data) else { return nil }
+        guard let nsImage = NSImage(data: data), nsImage.size.width > 0, nsImage.size.height > 0 else { return nil }
         let size = NSSize(width: avatarMaxSize, height: avatarMaxSize)
         let resized = NSImage(size: size)
         resized.lockFocus()
-        nsImage.draw(in: NSRect(origin: .zero, size: size),
+        nsImage.draw(
+            in: avatarCropRect(for: nsImage.size, canvas: size),
                      from: NSRect(origin: .zero, size: nsImage.size),
                      operation: .copy,
                      fraction: 1.0)

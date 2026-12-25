@@ -32,7 +32,8 @@ final class CloudSyncCoordinator {
     private static func mergingShape(_ p: EnsembleMergingPreferences) -> String {
         "on:\(p.isEnabled) artists:\(p.mergeArtists) albums:\(p.mergeAlbums) tracks:\(p.mergeTracks) playlists:\(p.mergePlaylists) keys:\(p.preferredSourceKeys.count)"
     }
-    private var lastSyncedPinsData: Data?
+    private var lastSyncedPins: [PinnedItem]?
+    private var lastSyncedHiddenMedia: [HiddenMediaMutation] = []
     private var syncBootstrapTask: Task<Void, Never>?
     private var firstConnectRetryTask: Task<Void, Never>?
     private var firstConnectRetryAttempt = 0
@@ -67,7 +68,7 @@ final class CloudSyncCoordinator {
         lastSyncedNowPlayingBackdrop = settingsManager.nowPlayingBackdropMode
         lastSyncedSwipeLayout = settingsManager.trackSwipeLayout
         lastSyncedMergingPreferences = settingsManager.mergingPreferences
-        lastSyncedPinsData = pinManager.exportPinsData()
+        lastSyncedPins = pinManager.pinnedItems
     }
 
     deinit {
@@ -97,10 +98,9 @@ final class CloudSyncCoordinator {
         }
 
         let profileStore = userProfileStore
-        let hiddenStore = hiddenMediaStore
         let syncSettings = syncSettingsManager
         cloudSyncService.beginWiring()
-        Task { [weak cloudSyncService] in
+        Task { [weak cloudSyncService, weak self] in
             await cloudSyncService?.setRemoteChangeHandler { [profileStore] profile, imageData in
                 await MainActor.run {
                     profileStore.applyRemoteProfile(profile, imageData: imageData)
@@ -111,10 +111,10 @@ final class CloudSyncCoordinator {
                     )
                 }
             }
-            await cloudSyncService?.setHiddenMediaChangeHandler { [hiddenStore, syncSettings] mutations in
+            await cloudSyncService?.setHiddenMediaChangeHandler { [weak self, syncSettings] mutations in
                 await MainActor.run {
-                    guard syncSettings.isFeatureEnabled(.hiddenItems) else { return }
-                    hiddenStore.applyRemote(mutations)
+                    guard let self, syncSettings.isFeatureEnabled(.hiddenItems) else { return }
+                    self.applySyncedHiddenMedia(mutations)
                     syncSettings.recordFeatureActivity(
                         for: .hiddenItems,
                         state: .appliedRemote,
@@ -138,25 +138,27 @@ final class CloudSyncCoordinator {
             await cloudSyncService?.start()
         }
 
-        kvsSyncSubscriptions.append(hiddenMediaStore.snapshots().dropFirst().debounce(for: .milliseconds(500)).observe(hiddenMediaStore) { [weak cloudSyncService, weak syncSettingsManager] hiddenMediaStore, _ in
-                guard let cloudSyncService, let syncSettingsManager else { return }
-                guard syncSettingsManager.isFeatureEnabled(.hiddenItems) else { return }
-                if let lastApply = hiddenMediaStore.lastRemoteApplyTime,
-                   Date().timeIntervalSince(lastApply) < 2 { return }
-                let mutations = hiddenMediaStore.exportMutations()
-                Task {
-                    guard let merged = await cloudSyncService.pushHiddenMedia(mutations) else { return }
-                    await MainActor.run {
-                        hiddenMediaStore.applyRemote(merged)
-                        syncSettingsManager.recordFeatureActivity(
-                            for: .hiddenItems,
-                            state: .seededLocal,
-                            direction: .pushedFromThisDevice,
-                            detail: "Pushed hidden items from this device."
-                        )
-                    }
-                }
+        kvsSyncSubscriptions.append(
+            hiddenMediaStore.snapshots().dropFirst().debounce(for: .milliseconds(500)).observe(self) { coordinator, _ in
+                guard coordinator.syncSettingsManager.isFeatureEnabled(.hiddenItems) else { return }
+                let mutations = HiddenMediaMutation.merged(coordinator.hiddenMediaStore.exportMutations(), [])
+                guard mutations != coordinator.lastSyncedHiddenMedia,
+                    let merged = await coordinator.cloudSyncService.pushHiddenMedia(mutations),
+                    coordinator.syncSettingsManager.isFeatureEnabled(.hiddenItems)
+                else { return }
+                coordinator.applySyncedHiddenMedia(merged)
+                coordinator.syncSettingsManager.recordFeatureActivity(
+                    for: .hiddenItems,
+                    state: .seededLocal,
+                    direction: .pushedFromThisDevice,
+                    detail: "Pushed hidden items from this device."
+                )
         })
+    }
+
+    private func applySyncedHiddenMedia(_ mutations: [HiddenMediaMutation]) {
+        lastSyncedHiddenMedia = HiddenMediaMutation.merged(mutations, [])
+        hiddenMediaStore.applyRemote(mutations)
     }
 
     /// The sync switch that governs a settings-zone record; nil for the profile,
@@ -230,6 +232,11 @@ final class CloudSyncCoordinator {
         kvsSyncService.onRemoteAccentColorChanged = { [weak self] colorName in
             guard let self else { return }
             guard syncToggles.isFeatureEnabled(.accentColor) else { return }
+            guard let color = AppAccentColor(rawValue: colorName) else {
+                self.lastSyncedAccentColor = settings.accentColorName
+                syncToggles.setFeatureState(.error, for: .accentColor)
+                return
+            }
             self.lastSyncedAccentColor = colorName
             syncToggles.recordFeatureActivity(
                 for: .accentColor,
@@ -238,13 +245,16 @@ final class CloudSyncCoordinator {
                 detail: "Pulled accent color from iCloud."
             )
             guard settings.accentColorName != colorName else { return }
-            settings.setAccentColor(AppAccentColor(rawValue: colorName) ?? .blue)
+            settings.setAccentColor(color)
         }
 
         kvsSyncService.onRemoteSwipeLayoutChanged = { [weak self] data in
             guard let self else { return }
             guard syncToggles.isFeatureEnabled(.swipeActions) else { return }
-            guard let layout = try? JSONDecoder().decode(TrackSwipeLayout.self, from: data) else { return }
+            guard let layout = try? JSONDecoder().decode(TrackSwipeLayout.self, from: data) else {
+                syncToggles.setFeatureState(.error, for: .swipeActions)
+                return
+            }
             self.lastSyncedSwipeLayout = layout
             syncToggles.recordFeatureActivity(
                 for: .swipeActions,
@@ -296,7 +306,10 @@ final class CloudSyncCoordinator {
         kvsSyncService.onRemoteMergingPreferencesChanged = { [weak self] data in
             guard let self else { return }
             guard syncToggles.isFeatureEnabled(.merging) else { return }
-            guard let preferences = try? JSONDecoder().decode(EnsembleMergingPreferences.self, from: data) else { return }
+            guard let preferences = try? JSONDecoder().decode(EnsembleMergingPreferences.self, from: data) else {
+                syncToggles.setFeatureState(.error, for: .merging)
+                return
+            }
             EnsembleLogger.info(
                 "Merging prefs: remote apply remote=\(Self.mergingShape(preferences)) local=\(Self.mergingShape(settings.mergingPreferences)) lastSynced=\(Self.mergingShape(self.lastSyncedMergingPreferences))"
             )
@@ -390,27 +403,33 @@ final class CloudSyncCoordinator {
         kvsSyncService.onRemotePinsChanged = { [weak self, weak pins] data in
             guard let self, let pins else { return }
             guard syncToggles.isFeatureEnabled(.pins) else { return }
-            self.lastSyncedPinsData = data
+            guard let remotePins = try? JSONDecoder().decode([PinnedItem].self, from: data) else {
+                self.lastSyncedPins = nil
+                syncToggles.recordFeatureActivity(
+                    for: .pins,
+                    state: .error,
+                    direction: .pulledFromICloud,
+                    detail: "Could not read pins from iCloud. Keeping this device’s pins."
+                )
+                return
+            }
+            self.lastSyncedPins = remotePins
             syncToggles.recordFeatureActivity(
                 for: .pins,
                 state: .appliedRemote,
                 direction: .pulledFromICloud,
                 detail: "Pulled pins from iCloud."
             )
-            if let remotePins = try? JSONDecoder().decode([PinnedItem].self, from: data) {
-                pins.applyRemotePins(remotePins)
-            }
+            pins.applyRemotePins(remotePins)
         }
 
         kvsSyncSubscriptions.append(pins.pinnedItemUpdates().dropFirst().debounce(for: .milliseconds(500)).observe(pins) { [weak self, weak syncToggles] pins, _ in
                 guard let self, let syncToggles else { return }
                 guard syncToggles.isFeatureEnabled(.pins) else { return }
-                if let lastApply = pins.lastRemoteApplyTime,
-                   Date().timeIntervalSince(lastApply) < 2.0 {
-                    return
-                }
-                guard let data = pins.exportPinsData(), data != self.lastSyncedPinsData else { return }
-                self.lastSyncedPinsData = data
+                guard let lastSyncedPins = self.lastSyncedPins, pins.pinnedItems != lastSyncedPins,
+                    let data = pins.exportPinsData()
+                else { return }
+                self.lastSyncedPins = pins.pinnedItems
                 syncToggles.recordFeatureActivity(
                     for: .pins,
                     state: .seededLocal,
@@ -447,7 +466,10 @@ final class CloudSyncCoordinator {
                             if syncToggles.isFeatureEnabled(.libraries) {
                                 config = acctMgr.applyingSyncedLibraryFlags(to: config)
                             }
-                            acctMgr.addPlexAccount(config)
+                            guard acctMgr.addPlexAccount(config, fromCloudSync: true) else {
+                                syncToggles.setFeatureState(.error, for: .sources)
+                                return
+                            }
                             acctMgr.setAwaitingCloudSources(false)
                             self.syncCoordinator.refreshProviders()
                             EnsembleLogger.info("Sync: discovered account \(credential.accountId) with \(result.servers.count) servers")
@@ -844,6 +866,11 @@ final class CloudSyncCoordinator {
             return true
         }
 
+        guard accountManager.credentialLoadState == .loaded else {
+            syncSettingsManager.setFeatureState(.waitingForTransport, for: .sources)
+            return false
+        }
+
         syncSettingsManager.setFeatureState(.bootstrapping, for: .sources)
 
         if accountManager.hasSyncedCloudCredentials() {
@@ -885,7 +912,10 @@ final class CloudSyncCoordinator {
 
         accountManager.setAwaitingCloudSources(false)
         EnsembleLogger.info("Sync bootstrap: seeding local sources after \(reason)")
-        accountManager.seedCloudSyncCredentialsFromLocal()
+        guard accountManager.seedCloudSyncCredentialsFromLocal() else {
+            syncSettingsManager.setFeatureState(.error, for: .sources)
+            return false
+        }
         syncSettingsManager.recordFeatureActivity(
             for: .sources,
             state: .seededLocal,
@@ -994,6 +1024,10 @@ final class CloudSyncCoordinator {
     }
 
     private func seedFromKeyValue(_ payload: String, key: String, label: String, reason: String) async -> Bool {
+        if key == EnsembleKVSKey.pins, (try? JSONDecoder().decode([PinnedItem].self, from: Data(payload.utf8))) == nil {
+            applyRemoteSetting(payload, for: key)
+            return false
+        }
         let normalizedPayload =
             key == EnsembleKVSKey.nowPlayingBackdrop
             ? NowPlayingBackdropMode.storedValue(payload).rawValue
@@ -1184,7 +1218,7 @@ final class CloudSyncCoordinator {
                     return true
                 }
 
-                lastSyncedPinsData = data
+                lastSyncedPins = pinManager.pinnedItems
                 EnsembleLogger.info("Sync bootstrap: seeding local pins after \(reason)")
                 syncSettingsManager.recordFeatureActivity(
                     for: .pins,
@@ -1217,7 +1251,7 @@ final class CloudSyncCoordinator {
 
         EnsembleLogger.info("Sync bootstrap: pulled \(remote.count) hidden-item mutations after \(reason)")
         if !remote.isEmpty {
-            hiddenMediaStore.applyRemote(remote)
+            applySyncedHiddenMedia(remote)
             syncSettingsManager.recordFeatureActivity(
                 for: .hiddenItems,
                 state: .appliedRemote,
@@ -1225,7 +1259,7 @@ final class CloudSyncCoordinator {
                 detail: "Pulled hidden items from iCloud."
             )
             if let merged = await cloudSyncService.pushHiddenMedia(hiddenMediaStore.exportMutations()) {
-                hiddenMediaStore.applyRemote(merged)
+                applySyncedHiddenMedia(merged)
             }
             return true
         }
@@ -1238,7 +1272,7 @@ final class CloudSyncCoordinator {
             syncSettingsManager.setFeatureState(.waitingForTransport, for: .hiddenItems)
             return false
         }
-        hiddenMediaStore.applyRemote(merged)
+        applySyncedHiddenMedia(merged)
         syncSettingsManager.recordFeatureActivity(
             for: .hiddenItems,
             state: .seededLocal,

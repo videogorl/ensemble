@@ -691,9 +691,17 @@ public final class LibraryViewModel {
             allGenres = result.genres
             if !initial { applyVisibilityToPublishedCollections() }
         } catch {
-            if generation == loadGeneration {
-                self.error = error.localizedDescription
-            }
+            guard generation == loadGeneration, !Task.isCancelled else { return }
+            self.error = error.localizedDescription
+            EnsembleLogger.error("LibraryViewModel: failed to load browse data: \(error.localizedDescription)")
+            toastCenter.show(
+                ToastPayload(
+                    style: .error,
+                    iconSystemName: "exclamationmark.triangle",
+                    title: "Couldn’t Load Library",
+                    message: "Try refreshing your library.",
+                    dedupeKey: "library-browse-load-error"
+                ))
         }
     }
 

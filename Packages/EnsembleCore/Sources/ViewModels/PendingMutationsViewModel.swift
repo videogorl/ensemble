@@ -167,7 +167,17 @@ public final class PendingMutationsViewModel {
         ) else {
             return "Update favorite"
         }
-        let item = "\(payload.kind.rawValue) \(payload.ratingKey)"
+        let item: String
+        switch payload.kind {
+        case .album:
+            let album = try? await libraryRepository.fetchAlbum(
+                ratingKey: payload.ratingKey, sourceCompositeKey: payload.sourceCompositeKey
+            )
+            item = album?.title ?? "album \(payload.ratingKey)"
+        case .playlist:
+            item = await resolvePlaylistTitle(
+                ratingKey: payload.ratingKey, sourceCompositeKey: payload.sourceCompositeKey)
+        }
         switch MediaRating(rating: payload.rating ?? 0) {
         case .favorite: return "Favorite \(item)"
         case .disliked: return "Dislike \(item)"

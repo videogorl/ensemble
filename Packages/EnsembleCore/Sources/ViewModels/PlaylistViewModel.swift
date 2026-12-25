@@ -793,10 +793,13 @@ public final class PlaylistViewModel {
     }
 
     private func removeOptimisticCreatingPlaylist(title: String, serverSourceKey: String) {
-        optimisticCreatingPlaylists.removeAll {
-            normalizedTitle($0.title) == normalizedTitle(title) &&
-            $0.sourceCompositeKey == serverSourceKey
+        let matchesPlaceholder: (Playlist) -> Bool = {
+            Self.isOptimisticCreatingPlaylistID($0.id)
+                && self.normalizedTitle($0.title) == self.normalizedTitle(title)
+                && $0.sourceCompositeKey == serverSourceKey
         }
+        optimisticCreatingPlaylists.removeAll(where: matchesPlaceholder)
+        publishPlaylistsIfChanged(allPlaylists.filter { !matchesPlaceholder($0) })
     }
 
     private func mergeWithOptimisticCreatingPlaylists(_ serverPlaylists: [Playlist]) -> [Playlist] {
@@ -945,7 +948,7 @@ public final class PlaylistDetailViewModel: MediaDetailViewModelProtocol {
     public var filterOptions: FilterOptions {
         didSet {
             updateDerivedTrackState()
-            FilterPersistence.save(filterOptions, for: "PlaylistDetail-\(playlist.id)")
+            FilterPersistence.save(filterOptions, for: "PlaylistDetail-\(playlist.sourceScopedID)")
         }
     }
 
@@ -1002,7 +1005,7 @@ public final class PlaylistDetailViewModel: MediaDetailViewModelProtocol {
         self.visibilityStore = visibilityStore
         self.hiddenMediaStore = hiddenMediaStore
         self.includesHidden = includesHidden
-        self.filterOptions = FilterPersistence.load(for: "PlaylistDetail-\(playlist.id)")
+        self.filterOptions = FilterPersistence.load(for: "PlaylistDetail-\(playlist.sourceScopedID)")
         self.observesExternalChanges = observesExternalChanges
         updateDerivedTrackState(refreshGenres: true)
     }

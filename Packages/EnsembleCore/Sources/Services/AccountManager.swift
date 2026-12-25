@@ -63,10 +63,9 @@ public final class AccountManager {
     }
 
     private struct AccountLoadResult: Sendable {
-        let json: String?
-        let migrationWasApplied: Bool
-        let wasFreshInstall: Bool
-        let credentialState: AccountCredentialLoadState
+        var accounts: [PlexAccountConfig]?
+        var markMigrationComplete = false
+        var hasUnreadablePayload = false
     }
 
     private typealias LibraryFlagEntry = EnsembleLibraryFlagEntry
@@ -122,6 +121,7 @@ public final class AccountManager {
     public private(set) var isAwaitingCloudSources = false {
         didSet { publishSnapshot() }
     }
+    private var hasUnreadableStoredAccounts = false
     /// Distinguishes a valid empty Keychain from a Keychain access failure.
     public private(set) var credentialLoadState: AccountCredentialLoadState = .loading {
         didSet { publishSnapshot() }
@@ -312,36 +312,18 @@ public final class AccountManager {
     }
 
     private func applyAccountLoadResult(_ result: AccountLoadResult) {
-        guard result.credentialState == .loaded else {
+        hasUnreadableStoredAccounts = result.hasUnreadablePayload
+        guard let accounts = result.accounts else {
             credentialLoadState = .unavailable
             EnsembleLogger.error("AccountManager: credentials unavailable; preserving cached source data")
             return
         }
 
-        credentialLoadState = .loaded
-        if result.migrationWasApplied {
-            plexAccounts = []
-            clearAPIClientCache()
+        if result.markMigrationComplete {
             UserDefaults.standard.set(Self.authMigrationVersion, forKey: Self.authMigrationVersionKey)
-            if result.wasFreshInstall {
-                EnsembleLogger.debug(
-                    "🔐 AccountManager: Marked auth migration v\(Self.authMigrationVersion) complete on fresh install"
-                )
-            } else {
-                EnsembleLogger.debug(
-                    "🔐 AccountManager: Applied auth migration v\(Self.authMigrationVersion); forcing re-login"
-                )
-            }
-            return
         }
-
-        guard let json = result.json,
-              let data = json.data(using: .utf8) else {
-            plexAccounts = []
-            return
-        }
-
-        plexAccounts = (try? JSONDecoder().decode([PlexAccountConfig].self, from: data)) ?? []
+        plexAccounts = accounts
+        credentialLoadState = .loaded
         _ = enforceAuthTokenPolicy()
     }
 
@@ -349,39 +331,22 @@ public final class AccountManager {
         keychain: KeychainServiceProtocol
     ) -> AccountLoadResult {
         let defaults = UserDefaults.standard
-        let hasStoredMigrationVersion = defaults.object(forKey: authMigrationVersionKey) != nil
-        let previousVersion = defaults.integer(forKey: authMigrationVersionKey)
-        let json: String?
+        let previousVersion = defaults.object(forKey: authMigrationVersionKey) as? Int
         do {
-            json = try keychain.get(KeychainKey.plexAccounts)
+            let json = try keychain.get(KeychainKey.plexAccounts)
+            let decoded = json.map { try? JSONDecoder().decode([PlexAccountConfig].self, from: Data($0.utf8)) } ?? []
+            guard let accounts = decoded, Set(accounts.map(\.id)).count == accounts.count else {
+                return AccountLoadResult(hasUnreadablePayload: true)
+            }
+            if let previousVersion, previousVersion < authMigrationVersion, json != nil {
+                try keychain.delete(KeychainKey.plexAccounts)
+                return AccountLoadResult(accounts: [], markMigrationComplete: true)
+            }
+            return AccountLoadResult(
+                accounts: accounts, markMigrationComplete: (previousVersion ?? 0) < authMigrationVersion)
         } catch {
-            return AccountLoadResult(
-                json: nil,
-                migrationWasApplied: false,
-                wasFreshInstall: false,
-                credentialState: .unavailable
-            )
+            return AccountLoadResult()
         }
-
-        guard previousVersion < authMigrationVersion else {
-            return AccountLoadResult(
-                json: json,
-                migrationWasApplied: false,
-                wasFreshInstall: false,
-                credentialState: .loaded
-            )
-        }
-
-        let isFreshInstall = !hasStoredMigrationVersion && json == nil
-        if !isFreshInstall {
-            try? keychain.delete(KeychainKey.plexAccounts)
-        }
-        return AccountLoadResult(
-            json: nil,
-            migrationWasApplied: true,
-            wasFreshInstall: isFreshInstall,
-            credentialState: .loaded
-        )
     }
 
     /// Tracks whether first-connect source hydration is still waiting on iCloud.
@@ -390,22 +355,26 @@ public final class AccountManager {
         isAwaitingCloudSources = awaiting
     }
 
-    private func saveAccounts() {
-        guard let data = try? JSONEncoder().encode(plexAccounts),
-              let json = String(data: data, encoding: .utf8) else { return }
-        try? keychain.save(json, forKey: KeychainKey.plexAccounts)
-        libraryChanges?.send(.catalogChanged)
-
-        // Push stripped credentials to iCloud Keychain for cross-device sync
-        pushSyncCredentials()
+    private func storeAccounts(_ accounts: [PlexAccountConfig]) -> Bool {
+        guard credentialLoadState == .loaded else { return false }
+        do {
+            let json = String(decoding: try JSONEncoder().encode(accounts), as: UTF8.self)
+            try keychain.save(json, forKey: KeychainKey.plexAccounts)
+            plexAccounts = accounts
+            return true
+        } catch {
+            credentialLoadState = .unavailable
+            EnsembleLogger.error("AccountManager: could not save Plex credentials")
+            return false
+        }
     }
 
-    /// Persist accounts to keychain without pushing to iCloud sync.
-    /// Used when applying remote changes to avoid echo loops and cascading reloads.
-    private func saveAccountsFromSync() {
-        guard let data = try? JSONEncoder().encode(plexAccounts),
-              let json = String(data: data, encoding: .utf8) else { return }
-        try? keychain.save(json, forKey: KeychainKey.plexAccounts)
+    private func publishAccountChange(
+        syncCredentials: Bool = true,
+        excludingRemote: (SyncableAccountCredential) -> Bool = { _ in false }
+    ) {
+        libraryChanges?.send(.catalogChanged)
+        if syncCredentials { _ = pushSyncCredentials(excludingRemote: excludingRemote) }
     }
 
     // MARK: - iCloud Keychain Sync
@@ -414,35 +383,43 @@ public final class AccountManager {
     /// not present locally. DependencyContainer wires this to account discovery.
     public var onNewAccountsFromSync: (([SyncableAccountCredential]) -> Void)?
 
-    /// Push current account credentials (stripped of connections) to iCloud Keychain.
-    /// Guarded — silently skips if encoding or keychain write fails.
-    private func pushSyncCredentials() {
-        let syncable = canonicalSyncCredentials()
-        guard let data = try? JSONEncoder().encode(syncable),
-              let json = String(data: data, encoding: .utf8) else { return }
+    private func pushSyncCredentials(
+        excludingRemote: (SyncableAccountCredential) -> Bool = { _ in false }
+    ) -> Bool {
+        guard credentialLoadState == .loaded else { return false }
         do {
+            let local = canonicalSyncCredentials()
+            let localIDs = Set(local.map(\.accountId))
+            let undiscovered = (try readSyncedCredentials() ?? []).filter {
+                !localIDs.contains($0.accountId) && !excludingRemote($0)
+            }
+            let credentials = (local + undiscovered).sorted { $0.accountId < $1.accountId }
+            let json = String(decoding: try JSONEncoder().encode(credentials), as: UTF8.self)
             try keychain.saveSynchronizable(json, forKey: KeychainKey.plexAccountsSync)
+            return true
         } catch {
-            EnsembleLogger.error("Failed to push sync credentials to iCloud Keychain: \(error)")
+            EnsembleLogger.error("AccountManager: could not read or save iCloud Plex credentials")
+            return false
         }
     }
 
     /// Whether iCloud Keychain already contains a non-empty synced account payload.
     public func hasSyncedCloudCredentials() -> Bool {
-        guard let synced = loadSyncedCredentials() else { return false }
+        guard let synced = try? readSyncedCredentials() else { return false }
         return !synced.isEmpty
     }
 
     /// Seed iCloud Keychain from local accounts when this device is the first sync participant.
-    public func seedCloudSyncCredentialsFromLocal() {
-        guard !plexAccounts.isEmpty else { return }
-        pushSyncCredentials()
+    @discardableResult
+    public func seedCloudSyncCredentialsFromLocal() -> Bool {
+        guard !plexAccounts.isEmpty else { return false }
+        return pushSyncCredentials()
     }
 
     /// Pull credentials from iCloud Keychain and compare them against local accounts.
     /// Returns remote credentials that need discovery or re-discovery on this device.
     public func pullSyncCredentials() -> [SyncableAccountCredential] {
-        guard let synced = loadSyncedCredentials() else {
+        guard let synced = try? readSyncedCredentials() else {
             return []
         }
 
@@ -511,7 +488,9 @@ public final class AccountManager {
 
         syncedLibraryFlagEntries = entriesByKey
 
-        var didChange = false
+        guard credentialLoadState == .loaded else { return LibraryFlagApplicationResult() }
+        var updatedAccounts = plexAccounts
+        var appliedEntries: [LibraryFlagEntry] = []
         var enabledSources: [MusicSourceIdentifier] = []
         var disabledSources: [MusicSourceIdentifier] = []
         var serversNeedingPlaylistCleanup = Set<ServerPlaylistCleanup>()
@@ -537,7 +516,7 @@ public final class AccountManager {
                         continue
                     }
 
-                    recordRemoteLibraryFlagTimestamp(remoteEntry)
+                    appliedEntries.append(remoteEntry)
 
                     let sourceId = MusicSourceIdentifier(
                         type: .plex,
@@ -579,16 +558,18 @@ public final class AccountManager {
                             )
                         )
                     }
-                    var updatedServers = plexAccounts[i].servers
+                    var updatedServers = updatedAccounts[i].servers
                     updatedServers[j] = server.replacing(libraries: updatedLibraries)
-                    plexAccounts[i] = plexAccounts[i].replacing(servers: updatedServers)
-                    didChange = true
+                    updatedAccounts[i] = updatedAccounts[i].replacing(servers: updatedServers)
                 }
             }
         }
 
-        if didChange {
-            saveAccountsFromSync()
+        if updatedAccounts != plexAccounts, !storeAccounts(updatedAccounts) {
+            return LibraryFlagApplicationResult()
+        }
+        for entry in appliedEntries {
+            recordRemoteLibraryFlagTimestamp(entry)
         }
 
         return LibraryFlagApplicationResult(
@@ -672,13 +653,22 @@ public final class AccountManager {
 
     // MARK: - Account Management
 
-    public func addPlexAccount(_ account: PlexAccountConfig) {
-        cancelPendingAccountLoad()
-        credentialLoadState = .loaded
+    @discardableResult
+    public func addPlexAccount(_ account: PlexAccountConfig, fromCloudSync: Bool = false) -> Bool {
+        if credentialLoadState != .loaded, accountLoadTask == nil { loadAccounts() }
+        if hasUnreadableStoredAccounts, !fromCloudSync {
+            hasUnreadableStoredAccounts = false
+            plexAccounts = []
+            credentialLoadState = .loaded
+        }
+        guard credentialLoadState == .loaded else { return false }
         let resolvedAccount = applyingSyncedLibraryFlags(to: preservingExistingConfiguration(in: account))
-        guard !plexAccounts.contains(resolvedAccount) else { return }
-        plexAccounts = plexAccounts.filter { $0.id != resolvedAccount.id } + [resolvedAccount]
-        saveAccounts()
+        guard !plexAccounts.contains(resolvedAccount) else { return true }
+        guard storeAccounts(plexAccounts.filter { $0.id != resolvedAccount.id } + [resolvedAccount]) else {
+            return false
+        }
+        publishAccountChange(syncCredentials: !fromCloudSync)
+        return true
     }
 
     #if DEBUG && targetEnvironment(simulator)
@@ -693,20 +683,20 @@ public final class AccountManager {
     #endif
 
     public func removePlexAccount(id: String) {
-        cancelPendingAccountLoad()
-        credentialLoadState = .loaded
-        plexAccounts.removeAll { $0.id == id }
-        saveAccounts()
+        guard plexAccounts.contains(where: { $0.id == id }),
+            storeAccounts(plexAccounts.filter { $0.id != id })
+        else { return }
+        publishAccountChange(excludingRemote: { $0.accountId == id })
     }
 
     public func updatePlexAccount(_ account: PlexAccountConfig) {
         let resolvedAccount = applyingSyncedLibraryFlags(to: account)
-        if let index = plexAccounts.firstIndex(where: { $0.id == resolvedAccount.id }),
+        guard let index = plexAccounts.firstIndex(where: { $0.id == resolvedAccount.id }),
             plexAccounts[index] != resolvedAccount
-        {
-            plexAccounts[index] = resolvedAccount
-            saveAccounts()
-        }
+        else { return }
+        var accounts = plexAccounts
+        accounts[index] = resolvedAccount
+        if storeAccounts(accounts) { publishAccountChange() }
     }
 
     public func removeMusicSource(_ sourceId: MusicSourceIdentifier) {
@@ -714,36 +704,12 @@ public final class AccountManager {
             setAppleMusicEnabled(false)
             return
         }
-        guard let accountIndex = plexAccounts.firstIndex(where: { $0.id == sourceId.accountId }),
-              let serverIndex = plexAccounts[accountIndex].servers.firstIndex(where: { $0.id == sourceId.serverId }),
-              let libraryIndex = plexAccounts[accountIndex].servers[serverIndex].libraries.firstIndex(where: { $0.key == sourceId.libraryId }) else {
-            return
-        }
-        
-        let account = plexAccounts[accountIndex]
-        let server = account.servers[serverIndex]
-        
-        // Create new library with isEnabled = false
-        var updatedLibraries = server.libraries
-        updatedLibraries[libraryIndex] = PlexLibraryConfig(
-            id: updatedLibraries[libraryIndex].id,
-            key: updatedLibraries[libraryIndex].key,
-            title: updatedLibraries[libraryIndex].title,
-            isEnabled: false,
-            allowSync: updatedLibraries[libraryIndex].allowSync,
-            trackCount: updatedLibraries[libraryIndex].trackCount
+        setLibraryEnabled(
+            accountId: sourceId.accountId,
+            serverId: sourceId.serverId,
+            libraryKey: sourceId.libraryId,
+            isEnabled: false
         )
-        recordLocalLibraryFlagMutation(
-            accountId: account.id,
-            serverId: server.id,
-            libraryKey: updatedLibraries[libraryIndex].key
-        )
-
-        var updatedServers = account.servers
-        updatedServers[serverIndex] = server.replacing(libraries: updatedLibraries)
-        plexAccounts[accountIndex] = account.replacing(servers: updatedServers)
-
-        saveAccounts()
     }
 
     /// Updates enabled state for a single server library in an account.
@@ -777,15 +743,12 @@ public final class AccountManager {
             allowSync: library.allowSync,
             trackCount: library.trackCount
         )
-        recordLocalLibraryFlagMutation(
-            accountId: accountId,
-            serverId: serverId,
-            libraryKey: libraryKey
-        )
-
         var updatedServers = account.servers
         updatedServers[serverIndex] = server.replacing(libraries: updatedLibraries)
-        plexAccounts[accountIndex] = account.replacing(servers: updatedServers)
+        var accounts = plexAccounts
+        accounts[accountIndex] = account.replacing(servers: updatedServers)
+        guard storeAccounts(accounts) else { return false }
+        recordLocalLibraryFlagMutation(accountId: accountId, serverId: serverId, libraryKey: libraryKey)
 
         let sourceId = MusicSourceIdentifier(
             type: .plex,
@@ -797,7 +760,7 @@ public final class AccountManager {
             "AccountManager: library selection changed source=\(sourceId.compositeKey) enabled=\(isEnabled)"
         )
 
-        saveAccounts()
+        publishAccountChange()
         return true
     }
 
@@ -1241,10 +1204,10 @@ public final class AccountManager {
             else { return false }
             let refreshed = server.replacing(url: device.bestConnection?.uri ?? server.url, connections: connections)
             let latest = plexAccounts[accountIndex]
-            plexAccounts[accountIndex] = latest.replacing(
+            var accounts = plexAccounts
+            accounts[accountIndex] = latest.replacing(
                 servers: latest.servers.map { $0.id == serverId ? refreshed : $0 })
-            saveAccountsFromSync()
-            return apiClientCache["\(accountId):\(serverId)"]?.revision != revision
+            return storeAccounts(accounts) && apiClientCache["\(accountId):\(serverId)"]?.revision != revision
         } catch {
             EnsembleLogger.debug("Plex resources refresh failed: \(PlexErrorClassification.classify(error))")
             return false
@@ -1255,20 +1218,17 @@ public final class AccountManager {
     @discardableResult
     public func enforceAuthTokenPolicy() -> Bool {
         let now = Date()
-        let validAccounts = plexAccounts.filter { account in
+        let expiredAccounts = plexAccounts.filter { account in
             let metadata = account.authTokenMetadata ?? PlexAuthService.tokenMetadata(from: account.authToken)
-            return !metadata.isExpired(now: now)
+            return metadata.isExpired(now: now)
         }
 
-        if validAccounts.count == plexAccounts.count {
-            return false
-        }
-
-        EnsembleLogger.debug(
-            "🔐 AccountManager: Removed \(plexAccounts.count - validAccounts.count) account(s) with expired auth tokens"
-        )
-        plexAccounts = validAccounts
-        saveAccounts()
+        guard !expiredAccounts.isEmpty else { return false }
+        let expiredTokens = Dictionary(uniqueKeysWithValues: expiredAccounts.map { ($0.id, $0.authToken) })
+        let validAccounts = plexAccounts.filter { expiredTokens[$0.id] == nil }
+        guard storeAccounts(validAccounts) else { return false }
+        EnsembleLogger.debug("🔐 AccountManager: Removed \(expiredAccounts.count) account(s) with expired auth tokens")
+        publishAccountChange(excludingRemote: { expiredTokens[$0.accountId] == $0.authToken })
         return true
     }
 
@@ -1473,17 +1433,17 @@ public final class AccountManager {
         return false
     }
 
-    private func loadSyncedCredentials() -> [SyncableAccountCredential]? {
-        guard let json = try? keychain.getSynchronizable(KeychainKey.plexAccountsSync),
-              let data = json.data(using: .utf8) else {
-            return nil
+    private func readSyncedCredentials() throws -> [SyncableAccountCredential]? {
+        guard let json = try keychain.getSynchronizable(KeychainKey.plexAccountsSync) else { return nil }
+        let credentials = try JSONDecoder().decode([SyncableAccountCredential].self, from: Data(json.utf8))
+        guard Set(credentials.map(\.accountId)).count == credentials.count else {
+            throw CocoaError(.coderReadCorrupt)
         }
-        return try? JSONDecoder().decode([SyncableAccountCredential].self, from: data)
+        return credentials
     }
 
     private func canonicalSyncCredentials() -> [SyncableAccountCredential] {
         plexAccounts
-            .sorted { $0.id < $1.id }
             .map { account in
                 SyncableAccountCredential(
                     accountId: account.id,
