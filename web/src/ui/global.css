@@ -67,6 +67,7 @@ html {
 }
 
 html:has(.now-playing) {
+  background: #1c1c1e;
   overflow: hidden;
 }
 
