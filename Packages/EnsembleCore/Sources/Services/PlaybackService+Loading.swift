@@ -61,10 +61,7 @@ extension PlaybackService {
     /// Get a cached file URL if available, updating LRU order.
     @MainActor
     func getCachedFileURL(for trackId: String) -> URL? {
-        prefetchController.cachedFileURL(
-            for: trackId,
-            cache: resolvedFileCache
-        )
+        resolvedFileCache.cachedFileURL(for: trackId)
     }
 
     /// Clear all cached file URLs.

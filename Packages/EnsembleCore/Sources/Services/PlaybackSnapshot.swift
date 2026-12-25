@@ -23,7 +23,6 @@ public struct PlaybackSnapshot: Equatable, Sendable {
     public var repeatMode: RepeatMode
     public var isAutoplayEnabled: Bool
     public var autoplayTracks: [Track]
-    public var radioMode: RadioMode
     public var recommendationsExhausted: Bool
     public var isSmartMixEnabled: Bool
     public var isSmartMixDisabledForAlbums: Bool
@@ -43,7 +42,6 @@ public struct PlaybackSnapshot: Equatable, Sendable {
         repeatMode: RepeatMode = .off,
         isAutoplayEnabled: Bool = false,
         autoplayTracks: [Track] = [],
-        radioMode: RadioMode = .off,
         recommendationsExhausted: Bool = false,
         isSmartMixEnabled: Bool = false,
         isSmartMixDisabledForAlbums: Bool = true,
@@ -62,7 +60,6 @@ public struct PlaybackSnapshot: Equatable, Sendable {
         self.repeatMode = repeatMode
         self.isAutoplayEnabled = isAutoplayEnabled
         self.autoplayTracks = autoplayTracks
-        self.radioMode = radioMode
         self.recommendationsExhausted = recommendationsExhausted
         self.isSmartMixEnabled = isSmartMixEnabled
         self.isSmartMixDisabledForAlbums = isSmartMixDisabledForAlbums

@@ -114,13 +114,13 @@ extension PlaybackService {
         Task { @MainActor [weak self] in
             guard let self = self else { return }
             let previousRating = self.trackRating(for: track) ?? track.rating
-            let newRating = self.toggledFeedbackRating(from: previousRating, isLike: isLike)
+            let newRating = Self.feedbackRating(from: previousRating, isLike: isLike)
 
             self.applyTrackRatingLocally(track: track, rating: newRating)
             self.updateNowPlayingInfo()
 
             do {
-                try await self.storeTrackRating(track: track, rating: newRating)
+                try await self.trackRatingLocalStore.storeTrackRating(track: track, rating: newRating)
 
                 // Route through MutationCoordinator — handles offline queuing automatically
                 let plexRating: Int? = newRating == 0 ? nil : newRating
@@ -128,15 +128,11 @@ extension PlaybackService {
             } catch {
                 self.applyTrackRatingLocally(track: track, rating: previousRating)
                 self.updateNowPlayingInfo()
-                try? await self.storeTrackRating(track: track, rating: previousRating)
+                try? await self.trackRatingLocalStore.storeTrackRating(track: track, rating: previousRating)
                 EnsembleLogger.debug("Failed to update rating from system UI: \(error)")
             }
         }
         return .success
-    }
-
-    func toggledFeedbackRating(from currentRating: Int, isLike: Bool) -> Int {
-        Self.feedbackRating(from: currentRating, isLike: isLike)
     }
 
     func trackRating(for track: Track) -> Int? {
@@ -148,10 +144,6 @@ extension PlaybackService {
             return queueTrack.rating
         }
         return nil
-    }
-
-    func storeTrackRating(track: Track, rating: Int) async throws {
-        try await trackRatingLocalStore.storeTrackRating(track: track, rating: rating)
     }
 
     func applyTrackRatingLocally(track: Track, rating: Int) {
@@ -217,7 +209,7 @@ extension PlaybackService {
     public func applyRatingLocally(track: Track, rating: Int) async {
         applyTrackRatingLocally(track: track, rating: rating)
         updateNowPlayingInfo()
-        try? await storeTrackRating(track: track, rating: rating)
+        try? await trackRatingLocalStore.storeTrackRating(track: track, rating: rating)
     }
 
     func updateNowPlayingInfo() {
@@ -232,10 +224,6 @@ extension PlaybackService {
             return nil
         }
         return audioEngine?.scanPlaybackRate
-    }
-
-    func cancelNowPlayingArtworkLoad(clearArtwork: Bool) {
-        nowPlayingBridge.cancelArtworkLoad(clearArtwork: clearArtwork)
     }
 
     func makeNowPlayingState() -> PlaybackNowPlayingState {
