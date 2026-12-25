@@ -87,9 +87,6 @@ public final class LibraryViewModel {
     public var albumSortOption: AlbumSortOption = .title {
         didSet { albumsFilterOptions.sortBy = albumSortOption.rawValue }
     }
-    public var genreSortOption: GenreSortOption = .title {
-        didSet { genresFilterOptions.sortBy = genreSortOption.rawValue }
-    }
     public var genreDetailAlbumSortOption: AlbumSortOption = .title {
         didSet { genreDetailAlbumFilterOptions.sortBy = genreDetailAlbumSortOption.rawValue }
     }
@@ -281,7 +278,6 @@ public final class LibraryViewModel {
         if let saved = TrackSortOption(rawValue: savedTracks.sortBy) { self.trackSortOption = saved }
         if let saved = ArtistSortOption(rawValue: savedArtists.sortBy) { self.artistSortOption = saved }
         if let saved = AlbumSortOption(rawValue: savedAlbums.sortBy) { self.albumSortOption = saved }
-        if let saved = GenreSortOption(rawValue: savedGenres.sortBy) { self.genreSortOption = saved }
         if let saved = AlbumSortOption(rawValue: savedGenreDetailAlbums.sortBy) { self.genreDetailAlbumSortOption = saved }
 
         let sourceConfiguration = accountManager.sourceConfigurationSnapshot
@@ -917,12 +913,6 @@ public final class LibraryViewModel {
         }
     }
 
-    public func syncLibrary() async {
-        error = nil
-        await syncCoordinator.syncAll()
-        await loadLibrary()
-    }
-
     public func refresh() async {
         // Always load from CoreData cache
         await loadLibrary()
@@ -966,12 +956,6 @@ public final class LibraryViewModel {
         await loadLibrary()
     }
     
-    // MARK: - Sorted Collections (instance accessors for callers that need them)
-
-    public var sortedGenres: [Genre] {
-        genres.sortedByCachedStringKey({ $0.title.sortingKey }, ascending: true)
-    }
-
     /// Applies visibility filtering and assigns to properties.
     /// Guards each assignment to avoid notifying observers when content hasn't changed,
     /// which would cause spurious body re-evaluations in all subscribing views.

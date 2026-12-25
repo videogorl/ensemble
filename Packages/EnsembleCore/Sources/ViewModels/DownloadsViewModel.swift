@@ -48,7 +48,6 @@ public struct DownloadedItemSummary: Identifiable, Equatable {
 public final class DownloadsViewModel {
     public private(set) var items: [DownloadedItemSummary] = []
     public private(set) var isLoading = false
-    public private(set) var error: String?
     /// Per-target removal progress — mirrors OfflineDownloadService state
     public private(set) var removalInProgress: [String: RemovalProgress] = [:]
     /// Number of pending offline mutations (favorites, playlist adds) awaiting sync
@@ -170,7 +169,6 @@ public final class DownloadsViewModel {
 
     public func refresh() async {
         isLoading = true
-        error = nil
         // Use healing variant: verifies download files on disk and
         // reconciles orphaned targets with missing memberships.
         await offlineDownloadService.refreshStateWithHealing()

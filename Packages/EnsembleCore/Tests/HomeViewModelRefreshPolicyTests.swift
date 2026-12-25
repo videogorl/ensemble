@@ -1852,7 +1852,7 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
         ]
 
         let filtered = await HomeViewModel.filterHubsForLocalAvailability(hubs) { item in
-            available.contains("\(item.id)|\(item.sourceCompositeKey)")
+            available.contains("\(item.id)|\(item.sourceCompositeKey)") ? item : nil
         }
 
         XCTAssertEqual(filtered.count, 2)

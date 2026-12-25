@@ -159,25 +159,6 @@ public final class AlbumDetailViewModel: MediaDetailViewModelProtocol {
         }
     }
 
-    public convenience init(
-        album: Album,
-        libraryRepository: LibraryRepositoryProtocol,
-        syncCoordinator: SyncCoordinator,
-        initialTracks: [Track]? = nil,
-        hiddenMediaStore: HiddenMediaStore? = nil,
-        settingsManager: SettingsManager? = nil,
-        includesHidden: Bool = false
-    ) {
-        self.init(
-            displayAlbum: .single(album),
-            libraryRepository: libraryRepository,
-            syncCoordinator: syncCoordinator,
-            initialTracks: initialTracks,
-            hiddenMediaStore: hiddenMediaStore,
-            settingsManager: settingsManager,
-            includesHidden: includesHidden
-        )
-    }
     
     public func loadTracks() async {
         isLoading = true

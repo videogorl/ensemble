@@ -258,10 +258,6 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
 
         await viewModel.load()
 
-        XCTAssertEqual(viewModel.favoritedTracks.map(\.sourceScopedID), [
-            "\(sharedSubscriberSource)||7551",
-            "\(sharedFreeSource)||7551"
-        ])
         XCTAssertEqual(viewModel.displaySnapshot.favoritedTracks.map(\.sourceScopedID), [
             "\(sharedSubscriberSource)||7551",
             "\(sharedFreeSource)||7551"
@@ -426,9 +422,10 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
         let repository = LibraryRepositorySpy()
         let coordinator = makeSyncCoordinator(accountManager: makeAccountManager(), libraryRepository: repository)
         let model = AlbumDetailViewModel(
-            album: Album(
+            displayAlbum: .single(
+                Album(
                 id: "1", key: "/1", title: "Current", artistRatingKey: "artist", sourceCompositeKey: source.compositeKey
-            ),
+                )),
             libraryRepository: repository,
             syncCoordinator: coordinator
         )
@@ -521,20 +518,23 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
         let loading = Task { await viewModel.load() }
         await fulfillment(of: [supplementStarted], timeout: 2)
         XCTAssertFalse(viewModel.isLoading)
-        XCTAssertEqual(viewModel.albums.map(\.id), ["library-album"])
-        XCTAssertEqual(viewModel.tracks.map(\.id), ["library-song"])
+        XCTAssertEqual(viewModel.visibleSourceSections.flatMap(\.albums).map(\.id), ["library-album"])
+        XCTAssertEqual(viewModel.visibleSourceSections.flatMap(\.tracks).map(\.id), ["library-song"])
         continuation.finish()
         await loading.value
 
-        XCTAssertEqual(Set(viewModel.albums.map(\.id)), ["library-album", "remote-album"])
+        XCTAssertEqual(
+            Set(viewModel.visibleSourceSections.flatMap(\.albums).map(\.id)), ["library-album", "remote-album"])
 
         let reloading = Task { await viewModel.load() }
         await fulfillment(of: [reloadStarted], timeout: 2)
         XCTAssertFalse(viewModel.isLoading)
-        XCTAssertEqual(Set(viewModel.albums.map(\.id)), ["library-album", "remote-album"])
+        XCTAssertEqual(
+            Set(viewModel.visibleSourceSections.flatMap(\.albums).map(\.id)), ["library-album", "remote-album"])
         reloadContinuation.finish()
         await reloading.value
-        XCTAssertEqual(Set(viewModel.albums.map(\.id)), ["library-album", "remote-album"])
+        XCTAssertEqual(
+            Set(viewModel.visibleSourceSections.flatMap(\.albums).map(\.id)), ["library-album", "remote-album"])
         XCTAssertNil(viewModel.error)
     }
 

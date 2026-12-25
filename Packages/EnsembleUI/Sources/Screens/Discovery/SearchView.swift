@@ -338,18 +338,7 @@ public struct SearchView: View {
                         }
                     }
 
-                    // Browse Moods (with loading state)
-                    if viewModel.isLoadingExplore && viewModel.allMoods.isEmpty {
-                        VStack(spacing: EnsembleScaffold.Discovery.subsectionSpacing) {
-                            ProgressView()
-                                .frame(height: EnsembleScaffold.Discovery.loadingPlaceholderHeight)
-                            Text("Loading moods...")
-                                .font(EnsembleDesign.Typography.stateMessage)
-                                .foregroundColor(EnsembleDesign.Color.secondaryText)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, EnsembleScaffold.Discovery.loadingVerticalPadding)
-                    } else if !viewModel.allMoods.isEmpty {
+                    if !viewModel.allMoods.isEmpty {
                         VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.subsectionSpacing) {
                             EnsembleContentSectionHeader("Moods")
                                 .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)

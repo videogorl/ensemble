@@ -319,32 +319,12 @@ public final class MergedArtistDetailViewModel {
         }
     }
 
-    public var tracks: [Track] {
-        visibleSourceSections.flatMap(\.tracks)
-    }
-
-    public var albums: [Album] {
-        visibleSourceSections.flatMap(\.albums)
-    }
-
     public var filteredAlbums: [Album] {
         displaySnapshot.filteredAlbums
     }
 
     public var filteredTracks: [Track] {
         displaySnapshot.filteredTracks
-    }
-
-    public var trackCount: Int {
-        displaySnapshot.trackCount
-    }
-
-    public var favoritedTracks: [Track] {
-        displaySnapshot.favoritedTracks
-    }
-
-    public var availableGenres: [String] {
-        displaySnapshot.availableGenres
     }
 
     private func rebuildDisplaySnapshots() {

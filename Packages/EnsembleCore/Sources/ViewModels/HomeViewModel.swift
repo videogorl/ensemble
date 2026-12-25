@@ -19,13 +19,10 @@ public final class HomeViewModel {
     /// Shared with You links whose items pass the same visibility rules as the rest of the Feed.
     public private(set) var sharedWithYouEntries: [SharedWithYouStore.Entry] = []
     public private(set) var isLoading = true
-    public private(set) var error: String?
     public private(set) var hasConfiguredAccounts = false
     public private(set) var hasEnabledLibraries = false
-    public private(set) var isRestoringCloudSources = false
     public private(set) var readinessSnapshot = AppReadinessSnapshot()
     public private(set) var isFeedCacheStale = false
-    public private(set) var lastFeedCacheRefreshDate: Date?
     
     public private(set) var currentSourceName: String = ""
     
@@ -122,7 +119,6 @@ public final class HomeViewModel {
             self.hasConfiguredAccounts = snapshot.hasConfiguredAccounts
             self.hasEnabledLibraries = snapshot.hasEnabledLibraries
         }
-        self.isRestoringCloudSources = accountManager.isAwaitingCloudSources
     }
 
     /// Starts readiness, source, offline, and visibility observation, restores
@@ -140,13 +136,9 @@ public final class HomeViewModel {
                 model.readinessSnapshot = snapshot
                 model.hasConfiguredAccounts = snapshot.hasConfiguredAccounts
                 model.hasEnabledLibraries = snapshot.hasEnabledLibraries
-                model.isRestoringCloudSources = snapshot.isRestoringCloudSources
             })
         }
 
-        subscriptions.append(accountManager.snapshots().map(\.isAwaitingCloudSources).removeDuplicates().dropFirst().observe(self) { model, awaiting in
-            model.isRestoringCloudSources = awaiting
-        })
         subscriptions.append(accountManager.sourceConfigurations().dropFirst().observe(self) { model, configuration in
             model.handleSourceConfigurationChange(configuration)
         })
@@ -300,7 +292,6 @@ public final class HomeViewModel {
 
         let task = Task { @MainActor in
             isLoading = true
-            error = nil
 
             let startedEmpty = hubs.isEmpty
             let snapshot = await hubLoader.loadSnapshot(
@@ -366,8 +357,6 @@ public final class HomeViewModel {
             if let fetchedAt = snapshot.metadata.networkFetchCompletedAt {
                 lastNetworkHubFetchTime = fetchedAt
             }
-            lastFeedCacheRefreshDate = snapshot.metadata.networkFetchCompletedAt
-                ?? snapshot.metadata.cacheFetchedAt ?? lastFeedCacheRefreshDate
             isFeedCacheStale = snapshot.metadata.freshnessState == .stale
             loadTask = nil
             markInitialLoadCompleted()
@@ -397,7 +386,6 @@ public final class HomeViewModel {
             let cachedSnapshot = try await hubLoader.loadCachedSnapshot()
             guard generation == contentGeneration, !Task.isCancelled else { return }
             currentSourceName = cachedSnapshot.metadata.currentSourceName
-            lastFeedCacheRefreshDate = cachedSnapshot.metadata.cacheFetchedAt
             let cacheIsStale = isCachedFeedStale(cachedSnapshot.metadata)
             isFeedCacheStale = cacheIsStale
             lastNetworkHubFetchTime = cacheIsStale ? nil : cachedSnapshot.metadata.cacheFetchedAt
@@ -695,15 +683,6 @@ public final class HomeViewModel {
 
     internal static func filterHubsForLocalAvailability(
         _ hubs: [Hub],
-        itemExists: @escaping @Sendable (HubItem) async throws -> Bool
-    ) async rethrows -> [Hub] {
-        try await filterHubsForLocalAvailability(hubs) { item in
-            try await itemExists(item) ? item : nil
-        }
-    }
-
-    internal static func filterHubsForLocalAvailability(
-        _ hubs: [Hub],
         resolvedItem: @escaping @Sendable (HubItem) async throws -> HubItem?
     ) async rethrows -> [Hub] {
         var filteredHubs: [Hub] = []
@@ -956,9 +935,7 @@ public final class HomeViewModel {
         loadTask?.cancel()
         loadTask = nil
         isLoading = false
-        error = nil
         isFeedCacheStale = false
-        lastFeedCacheRefreshDate = nil
         lastNetworkHubFetchTime = nil
         lastAutomaticHubRefreshAttemptTime = nil
         unfilteredHubs = []

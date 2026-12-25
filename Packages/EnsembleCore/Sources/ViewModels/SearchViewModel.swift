@@ -82,8 +82,6 @@ public final class SearchViewModel {
     public private(set) var recentlyAddedDisplayAlbums: [DisplayAlbum] = []
     public private(set) var recommendedItems: [HubItem] = []
     public private(set) var allMoods: [Mood] = []
-    public private(set) var isLoadingExplore = false
-    public private(set) var exploreError: String?
     
     public let focusRequested = PassthroughSubject<Void, Never>()
 
@@ -543,32 +541,18 @@ public final class SearchViewModel {
     }
     
     private func addToRecentSearches(_ query: String) {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        
         var current = recentSearches
-        
         if let existingIndex = current.firstIndex(where: { existing in
             let e = existing.lowercased()
-            let q = trimmed.lowercased()
+            let q = query.lowercased()
             return e.contains(q) || q.contains(e)
         }) {
-            // Found a similar search.
-            // Keep the longer (more specific) one.
-            let existing = current[existingIndex]
-            if trimmed.count > existing.count {
-                // New search is longer/more specific, replace existing
-                current.remove(at: existingIndex)
-                current.insert(trimmed, at: 0)
-            } else {
-                // Existing one is longer or equal, keep it but move to top
-                let item = current.remove(at: existingIndex)
-                current.insert(item, at: 0)
-            }
+            let existing = current.remove(at: existingIndex)
+            current.insert(query.count > existing.count ? query : existing, at: 0)
         } else {
-            current.insert(trimmed, at: 0)
+            current.insert(query, at: 0)
         }
-        
+
         // Keep top 5 and remove duplicates just in case
         var unique: [String] = []
         for item in current {
@@ -771,7 +755,7 @@ public final class SearchViewModel {
         sourceConfiguration: SourceConfigurationSnapshot? = nil
     ) -> [Mood] {
         moods.compactMap { mood in
-            let references = moodSourceReferences(from: mood.sourceCompositeKey)
+            let references = Mood.sourceReferences(from: mood.sourceCompositeKey)
             guard !references.isEmpty else { return nil }
             let visibleReferences = references.filter { reference in
                 MediaSourceIdentity.parse(reference.sourceCompositeKey) != nil &&
@@ -846,8 +830,6 @@ public final class SearchViewModel {
     }
 
     private func loadExploreContentInternal(generation: UInt64) async {
-        isLoadingExplore = false  // Show cached data immediately, don't block on loading state
-        exploreError = nil
 
         // Load cached hubs first for fast offline-first rendering.
         do {
@@ -883,7 +865,7 @@ public final class SearchViewModel {
             do {
                 let plexMoods = try await task.client.getMoods(sectionKey: task.sectionKey)
                 for plexMood in plexMoods {
-                    let titleKey = Self.normalizedMoodTitleKey(plexMood.title)
+                    let titleKey = Mood.normalizedTitleKey(plexMood.title)
                     refreshedMoods.append(Mood(
                         id: "mood:\(titleKey)", key: plexMood.key, title: plexMood.title,
                         sourceCompositeKey: Mood.sourceReference(sourceCompositeKey: task.sourceKey, moodKey: plexMood.key)
@@ -913,41 +895,16 @@ public final class SearchViewModel {
         !Task.isCancelled && generation == exploreGeneration
     }
 
-    internal nonisolated static func normalizedMoodTitleKey(_ title: String) -> String {
-        Mood.normalizedTitleKey(title)
-    }
-
-    internal nonisolated static func mergedMoodSourceCompositeKey(from sourceMoodKeys: [String: String]) -> String? {
-        let references = sourceMoodKeys
-            .sorted { $0.key < $1.key }
-            .map { Mood.sourceReference(sourceCompositeKey: $0.key, moodKey: $0.value) }
-        guard !references.isEmpty else { return nil }
-        return references.joined(separator: "|")
-    }
-
-    internal nonisolated static func moodSourceCompositeKeys(from sourceCompositeKey: String?) -> Set<String> {
-        Mood.sourceCompositeKeys(from: sourceCompositeKey)
-    }
-
-    internal nonisolated static func moodSourceReferences(from sourceCompositeKey: String?) -> [Mood.SourceReference] {
-        Mood.sourceReferences(from: sourceCompositeKey)
-    }
-
     internal nonisolated static func mergeMoodsForDisplay(_ moods: [Mood]) -> [Mood] {
         var moodsByTitle: [String: Mood] = [:]
         var moodSourceReferencesByTitle: [String: [String: String?]] = [:]
 
         for mood in moods {
-            let titleKey = normalizedMoodTitleKey(mood.title)
+            let titleKey = Mood.normalizedTitleKey(mood.title)
             guard !titleKey.isEmpty else { continue }
 
-            let sourceReferences = moodSourceReferences(from: mood.sourceCompositeKey)
-            if sourceReferences.isEmpty {
-                moodSourceReferencesByTitle[titleKey, default: [:]][""] = nil
-            } else {
-                for reference in sourceReferences {
-                    moodSourceReferencesByTitle[titleKey, default: [:]][reference.sourceCompositeKey] = reference.moodKey
-                }
+            for reference in Mood.sourceReferences(from: mood.sourceCompositeKey) {
+                moodSourceReferencesByTitle[titleKey, default: [:]][reference.sourceCompositeKey] = reference.moodKey
             }
 
             if moodsByTitle[titleKey] == nil {
@@ -963,7 +920,6 @@ public final class SearchViewModel {
         return moodsByTitle.map { titleKey, mood in
             let sourceReferences = moodSourceReferencesByTitle[titleKey] ?? [:]
             let mergedReferences = sourceReferences
-                .filter { !$0.key.isEmpty }
                 .sorted { $0.key < $1.key }
                 .map { Mood.sourceReference(sourceCompositeKey: $0.key, moodKey: $0.value) }
             return Mood(

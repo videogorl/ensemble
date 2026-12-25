@@ -159,14 +159,7 @@ public struct HomeView: View {
     @ViewBuilder
     private var emptyView: some View {
         let readiness = viewModel.readinessSnapshot
-        if let errorMessage = viewModel.error {
-            EnsembleStateScaffold(
-                kind: .error,
-                title: "Unable to load content",
-                message: errorMessage,
-                iconSystemName: EnsembleDesign.Icon.error
-            )
-        } else if readiness.isRestoringCloudSources {
+        if readiness.isRestoringCloudSources {
             EnsembleLibraryEmptyStateScaffold(
                 title: "Welcome Home",
                 iconSystemName: EnsembleDesign.Icon.library,

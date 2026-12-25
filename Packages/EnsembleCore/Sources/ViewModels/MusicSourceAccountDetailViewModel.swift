@@ -270,16 +270,7 @@ public final class MusicSourceAccountDetailViewModel {
         error = nil
         defer { isRemovingAccount = false }
 
-        let accountSources = account.servers.flatMap { server in
-            server.libraries.compactMap { library -> MusicSourceIdentifier? in
-                return MusicSourceIdentifier(
-                    type: .plex,
-                    accountId: account.id,
-                    serverId: server.id,
-                    libraryId: library.key
-                )
-            }
-        }
+        let accountSources = currentLibrarySourceIdentifiers()
         let serverIDs = account.servers.map(\.id)
 
         guard accountManager.removePlexAccount(id: account.id) else {
