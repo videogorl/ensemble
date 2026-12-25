@@ -462,6 +462,9 @@ pass before step 0 is called verified.
   again and the insight is still open, and Back returns to the Stats page. The first two
   passed on Minibar on 2026-12-04 in a Debug build; Back from the restored insight was not
   checked. 
+- Reused CloudKit failures, `perf/reuse-failed-cloudkit-fetch`: turn Wi-Fi off, launch the Mac app, and look for one
+  `CloudKit fetchChanges` line per sync pass instead of one per setting. Turn Wi-Fi on: a scheduled retry should
+  settle Settings > iCloud Sync without a relaunch.
 - Share Link with Apple Music access denied: confirm what is shared (the code
   falls back to plain text) and whether the prompt needs in-app context. Access
   is currently allowed on this Mac, so this needs a reset of that permission.
