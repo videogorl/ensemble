@@ -80,8 +80,6 @@ final class ReelAudioTests: XCTestCase {
     }
 
     final class FakePlayer: ReelClipPlaying {
-        let clip: ReelClip? = nil
-        var started: ReelClip?
         var volume: Float = 0
         var paused = false
         var stopped = false
@@ -89,7 +87,6 @@ final class ReelAudioTests: XCTestCase {
         var slowStart = false
         var playing = false
         func start(_ clip: ReelClip) async -> Bool {
-            started = clip
             while slowStart && !stopped { await Task.yield() }
             guard !stopped else { return false }
             playing = true

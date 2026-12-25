@@ -1012,12 +1012,7 @@ final class PlaybackServiceFlowTests: XCTestCase {
                 ]
             )
         )
-        let networkMonitor = NetworkMonitor(
-            defaults: .isolated(),
-            debounceNanoseconds: 1_000,
-            monitorQueue: DispatchQueue(label: "test.playback-flow.network-monitor"),
-            monitorFactory: { SystemNetworkPathMonitor() }
-        )
+        let networkMonitor = NetworkMonitor(defaults: .isolated())
         networkMonitor.injectNetworkStateForTesting(.offline, debounced: false)
         let stack = CoreDataStack.inMemory()
         let syncCoordinator = SyncCoordinator(
@@ -1033,9 +1028,8 @@ final class PlaybackServiceFlowTests: XCTestCase {
             .appendingPathComponent("playback-flow-\(UUID().uuidString)", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         temporaryURLs.append(directory)
-        let defaultsName = "playback-flow-\(UUID().uuidString)"
         let queueStore = PlaybackQueueStore(
-            defaults: UserDefaults(suiteName: defaultsName) ?? .standard,
+            defaults: .isolated(),
             snapshotURL: directory.appendingPathComponent("queue.json"),
             progressURL: directory.appendingPathComponent("progress.json")
         )

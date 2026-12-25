@@ -235,7 +235,7 @@ final class StreamingAudioPipelineTests: XCTestCase {
 
     /// Every request is bounded by the idle timeout, not URLSession's 60 s.
     func testRequestsGiveUpOnADeadConnectionAfterFifteenSeconds() async throws {
-        let result = try await run(payload: Self.wavFixture(seconds: 1), replies: [.ranged(dropAfter: nil)], idleTimeout: nil)
+        let result = try await run(payload: Self.wavFixture(seconds: 1), replies: [.ranged(dropAfter: nil)])
         XCTAssertEqual(result.requests.first?.timeoutInterval, 15)
     }
 
@@ -497,7 +497,6 @@ final class StreamingAudioPipelineTests: XCTestCase {
         payload: Data,
         etag: String? = "\"v1\"",
         replies: [ScriptedURLProtocol.Reply],
-        idleTimeout: TimeInterval? = 15,
         retryInterval: TimeInterval = 0.01,
         healthyWindow: TimeInterval = 2,
         duration: TimeInterval? = nil,
@@ -523,7 +522,6 @@ final class StreamingAudioPipelineTests: XCTestCase {
                 sessionConfiguration: configuration,
                 artifactKey: artifactKey,
                 artifactCache: artifactCache,
-                idleTimeout: idleTimeout ?? 15,
                 resumeWindow: 30,
                 resumeRetryInterval: retryInterval,
                 healthyWindow: healthyWindow,
