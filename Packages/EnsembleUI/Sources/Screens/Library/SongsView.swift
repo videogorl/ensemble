@@ -26,6 +26,14 @@ public struct SongsView: View {
     // not on every other download-state change
     private var activeDownloadTrackIdentities: Set<String> { deps.offlineDownloadService.activeDownloadTrackIdentities }
     private var availabilityGeneration: UInt64 { deps.trackAvailabilityResolver.availabilityGeneration }
+    private var canShowLargeScreenSongBrowser: Bool {
+        #if os(iOS)
+        return UIDevice.current.userInterfaceIdiom != .phone
+        #else
+        return true
+        #endif
+    }
+
     private var trackFilterOptions: Binding<FilterOptions> {
         Binding(
             get: { libraryVM.tracksFilterOptions },
@@ -260,7 +268,7 @@ public struct SongsView: View {
     }
 
     private func usesLargeScreenSongBrowser(for size: CGSize) -> Bool {
-        guard UIDevice.current.userInterfaceIdiom != .phone else { return false }
+        guard canShowLargeScreenSongBrowser else { return false }
         return size.width >= EnsembleDesign.Breakpoint.browseSplitMinimumWidth
     }
 
