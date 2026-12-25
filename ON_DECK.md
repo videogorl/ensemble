@@ -5,6 +5,27 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Audit, 2026-12-24: bugs found and left open
+
+Read from the code by two readers each; none was reproduced. All are low impact unless marked.
+
+- **Siri "add to playlist", love and dislike are lost when the app isn't running** (medium, `AppDelegate+Siri.swift:90`).
+  The request file is read only by a running app. Next step: see on a device what Siri passes when it opens the app.
+- **The Watch can show the old song for a moment after a command** (`WatchCompanionBridge.swift`). The reply is built
+  before the player changes. Next step: give the shared player a completion signal the bridge can wait for.
+- **A failed read says "Nothing Hidden"** (`HiddenMediaViewModel.swift:94`). Next step: add an error state to the screen.
+- **A mood with no songs and a failed load look the same** (`MoodTracksView.swift:165`). Next step: have the Core
+  lookup throw instead of returning an empty list.
+- **Artwork showing from a local file never reloads when its server returns** (`ArtworkView.swift:243`). The restarted
+  task stops at its guard. Next step: let that retry past the guard when the server image is newer.
+- **The Favorites list doesn't follow live changes** while it is open. Next step: publish membership from Core.
+- **The visualizer may stay black when opened while paused** (suspected, `VisualizerMetalRenderer.swift:158`), and
+  **Mac sidebar playlists may not highlight during a drag** (suspected, `MacNativeTrackTableView.swift:450`). Run both.
+- **Held for the web app work (PR #126), which moves these files:** playlist equality ignores ratings
+  (`DomainModels.swift:1050`); names lose digits, `#` and `*` (`DomainModels.swift:1257`); accented titles sort after Z
+  on the Watch (`EnsembleDomain.swift:359`); Apple Music fallback keys depend on the device language
+  (`AppleMusicLibraryFetcher.swift:446`, needs an identity migration).
+
 ## Suspected: three small playback and playlist slips seen during UI checks (2026-12-16)
 
 - Evidence, all on `refactor/ui-consistency-audit` at c7f81e225 or ff39414e4, not compared with develop:
@@ -649,14 +670,6 @@ Evidence: ordinary starts await queue resolution before assignment (PlaybackServ
 ## Suspected: removing the playing source briefly requests playback of the successor (2026-12-02)
 
 Evidence: PlaybackService+Queue.swift:1425-1427 requests playback in the paused-source-prune branch before pausing. Impact: paused playback can flash as playing and send a Plex timeline update. Next: use shouldStartPlayback=false and test prune-while-paused behavior.
-
-## Suspected: a call ending resumes a queue that was already paused (2026-12-02)
-
-- Evidence: `PlaybackHandoffCoordinator.handleInterruptionBegan` (~:333) sets `pauseReason = .interruption` even when
-  the queue is already paused (by the user or anything else), so `interruptionEnded(shouldResume: true)` then resumes it.
-  Read from the code, not reproduced. Independent of the reel, which now gives up its claim on an interruption.
-- Impact: a queue the user paused may restart when a call or Siri ends.
-- Next step: keep the existing pause reason when already paused; add a coordinator test.
 
 ## Suspected: listening iCloud sync, what is still open after the Clear marker (2026-12-02)
 
@@ -1365,13 +1378,12 @@ Evidence: NowPlayingIntents.swift:188-190 lacks the reported Apple Music wording
 
 Evidence: SyncCoordinator.swift:886-894 cancels per-source sync during provider refresh; the add-account flow launches sync before that refresh settles. Impact: the library can stay empty until manual sync or foreground. Next: await provider refresh or retry one cancellation and cover account addition in the journey.
 
-## Confirmed: a failed keychain write leaves the old credential, so removing an account can silently not stick (2026-11-19)
+## Confirmed: a sign-out the Keychain refuses says nothing (2026-11-19, narrowed 2026-12-24)
 
-- Evidence: `AccountManager.saveAccounts` and `saveAccountsFromSync` use `try? keychain.save(...)` and report nothing.
-  `removePlexAccount` already dropped the account from memory, so a failed write restores it on the next launch.
-- Impact: sign-out (TV and iOS) can appear to work and the account returns after a relaunch. The TV cannot detect it
-  because the API returns no result.
-- Next step: have `saveAccounts` return or throw the keychain error and surface it from account removal.
+- Evidence: `AccountManager.removePlexAccount` now keeps the account when the Keychain write fails, so it no longer
+  comes back after a relaunch, but it returns no result. The callers still clear that account's local data.
+- Impact: sign-out can appear to do nothing. Adding an account does report a failed save.
+- Next step: return the result from account removal, skip the cleanup and show an error when it fails.
 
 ## Suspected: `-EnsembleTVOpenTab search` does not select the Search tab in the simulator (2026-11-19)
 
@@ -1505,7 +1517,7 @@ Evidence: ListeningSyncService.swift:135-155 stores device identity in restorabl
   (not in git). Captures came from the seeded fixture on an iOS 27.0 simulator. Batch 4
   (`feat/stats-critique-batch4`) fixed the Month axis, the filtered empty state, Sources wording, the share card
   type, thin-data claims, extreme comparisons and the inert #1 artist tile; these remain:
-- P3s: All Time never says when it starts; the calendar draws tomorrow as a day without listening; the recentred
+- P3s: All Time never says when it starts; the recentred
   orbit shrinks the top artist and hides its reset behind the mini player; "Orchard 2 3 times"; "Jan–May" wraps on
   a reel page; Listening Clock detail repeats its data three ways and gives VoiceOver 168 stops; reel pages may
   report an accessibility value of "nan" (suspected); low-contrast trend bars in dark mode.
