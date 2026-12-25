@@ -306,7 +306,7 @@ extension PlexAPIClient {
     /// changed since the call began, it probes again against the current configuration. A second supersession, or the
     /// caller's own cancellation, propagates.
     @discardableResult
-    public func refreshConnection() async throws -> ConnectionRefreshResult {
+    public func refreshConnection() async throws -> PlexEndpointDescriptor {
         try await synchronizeConfiguration()
         let started = (serverConnection.revision, serverConnection.routingGeneration)
         do {
@@ -319,14 +319,9 @@ extension PlexAPIClient {
         }
     }
 
-    private func refreshConnectionOnce() async throws -> ConnectionRefreshResult {
-        let previousURL = currentServerURL
+    private func refreshConnectionOnce() async throws -> PlexEndpointDescriptor {
         let selection = try await attemptFailover()
         guard let selected = selection.selected else { throw PlexAPIError.noServerSelected }
-        return ConnectionRefreshResult(
-            outcome: selected.url == previousURL ? .unchanged : .switched,
-            selectedEndpoint: selected, probeCount: selection.probes.count,
-            skippedInsecureCount: selection.skippedInsecureCount, reusedPreferredPath: selection.reusedPreferredPath
-        )
+        return selected
     }
 }

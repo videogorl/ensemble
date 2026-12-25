@@ -84,10 +84,7 @@ extension PlexAPIClient {
             ratingKey: ratingKey,
             quality: quality,
             sessionId: resolvedSessionId,
-            queryItems: queryItems,
-            logOriginalContentType: true,
-            unknownContentTypeContext: "original quality stream",
-            successLogPrefix: "Downloaded universal stream to file:"
+            queryItems: queryItems
         )
     }
 
@@ -95,10 +92,7 @@ extension PlexAPIClient {
         ratingKey: String,
         quality: StreamingQuality,
         sessionId: String,
-        queryItems: [URLQueryItem],
-        logOriginalContentType: Bool,
-        unknownContentTypeContext: String,
-        successLogPrefix: String
+        queryItems: [URLQueryItem]
     ) async throws -> URL {
         let attempt = try await authorizedServerAttempt()
         let currentQueryItems = queryItems.filter { $0.name != "X-Plex-Token" }
@@ -139,11 +133,9 @@ extension PlexAPIClient {
                 contentType: contentType
             )
             if fileExtension == "audio" {
-                EnsembleLogger.debug("⚠️ Unknown Content-Type for \(unknownContentTypeContext): '\(contentType)'")
+                EnsembleLogger.debug("⚠️ Unknown Content-Type for original quality stream: '\(contentType)'")
             }
-            if logOriginalContentType {
                 EnsembleLogger.debug("📦 Original quality Content-Type: '\(contentType)' → .\(fileExtension)")
-            }
         }
 
         let destURL = cacheDir.appendingPathComponent("\(ratingKey)_\(sessionId).\(fileExtension)")
@@ -153,7 +145,7 @@ extension PlexAPIClient {
         try FileManager.default.moveItem(at: tempURL, to: destURL)
 
         let fileSize = (try? FileManager.default.attributesOfItem(atPath: destURL.path)[.size] as? Int) ?? 0
-        EnsembleLogger.debug("\(successLogPrefix) \(destURL.lastPathComponent) (\(fileSize) bytes)")
+        EnsembleLogger.debug("Downloaded universal stream to file: \(destURL.lastPathComponent) (\(fileSize) bytes)")
 
         return destURL
     }

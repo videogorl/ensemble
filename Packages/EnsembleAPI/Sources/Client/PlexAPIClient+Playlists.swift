@@ -3,16 +3,7 @@ import Foundation
 extension PlexAPIClient {
     /// Get audio playlists
     public func getPlaylists() async throws -> [PlexPlaylist] {
-        try await getPlaylists(limit: nil)
-    }
-
-    /// Get audio playlists with an optional Plex container cap.
-    public func getPlaylists(limit: Int?) async throws -> [PlexPlaylist] {
-        var query = ["playlistType": "audio"]
-        if let limit {
-            query["X-Plex-Container-Start"] = "0"
-            query["X-Plex-Container-Size"] = String(limit)
-        }
+        let query = ["playlistType": "audio"]
         return PlexPlaylist.deduplicated(
             try await mediaContainerItems(path: "/playlists", query: query)
         )

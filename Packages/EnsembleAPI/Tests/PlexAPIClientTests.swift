@@ -684,7 +684,7 @@ final class PlexAPIClientTests: XCTestCase {
         let track = try JSONDecoder().decode(PlexTrack.self, from: Data(trackJSON.utf8))
         XCTAssertEqual(track.lyricsStreams.map(\.id), [111, 222])
         XCTAssertEqual(track.normalLyricsStreams.map(\.id), [111])
-        XCTAssertEqual(track.lyricsStream?.id, 111)
+        XCTAssertEqual(track.normalLyricsStreams.first?.id, 111)
         XCTAssertEqual(track.chordCandidateStreams.map(\.id), [222])
         XCTAssertEqual(track.chordCandidateStreams.first?.file, "/music/Test Song.chord.lrc")
     }
@@ -745,7 +745,7 @@ final class PlexAPIClientTests: XCTestCase {
         let track = try JSONDecoder().decode(PlexTrack.self, from: Data(trackJSON.utf8))
 
         XCTAssertEqual(track.normalLyricsStreams.map(\.id), [222, 111])
-        XCTAssertEqual(track.lyricsStream?.id, 222)
+        XCTAssertEqual(track.normalLyricsStreams.first?.id, 222)
         XCTAssertEqual(track.chordCandidateStreams.map(\.id), [111, 333])
     }
 

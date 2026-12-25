@@ -78,40 +78,12 @@ extension PlexAPIClient {
 
     /// Get all artists in a library section
     public func getArtists(sectionKey: String) async throws -> [PlexArtist] {
-        try await getArtists(sectionKey: sectionKey, limit: nil)
-    }
-
-    /// Get artists in a library section with an optional Plex container cap.
-    public func getArtists(sectionKey: String, limit: Int?) async throws -> [PlexArtist] {
-        guard let limit else {
-            return try await getPagedSectionItems(
-                sectionKey: sectionKey,
-                baseQuery: ["type": "8"]
-            )
-        }
-        var query = ["type": "8"]
-        query["X-Plex-Container-Start"] = "0"
-        query["X-Plex-Container-Size"] = String(limit)
-        return try await mediaContainerItems(path: "/library/sections/\(sectionKey)/all", query: query)
+        try await getPagedSectionItems(sectionKey: sectionKey, baseQuery: ["type": "8"])
     }
 
     /// Get all albums in a library section
     public func getAlbums(sectionKey: String) async throws -> [PlexAlbum] {
-        try await getAlbums(sectionKey: sectionKey, limit: nil)
-    }
-
-    /// Get albums in a library section with an optional Plex container cap.
-    public func getAlbums(sectionKey: String, limit: Int?) async throws -> [PlexAlbum] {
-        guard let limit else {
-            return try await getPagedSectionItems(
-                sectionKey: sectionKey,
-                baseQuery: ["type": "9"]
-            )
-        }
-        var query = ["type": "9"]
-        query["X-Plex-Container-Start"] = "0"
-        query["X-Plex-Container-Size"] = String(limit)
-        return try await mediaContainerItems(path: "/library/sections/\(sectionKey)/all", query: query)
+        try await getPagedSectionItems(sectionKey: sectionKey, baseQuery: ["type": "9"])
     }
 
     /// Get albums added or updated after a specific timestamp (incremental sync)
@@ -257,11 +229,6 @@ extension PlexAPIClient {
                 "includeElements": "Media"
             ]
         )
-    }
-
-    /// Get genres in a library section
-    public func getGenres(sectionKey: String) async throws -> [PlexGenre] {
-        try await mediaContainerItems(path: "/library/sections/\(sectionKey)/genre")
     }
 
     private struct GenreEntry: Codable, Sendable {

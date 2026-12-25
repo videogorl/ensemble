@@ -6,7 +6,6 @@ public enum EnsemblePlexError: Error, LocalizedError, Equatable {
     case noSyncedCredentials
     case noReachableServer
     case noSelectedLibraries
-    case unsupportedStreamResolution
 
     public var errorDescription: String? {
         switch self {
@@ -16,8 +15,6 @@ public enum EnsemblePlexError: Error, LocalizedError, Equatable {
             return "No reachable Plex server was found."
         case .noSelectedLibraries:
             return "No selected music libraries were found."
-        case .unsupportedStreamResolution:
-            return "This stream format is not supported by the watch player yet."
         }
     }
 }
@@ -194,14 +191,6 @@ public struct EnsemblePlexCatalogSnapshot: Codable, Equatable, Sendable {
     }
 }
 
-public struct EnsemblePlexCatalogLimits: Equatable, Sendable {
-    public let recentlyAdded: Int
-
-    public init(recentlyAdded: Int = 24) {
-        self.recentlyAdded = recentlyAdded
-    }
-}
-
 /// Discovers account/server/library state from either iCloud Keychain hints or
 /// a fresh Plex Link token.
 public actor EnsemblePlexDiscoveryService {
@@ -266,8 +255,7 @@ public actor EnsemblePlexDiscoveryService {
                     serverName: device.name,
                     serverToken: token,
                     url: connection.uri,
-                    connections: device.connections,
-                    library: nil
+                    connections: device.connections
                 )
 
                 let sections: [PlexLibrarySection]
@@ -341,8 +329,7 @@ public actor EnsemblePlexDiscoveryService {
             serverName: library.server.name,
             serverToken: library.server.token,
             url: library.server.url,
-            connections: library.server.connections,
-            library: library
+            connections: library.server.connections
         )
     }
 
@@ -351,8 +338,7 @@ public actor EnsemblePlexDiscoveryService {
         serverName: String,
         serverToken: String,
         url: String,
-        connections: [PlexConnection],
-        library: EnsemblePlexLibrary?
+        connections: [PlexConnection]
     ) -> PlexAPIClient {
         let alternativeURLs = connections.map(\.uri).filter { $0 != url }
         let endpoints = connections.map {
@@ -364,7 +350,6 @@ public actor EnsemblePlexDiscoveryService {
             )
         }
 
-        let selection = library.map { PlexLibrarySelection(key: $0.key, title: $0.title) }
         return PlexAPIClient(
             connection: PlexServerConnection(
                 url: url,
@@ -374,7 +359,6 @@ public actor EnsemblePlexDiscoveryService {
                 identifier: serverId,
                 name: serverName
             ),
-            librarySelection: selection,
             productName: "Ensemble Watch",
             productVersion: "1.0"
         )
@@ -448,7 +432,6 @@ public actor EnsemblePlexCatalogService {
 
     public func refreshSnapshot(
         libraries: [EnsemblePlexLibrary],
-        limits: EnsemblePlexCatalogLimits = EnsemblePlexCatalogLimits(),
         previousSnapshot: EnsemblePlexCatalogSnapshot? = nil
     ) async throws -> EnsemblePlexCatalogSnapshot {
         let selectedSourceKeys = Set(libraries.map(\.sourceKey))
@@ -475,7 +458,7 @@ public actor EnsemblePlexCatalogService {
             async let libraryGenres = client.getGenreInventory(sectionKey: library.key)
             let shouldFetchPlaylists = !fetchedPlaylistSourceKeys.contains(library.server.sourceKey)
             async let serverPlaylists = shouldFetchPlaylists ? client.getPlaylistList() : nil
-            async let hubItems = recentlyAddedItems(client: client, library: library, limit: limits.recentlyAdded)
+            async let hubItems = recentlyAddedItems(client: client, library: library, limit: 24)
 
             do {
                 let sourceKey = library.sourceKey
@@ -549,7 +532,7 @@ public actor EnsemblePlexCatalogService {
                     if $0.addedAt != $1.addedAt { return $0.addedAt > $1.addedAt }
                     return $0.summary.title.localizedStandardCompare($1.summary.title) == .orderedAscending
                 }
-                .prefix(limits.recentlyAdded)
+                .prefix(24)
                 .map(\.summary),
             tracks: tracks,
             genres: genres

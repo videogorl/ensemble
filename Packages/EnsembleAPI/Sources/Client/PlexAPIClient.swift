@@ -170,16 +170,6 @@ public struct PlexServerConnection: Sendable, Equatable {
     }
 }
 
-public struct PlexLibrarySelection: Sendable {
-    public let key: String
-    public let title: String
-
-    public init(key: String, title: String) {
-        self.key = key
-        self.title = title
-    }
-}
-
 public struct PlexMetadataFieldUpdate: Sendable, Equatable {
     public let fieldName: String
     public let value: String?
@@ -253,7 +243,6 @@ public actor PlexAPIClient {
     var lastPublishedConnectionSnapshot: PlexConnectionSnapshot?
 
     var serverConnection: PlexServerConnection
-    let selectedLibrary: PlexLibrarySelection?
     var currentServerURL: String  // The currently active server URL
     // ponytail: prepared jobs survive interruptions in this process; persist IDs if relaunch preparation is costly.
     var interruptedDownloadQueueItems: [String: (queueId: Int, itemId: Int)] = [:]
@@ -266,14 +255,12 @@ public actor PlexAPIClient {
     /// Initialize with a direct server connection
     /// - Parameters:
     ///   - connection: Server connection configuration
-    ///   - librarySelection: Optional library selection
     ///   - keychain: Keychain for token persistence
     ///   - isNetworkAvailable: Device-level network availability gate for server requests
     ///   - productName: Client product name for Plex headers
     ///   - productVersion: Client product version for Plex headers
     public init(
         connection: PlexServerConnection,
-        librarySelection: PlexLibrarySelection? = nil,
         keychain _: KeychainServiceProtocol = KeychainService.shared,
         userDefaults: UserDefaults = .standard,
         instanceID: UUID = UUID(),
@@ -285,7 +272,6 @@ public actor PlexAPIClient {
         urlSession: URLSession? = nil
     ) {
         self.serverConnection = connection
-        self.selectedLibrary = librarySelection
         self.currentServerURL = connection.url
         let probeConfiguration = URLSessionConfiguration.default
         probeConfiguration.timeoutIntervalForRequest = 5

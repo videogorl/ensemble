@@ -179,11 +179,6 @@ public struct PlexLibrarySection: Codable, Sendable, Identifiable {
 public struct PlexInventoryItem: Codable, Sendable {
     public let ratingKey: String
     public let parentRatingKey: String?
-
-    public init(ratingKey: String, parentRatingKey: String? = nil) {
-        self.ratingKey = ratingKey
-        self.parentRatingKey = parentRatingKey
-    }
 }
 
 // MARK: - Artist
@@ -397,11 +392,6 @@ public struct PlexTrack: Codable, Sendable, Identifiable {
             .first(where: { $0.streamType == 2 })?.id
     }
 
-    /// Returns the best available lyrics stream (prefers timed LRC over plain TXT)
-    public var lyricsStream: PlexStream? {
-        normalLyricsStreams.first
-    }
-
     /// Regular lyric streams in display priority order.
     public var normalLyricsStreams: [PlexStream] {
         let streams = lyricsStreams.filter { !$0.isLikelyChordStream }
@@ -490,7 +480,7 @@ private enum PlexTitleFallback {
         else {
             return nil
         }
-        return URL(fileURLWithPath: filePath).deletingPathExtension().lastPathComponent.nonEmptyTitle
+        return normalized(URL(fileURLWithPath: filePath).deletingPathExtension().lastPathComponent)
     }
 
     private static func parentDirectoryName(from media: [PlexMedia]?) -> String? {
@@ -502,14 +492,7 @@ private enum PlexTitleFallback {
         }
 
         let directoryPath = URL(fileURLWithPath: filePath).deletingLastPathComponent().path
-        return URL(fileURLWithPath: directoryPath).lastPathComponent.nonEmptyTitle
-    }
-}
-
-private extension String {
-    var nonEmptyTitle: String? {
-        let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        return normalized(URL(fileURLWithPath: directoryPath).lastPathComponent)
     }
 }
 
@@ -726,10 +709,6 @@ public struct PlexPlaylist: Codable, Sendable, Identifiable {
 
     public var id: String { ratingKey }
 
-    public var isAudioPlaylist: Bool {
-        playlistType == "audio"
-    }
-
     /// Removes duplicate Plex playlist records while preserving server order.
     public static func deduplicated(_ playlists: [PlexPlaylist]) -> [PlexPlaylist] {
         var seen = Set<String>()
@@ -778,12 +757,6 @@ public struct PlexSubscription: Codable, Sendable, Equatable {
     public let active: Bool?
     public let status: String?    // "Active", "Inactive", etc.
     public let features: [String]?
-
-    public init(active: Bool? = nil, status: String? = nil, features: [String]? = nil) {
-        self.active = active
-        self.status = status
-        self.features = features
-    }
 }
 
 // MARK: - Server Capabilities (from GET / root endpoint)
@@ -854,8 +827,6 @@ public struct PlexServerCapabilities: Codable, Sendable, Equatable {
         return ownerSupport
     }
 
-    public var hasLyrics: Bool { lyricsSupport.isSupported }
-    public var hasRadio: Bool { radioSupport.isSupported }
     public var hasPlexPass: Bool { plexPassSupport.isSupported }
 
     private func ownerFeatureSupport(anyOf features: Set<String>) -> PlexFeatureSupport {
@@ -954,10 +925,6 @@ public struct PlexHubMetadata: Codable, Sendable, Identifiable {
 /// Plex uses the same `{ "tag": "value" }` shape for Genre, Country, Similar, Style, etc.
 public struct PlexTag: Codable, Sendable, Hashable {
     public let tag: String
-
-    public init(tag: String) {
-        self.tag = tag
-    }
 }
 
 // MARK: - GUID Reference
@@ -965,10 +932,6 @@ public struct PlexTag: Codable, Sendable, Hashable {
 /// External identifier reference (e.g. MusicBrainz, Last.fm)
 public struct PlexGuid: Codable, Sendable, Hashable {
     public let id: String
-
-    public init(id: String) {
-        self.id = id
-    }
 }
 
 // MARK: - Artist Detail (full metadata from /library/metadata/{id})
@@ -1068,10 +1031,4 @@ public struct PlexServerDevice: Codable, Sendable, Equatable {
     public let id: Int
     public let name: String?
     public let platform: String?
-
-    public init(id: Int, name: String?, platform: String?) {
-        self.id = id
-        self.name = name
-        self.platform = platform
-    }
 }

@@ -11,12 +11,6 @@ public protocol KeychainServiceProtocol: Sendable {
     func getSynchronizable(_ key: String) throws -> String?
 }
 
-/// Default no-op implementations for sync methods (mocks don't need them)
-public extension KeychainServiceProtocol {
-    func saveSynchronizable(_ value: String, forKey key: String) throws {}
-    func getSynchronizable(_ key: String) throws -> String? { nil }
-}
-
 public final class KeychainService: KeychainServiceProtocol, Sendable {
     private let keychain: Keychain
     /// Synchronizable keychain for iCloud Keychain sync (account credentials)
