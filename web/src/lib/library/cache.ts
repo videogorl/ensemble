@@ -1,5 +1,5 @@
 import type { AlbumRow, ArtistRow, GenreRow, PlaylistRow, TrackRow } from '../contract'
-import { completePages, itemID, itemPath, whole } from './plex'
+import { completePages, itemID, itemPath, validScope, whole } from './plex'
 import type { PlexItem, PlexServer } from './plex'
 
 export interface Section {
@@ -78,7 +78,8 @@ export class CatalogCache {
     try {
       const db = await this.open()
       const stored: Stored | undefined = await success(db.transaction(catalog).objectStore(catalog).get(listsID(account)))
-      return stored?.lists
+      const lists = stored?.lists
+      return lists && { ...lists, playlists: lists.playlists.filter(list => list.kind !== 'shared') }
     } catch {
       return undefined
     }
@@ -89,6 +90,22 @@ export class CatalogCache {
     try {
       const db = await this.open()
       await this.transaction(db, store => store.put({ ...value, account, id: key }))
+    } catch {
+      this.database = undefined
+    }
+  }
+
+  async keepSections(serverKey: string, keys: ReadonlySet<string>) {
+    try {
+      const db = await this.open()
+      await this.transaction(db, store => {
+        const cursor = store.openKeyCursor(IDBKeyRange.bound(serverKey + ':', serverKey + ':\uffff'))
+        cursor.onsuccess = () => {
+          if (!cursor.result) return
+          if (!keys.has(String(cursor.result.primaryKey))) store.delete(cursor.result.primaryKey)
+          cursor.result.continue()
+        }
+      })
     } catch {
       this.database = undefined
     }
@@ -153,6 +170,15 @@ export function validPlaylists(data: PlaylistData) {
   return typeof data.key === 'string' && typeof data.serverID === 'string' && Array.isArray(data.lists)
     && data.lists.every(list => list?.item && validMetadata(list.item)
       && Array.isArray(list.entries) && list.entries.every(item => item && validMetadata(item)))
+}
+
+export async function completeMusicSections(server: Pick<PlexServer, 'container'>) {
+  const sections = whole(await server.container('/library/sections'))
+  if (new Set(sections.map(section => section?.key)).size !== sections.length
+    || sections.some(section => !validScope(section?.key) || !section.type?.trim() || !section.title?.trim())) {
+    throw new Error('Plex returned incomplete library sections.')
+  }
+  return sections.filter(section => section.type === 'artist')
 }
 
 export async function replaceSection(

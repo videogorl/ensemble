@@ -1,10 +1,10 @@
 import type { AlbumSort, HideableKind, LibraryState, ListQuery, LyricLine, SourceRow, TrackSort } from '../contract'
-import { CatalogCache, loadPlaylists, replaceSection, validPlaylists, validSection } from './cache'
+import { CatalogCache, completeMusicSections, loadPlaylists, replaceSection, validPlaylists, validSection } from './cache'
 import type { PlaylistData, SavedLists, Section } from './cache'
 import { Catalog, serverUnreachable } from './catalog'
 import type { Media } from './catalog'
 import { loadLyrics } from './lyrics'
-import { identifier, LibraryError, PlexAccount, PlexServer, safeLabel, validScope, whole } from './plex'
+import { identifier, LibraryError, PlexAccount, PlexServer, safeLabel } from './plex'
 import type { Account } from './plex'
 import { PreferenceProjection } from './preferences'
 import type { CloudPreferences, HiddenMediaMutation, LibraryPreferences } from './preferences'
@@ -23,7 +23,7 @@ export interface Bootstrap {
 export type WorkerEvent =
   | { state: LibraryState; artwork: [string, string][]; sessionVersion: number }
   | { session: Session | null; sessionVersion: number }
-  | { preferences: LibraryPreferences; browser?: boolean }
+  | { preferences: LibraryPreferences }
   | { cloudEdit: LibraryPreferences; scope: string; editVersion: number }
   | { signIn: number; error?: string }
 
@@ -49,8 +49,8 @@ class LibraryWorker {
   private preferenceProjection!: PreferenceProjection
   private sharedPlaylists: SharedPlaylist[] = []
   private catalog?: Catalog
-  private readonly sections = new Map<string, Section>()
-  private readonly playlists = new Map<string, PlaylistData>()
+  private sections = new Map<string, Section>()
+  private playlists = new Map<string, PlaylistData>()
   private readonly servers = new Map<string, PlexServer>()
   private readonly unreachable = new Set<string>()
   private discovery = Promise.withResolvers<void>()
@@ -116,12 +116,14 @@ class LibraryWorker {
     this.emit({ state: this.state, artwork: [...this.art], sessionVersion: this.sessionVersion })
   }
 
-  private rebuild() {
+  private rebuild(sectionsByKey = this.sections, playlists = this.playlists) {
     const collator = new Intl.Collator(this.locale, { sensitivity: 'accent' })
-    const sections = [...this.sections.values()].sort((a, b) => collator.compare(a.server, b.server)
+    const sections = [...sectionsByKey.values()].sort((a, b) => collator.compare(a.server, b.server)
       || collator.compare(a.library, b.library) || collator.compare(a.key, b.key))
-    this.catalog = new Catalog(sections, this.playlists.values(), this.preferences,
+    this.catalog = new Catalog(sections, playlists.values(), this.preferences,
       this.rules!, this.locale, [...this.sources.keys()], this.unreachable, this.sharedPlaylists)
+    this.sections = sectionsByKey
+    this.playlists = playlists
     this.publish({ revision: this.state.revision + 1 })
     this.saveLists()
   }
@@ -316,13 +318,8 @@ class LibraryWorker {
         if (!signal.aborted && this.servers.get(server.id) === server) this.markUnreachable([server.id])
       }
       try {
-        const sections = whole(await server.container('/library/sections'))
+        const music = await completeMusicSections(server)
         if (signal.aborted) return
-        const music = sections.filter(item => item?.type === 'artist')
-        const keys = new Set(music.map(section => section.key))
-        if (keys.size !== music.length || music.some(section => !validScope(section.key))) {
-          throw new Error('Plex returned incomplete library sections.')
-        }
         const serverKey = `plex:${account.id}:${server.id}`
         const records = music.map(section => ({
           id: section.key, source: {
@@ -330,28 +327,30 @@ class LibraryWorker {
             library: safeLabel(section.title, 'Music Library'),
           },
         }))
-        this.sources.delete(serverKey)
-        this.sourceServer.delete(serverKey)
-        this.serverStatus(server.id, 'failed', 'This library is missing from its Plex server.')
+        const listed = new Set(records.map(({ source }) => source.key))
+        for (const [key, serverID] of this.sourceServer) {
+          if (serverID !== server.id || listed.has(key)) continue
+          this.sections.delete(key)
+          this.sources.delete(key)
+          this.sourceServer.delete(key)
+        }
+        await cache.keepSections(serverKey, listed)
+        if (signal.aborted) return
         progress.total += records.length
         for (const { source } of records) this.register(source, 'loading')
         this.publish({ progress: { ...progress } })
         const playlistLoad = loadPlaylists(server, serverKey).then(async data => {
           if (signal.aborted) return
+          this.rebuild(this.sections, new Map(this.playlists).set(serverKey, data))
           await cache.write(account.id, { playlists: data })
-          if (signal.aborted) return
-          this.playlists.set(serverKey, data)
-          this.rebuild()
         }).catch(() => {})
         await Promise.all(records.map(async ({ id, source }) => {
           try {
             await replaceSection(server, source, id, async section => {
               if (signal.aborted) return
-              await cache.write(account.id, { section })
-              if (signal.aborted) return
-              this.sections.set(section.key, section)
+              this.rebuild(new Map(this.sections).set(section.key, section))
               this.register(source, 'ready')
-              this.rebuild()
+              await cache.write(account.id, { section })
             })
           } catch {
             if (!signal.aborted) this.register(source, 'failed', 'The library refresh was incomplete.')
@@ -387,7 +386,7 @@ class LibraryWorker {
   private preferencesChanged(browser = false) {
     const flags = new Map(this.preferences.libraryFlags.map(flag => [flag.key, flag.isEnabled]))
     for (const [key, source] of this.sources) this.sources.set(key, { ...source, enabled: flags.get(key) ?? true })
-    this.emit({ preferences: this.preferences, browser })
+    if (browser) this.emit({ preferences: this.preferences })
     this.rebuild()
   }
 
@@ -430,13 +429,6 @@ class LibraryWorker {
     const { changed, edit } = this.preferenceProjection.edit(change)
     if (changed) this.preferencesChanged(!edit)
     if (edit) this.emit(edit)
-  }
-
-  async readPreferences() { await this.ready; return this.preferences }
-  async mergePreferences(remote: Partial<LibraryPreferences>) {
-    await this.ready
-    if (this.preferenceProjection.merge(remote)) this.preferencesChanged(!this.preferenceProjection.scope)
-    return this.preferences
   }
 
   async setSourceEnabled(key: string, isEnabled: boolean) {
@@ -631,12 +623,10 @@ const operations = {
   networkChanged: library.networkChanged.bind(library),
   setSourceEnabled: library.setSourceEnabled.bind(library),
   setHidden: library.setHidden.bind(library),
-  readPreferences: library.readPreferences.bind(library),
   activateCloud: library.activateCloud.bind(library),
   applyCloud: library.applyCloud.bind(library),
   cloudSettings: library.cloudSettings.bind(library),
   sharedSongs: library.sharedSongs.bind(library),
-  mergePreferences: library.mergePreferences.bind(library),
   albums: library.albums.bind(library),
   artists: library.artists.bind(library),
   tracks: library.tracks.bind(library),

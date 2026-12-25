@@ -6,8 +6,8 @@ Run `npm test` with Node 22.18+ for the library's paging and address selection c
 
 `createLibrary()` in `src/lib/library/index.ts` starts the library worker. The worker opens the
 cached catalog, discovers Plex servers, and publishes rows through the library contract.
-`library.preferences` reads, merges, and subscribes to the Codable hidden-media mutations and library
-flags. Dates inside hidden mutations use Swift's 2001 epoch. Library flag timestamps use Unix seconds.
+The worker owns the Codable hidden-media mutations and library flags, which sync through
+`library.cloud`. Dates inside hidden mutations use Swift's 2001 epoch. Library flag timestamps use Unix seconds.
 
 The browser needs `web/public/rules.wasm`. Build it from a scratch checkout on Bigmac with Swift
 6.4.4, its wasm32 WASI SDK, and Binaryen 134 from `~/agent-builds/ensemble-pr126`. From the repository root:

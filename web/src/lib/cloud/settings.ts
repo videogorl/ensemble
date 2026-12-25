@@ -40,10 +40,15 @@ interface Resolved extends Partial<LibraryPreferences> {
 export type Resolve = (changes: Change[]) => Promise<(Resolved | null)[]>
 type Values = Partial<Record<Name, Value>>
 
+export interface PendingEdit {
+  name: Name
+  value: Value
+}
+
 export interface SettingsCache {
   syncToken?: string
   values: Values
-  pending: Values
+  pending: Record<string, PendingEdit>
 }
 
 export function accentColor(value?: string): AccentColor | undefined {
@@ -126,13 +131,28 @@ export class SettingsSync {
 
   async addEdit(edits: Values) {
     const changes = settingNames.flatMap(name =>
-      edits[name] ? [{ name, local: edits[name], server: this.cache.pending[name] }] : [])
+      edits[name] ? [{ name, local: edits[name] }] : [])
     const resolutions = await this.resolve(changes)
     for (const [index, { name }] of changes.entries()) {
       const result = resolutions[index]
-      if (result) this.cache.pending[name] = result.value
+      if (result) this.cache.pending[crypto.randomUUID()] = { name, value: result.value }
     }
     this.changed()
+  }
+
+  private async mergedPending(name: Name) {
+    const ids: string[] = []
+    let value: Value | undefined
+    for (const [id, edit] of Object.entries(this.cache.pending)) {
+      if (edit.name !== name) continue
+      if (value) {
+        const [merged] = await this.resolve([{ name, local: edit.value, server: value }])
+        if (!merged) continue
+        value = merged.value
+      } else value = edit.value
+      ids.push(id)
+    }
+    return { ids, value }
   }
 
   async addLibraryEdit(delta: LibraryPreferences) {
@@ -143,7 +163,8 @@ export class SettingsSync {
   }
 
   async projection() {
-    const changes = settingNames.map(name => ({ name, server: this.cache.values[name], local: this.cache.pending[name] }))
+    const changes = await Promise.all(settingNames.map(async name =>
+      ({ name, server: this.cache.values[name], local: (await this.mergedPending(name)).value })))
     const results = await this.resolve(changes)
     const [accent, flags, merging, hidden, personal] = results
     const preferences: CloudPreferences = { confirmed: {}, pending: {} }
@@ -196,9 +217,9 @@ export class SettingsSync {
   async flush() {
     let failed = false
     for (const name of settingNames) {
-      if (!this.cache.pending[name]) continue
       try {
-        await this.write(name, this.cache.pending[name])
+        const { ids, value } = await this.mergedPending(name)
+        if (value) await this.write(name, value, ids)
       } catch (error) {
         if (error instanceof AccountCheckError) throw error
         failed = true
@@ -223,7 +244,7 @@ export class SettingsSync {
     }
   }
 
-  private async write(name: Name, local: Value) {
+  private async write(name: Name, local: Value, pendingIDs: string[]) {
     for (let attempt = 0; attempt < 3; attempt++) {
       await this.confirm()
       const previous = await this.currentRecord(name)
@@ -251,7 +272,7 @@ export class SettingsSync {
       }
       await this.confirm()
       this.cache.values[name] = value
-      if (this.cache.pending[name] === local) delete this.cache.pending[name]
+      for (const id of pendingIDs) delete this.cache.pending[id]
       this.changed()
       return
     }

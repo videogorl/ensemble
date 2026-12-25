@@ -20,6 +20,7 @@ interface Account {
   settings: SettingsSync
   playlists: PlaylistSync
   save(): Promise<void>
+  adoptPending(): Promise<void>
 }
 
 export function createCloud(library: BrowserLibrary): Cloud {
@@ -103,6 +104,7 @@ export function createCloud(library: BrowserLibrary): Cloud {
     const editVersion = active.editVersion
     const accentVersion = active.accentVersion
     await confirm(active)
+    await active.adoptPending()
     const [settings, playlists] = await Promise.allSettled([
       active.settings.fetch().then(() => active.settings.flush()),
       active.playlists.refresh(),
@@ -144,20 +146,19 @@ export function createCloud(library: BrowserLibrary): Cloud {
     const task = (async () => {
       const owner = user.userRecordName
       const key = await opaqueKey(config!.containerIdentifier, config!.environment, owner)
-      const stored = await cache.read(key)
+      const { value: stored, save, adoptPending } = await cache.open(key)
       if (ticket !== epoch) return
       const scope = crypto.randomUUID()
-      const save = () => cache.save(key, stored)
       const onChange = () => { if (active === account) return save() }
       const active: Account = {
-        owner, scope, queue: Promise.resolve(), editVersion: 0, accentVersion: 0, save,
+        owner, scope, queue: Promise.resolve(), editVersion: 0, accentVersion: 0, save, adoptPending,
         settings: new SettingsSync(
           container!.privateCloudDatabase, stored.settings,
           changes => library.cloud.settings<Awaited<ReturnType<Resolve>>>(scope, changes),
           () => confirm(active), onChange,
         ),
         playlists: new PlaylistSync(
-          container!, owner, stored.playlists, () => confirm(active), onChange, stored.additions ??= {},
+          container!, owner, stored.playlists, () => confirm(active), onChange, stored.additions,
         ),
       }
       account = active

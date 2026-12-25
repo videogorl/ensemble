@@ -32,12 +32,6 @@ export interface LibraryPreferences {
 
 export const emptyPreferences: LibraryPreferences = { hiddenMutations: [], libraryFlags: [] }
 
-export interface LibraryPreferenceSync {
-  read(): Promise<LibraryPreferences>
-  merge(remote: Partial<LibraryPreferences>): Promise<LibraryPreferences>
-  subscribe(listener: (value: LibraryPreferences) => void): Unsubscribe
-}
-
 export interface PlexSessionScope {
   readonly account: string | undefined
   readonly current: boolean
@@ -46,7 +40,6 @@ export interface PlexSessionScope {
 
 export interface BrowserLibrary extends Library {
   plexSession: PlexSessionScope
-  readonly preferences: LibraryPreferenceSync
   readonly cloud: {
     activate(scope?: string): Promise<void>
     apply(scope: string, preferences: CloudPreferences, playlists: SharedPlaylist[], editedThrough: number): Promise<void>
@@ -106,14 +99,10 @@ export class PreferenceProjection {
     return this.update(this.resolve(baseline, { remote: { ...emptyPreferences, ...account.pending } }))
   }
 
-  merge(remote: Partial<LibraryPreferences>) {
-    return this.update(this.resolve(this.value, { remote: { ...emptyPreferences, ...remote } }))
-  }
-
   edit(change: object) {
     if (!this.scope) return { changed: this.update(this.resolve(this.value, change)) }
     const delta = this.resolve(emptyPreferences, change)
-    const changed = this.merge(delta)
+    const changed = this.update(this.resolve(this.value, { remote: delta }))
     const editVersion = ++this.version
     if (delta.hiddenMutations.length) {
       this.account.pending.hiddenMutations = this.value.hiddenMutations

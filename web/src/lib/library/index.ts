@@ -2,7 +2,7 @@ import type { LibraryState, PlexSignIn } from '../contract'
 import type { BrowserLibrary, LibraryPreferences } from './preferences'
 import type { Bootstrap, Operations, Session, WorkerEvent } from './worker'
 
-export type { BrowserLibrary, HiddenMediaMutation, LibraryFlagEntry, LibraryPreferences, LibraryPreferenceSync } from './preferences'
+export type { BrowserLibrary, HiddenMediaMutation, LibraryFlagEntry, LibraryPreferences } from './preferences'
 
 const storage = {
   client: 'ensemble.plex.client',
@@ -33,7 +33,6 @@ export function createLibrary(): BrowserLibrary {
   const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name: 'ensemble-library' })
   const subscribers = new Set<(state: LibraryState) => void>()
   const cloudEdits = new Set<(scope: string, delta: LibraryPreferences, version: number) => void>()
-  const preferenceSubscribers = new Set<(value: LibraryPreferences) => void>()
   const replies = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>()
   const pins = new Map<number, { resolve(): void; reject(error: Error): void }>()
   const art = new Map<string, string>()
@@ -99,8 +98,7 @@ export function createLibrary(): BrowserLibrary {
       save(storage.session, data.session)
       updateSession(stored(storage.session), data.session ?? undefined)
     } else if ('preferences' in data) {
-      if (data.browser) save(storage.preferences, data.preferences)
-      for (const subscriber of preferenceSubscribers) subscriber(data.preferences)
+      save(storage.preferences, data.preferences)
     } else if ('cloudEdit' in data) {
       for (const subscriber of cloudEdits) subscriber(data.scope, data.cloudEdit, data.editVersion)
     } else {
@@ -153,14 +151,6 @@ export function createLibrary(): BrowserLibrary {
       subscribers.add(listener)
       listener(state)
       return () => { subscribers.delete(listener) }
-    },
-    preferences: {
-      read: () => request('readPreferences'),
-      merge: remote => request('mergePreferences', remote),
-      subscribe(listener) {
-        preferenceSubscribers.add(listener)
-        return () => { preferenceSubscribers.delete(listener) }
-      },
     },
     cloud: {
       activate: scope => request('activateCloud', scope),
