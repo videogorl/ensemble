@@ -105,7 +105,7 @@ struct MediaActionLabel: View {
             return "Edit Playlist…"
         case .download(let isDownloaded):
             return isDownloaded ? "Remove Download" : "Download"
-        case .favorite(let isFavorited, _):
+        case .favorite(let isFavorited):
             return isFavorited ? "Unfavorite" : "Favorite"
         case .pin(let isPinned):
             return isPinned ? "Unpin" : "Pin"

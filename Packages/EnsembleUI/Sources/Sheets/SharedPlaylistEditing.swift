@@ -229,7 +229,7 @@ struct SharedPlaylistShareButton: View {
     var body: some View {
         let isActive = target.summary.isSharingActive
         Button {
-            Self.share(target, deps: deps)
+            ShareSheetPresenter.prepareCloudPlaylistShare(target: target, deps: deps)
         } label: {
             Image(systemName: isActive ? "person.crop.circle.badge.checkmark" : "person.crop.circle.badge.plus")
         }
