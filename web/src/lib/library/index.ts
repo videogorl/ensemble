@@ -2,8 +2,6 @@ import type { LibraryState, PlexSignIn } from '../contract'
 import type { BrowserLibrary, LibraryPreferences } from './preferences'
 import type { Bootstrap, Operations, Session, WorkerEvent } from './worker'
 
-export type { BrowserLibrary, HiddenMediaMutation, LibraryFlagEntry, LibraryPreferences } from './preferences'
-
 const storage = {
   client: 'ensemble.plex.client',
   session: 'ensemble.plex.session',

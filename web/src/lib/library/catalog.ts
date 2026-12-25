@@ -112,7 +112,7 @@ export class Catalog {
     locale: string,
     readonly sourceKeys: string[],
     unreachable: ReadonlySet<string>,
-    shared: SharedPlaylist[] = [],
+    shared: SharedPlaylist[],
   ) {
     const unplayableReason = (copies: string[]) =>
       copies.every(copy => unreachable.has(this.media.get(copy)!.serverID)) ? serverUnreachable : undefined

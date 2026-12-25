@@ -15,7 +15,7 @@ export interface LibraryFlagEntry {
   updatedAt?: number
 }
 
-export interface MergingPreferences {
+interface MergingPreferences {
   isEnabled: boolean
   mergeArtists: boolean
   mergeAlbums: boolean
@@ -30,7 +30,7 @@ export interface LibraryPreferences {
   mergingPreferences?: MergingPreferences
 }
 
-export const emptyPreferences: LibraryPreferences = { hiddenMutations: [], libraryFlags: [] }
+const emptyPreferences: LibraryPreferences = { hiddenMutations: [], libraryFlags: [] }
 
 export interface PlexSessionScope {
   readonly account: string | undefined

@@ -35,7 +35,6 @@ interface PlexStream {
   streamType: number
   format?: string
   provider?: string
-  selected?: boolean
 }
 
 interface MediaContainer {
@@ -72,7 +71,7 @@ interface Pin {
   authToken?: string
 }
 
-export const product = 'Ensemble'
+const product = 'Ensemble'
 export const identifier = 'com.plexapp.plugins.library'
 const plexTV = 'https://plex.tv'
 const pageSize = 500
@@ -99,7 +98,7 @@ export function serverPath(path: string | undefined): path is string {
   return !!path && /^\/(?!\/)[^\\\u0000-\u0020]*$/.test(path)
 }
 
-export function secureOrigin(uri: string): string | undefined {
+function secureOrigin(uri: string): string | undefined {
   try {
     const url = new URL(uri)
     if (url.protocol === 'https:' && url.hostname.endsWith('.plex.direct') && !url.username && !url.password) {
@@ -158,9 +157,9 @@ export class PlexAccount {
     this.clientID = clientID
   }
 
-  headers(token?: string, accept = 'application/json') {
+  private headers(token?: string) {
     return {
-      Accept: accept,
+      Accept: 'application/json',
       'X-Plex-Client-Identifier': this.clientID,
       'X-Plex-Product': product,
       'X-Plex-Version': '1.0',
@@ -232,7 +231,6 @@ export class PlexAccount {
 export const validScope = (value: unknown): value is string => typeof value === 'string' && /^[\w-]+$/.test(value)
 export const itemID = (item: PlexItem) => typeof item.ratingKey === 'string' && item.ratingKey.trim() === item.ratingKey
   ? item.ratingKey : undefined
-export const itemPath = (item: PlexItem) => serverPath(item.key) ? item.key : undefined
 
 export class PlexServer {
   origin?: string
@@ -285,14 +283,12 @@ export class PlexServer {
     return pending
   }
 
-  async request(path: string, query: Record<string, string> = {}, options: { method?: string; accept?: string; retry?: boolean } = {}) {
+  async request(path: string, query: Record<string, string> = {}, options: { method?: string; retry?: boolean } = {}) {
     if (!serverPath(path)) throw new Error('Plex returned an invalid media path.')
     const send = (origin: string) => {
       const url = new URL(path, origin)
       for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value)
-      return this.client.send(url, this.token, {
-        signal: this.signal, method: options.method, headers: { Accept: options.accept ?? 'application/json' },
-      })
+      return this.client.send(url, this.token, { signal: this.signal, method: options.method })
     }
     const origin = await this.connect()
     try {
@@ -372,11 +368,10 @@ export function whole(page: MediaContainer) {
 export async function completePages(
   read: (query: Record<string, string>) => Promise<MediaContainer>,
   identity: (item: PlexItem) => string | undefined,
-  expectedTotal?: number,
 ): Promise<PlexItem[]> {
   const items: PlexItem[] = []
   const seen = new Set<string>()
-  let total = expectedTotal
+  let total: number | undefined
   do {
     const page = await read({
       'X-Plex-Container-Start': String(items.length), 'X-Plex-Container-Size': String(pageSize),

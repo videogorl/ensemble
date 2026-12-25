@@ -35,7 +35,7 @@ function structured(lines: Line[]) {
   })
 }
 
-export function parseLyrics(raw: string): LyricLine[] {
+function parseLyrics(raw: string): LyricLine[] {
   const input = raw.trim()
   if (input.startsWith('{')) {
     try {
