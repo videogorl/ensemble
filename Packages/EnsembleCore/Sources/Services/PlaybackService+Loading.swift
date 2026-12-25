@@ -1241,49 +1241,10 @@ extension PlaybackService {
 
         // CRITICAL: If the audio session is currently interrupted or a route change
         // is in progress, do NOT attempt to play yet.
-        if shouldStartPlayback && handoffCoordinator.shouldSuppressAutomaticAdvance {
+        let deferPlayback = shouldStartPlayback && handoffCoordinator.shouldSuppressAutomaticAdvance
+        if deferPlayback {
             engine.pause()
             EnsembleLogger.debug("[loadAndPlaySource] deferred: \(handoffStateSnapshot())")
-            do {
-                PlaybackJourneyLogger.mark("engineLoadStarted", trackId: trackIdentity, detail: source.journeyDescription)
-                #if DEBUG
-                    try await PlaybackAutomationFailure.check(stage: "startup", trackID: trackIdentity)
-                #endif
-                try Task.checkCancellation()
-                guard generation == sessionGeneration else {
-                    endTrackTransitionBackgroundTask(for: generation)
-                    return false
-                }
-                nativeEngineAdapter?.willLoad(trackID: trackIdentity)
-                try await loadEngine(engine, prepared: prepared, trackId: trackIdentity, generation: generation)
-                guard generation == sessionGeneration else {
-                    if engine.playbackRequestGeneration == generation { engine.stop() }
-                    endTrackTransitionBackgroundTask(for: generation)
-                    return false
-                }
-                PlaybackJourneyLogger.mark("engineLoadCompleted", trackId: trackIdentity, detail: source.journeyDescription)
-            } catch {
-                guard generation == sessionGeneration else {
-                    if engine.playbackRequestGeneration == generation { engine.stop() }
-                    endTrackTransitionBackgroundTask(for: generation)
-                    return false
-                }
-                EnsembleLogger.playback("ENGINE: load failed -- \(error.localizedDescription)")
-                PlaybackJourneyLogger.mark("engineLoadFailed", trackId: trackIdentity, detail: error.localizedDescription)
-                removeCachedPlayerItem(for: trackIdentity)
-                engine.stop()
-                throw error
-            }
-            // An interruption or a lost route lets the load finish and then pauses
-            // (G14); a settling new route stays buffering until its window ends.
-            switch handoffCoordinator.state.pauseReason {
-            case .interruption, .disconnect:
-                playbackState = .paused
-                updateNowPlayingInfo()
-            case .user, .system, nil:
-                playbackState = .buffering
-            }
-            return true
         }
 
         do {
@@ -1304,6 +1265,18 @@ extension PlaybackService {
                 return false
             }
             PlaybackJourneyLogger.mark("engineLoadCompleted", trackId: trackIdentity, detail: source.journeyDescription)
+            if deferPlayback {
+                // An interruption or a lost route lets the load finish and then pauses
+                // (G14); a settling new route stays buffering until its window ends.
+                switch handoffCoordinator.state.pauseReason {
+                case .interruption, .disconnect:
+                    playbackState = .paused
+                    updateNowPlayingInfo()
+                case .user, .system, nil:
+                    playbackState = .buffering
+                }
+                return true
+            }
             // A seek reload prepares the replacement source without briefly rendering
             // audio when the user had paused it. Explicit resume uses the loaded engine.
             if !shouldStartPlayback {
@@ -1338,7 +1311,8 @@ extension PlaybackService {
             removeCachedPlayerItem(for: trackIdentity)
 
             PlaybackJourneyLogger.mark("engineLoadFailed", trackId: trackIdentity, detail: error.localizedDescription)
-            EnsembleLogger.playback("ENGINE: load/play failed -- \(error.localizedDescription)")
+            let operation = deferPlayback ? "load" : "load/play"
+            EnsembleLogger.playback("ENGINE: \(operation) failed -- \(error.localizedDescription)")
             engine.stop()
             throw error
         }

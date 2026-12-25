@@ -35,10 +35,10 @@ final class AudioPlaybackEnginePositionTests: XCTestCase {
         try engine.setup()
         defer { engine.stop() }
         let file = try makeSilentFile(seconds: 12)
-        try engine.load(fileURL: file, trackId: "first", playbackGeneration: 1)
+        try engine.load(fileURL: file, startTime: 0.4, trackId: "first", playbackGeneration: 1)
         XCTAssertFalse(engine.beginScanning(.forward))
         XCTAssertFalse(engine.beginScanning(.backward))
-        try engine.play(from: 0.4)
+        try engine.playLoadedSource()
         XCTAssertFalse(engine.endScanning())
         XCTAssertTrue(engine.beginScanning(.forward))
         XCTAssertEqual(engine.scanPlaybackRate, 2)
@@ -74,10 +74,10 @@ final class AudioPlaybackEnginePositionTests: XCTestCase {
         adapter.onEvent = nil
         XCTAssertEqual(engine.currentTrackId, "first")
 
-        try engine.load(fileURL: file, trackId: "second", playbackGeneration: 2)
+        try engine.load(fileURL: file, startTime: 9.3, trackId: "second", playbackGeneration: 2)
         XCTAssertNil(engine.scanPlaybackRate)
         XCTAssertFalse(engine.endScanning())
-        try engine.play(from: 9.3)
+        try engine.playLoadedSource()
         XCTAssertTrue(engine.beginScanning(.forward))
         let slowed = expectation(description: "forward scan ends before the track boundary")
         let deceleration = engine.currentTimeSubject

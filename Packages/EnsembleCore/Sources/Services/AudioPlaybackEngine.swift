@@ -648,16 +648,7 @@ public final class AudioPlaybackEngine {
             let myGeneration = scheduleGeneration
             activePlayerNode.stop()
 
-            activePlayerNode.scheduleSegment(
-                file,
-                startingFrame: fileFrame,
-                frameCount: frameCount,
-                at: nil
-            ) { [weak self] in
-                DispatchQueue.main.async {
-                    self?.handleSegmentComplete(generation: myGeneration)
-                }
-            }
+            scheduleFileSegment(file, startingFrame: fileFrame, frameCount: frameCount, generation: myGeneration)
 
             // Re-schedule any queued gapless files with correct content bounds
             rescheduleGaplessFiles()
@@ -945,16 +936,7 @@ public final class AudioPlaybackEngine {
                 seekFrameOffset = userFrame
                 let frameCount = AVAudioFrameCount(contentEnd - fileFrame)
 
-                activePlayerNode.scheduleSegment(
-                    file,
-                    startingFrame: fileFrame,
-                    frameCount: frameCount,
-                    at: nil
-                ) { [weak self] in
-                    DispatchQueue.main.async {
-                        self?.handleSegmentComplete(generation: myGeneration)
-                    }
-                }
+                scheduleFileSegment(file, startingFrame: fileFrame, frameCount: frameCount, generation: myGeneration)
             }
         }
 
@@ -1031,7 +1013,6 @@ public final class AudioPlaybackEngine {
     // MARK: - File Loading
 
     /// Load an audio file for playback through the fixed source mixer.
-    /// (`play(from:)` and `seek(to:)` call `playerNode.stop()` first, which clears this schedule.)
     func load(
         fileURL: URL,
         validatedFile: AVAudioFile? = nil,
@@ -1090,16 +1071,10 @@ public final class AudioPlaybackEngine {
         let myGeneration = scheduleGeneration
         scheduledFiles.removeAll()
 
-        activePlayerNode.scheduleSegment(
-            file,
-            startingFrame: AVAudioFramePosition(contentStart) + seekFrameOffset,
-            frameCount: contentFrames - AVAudioFrameCount(seekFrameOffset),
-            at: nil
-        ) { [weak self] in
-            DispatchQueue.main.async {
-                self?.handleSegmentComplete(generation: myGeneration)
-            }
-        }
+        scheduleFileSegment(
+            file, startingFrame: AVAudioFramePosition(contentStart) + seekFrameOffset,
+            frameCount: contentFrames - AVAudioFrameCount(seekFrameOffset), generation: myGeneration
+        )
 
         let trimmed = contentStart > 0 ? ", trim=\(contentStart)+\(Int64(file.length) - Int64(contentStart) - Int64(contentFrames))" : ""
         EnsembleLogger.debug("[AudioEngine][Graph] sourceAttached kind=file trackId=\(trackId), rate=\(sampleRate), frames=\(contentFrames)/\(file.length)\(trimmed), duration=\(String(format: "%.1f", fileDuration))s, engineStopped=\(!engine.isRunning), downstreamRevision=\(downstreamTopologyRevision), downstreamMutation=false")
@@ -1404,16 +1379,10 @@ public final class AudioPlaybackEngine {
     private func rescheduleGaplessFiles() {
         for entry in scheduledFiles {
             let entryGen = scheduleGeneration
-            activePlayerNode.scheduleSegment(
-                entry.file,
-                startingFrame: AVAudioFramePosition(entry.contentStartFrame),
-                frameCount: entry.contentFrameCount,
-                at: nil
-            ) { [weak self] in
-                DispatchQueue.main.async {
-                    self?.handleSegmentComplete(generation: entryGen)
-                }
-            }
+            scheduleFileSegment(
+                entry.file, startingFrame: AVAudioFramePosition(entry.contentStartFrame),
+                frameCount: entry.contentFrameCount, generation: entryGen
+            )
         }
     }
 
@@ -1473,16 +1442,10 @@ public final class AudioPlaybackEngine {
         let myGeneration = scheduleGeneration
 
         // Schedule only the content portion (skipping encoder delay/padding)
-        activePlayerNode.scheduleSegment(
-            file,
-            startingFrame: AVAudioFramePosition(contentStart),
-            frameCount: contentFrames,
-            at: nil
-        ) { [weak self] in
-            DispatchQueue.main.async {
-                self?.handleSegmentComplete(generation: myGeneration)
-            }
-        }
+        scheduleFileSegment(
+            file, startingFrame: AVAudioFramePosition(contentStart),
+            frameCount: contentFrames, generation: myGeneration
+        )
 
         scheduledFiles.append((file: file, trackId: trackId, generation: myGeneration, contentStartFrame: contentStart, contentFrameCount: contentFrames))
 
@@ -1805,16 +1768,7 @@ public final class AudioPlaybackEngine {
         seekFrameOffset = userFrame
         let frameCount = AVAudioFrameCount(contentEnd - fileFrame)
 
-        activePlayerNode.scheduleSegment(
-            file,
-            startingFrame: fileFrame,
-            frameCount: frameCount,
-            at: nil
-        ) { [weak self] in
-            DispatchQueue.main.async {
-                self?.handleSegmentComplete(generation: myGeneration)
-            }
-        }
+        scheduleFileSegment(file, startingFrame: fileFrame, frameCount: frameCount, generation: myGeneration)
 
         // Resume playback if it was active — the gap is imperceptible (microseconds)
         if wasActive {
@@ -1852,16 +1806,8 @@ public final class AudioPlaybackEngine {
         playbackRequestGeneration = playbackGeneration
     }
 
-    /// Schedule and start playback from the given time offset (in user-visible seconds).
-    func play(from time: TimeInterval = 0) throws {
-        try play(from: time, useLoadedSegment: false)
-    }
-
     func playLoadedSource() throws {
-        try play(from: durablePlaybackPosition, useLoadedSegment: true)
-    }
-
-    private func play(from time: TimeInterval, useLoadedSegment: Bool) throws {
+        let time = durablePlaybackPosition
         streamSuspensionGeneration &+= 1
         cancelSmartMixTransition()
         if streamingPipeline != nil {
@@ -1879,7 +1825,7 @@ public final class AudioPlaybackEngine {
             EnsembleLogger.debug("[AudioEngine] Streaming play from \(String(format: "%.1f", startPosition))s")
             return
         }
-        guard let file = currentFile else {
+        guard currentFile != nil else {
             throw AudioPlaybackEngineError.noFileLoaded
         }
         pendingRouteRecovery = nil
@@ -1891,28 +1837,6 @@ public final class AudioPlaybackEngine {
         guard fileFrame < contentEnd else {
             onPlaybackComplete?(playbackRequestGeneration)
             return
-        }
-
-        if !useLoadedSegment {
-            scheduleGeneration &+= 1
-            let myGeneration = scheduleGeneration
-
-            seekFrameOffset = userFrame
-            playerTimeBaseOffset = 0
-            let frameCount = AVAudioFrameCount(contentEnd - fileFrame)
-
-            activePlayerNode.stop()
-            file.framePosition = fileFrame
-            activePlayerNode.scheduleSegment(
-                file,
-                startingFrame: fileFrame,
-                frameCount: frameCount,
-                at: nil
-            ) { [weak self] in
-                DispatchQueue.main.async {
-                    self?.handleSegmentComplete(generation: myGeneration)
-                }
-            }
         }
 
         if !engine.isRunning {
@@ -2094,16 +2018,7 @@ public final class AudioPlaybackEngine {
         let frameCount = AVAudioFrameCount(contentEnd - fileFrame)
 
         file.framePosition = fileFrame
-        activePlayerNode.scheduleSegment(
-            file,
-            startingFrame: fileFrame,
-            frameCount: frameCount,
-            at: nil
-        ) { [weak self] in
-            DispatchQueue.main.async {
-                self?.handleSegmentComplete(generation: myGeneration)
-            }
-        }
+        scheduleFileSegment(file, startingFrame: fileFrame, frameCount: frameCount, generation: myGeneration)
 
         // Re-schedule any gapless files that were cleared by playerNode.stop()
         rescheduleGaplessFiles()
@@ -2487,6 +2402,20 @@ public final class AudioPlaybackEngine {
         let renderedSeconds = TimeInterval(renderSampleTime - playerTimeBaseOffset) / renderSampleRate
         let seekSeconds = TimeInterval(seekFrameOffset) / mediaSampleRate
         return max(0, renderedSeconds + seekSeconds)
+    }
+
+    private func scheduleFileSegment(
+        _ file: AVAudioFile,
+        startingFrame: AVAudioFramePosition,
+        frameCount: AVAudioFrameCount,
+        generation: UInt64
+    ) {
+        activePlayerNode.scheduleSegment(file, startingFrame: startingFrame, frameCount: frameCount, at: nil) {
+            [weak self] in
+            DispatchQueue.main.async {
+                self?.handleSegmentComplete(generation: generation)
+            }
+        }
     }
 
     // MARK: - Completion Handling
