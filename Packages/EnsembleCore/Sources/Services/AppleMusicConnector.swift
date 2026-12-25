@@ -657,19 +657,15 @@ public actor AppleMusicConnector:
         libraryRequest.filter(matching: \.id, equalTo: MusicItemID(albumKey))
         if let libraryAlbum = try await libraryRequest.response().items.first {
             let detailed = try await libraryAlbum.with([.tracks])
-            return detailed.tracks?.compactMap { item in
-                guard case .song(let song) = item else { return nil }
-                return Self.domainTrack(song, key: Self.playlistTrackKey(song))
-            } ?? []
+            return try await Self.songs(in: detailed.tracks).map {
+                Self.domainTrack($0, key: Self.playlistTrackKey($0))
+            }
         }
 
         var request = MusicCatalogResourceRequest<MusicKit.Album>(matching: \.id, equalTo: MusicItemID(albumKey))
         request.properties = [.tracks]
         guard let album = try await request.response().items.first else { return [] }
-        return album.tracks?.compactMap { item in
-            guard case .song(let song) = item else { return nil }
-            return Self.domainTrack(song, key: Self.catalogTrackKey(song))
-        } ?? []
+        return try await Self.songs(in: album.tracks).map { Self.domainTrack($0, key: Self.catalogTrackKey($0)) }
     }
 
     public func getArtist(artistKey: String?, name: String?) async throws -> Artist? {
@@ -732,10 +728,24 @@ public actor AppleMusicConnector:
         )
         request.properties = [.tracks]
         guard let playlist = try await request.response().items.first else { return [] }
-        return playlist.tracks?.compactMap { item in
-            guard case .song(let song) = item else { return nil }
-            return Self.domainTrack(song, key: Self.catalogTrackKey(song))
-        } ?? []
+        return try await Self.songs(in: playlist.tracks).map { Self.domainTrack($0, key: Self.catalogTrackKey($0)) }
+    }
+
+    private static func songs(in tracks: MusicItemCollection<MusicKit.Track>?) async throws -> [Song] {
+        guard var batch = tracks else { return [] }
+        var songs: [Song] = []
+        while true {
+            songs.append(
+                contentsOf: batch.compactMap { item in
+                    guard case .song(let song) = item else { return nil }
+                    return song
+                })
+            guard batch.hasNextBatch else { return songs }
+            guard let next = try await batch.nextBatch(limit: 100), !next.isEmpty else {
+                throw URLError(.cannotParseResponse)
+            }
+            batch = next
+        }
     }
 
     /// Follows the `next` chain to its end. Any failed page throws, so a result is every page of the

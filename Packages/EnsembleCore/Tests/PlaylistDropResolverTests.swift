@@ -151,6 +151,30 @@ final class PlaylistDropResolverTests: XCTestCase {
         XCTAssertEqual(resolution.tracks.map(\.id), [track.id])
     }
 
+    func testAppleMusicDropDeduplicatesTwoRepresentationsWithoutRejectingTheDrop() async throws {
+        let source = MusicSourceIdentifier.appleMusic.compositeKey
+        let target = makePlaylist(id: "target", title: "Mix", sourceCompositeKey: source)
+        let album = makeAlbum(id: "album", sourceCompositeKey: source)
+        let catalog = Track(
+            id: "catalog", key: "apple-catalog", title: "Song", artistName: "Artist", duration: 175,
+            sourceCompositeKey: source)
+        let library = Track(
+            id: "i.library", key: "apple-library:i.library", title: "Song", artistName: "Artist", duration: 175,
+            sourceCompositeKey: source)
+
+        let resolution = try await resolver.resolve(
+            references: [.init(kind: .album, id: album.id, sourceKey: source, title: album.title)],
+            target: makeTarget(target),
+            tracks: [],
+            albums: [album],
+            playlists: [target],
+            loadAlbumTracks: { _ in [catalog, library] },
+            loadPlaylistTracks: { _ in [] }
+        )
+
+        XCTAssertEqual(resolution.tracks.map(\.id), [catalog.id])
+    }
+
     func testRejectsCrossSourceTrackStrictly() async throws {
         let target = makePlaylist(id: "target", title: "Road Trip", sourceCompositeKey: "plex:account:server-a")
         let foreignTrack = makeTrack(

@@ -457,6 +457,7 @@ public final class PlexWebSocketCoordinator {
             pendingLibraryChanges[debounceKey, default: []].insert(change)
         }
 
+        guard activeLibrarySyncs[debounceKey] == nil else { return }
         pendingLibraryUpdates.schedule(key: debounceKey, delay: libraryUpdateDebounce) { [weak self] in
             guard let self else { return }
             let hasConcreteChanges = self.pendingLibraryChanges[debounceKey]?.isEmpty == false
@@ -464,14 +465,14 @@ public final class PlexWebSocketCoordinator {
                 for: debounceKey,
                 hasConcreteChanges: hasConcreteChanges
             ) else {
-                if hasConcreteChanges, self.activeLibrarySyncs[debounceKey] != nil {
-                    self.debouncedLibraryUpdate(sectionKey: sectionKey, serverKey: serverKey)
-                }
                 return
             }
             defer {
-                // Release cancelled work too; its token cannot clear a newer owner.
-                self.finishLibrarySync(for: debounceKey, id: syncID, completed: !Task.isCancelled)
+                if self.finishLibrarySync(for: debounceKey, id: syncID, completed: !Task.isCancelled),
+                    !Task.isCancelled, self.pendingLibraryChanges[debounceKey]?.isEmpty == false
+                {
+                    self.debouncedLibraryUpdate(sectionKey: sectionKey, serverKey: serverKey)
+                }
             }
             let changes = self.pendingLibraryChanges.removeValue(forKey: debounceKey) ?? []
 
@@ -555,12 +556,13 @@ public final class PlexWebSocketCoordinator {
         return id
     }
 
-    private func finishLibrarySync(for debounceKey: String, id: UUID, completed: Bool) {
-        guard activeLibrarySyncs[debounceKey] == id else { return }
+    private func finishLibrarySync(for debounceKey: String, id: UUID, completed: Bool) -> Bool {
+        guard activeLibrarySyncs[debounceKey] == id else { return false }
         activeLibrarySyncs.removeValue(forKey: debounceKey)
         if completed {
             lastLibrarySyncCompletion[debounceKey] = Date()
         }
+        return true
     }
 
     internal func setConnectedStateForTesting(_ serverKeys: Set<String>) {

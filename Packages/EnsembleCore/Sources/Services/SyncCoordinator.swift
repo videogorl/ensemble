@@ -619,6 +619,9 @@ public final class SyncCoordinator {
                             } else {
                                 syncStatus = .idle
                             }
+                            guard sourceStatuses[sourceId] == nil,
+                                (syncProviders[sourceId.compositeKey] as? PlexConnector) === provider
+                            else { return }
                             sourceStatuses[sourceId] = MusicSourceStatus(
                                 syncStatus: syncStatus,
                                 connectionState: .unknown
@@ -3712,7 +3715,13 @@ private extension SyncCoordinator {
             }
 
             try RefreshExecution.checkCancellation()
-            if let playlistResult { await playlistsCommitted?(playlistResult) }
+            if let playlistResult {
+                if let playlistsCommitted {
+                    await playlistsCommitted(playlistResult)
+                } else {
+                    notifyPlaylistRefreshCompleted(serverSourceKey: MediaSourceIdentity.serverSourceKey(for: source))
+                }
+            }
 
             return await completeSourceSync(
                 source: source,

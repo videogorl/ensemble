@@ -90,15 +90,18 @@ final class SyncCoordinatorPlaylistMutationTests: XCTestCase {
         private(set) var mutationTitle: String?
         private(set) var editedMembershipIDs: [String?] = []
         private let createdPlaylist: Playlist?
+        private let onAdd: (@Sendable (String) async -> Void)?
 
         init(sourceIdentifier: MusicSourceIdentifier = MusicSourceIdentifier(
             type: .plex,
             accountId: "account-1",
             serverId: "server-1",
             libraryId: "lib-1"
-        ), createdPlaylist: Playlist? = nil) {
+            ), createdPlaylist: Playlist? = nil, onAdd: (@Sendable (String) async -> Void)? = nil
+        ) {
             self.sourceIdentifier = sourceIdentifier
             self.createdPlaylist = createdPlaylist
+            self.onAdd = onAdd
         }
 
         private var loseAcknowledgment = true
@@ -128,6 +131,7 @@ final class SyncCoordinatorPlaylistMutationTests: XCTestCase {
         func addTracks(_ tracks: [Track], to playlistID: String) async throws -> Int {
             events.append("add")
             mutationTrackIDs = tracks.map(\.id)
+            await onAdd?(playlistID)
             return tracks.count
         }
 
@@ -336,6 +340,47 @@ final class SyncCoordinatorPlaylistMutationTests: XCTestCase {
         XCTAssertTrue(remaining.isEmpty)
         let finalRatings = await provider.ratings()
         XCTAssertEqual(finalRatings, accepted)
+    }
+
+    func testDrainRequestedDuringPlaylistReplaySendsNewlyQueuedAdd() async throws {
+        let stack = CoreDataStack.inMemory()
+        let repository = PendingMutationRepository(coreDataStack: stack)
+        let source = "plex:account-1:server-1:lib-1"
+        let server = "plex:account-1:server-1"
+        func enqueue(_ id: String) async throws {
+            let payload = PlaylistMutationPayload(
+                playlistRatingKey: id, playlistTitle: id, playlistSourceCompositeKey: server,
+                trackReferences: [OfflineTrackReference(trackRatingKey: "track", trackSourceCompositeKey: source)]
+            )
+            try await repository.enqueueMutation(
+                id: id, type: .playlistAdd, payload: JSONEncoder().encode(payload), sourceCompositeKey: server)
+        }
+        try await enqueue("first")
+        let gate = PlaylistGate()
+        let firstStarted = expectation(description: "First replay reached provider")
+        let secondStarted = expectation(description: "Second replay reached provider")
+        let provider = RecordingPlaylistProvider(onAdd: { id in
+            if id == "first" {
+                firstStarted.fulfill()
+                await gate.wait()
+            } else if id == "second" {
+                secondStarted.fulfill()
+            }
+        })
+        let sync = makeCoordinator()
+        sync.setSyncProvidersForTesting([source: provider])
+        let network = NetworkMonitor(defaults: .isolated())
+        network.injectNetworkStateForTesting(.online(.wifi), debounced: false)
+        let mutations = MutationCoordinator(
+            repository: repository, coreDataStack: stack, toastCenter: ToastCenter(), networkMonitor: network,
+            syncCoordinator: sync
+        )
+
+        await fulfillment(of: [firstStarted], timeout: 2)
+        try await enqueue("second")
+        await mutations.drainQueue()
+        await gate.open()
+        await fulfillment(of: [secondStarted], timeout: 2)
     }
 
     func testAddTrackToLibraryCoalescesConcurrentRequests() async throws {

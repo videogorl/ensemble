@@ -278,19 +278,20 @@ public struct PlaylistDropResolver {
             throw PlaylistDropResolutionError.emptyDrop
         }
 
-        let compatibleTracks = playlistActionService.tracks(
-            uniqueTracks,
-            compatibleWithServerSourceKey: targetPlaylist.sourceCompositeKey
-        )
-        guard compatibleTracks.count == uniqueTracks.count else {
-            let rejected = uniqueTracks.first { candidate in
-                !compatibleTracks.contains { tracksMatchByServerAndID($0, candidate) }
+        guard playlistActionService.compatibleTrackCount(uniqueTracks, for: targetPlaylist) == uniqueTracks.count else {
+            let targetScope = MediaSourceIdentity.playlistScopeKey(from: targetPlaylist.sourceCompositeKey)
+            let rejected = uniqueTracks.first {
+                MediaSourceIdentity.playlistScopeKey(from: $0.sourceCompositeKey) != targetScope
             }
             throw PlaylistDropResolutionError.crossSource(
                 itemTitle: rejected?.title ?? "That item",
                 playlistTitle: targetPlaylist.title
             )
         }
+        let compatibleTracks = playlistActionService.tracks(
+            uniqueTracks,
+            compatibleWithServerSourceKey: targetPlaylist.sourceCompositeKey
+        )
 
         let existingTracks = await loadPlaylistTracks(targetPlaylist)
         let newTracks = playlistActionService.tracks(compatibleTracks, excluding: existingTracks)
@@ -373,10 +374,4 @@ public struct PlaylistDropResolver {
         }
     }
 
-    private func tracksMatchByServerAndID(_ lhs: Track, _ rhs: Track) -> Bool {
-        guard lhs.id == rhs.id else { return false }
-        let lhsServer = MediaTrackResolver.normalizedServerSourceKey(lhs.sourceCompositeKey)
-        let rhsServer = MediaTrackResolver.normalizedServerSourceKey(rhs.sourceCompositeKey)
-        return lhsServer == rhsServer
-    }
 }
