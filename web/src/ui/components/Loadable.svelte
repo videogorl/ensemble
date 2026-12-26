@@ -13,16 +13,17 @@
     shape: 'grid' | 'circles' | 'rows' | 'detail'
     isEmpty: (value: Value) => boolean
     settlesPage?: boolean
+    pending?: boolean
     empty: Snippet
     children: Snippet<[value: Value]>
   }
 
-  let { resource, shape, isEmpty, settlesPage = true, empty, children }: Props = $props()
+  let { resource, shape, isEmpty, settlesPage = true, pending = false, empty, children }: Props = $props()
   const app = useApp()
 
   const hasContent = $derived(resource.loaded && !isEmpty(resource.value as Value))
   const libraryFailed = $derived(app.library.sources.some((source) => source.enabled && source.status === 'failed'))
-  const settled = $derived(resource.loaded && app.library.phase === 'ready' && app.cloud.phase !== 'opening')
+  const settled = $derived(resource.loaded && !pending && app.library.phase === 'ready' && app.cloud.phase !== 'opening')
   const outcome = $derived.by(() => {
     if (hasContent) return 'content'
     if (resource.failed || (settled && libraryFailed)) return online.current === false ? 'offline' : 'failed'
