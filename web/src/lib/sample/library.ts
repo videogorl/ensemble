@@ -1,6 +1,7 @@
 import type {
-  AlbumRow, AlbumSort, HideableKind, Library, LibraryState, ListQuery, PlexAccountRow, PlexSignIn, SourceRow, TrackRow, TrackSort,
+  AlbumDetails, AlbumRow, AlbumSort, ArtistDetails, ArtistSort, CopyInfo, HomeShelf, HideableKind, Library, LibraryState, ListQuery, MediaRating, PlexAccountRow, PlexSignIn, SourceRow, TrackRow, TrackSort,
 } from '../contract'
+import { mediaRating, ratingFilter } from '../library/ratings'
 import { genreID, sampleLyrics, type Catalog } from './catalog'
 import { coverURL } from './covers'
 import type { Scenario } from './scenario'
@@ -28,6 +29,9 @@ const albumOrder: Record<AlbumSort, (a: AlbumRow, b: AlbumRow) => number> = {
   title: (a, b) => byText(a.title, b.title),
   artist: (a, b) => byText(a.artist ?? '', b.artist ?? '') || (a.year ?? 0) - (b.year ?? 0),
   year: (a, b) => (a.year ?? 0) - (b.year ?? 0),
+  modified: (a, b) => (a.modifiedAt ?? 0) - (b.modifiedAt ?? 0),
+  rating: (a, b) => (a.userRating ?? 0) - (b.userRating ?? 0),
+  duration: (a, b) => (a.durationSeconds ?? 0) - (b.durationSeconds ?? 0),
   added: (a, b) => (a.addedAt ?? 0) - (b.addedAt ?? 0),
 }
 
@@ -37,6 +41,10 @@ const trackOrder: Record<TrackSort, (a: TrackRow, b: TrackRow) => number> = {
   album: (a, b) => byText(a.album ?? '', b.album ?? '') || a.discNumber - b.discNumber || a.trackNumber - b.trackNumber,
   added: (a, b) => (a.addedAt ?? 0) - (b.addedAt ?? 0),
   plays: (a, b) => a.playCount - b.playCount,
+  modified: (a, b) => (a.modifiedAt ?? 0) - (b.modifiedAt ?? 0),
+  played: (a, b) => (a.lastPlayedAt ?? 0) - (b.lastPlayedAt ?? 0),
+  rating: (a, b) => (a.userRating ?? 0) - (b.userRating ?? 0),
+  duration: (a, b) => a.durationSeconds - b.durationSeconds,
 }
 
 export class SampleLibrary extends Store<LibraryState> implements Library {
@@ -157,21 +165,49 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
     })
   }
 
-  albums({ sort, descending, genre, favoritesOnly }: ListQuery<AlbumSort>) {
+  home() {
+    return this.#answer(() => {
+      if (!this.state.sources.some(({ enabled }) => enabled)) return []
+      const shelves: HomeShelf[] = [
+        { id: 'recent', title: 'Recently Added', items: [...this.#albums].sort((a, b) => (b.addedAt ?? 0) - (a.addedAt ?? 0))
+          .slice(0, 16).map(row => ({ kind: 'album', row })) },
+        { id: 'played', title: 'Recently Played', items: this.#tracks.filter(({ playCount }) => playCount > 0)
+          .sort((a, b) => (b.lastPlayedAt ?? 0) - (a.lastPlayedAt ?? 0)).slice(0, 16).map(row => ({ kind: 'track', row })) },
+        { id: 'popular', title: 'Most Played', items: [...this.#tracks].sort((a, b) => b.playCount - a.playCount)
+          .slice(0, 16).map(row => ({ kind: 'track', row })) },
+        { id: 'discover', title: 'Artists You Might Like', server: 'Living Room', items: this.#artists.slice(0, 16)
+          .map(row => ({ kind: 'artist', row })) },
+      ]
+      return shelves.filter(({ items }) => items.length)
+    })
+  }
+
+  albums(query: ListQuery<AlbumSort>) {
+    const { sort, descending, genre, hideSingles } = query
+    const rated = ratingFilter(query)
     return this.#answer(() => {
       const rows = this.#albums
         .filter((album) => !genre || album.genres.some((name) => genreID(name) === genre))
-        .filter((album) => !favoritesOnly || album.favorite)
+        .filter((album) => (!rated || mediaRating(album) === rated) && (!hideSingles || album.trackCount > 1))
         .sort(albumOrder[sort])
       return descending ? rows.reverse() : rows
     })
   }
 
-  artists() {
-    return this.#answer(() => this.#artists.sort((a, b) => byText(a.name, b.name)))
+  artists(query: ListQuery<ArtistSort> = { sort: 'title' }) {
+    return this.#answer(() => {
+      const rated = ratingFilter(query)
+      const artists = rated && new Set(this.#albums.filter(row => mediaRating(row) === rated).map(row => row.artistID))
+      const rows = this.#artists.filter(row => !artists || artists.has(row.id)).sort((a, b) => byText(a.name, b.name))
+      const date = query.sort === 'added' ? 'addedAt' : 'modifiedAt'
+      if (query.sort !== 'title') rows.sort((a, b) => (a[date] ?? 0) - (b[date] ?? 0))
+      return query.descending ? rows.reverse() : rows
+    })
   }
 
-  tracks({ sort, descending, genre, favoritesOnly }: ListQuery<TrackSort>) {
+  tracks(query: ListQuery<TrackSort>) {
+    const { sort, descending, genre } = query
+    const rated = ratingFilter(query)
     return this.#answer(() => {
       const albumsInGenre =
         genre &&
@@ -180,7 +216,7 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
         )
       const rows = this.#tracks
         .filter((track) => !albumsInGenre || albumsInGenre.has(track.albumID ?? ''))
-        .filter((track) => !favoritesOnly || track.favorite)
+        .filter((track) => !rated || mediaRating(track) === rated)
         .sort(trackOrder[sort])
       return descending ? rows.reverse() : rows
     })
@@ -233,15 +269,40 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
       if (!artist) return undefined
       return {
         artist,
-        biography:
-          id === 'artist-12'
-            ? undefined
-            : `${artist.name} began as a weekend recording project above a bicycle shop, trading tapes with friends before anyone thought to call it a band. The early records were made on whatever was in the room: a borrowed upright piano, a radio between stations, rain on a tin gutter.\n\nLater albums grew larger without losing that closeness. The songs still sound as if they were written for one listener, late, with the window open.`,
         albums: this.#albums.filter((album) => album.artistID === id).sort((a, b) => (b.year ?? 0) - (a.year ?? 0)),
+        favorites: this.#tracks.filter(track => track.artistID === id && track.favorite),
         popular: this.#tracks
           .filter((track) => track.artistID === id)
           .sort((a, b) => b.playCount - a.playCount)
           .slice(0, 10),
+      }
+    })
+  }
+
+  albumDetails(id: string) {
+    return this.#answer<AlbumDetails | undefined>(() => {
+      const album = this.#albums.find(row => row.id === id)
+      if (!album) return
+      return {
+        summary: 'Recorded at the end of summer, when the rehearsal room windows stayed open until midnight.',
+        label: 'Tidemark Records', released: `${album.year}-09-14`, genres: album.genres, styles: ['Chamber Pop'],
+        moreBy: this.#albums.filter(row => row.id !== id && row.artistID === album.artistID).slice(0, 16),
+        related: this.#albums.filter(row => row.artistID !== album.artistID && row.genres[0] === album.genres[0]).slice(0, 16),
+      }
+    })
+  }
+
+  artistDetails(id: string) {
+    return this.#answer<ArtistDetails | undefined>(() => {
+      const artist = this.#artists.find(row => row.id === id)
+      if (!artist) return
+      return {
+        biography: id === 'artist-12' ? undefined :
+          `${artist.name} began as a weekend recording project above a bicycle shop. The early records were made on whatever was in the room: a borrowed upright piano, a radio between stations, rain on a tin gutter.
+
+Later albums grew larger without losing that closeness.`,
+        country: 'Canada', genres: this.#albums.find(row => row.artistID === id)?.genres ?? [], styles: ['Chamber Pop'],
+        related: this.#artists.filter(row => row.id !== id).slice(0, 12),
       }
     })
   }
@@ -254,6 +315,36 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
     })
   }
 
+  info(kind: HideableKind, id: string) {
+    return this.#answer<CopyInfo[]>(() => {
+      if (this.#isEmpty) return []
+      const track = kind === 'track' ? this.#catalog.tracks.find(row => row.id === id) : undefined
+      const album = kind === 'album' ? this.#catalog.albums.find(row => row.id === id) : undefined
+      const artist = kind === 'artist' ? this.#catalog.artists.find(row => row.id === id) : undefined
+      if (!track && !album && !artist) return []
+      const addedAt = track?.addedAt ?? album?.addedAt ?? this.#catalog.albums.find(row => row.artistID === id)?.addedAt
+      const folder = `/Music/${track?.artist ?? album?.artist ?? ''}/${track?.album ?? album?.title ?? ''}`
+      const first: CopyInfo = {
+        id, account: 'Robin', server: 'Living Room', library: 'Music',
+        artist: track?.artist ?? album?.artist, album: track?.album, year: album?.year,
+        discNumber: track?.discNumber, trackNumber: track?.trackNumber, albumCount: artist?.albumCount,
+        trackCount: album?.trackCount, playCount: track?.playCount,
+        durationSeconds: track?.durationSeconds ?? (album && this.#catalog.tracks.filter(row => row.albumID === id)
+          .reduce((total, row) => total + row.durationSeconds, 0)),
+        addedAt, modifiedAt: addedAt && addedAt + 86_400,
+        lastPlayedAt: track?.playCount && addedAt ? addedAt + 172_800 : undefined,
+        file: track ? { codec: 'flac', bitrate: 940, sampleRate: 44_100, bitDepth: 16, channels: 2,
+          size: 26_800_000, path: `${folder}/${track.trackNumber} ${track.title}.flac` }
+          : album ? { path: folder } : undefined,
+      }
+      const other = this.state.sources.find(source => source.enabled && source.key === 'plex:sam:house:music')
+      return other ? [first, {
+        ...first, id: 'other-' + id, account: 'Sam’s House', server: other.server, library: other.library,
+        file: track ? { codec: 'aac', bitrate: 256, channels: 2, path: `${folder}/${track.title}.m4a` } : first.file,
+      }] : [first]
+    })
+  }
+
   lyrics(trackID: string) {
     return this.#answer(() => {
       if (this.#isEmpty) return []
@@ -262,9 +353,16 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
     })
   }
 
-  async setFavorite(trackID: string, favorite: boolean) {
+  setFavorite(trackID: string, favorite: boolean) {
+    return this.setRating(trackID, favorite ? 'favorite' : 'unrated')
+  }
+
+  async setRating(copyID: string, rating: MediaRating) {
     await wait(80)
-    this.#catalog.tracks = this.#catalog.tracks.map((track) => (track.id === trackID ? { ...track, favorite } : track))
+    const userRating = { favorite: 10, unrated: 0, disliked: 2 }[rating]
+    const feedback = { rating, favorite: rating === 'favorite', userRating }
+    this.#catalog.tracks = this.#catalog.tracks.map(row => row.id === copyID ? { ...row, ...feedback } : row)
+    this.#catalog.albums = this.#catalog.albums.map(row => row.id === copyID ? { ...row, ...feedback } : row)
     this.#update({})
   }
 

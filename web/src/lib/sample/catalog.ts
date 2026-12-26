@@ -35,8 +35,8 @@ const pairedAlbums: [string, number, number][] = [
 const albumCount = 400
 const boxSetEvery = 20
 const trackTotal = 19_900
-const day = 86_400_000
-const newestAddition = Date.UTC(2026, 11, 20)
+const day = 86_400
+const newestAddition = Date.UTC(2026, 11, 20) / 1000
 
 export interface Catalog {
   artists: ArtistRow[]
@@ -82,24 +82,34 @@ export function buildCatalog(): Catalog {
       genres: [genreNames[(artist * 3) % genreNames.length]],
       artwork: index % 37 === 36 ? undefined : `cover:${index}`,
       trackCount: 0,
+      releaseFormat: boxSet ? 'album' : index === 10 || index % 17 === 2 ? 'single' : index % 11 === 3 ? 'ep' : 'album',
       favorite: index % 11 === 2,
+      rating: index % 11 === 2 ? 'favorite' : index % 13 === 4 ? 'disliked' : 'unrated',
+      userRating: index % 11 === 2 ? 10 : index % 13 === 4 ? 2 : index % 13 === 6 ? 6 : 0,
+      modifiedAt: newestAddition - ((index * 17) % 270) * day,
       addedAt: newestAddition - ((index * 53) % 1_500) * day,
     }
   })
 
-  const regularTracks = trackTotal - boxSets * boxSetSize
-  const regularAlbums = albumCount - boxSets
+  const singles = albums.filter(album => album.releaseFormat === 'single').length
+  const eps = albums.filter(album => album.releaseFormat === 'ep').length
+  const regularTracks = trackTotal - boxSets * boxSetSize - singles - eps * 4
+  const regularAlbums = albumCount - boxSets - singles - eps
+  const share = Math.floor(regularTracks / regularAlbums)
   let regularIndex = 0
   const tracks = albums.flatMap((album, albumIndex) => {
     const boxSet = albumIndex % boxSetEvery === boxSetEvery - 1
-    const share = Math.floor(regularTracks / regularAlbums)
-    const count = boxSet ? boxSetSize : share + (regularIndex++ < regularTracks % regularAlbums ? 1 : 0)
+    const count = boxSet ? boxSetSize : album.releaseFormat === 'single' ? 1 : album.releaseFormat === 'ep' ? 4
+      : share + (regularIndex++ < regularTracks % regularAlbums ? 1 : 0)
     album.trackCount = count
     return Array.from({ length: count }, (_, index): TrackRow => {
       const guest = index % 9 === 5 ? pick(artistNames.length) : undefined
+      const title = songTitle(pick)
+      const durationSeconds = 95 + pick(290)
+      const favorite = pick(40) === 0
       return {
         id: `track-${albumIndex}-${index}`,
-        title: songTitle(pick),
+        title,
         artist: guest === undefined ? album.artist : `${album.artist} & ${artistNames[guest]}`,
         artistID: album.artistID,
         album: album.title,
@@ -107,8 +117,12 @@ export function buildCatalog(): Catalog {
         artwork: album.artwork,
         discNumber: boxSet ? Math.floor(index / 24) + 1 : 1,
         trackNumber: boxSet ? (index % 24) + 1 : index + 1,
-        durationSeconds: 95 + pick(290),
-        favorite: pick(40) === 0,
+        durationSeconds,
+        favorite,
+        rating: favorite ? 'favorite' : (albumIndex + index) % 23 === 0 ? 'disliked' : 'unrated',
+        userRating: favorite ? 10 : (albumIndex + index) % 23 === 0 ? 2 : 0,
+        modifiedAt: newestAddition - ((albumIndex + index * 7) % 190) * day,
+        lastPlayedAt: newestAddition - ((albumIndex + index * 11) % 60) * day,
         playCount: pick(60),
         addedAt: album.addedAt,
         unplayableReason: albumIndex % 13 === 1 && index === 3 ? 'Only in Apple Music' : undefined,
@@ -116,11 +130,18 @@ export function buildCatalog(): Catalog {
     })
   })
 
+  for (const track of tracks) {
+    const album = albums[Number(track.albumID?.slice(6))]
+    if (album) album.durationSeconds = (album.durationSeconds ?? 0) + track.durationSeconds
+  }
+
   const artists = artistNames.map(
     (name, index): ArtistRow => ({
       id: `artist-${index}`,
       name,
       artwork: index % 12 === 11 ? undefined : `cover:${index * 5 + 2}`,
+      addedAt: newestAddition - index * day,
+      modifiedAt: newestAddition - ((index * 17) % 200) * day,
       albumCount: albums.filter((album) => album.artistID === `artist-${index}`).length,
     }),
   )

@@ -9,7 +9,7 @@
   let { section }: { section: string } = $props()
   const app = useApp()
   const title = $derived(
-    [...libraryDestinations, ...tabDestinations].find(({ href }) => href === `/${section}`)?.title ?? 'Ensemble',
+    [...libraryDestinations, ...tabDestinations].find(({ href }) => href === (section === 'home' ? paths.home : `/${section}`))?.title ?? 'Ensemble',
   )
 
   $effect(() => void app.router.contentReady())

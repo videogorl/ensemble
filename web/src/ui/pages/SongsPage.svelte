@@ -14,21 +14,18 @@
   import { ListView } from '../state/listView.svelte'
 
   const app = useApp()
-  const view = new ListView<TrackSort | 'duration'>(app.router, [
+  const view = new ListView<TrackSort>(app.router, [
     { id: 'title', label: 'Title' },
     { id: 'artist', label: 'Artist' },
     { id: 'album', label: 'Album' },
     { id: 'duration', label: 'Duration', descends: true },
     { id: 'added', label: 'Date Added', descends: true },
+    { id: 'modified', label: 'Date Modified', descends: true },
+    { id: 'played', label: 'Last Played', descends: true },
+    { id: 'rating', label: 'Rating', descends: true },
     { id: 'plays', label: 'Play Count', descends: true },
   ])
-  const tracks = app.load(async (library) => {
-    const { sort, ...query } = view.query
-    if (sort !== 'duration') return library.tracks({ ...query, sort })
-    const rows = await library.tracks({ ...query, sort: 'title', descending: false })
-    const direction = query.descending ? -1 : 1
-    return rows.toSorted((a, b) => (a.durationSeconds - b.durationSeconds) * direction)
-  })
+  const tracks = app.load((library) => library.tracks(view.query))
 </script>
 
 {#snippet noMatches()}

@@ -17,6 +17,9 @@
     { id: 'artist', label: 'Artist' },
     { id: 'year', label: 'Year', descends: true },
     { id: 'added', label: 'Date Added', descends: true },
+    { id: 'modified', label: 'Date Modified', descends: true },
+    { id: 'rating', label: 'Rating', descends: true },
+    { id: 'duration', label: 'Duration', descends: true },
   ])
   const albums = app.load((library) => library.albums(view.query))
 </script>
@@ -29,6 +32,11 @@
   {#snippet actions()}
     <SortButton {view} />
     <FavoritesFilter {view} />
+    <button
+      class="pill"
+      aria-pressed={view.hideSingles}
+      onclick={() => view.choose({ singles: view.hideSingles ? undefined : '1' })}
+    >Hide Singles</button>
   {/snippet}
 </PageHeader>
 <ListFilters label="Filter albums" {view} />

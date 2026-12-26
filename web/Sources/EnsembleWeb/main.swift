@@ -122,9 +122,11 @@ private struct Projection: Decodable {
         let playlistTracks: [String]
         let playlists: [String]
         let favorites: Set<String>
+        let dislikes: Set<String>
         let folded: [String: String]
         let trackRating: Int
         let noRating: Int
+        let dislikeRating: Int
         let sharedPlaylists: [String: [SharedPlaylist.Entry]]
         let mergeMs: Double
     }
@@ -253,7 +255,11 @@ private struct Projection: Decodable {
             favorites: Set(
                 (tracks + playlistTracks).filter(\.isFavorite).map(\.sourceScopedID)
                     + albums.filter(\.isFavorite).map(\.sourceScopedID)),
+            dislikes: Set(
+                (tracks + playlistTracks).filter { MediaRating(rating: $0.rating) == .disliked }.map(\.sourceScopedID)
+                    + albums.filter { MediaRating(rating: $0.rating) == .disliked }.map(\.sourceScopedID)),
             folded: folded, trackRating: MediaRating.favorite.storedRating, noRating: MediaRating.unrated.storedRating,
+            dislikeRating: MediaRating.disliked.storedRating,
             sharedPlaylists: SharedPlaylist.resolve(
                 shared, tracks: visibleTracks + visiblePlaylistTracks,
                 sourceKeys: enabled.map(\.compositeKey), preferences: preferences, reachable: reachableServers ?? []

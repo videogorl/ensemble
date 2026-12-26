@@ -1,4 +1,5 @@
 export const paths = {
+  home: '/',
   albums: '/albums',
   songs: '/songs',
   artists: '/artists',
