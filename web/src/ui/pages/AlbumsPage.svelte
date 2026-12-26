@@ -17,6 +17,9 @@
     { id: 'artist', label: 'Artist' },
     { id: 'year', label: 'Year', descends: true },
     { id: 'added', label: 'Date Added', descends: true },
+    { id: 'modified', label: 'Date Modified', descends: true },
+    { id: 'rating', label: 'Rating', descends: true },
+    { id: 'duration', label: 'Duration', descends: true },
   ])
   const albums = app.load((library) => library.albums(view.query))
 </script>
@@ -31,7 +34,15 @@
     <FavoritesFilter {view} />
   {/snippet}
 </PageHeader>
-<ListFilters label="Filter albums" {view} />
+<ListFilters label="Filter albums" {view}>
+  {#snippet extra()}
+    <button
+      class="chip"
+      aria-pressed={view.hideSingles}
+      onclick={() => view.choose({ singles: view.hideSingles ? undefined : '1' })}
+    >Hide Singles</button>
+  {/snippet}
+</ListFilters>
 <Loadable resource={albums} shape="grid" isEmpty={(rows) => rows.length === 0} empty={noMatches}>
   {#snippet children(all)}
     {const rows = $derived(view.matching(all, ({ title, artist }) => [title, artist]))}

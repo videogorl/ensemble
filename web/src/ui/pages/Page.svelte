@@ -8,6 +8,7 @@
   import FavoritesPage from './FavoritesPage.svelte'
   import GenrePage from './GenrePage.svelte'
   import GenresPage from './GenresPage.svelte'
+  import HomePage from './HomePage.svelte'
   import HiddenPage from './HiddenPage.svelte'
   import MorePage from './MorePage.svelte'
   import NotFoundPage from './NotFoundPage.svelte'
@@ -19,6 +20,7 @@
   import SongsPage from './SongsPage.svelte'
 
   const lists = {
+    home: HomePage,
     albums: AlbumsPage,
     artists: ArtistsPage,
     songs: SongsPage,
@@ -35,7 +37,7 @@
   const signedOutPages: unknown[] = [SettingsPage, MorePage]
 
   const app = useApp()
-  const section = $derived(app.router.segments[0] ?? 'albums')
+  const section = $derived(app.router.segments[0] ?? 'home')
   const id = $derived(app.router.segments.length === 2 ? app.router.segments[1] : undefined)
   const List = $derived(app.router.segments.length < 2 ? lists[section as keyof typeof lists] : undefined)
   const Detail = $derived(id ? details[section as keyof typeof details] : undefined)

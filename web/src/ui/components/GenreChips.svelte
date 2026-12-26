@@ -1,8 +1,9 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte'
   import { useApp } from '../state/app.svelte'
   import type { ListView } from '../state/listView.svelte'
 
-  let { view }: { view: ListView } = $props()
+  let { view, extra }: { view: ListView; extra?: Snippet } = $props()
   const shown = 12
   const app = useApp()
   const genres = app.load((library) => library.genres())
@@ -13,8 +14,9 @@
   })
 </script>
 
-{#if chips.length || !genres.loaded}
-  <div class="chips" role="group" aria-label="Genre">
+{#if chips.length || !genres.loaded || extra}
+  <div class="chips" role="group" aria-label={extra ? 'Filters' : 'Genre'}>
+    {@render extra?.()}
     <button class="chip" aria-pressed={!view.genre} onclick={() => view.choose({ genre: undefined })}>All</button>
     {#each chips as genre (genre.id)}
       <button

@@ -3,6 +3,7 @@ import type { LibraryState, PlexSignIn } from '../contract'
 import { serverPath } from './plex'
 import type { BrowserLibrary, LibraryPreferences } from './preferences'
 import { bindCloudOwner, legacySessionKey, parse, readSessions, readStoredSessions, removeSession, restoreCloudOwner, sessionsKey, setSession, writeSessions } from './session'
+import { SessionRevision, visibleSessions } from './sessionRevision'
 import { sourceAccount } from './source'
 import type { Bootstrap, LibraryWorker, WorkerEvent } from './worker'
 
@@ -44,6 +45,7 @@ export function createLibrary(ownerKey?: string): BrowserLibrary {
   const cloudEdits = new Set<(scope: string, delta: LibraryPreferences, version: number) => void>()
   const replies = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>()
   const art = new Map<string, string>()
+  const revisions = new SessionRevision()
   const sessionSubscribers = new Set<() => void>()
   const ids = (value: ReturnType<typeof readSessions>) => new Set(value.accounts.map(session => session.account.id))
   let accountIDs = ids(sessions)
@@ -64,12 +66,31 @@ export function createLibrary(ownerKey?: string): BrowserLibrary {
     })
   }
 
-  async function mutateSessions(edit = (current: typeof sessions) => current) {
+  async function mutateSessions(edit = (current: typeof sessions) => current, owner?: string | null) {
     const change = await navigator.locks.request(sessionsKey, async () => {
-      const persisted = readStoredSessions(localStorage)
-      const current = readSessions(localStorage, persisted)
-      const next = edit(current)
-      writeSessions(localStorage, next)
+      const revision = await revisions.read()
+      const persisted = await visibleSessions(localStorage, revision, ownerKey)
+      const reconcile = (current: typeof sessions) => {
+        const visibleOwner = ownerKey ? localStorage.getItem(ownerKey) : null
+        const checked = ownerKey && (owner === undefined || visibleOwner === owner)
+          ? restoreCloudOwner(current, localStorage, ownerKey) : current
+        return owner === undefined ? edit(checked) : bindCloudOwner(checked, owner, visibleOwner)
+      }
+      let current = readSessions(localStorage, persisted)
+      let next = reconcile(current)
+      const updateOwner = ownerKey && owner !== undefined && localStorage.getItem(ownerKey) !== owner
+      const recoverRevision = (persisted.revision ?? 0) < (revision ?? 0)
+      if (updateOwner || recoverRevision || JSON.stringify(next) !== localStorage.getItem(sessionsKey)) {
+        const nextRevision = Math.max(persisted.revision ?? 0, revision ?? 0) + 1
+        await revisions.reserve(nextRevision)
+        current = readSessions(localStorage, readStoredSessions(localStorage))
+        next = { ...reconcile(current), revision: nextRevision }
+        if (ownerKey && owner !== undefined) {
+          if (owner === null) localStorage.removeItem(ownerKey)
+          else localStorage.setItem(ownerKey, owner)
+        }
+        writeSessions(localStorage, next)
+      }
       const previous = sessions
       sessions = next
       if (next.epoch !== previous.epoch) void request('cancelSignIn').catch(() => {})
@@ -133,11 +154,11 @@ export function createLibrary(ownerKey?: string): BrowserLibrary {
     preferences: parse<LibraryPreferences>(stored(preferencesKey)),
   }
   void request('initialize', input).catch(() => {})
-  void mutateSessions(current => ownerKey ? restoreCloudOwner(current, localStorage, ownerKey) : current).catch(() => {})
+  void mutateSessions().catch(() => {})
   const networkChanged = () => { void request('networkChanged').catch(() => {}) }
   window.addEventListener('online', networkChanged)
   window.addEventListener('storage', event => {
-    if (event.storageArea === localStorage && (event.key === legacySessionKey || event.key === sessionsKey || event.key === null)) {
+    if (event.storageArea === localStorage && (event.key === legacySessionKey || event.key === sessionsKey || event.key === ownerKey || event.key === null)) {
       if (event.key === null) void request('cancelSignIn').catch(() => {})
       void mutateSessions().catch(() => {})
     }
@@ -165,8 +186,10 @@ export function createLibrary(ownerKey?: string): BrowserLibrary {
     },
     cloud: {
       async activate(scope, owner) {
-        if (owner !== undefined) await mutateSessions(current => bindCloudOwner(current, owner))
-        await request('activateCloud', scope)
+        if (owner !== undefined) await mutateSessions(undefined, owner)
+        const activated = request('activateCloud', scope)
+        if (owner === null) void activated.catch(() => {})
+        else await activated
       },
       apply: (scope, settings, playlists, editedThrough) => request('applyCloud', scope, settings, playlists, editedThrough),
       settings: <T>(scope: string, changes: object[]) => request('cloudSettings', scope, changes) as Promise<T>,
@@ -198,8 +221,9 @@ export function createLibrary(ownerKey?: string): BrowserLibrary {
     },
     refresh: () => request('refresh'),
     setSourceEnabled: (key, enabled) => request('setSourceEnabled', key, enabled),
+    home: () => request('home'),
     albums: query => request('albums', query),
-    artists: () => request('artists'),
+    artists: query => request('artists', query),
     tracks: query => request('tracks', query),
     genres: () => request('genres'),
     playlists: () => request('listPlaylists'),
@@ -208,12 +232,16 @@ export function createLibrary(ownerKey?: string): BrowserLibrary {
     editPlaylist: (id, command) => request('editPlaylist', id, command),
     resolvePins: pins => request('resolvePins', pins),
     hidden: () => request('hidden'),
-    search: text => request('search', text),
+    search: (text, plexServerKeys) => request('search', text, plexServerKeys),
     album: id => request('album', id),
     artist: id => request('artist', id),
+    albumDetails: id => request('albumDetails', id),
+    artistDetails: id => request('artistDetails', id),
     playlist: id => request('playlist', id),
+    info: (kind, id) => request('info', kind, id),
     lyrics: id => request('lyrics', id),
     setFavorite: (id, favorite) => request('setFavorite', id, favorite),
+    setRating: (id, rating) => request('setRating', id, rating),
     setHidden: (kind, id, hidden) => request('setHidden', kind, id, hidden),
     artworkURL(ref, pixels) {
       try {

@@ -1,13 +1,15 @@
 import type {
-  AlbumPage, AlbumRow, AlbumSort, ArtistPage, ArtistRow, GenreRow, ListQuery,
+  AlbumPage, AlbumRow, AlbumSort, ArtistPage, ArtistRow, ArtistSort, GenreRow, HomeItem, ListQuery, MediaRating,
   PinTarget, PinnedItem, PlaylistPage, ResolvedPin, SearchResults, TrackRow, TrackSort,
 } from '../contract'
 import { groupPins, pinIdentity } from './pins'
+import { mediaRating, ratingFilter } from './ratings'
 import type { PlaylistData, SavedLists, Section } from './cache'
 import { canEditPlaylist, playlistItemID } from './playlistEdits'
 import { serverPath, validScope } from './plex'
 import type { PlexItem } from './plex'
 import type { LibraryPreferences } from './preferences'
+import { releaseFormat } from './releases'
 import { sourceServerKey } from './source'
 import type { Rules } from './wasm'
 import { sharedPage } from './shared'
@@ -15,6 +17,7 @@ import type { SharedPlaylist, SharedResolution, SharedSong } from './shared'
 
 export interface Media {
   item: PlexItem
+  releaseFormat?: AlbumRow['releaseFormat']
   source: string
   serverID: string
   serverKey: string
@@ -50,6 +53,8 @@ interface Projection {
   hiddenArtists: string[]
   hiddenTracks: string[]
   favorites: string[]
+  dislikes: string[]
+  dislikeRating: number
   folded: Record<string, string>
   trackRating: number
   noRating: number
@@ -58,6 +63,8 @@ interface Projection {
 const scope = (source: string, id: string) => source + '||' + id
 const mediaID = (media: Media) => scope(media.source, media.item.ratingKey!)
 const number = (value?: number, fallback = 0) => Number.isFinite(value) ? Math.trunc(value!) : fallback
+const numericOrder = (a?: number, b?: number) =>
+  (Number.isFinite(a) ? a! : 0) - (Number.isFinite(b) ? b! : 0)
 const artwork = (media: Media, path?: string) => serverPath(path) ? JSON.stringify([media.serverKey, path]) : undefined
 const file = (item: PlexItem) => item.Media?.[0]?.Part?.[0]?.file
 const genres = (item: PlexItem) => item.Genre?.map(genre => genre.tag) ?? []
@@ -94,18 +101,23 @@ export class Catalog {
   private readonly pinRows = new Map<string, Omit<ResolvedPin, 'pins'>>()
   private readonly playlistPages = new Map<string, PlaylistPage>()
   private readonly playlistRoutes = new Map<string, string>()
+
+  private readonly artistIDs: Map<string, string>
+  private readonly albumIDs: Map<string, string>
   private readonly genreKeys = new Map<string, string>()
   private readonly genresByAlbum = new Map<string, string[]>()
   private readonly exactTracks = new Map<string, TrackRow>()
   private readonly playableTrackIDs = new Map<string, string[]>()
   private readonly sharedRatingIDs = new Map<string, string>()
   private readonly favoriteTrackRows: TrackRow[]
+  private readonly dislikedTrackRows: TrackRow[]
   private readonly albumCopies = new Map<string, string[]>()
   private readonly artistCopies = new Map<string, string[]>()
   private readonly media = new Map<string, Media>()
+  private readonly exactRatings = new Map<string, MediaRating>()
   private readonly folded: Record<string, string>
   readonly hidden: Omit<SearchResults, 'playlists'>
-  readonly rating: { favorite: number; clear: number }
+  readonly rating: Record<MediaRating, number>
   readonly genreRows: GenreRow[]
   readonly albumRows: AlbumRow[]
   readonly artistRows: ArtistRow[]
@@ -136,7 +148,12 @@ export class Catalog {
       const serverKey = sourceServerKey(section.key)!
       const media = (item: PlexItem): Media => ({ item, serverID: section.serverID, serverKey, source: section.key })
       for (const item of section.artists) artists.push(media(item))
-      for (const item of section.albums) albums.push(media(item))
+      for (const item of section.albums) {
+        const formats = section.releaseFormats
+        const key = item.ratingKey!
+        const format = formats && Object.hasOwn(formats, key) ? formats[key] : undefined
+        albums.push({ ...media(item), releaseFormat: format ?? releaseFormat(item.Format?.[0]?.tag) })
+      }
       for (const item of section.tracks) tracks.push(media(item))
       for (const item of section.genres) allGenres.push(media({ ...item, ratingKey: item.ratingKey ?? item.key }))
     }
@@ -190,11 +207,12 @@ export class Catalog {
       playlistTracks: [...extra.values()].map(trackInput),
       playlists: [...playlistMedia.values()].map(media => ({ ...swiftMedia(media), title: media.item.title ?? '' })),
     } })
-    this.rating = { favorite: projection.trackRating, clear: projection.noRating }
+    this.rating = { favorite: projection.trackRating, unrated: projection.noRating, disliked: projection.dislikeRating }
     this.folded = projection.folded
-    const favorites = new Set(projection.favorites)
-    const artistIDs = new Map(projection.artists.flatMap(group => group.copies.map(copy => [copy, group.id])))
-    const albumIDs = new Map(projection.albums.flatMap(group => group.copies.map(copy => [copy, group.id])))
+    for (const id of projection.dislikes ?? []) this.exactRatings.set(id, 'disliked')
+    for (const id of projection.favorites) this.exactRatings.set(id, 'favorite')
+    const artistIDs = this.artistIDs = new Map(projection.artists.flatMap(group => group.copies.map(copy => [copy, group.id])))
+    const albumIDs = this.albumIDs = new Map(projection.albums.flatMap(group => group.copies.map(copy => [copy, group.id])))
     const artistID = (media: Media, key?: string) => key ? artistIDs.get(scope(media.source, key)) : undefined
     const albumRow = (id: string, media: Media, group?: AlbumGroup): AlbumRow => {
       const art = group ? this.media.get(group.art)! : media
@@ -202,8 +220,11 @@ export class Catalog {
         id, title: names.get(mediaID(media))!, artist: albumArtist(media.item),
         artistID: artistID(media, media.item.parentRatingKey), year: group?.year ?? media.item.year,
         genres: genres(media.item), artwork: artwork(art, art.item.thumb ?? art.item.art),
-        trackCount: number(media.item.leafCount), favorite: (group?.copies ?? [id]).some(copy => favorites.has(copy)),
+        trackCount: number(media.item.leafCount),
+        ...this.albumRating(media),
         addedAt: group?.addedAt ?? media.item.addedAt,
+        modifiedAt: media.item.updatedAt,
+        releaseFormat: media.releaseFormat ?? group?.copies.map(copy => this.media.get(copy)?.releaseFormat).find(Boolean),
       }
     }
     const playableCopies = projection.playbackCopies ?? projection.tracks
@@ -219,7 +240,9 @@ export class Catalog {
         album: albumNames.get(id), albumID: item.parentRatingKey ? albumIDs.get(scope(media.source, item.parentRatingKey)) : undefined,
         artwork: artwork(media, item.thumb ?? item.parentThumb ?? item.grandparentThumb),
         discNumber: number(item.parentIndex, 1), trackNumber: number(item.index), durationSeconds: number(item.duration) / 1000,
-        favorite: favorites.has(id), playCount: number(item.viewCount), addedAt: item.addedAt,
+        favorite: this.exactRatings.get(id) === 'favorite', rating: this.exactRatings.get(id) ?? 'unrated',
+        userRating: item.userRating, playCount: number(item.viewCount), addedAt: item.addedAt,
+        modifiedAt: item.updatedAt, lastPlayedAt: item.lastViewedAt,
         unplayableReason: unplayableReason(copies),
       })
     }
@@ -242,15 +265,20 @@ export class Catalog {
         albumsByArtist.set(id, rows)
       }
       this.genresByAlbum.set(group.id, group.genres)
-      this.albumPages.set(group.id, { album, tracks: group.tracks.map(id => this.exactTracks.get(id)!) })
+      const rows = group.tracks.map(id => this.exactTracks.get(id)!)
+      album.trackCount ||= rows.length
+      album.durationSeconds = rows.reduce((seconds, track) => seconds + track.durationSeconds, 0)
+      this.albumPages.set(group.id, { album, tracks: rows })
       return album
     }).sort((a, b) => this.compareTitles(a.title, b.title))
     this.trackRows = projection.tracks.map(copies => this.exactTracks.get(copies[0])!)
       .sort((a, b) => this.compareTitles(a.title, b.title))
-    this.favoriteTrackRows = projection.tracks.flatMap(copies => {
-      const ratingID = copies.find(id => favorites.has(id))
-      return ratingID ? [this.exactTracks.get(ratingID)!] : []
+    const rowsRated = (rating: MediaRating) => projection.tracks.flatMap(copies => {
+      const id = copies.find(id => this.exactRatings.get(id) === rating)
+      return id ? [this.exactTracks.get(id)!] : []
     }).sort((a, b) => this.compareTitles(a.title, b.title))
+    this.favoriteTrackRows = rowsRated('favorite')
+    this.dislikedTrackRows = rowsRated('disliked')
     const popularByArtist = new Map<string, TrackRow[]>()
     for (const track of this.trackRows) {
       if (!track.artistID || track.playCount <= 0) continue
@@ -258,8 +286,16 @@ export class Catalog {
       rows.push(track)
       popularByArtist.set(track.artistID, rows)
     }
+    const favoritesByArtist = new Map<string, TrackRow[]>()
+    for (const track of this.favoriteTrackRows) {
+      if (!track.artistID) continue
+      const rows = favoritesByArtist.get(track.artistID) ?? []
+      rows.push(track)
+      favoritesByArtist.set(track.artistID, rows)
+    }
     const artistRow = (id: string, media: Media, name: string): ArtistRow => ({
       id, name, artwork: artwork(media, media.item.thumb ?? media.item.art), albumCount: albumsByArtist.get(id)?.length ?? 0,
+      addedAt: media.item.addedAt, modifiedAt: media.item.updatedAt,
     })
     this.artistRows = projection.artists.map(group => {
       const artist = artistRow(group.id, this.media.get(group.art)!, group.name)
@@ -269,7 +305,10 @@ export class Catalog {
       })
       this.artistCopies.set(group.id, group.copies)
       this.artistPages.set(group.id, {
-        artist, albums: albumsByArtist.get(group.id) ?? [],
+        artist,
+        albums: (albumsByArtist.get(group.id) ?? []).sort((a, b) => (b.year ?? 0) - (a.year ?? 0)
+          || this.compareTitles(a.title, b.title)),
+        favorites: favoritesByArtist.get(group.id) ?? [],
         popular: (popularByArtist.get(group.id) ?? []).sort((a, b) => b.playCount - a.playCount).slice(0, 10),
       })
       return artist
@@ -365,25 +404,56 @@ export class Catalog {
     return this.titles.compare(a.replace(/^(the|a|an) /i, ''), b.replace(/^(the|a|an) /i, ''))
   }
 
+  private albumRating(media: Media) {
+    const id = mediaID(media)
+    const rating = this.exactRatings.get(id) ?? 'unrated'
+    return { favorite: rating === 'favorite', rating, ratingID: id, userRating: media.item.userRating }
+  }
+
   albums(query: ListQuery<AlbumSort>) {
     const genre = query.genre ? this.genreKeys.get(query.genre) ?? this.rules<string>({ fold: query.genre }) : undefined
-    const rows = this.albumRows.filter(album => (!query.favoritesOnly || album.favorite)
-      && (!genre || this.genresByAlbum.get(album.id)?.includes(genre)))
+    const rated = ratingFilter(query)
+    const rows = this.albumRows.flatMap(album => {
+      if ((genre && !this.genresByAlbum.get(album.id)?.includes(genre)) || (query.hideSingles && album.trackCount <= 1)) return []
+      if (!rated || mediaRating(album) === rated) return [album]
+      const copy = this.albumCopies.get(album.id)?.find(id => this.exactRatings.get(id) === rated)
+      return copy ? [{ ...album, ...this.albumRating(this.media.get(copy)!) }] : []
+    })
+    const numeric = { year: 'year', added: 'addedAt', modified: 'modifiedAt', rating: 'userRating', duration: 'durationSeconds' } as const
     const sort = query.sort
     if (sort === 'artist') rows.sort((a, b) => this.compareTitles(a.artist ?? '', b.artist ?? ''))
-    if (sort === 'year') rows.sort((a, b) => (a.year ?? 0) - (b.year ?? 0))
-    if (sort === 'added') rows.sort((a, b) => (a.addedAt ?? 0) - (b.addedAt ?? 0))
+    if (sort !== 'title' && sort !== 'artist') rows.sort((a, b) => numericOrder(a[numeric[sort]], b[numeric[sort]]))
+    return query.descending ? rows.reverse() : rows
+  }
+
+  artists(query?: ListQuery<ArtistSort>) {
+    if (!query) return this.artistRows
+    const rated = ratingFilter(query)
+    const artistIDs = new Set<string>()
+    if (rated) {
+      for (const [id, rating] of this.exactRatings) {
+        const media = this.media.get(id)
+        if (rating !== rated || !media || !this.albumIDs.has(id) || !media.item.parentRatingKey) continue
+        const artist = this.artistIDs.get(scope(media.source, media.item.parentRatingKey))
+        if (artist) artistIDs.add(artist)
+      }
+    }
+    const rows = this.artistRows.filter(row => !rated || artistIDs.has(row.id))
+    const date = query.sort === 'added' ? 'addedAt' : 'modifiedAt'
+    if (query.sort !== 'title') rows.sort((a, b) => number(a[date]) - number(b[date]))
     return query.descending ? rows.reverse() : rows
   }
 
   tracks(query: ListQuery<TrackSort>) {
     const genre = query.genre ? this.genreKeys.get(query.genre) ?? this.rules<string>({ fold: query.genre }) : undefined
-    const source = query.favoritesOnly ? this.favoriteTrackRows : this.trackRows
+    const rated = ratingFilter(query)
+    const source = rated === 'favorite' ? this.favoriteTrackRows : rated === 'disliked' ? this.dislikedTrackRows : this.trackRows
     const rows = source.filter(track => !genre || (track.albumID && this.genresByAlbum.get(track.albumID)?.includes(genre)))
     const sort = query.sort
+    const numeric = { plays: 'playCount', added: 'addedAt', modified: 'modifiedAt', played: 'lastPlayedAt',
+      rating: 'userRating', duration: 'durationSeconds' } as const
     if (sort === 'artist' || sort === 'album') rows.sort((a, b) => this.compareTitles(a[sort] ?? '', b[sort] ?? ''))
-    if (sort === 'plays') rows.sort((a, b) => a.playCount - b.playCount)
-    if (sort === 'added') rows.sort((a, b) => (a.addedAt ?? 0) - (b.addedAt ?? 0))
+    else if (sort !== 'title') rows.sort((a, b) => numericOrder(a[numeric[sort]], b[numeric[sort]]))
     return query.descending ? rows.reverse() : rows
   }
 
@@ -392,6 +462,30 @@ export class Catalog {
       albums: this.albumRows, artists: this.artistRows, genres: this.genreRows,
       playlists: this.playlistRows.filter(list => list.kind !== 'shared'),
       tracks: this.trackRows.map(track => track.unplayableReason ? { ...track, unplayableReason: undefined } : track),
+    }
+  }
+
+  homeItem(kind: HomeItem['kind'], id: string): HomeItem | undefined {
+    switch (kind) {
+      case 'album': {
+        const row = this.album(this.albumIDs.get(id) ?? '')?.album
+        if (row) return { kind, row }
+        break
+      }
+      case 'artist': {
+        const row = this.artist(this.artistIDs.get(id) ?? '')?.artist
+        if (row) return { kind, row }
+        break
+      }
+      case 'track': {
+        const row = this.canPlay(id) && this.track(id)
+        if (row) return { kind, row }
+        break
+      }
+      case 'playlist': {
+        const row = this.playlist(id)?.playlist
+        if (row) return { kind, row }
+      }
     }
   }
 
@@ -432,6 +526,7 @@ export class Catalog {
         ...group.album, id, title: target.title, artist: albumArtist(media.item),
         artwork: artwork(media, media.item.thumb ?? media.item.art), year: media.item.year, genres: genres(media.item),
         addedAt: media.item.addedAt, trackCount: number(media.item.leafCount), pinTargets: [target],
+        modifiedAt: media.item.updatedAt, releaseFormat: media.releaseFormat, ...this.albumRating(media),
       },
       tracks: [...tracks.values()],
     }
@@ -458,6 +553,7 @@ export class Catalog {
         albumCount: pages.length, pinTargets: [target],
       },
       albums: pages.map(page => page.album),
+      favorites: pages.flatMap(page => page.tracks).filter(track => track.favorite),
       popular: pages.flatMap(page => page.tracks).filter(track => track.playCount > 0)
         .sort((a, b) => b.playCount - a.playCount).slice(0, 10),
     }
@@ -466,7 +562,7 @@ export class Catalog {
   track(id: string) { return this.exactTracks.get(id) }
   canPlay(id: string) { return this.playableTrackIDs.has(id) }
   ratingCopy(id: string) {
-    const exactID = this.sharedRatingIDs.get(id) ?? id
+    const exactID = this.sharedRatingIDs.get(id) ?? (this.media.has(id) ? id : this.albumCopies.get(id)?.[0] ?? id)
     const media = this.media.get(exactID)
     if (media) return { id: exactID, media }
   }
@@ -492,10 +588,16 @@ export class Catalog {
     }
   }
 
-  search(text: string): SearchResults {
+  search(text: string, plexServerKeys?: string[]): SearchResults {
     const query = this.rules<string>({ fold: text })
     const matches = <T extends { id: string }>(rows: T[]) =>
       query ? rows.filter(row => this.folded[row.id]?.includes(query)) : []
+    if (plexServerKeys) {
+      const servers = new Set(plexServerKeys)
+      const tracks = matches([...this.exactTracks.values()]).filter(track =>
+        this.canPlay(track.id) && servers.has(this.media.get(track.id)?.serverKey ?? ''))
+      return { artists: [], albums: [], tracks, playlists: [] }
+    }
     return {
       artists: matches(this.artistRows), albums: matches(this.albumRows),
       tracks: matches(this.trackRows), playlists: matches(this.playlistRows),

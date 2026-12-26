@@ -1,8 +1,15 @@
-import type { AlbumSort, HideableKind, LibraryState, ListQuery, LyricLine, PinnedItem, PlaylistCreate, PlexPlaylistEdit, SourceRow, TrackSort } from '../contract'
-import { CatalogCache, completeMusicSections, loadPlaylists, replaceSection, validPlaylists, validSection } from './cache'
+import type {
+  AlbumSort, ArtistSort, HideableKind, LibraryState, ListQuery, LyricLine, MediaRating,
+  PinnedItem, PlaylistCreate, PlexPlaylistEdit, SourceRow, TrackSort,
+} from '../contract'
+import { CatalogCache, completeMusicSections, loadPlaylists, replaceSection, sameCatalogData, validPlaylists, validSection } from './cache'
 import type { PlaylistData, SavedLists, Section } from './cache'
 import { Catalog, serverUnreachable } from './catalog'
 import type { Media } from './catalog'
+import { Details } from './details'
+import { homeShelves, loadHubs } from './hubs'
+import type { Hub } from './hubs'
+import { copyInfo } from './info'
 import { loadLyrics } from './lyrics'
 import { identifier, LibraryError, PlexAccount, PlexError, PlexServer, safeLabel } from './plex'
 import { createPlexPlaylist, editPlexPlaylist, playlistOwner, PlaylistTasks } from './playlistEdits'
@@ -43,8 +50,8 @@ const cache = new CatalogCache()
 const savingPause = 1000
 const initial: LibraryState = { phase: 'opening', accounts: [], sources: [], revision: 0 }
 
-const isWholeByTitle = (query: ListQuery<AlbumSort | TrackSort>) =>
-  query.sort === 'title' && !query.descending && !query.genre && !query.favoritesOnly
+const isWholeByTitle = (query: ListQuery<AlbumSort | ArtistSort | TrackSort>) =>
+  query.sort === 'title' && !query.descending && !query.genre && !query.favoritesOnly && !query.rated && !query.hideSingles
 
 export class LibraryWorker {
   private readonly connections = new Map<string, Connection>()
@@ -65,9 +72,11 @@ export class LibraryWorker {
   private readonly playlistTasks = new PlaylistTasks()
   private readonly servers = new Map<string, PlexServer>()
   private readonly unreachable = new Set<string>()
+  private readonly hubs = new Map<string, Hub[]>()
+  private readonly hubLoads = new Map<string, { server: PlexServer; task: Promise<void> }>()
   private readonly sources = new Map<string, SourceRow>()
   private readonly art = new Map<string, string>()
-  private readonly biographies = new Map<string, string>()
+  private readonly detail = new Details()
   private readonly lyricsByTrack = new Map<string, Promise<LyricLine[]>>()
   private state = initial
   private ready: Promise<void> = Promise.resolve()
@@ -116,11 +125,14 @@ export class LibraryWorker {
   }
 
   private openCache({ session, controller }: Connection) {
-    return cache.read(session.account.id, ({ section, playlists }) => {
+    return cache.read(session.account.id, ({ section, playlists, home }) => {
       if (controller.signal.aborted) return
       if (section && validSection(section)) {
         this.sections.set(section.key, section)
         this.register(section, 'waiting')
+      }
+      if (home && sourceAccount(home.key) === session.account.id && Array.isArray(home.shelves)) {
+        this.hubs.set(home.key, home.shelves)
       }
       if (playlists && validPlaylists(playlists)) this.playlists.set(playlists.key, playlists)
     })
@@ -162,6 +174,7 @@ export class LibraryWorker {
       this.rules!, this.locale, [...this.sources.keys()], this.unreachable, this.sharedPlaylists)
     this.sections = sectionsByKey
     this.playlists = playlists
+    for (const key of this.hubs.keys()) if (!this.sources.has(key)) this.hubs.delete(key)
     this.publish({ revision: this.state.revision + 1 })
     this.saveLists()
   }
@@ -280,7 +293,6 @@ export class LibraryWorker {
       for (const key of this.playlists.keys()) if (sourceAccount(key) === id) this.playlists.delete(key)
     }
     const changed = [...next.values()].map(session => this.connect(session, generations.get(session.account.id)))
-    this.biographies.clear()
     this.lyricsByTrack.clear()
     const clearing = Promise.all([...removed].map(async id => {
       await Promise.allSettled(this.pendingWrites.get(id) ?? [])
@@ -356,6 +368,7 @@ export class LibraryWorker {
       return server && sourceAccount(key) === account.id ? [server] : []
     }))
     const accountProblem = `plex:${account.id}`
+    const refreshedSections = new Map<string, Section>()
     let servers: PlexServer[]
     try {
       servers = await this.client(clientID).servers(token, signal)
@@ -415,19 +428,24 @@ export class LibraryWorker {
           },
         }))
         const listed = new Set(records.map(({ source }) => source.key))
+        let removed = false
         for (const key of this.sources.keys()) {
           if (sourceServerKey(key) !== serverKey || listed.has(key)) continue
-          this.sections.delete(key)
+          if (this.sections.delete(key)) removed = true
+          this.hubs.delete(key)
           this.sources.delete(key)
         }
+        if (removed) this.rebuild()
         await this.cacheWrite(account.id, () => cache.keepSections(serverKey, listed))
         if (signal.aborted) return
         progress.total += records.length
         for (const { source } of records) this.register(source, 'loading')
         this.publish()
+        const home = Promise.all(records.map(({ source }) => this.refreshHubs(source.key)))
         const playlistLoad = this.playlistTasks.refresh(serverKey, async current => {
           const data = await loadPlaylists(server, serverKey)
-          if (!current() || signal.aborted || this.servers.get(serverKey) !== server) return
+          if (!current() || signal.aborted || this.servers.get(serverKey) !== server
+            || sameCatalogData(this.playlists.get(serverKey), data)) return
           this.rebuild(this.sections, new Map(this.playlists).set(serverKey, data))
           await this.cacheWrite(account.id, () => cache.write(account.id, { playlists: data }))
         }).catch(() => {})
@@ -435,10 +453,17 @@ export class LibraryWorker {
           try {
             await replaceSection(server, source, id, async section => {
               if (signal.aborted) return
-              this.rebuild(new Map(this.sections).set(section.key, section))
-              this.register(source, 'ready')
-              await this.cacheWrite(account.id, () => cache.write(account.id, { section }))
-            })
+              const known = this.sections.get(section.key)
+              if (sameCatalogData(known, section)) {
+                this.register(source, 'ready')
+              } else if (known) {
+                refreshedSections.set(section.key, section)
+              } else {
+                this.rebuild(new Map(this.sections).set(section.key, section))
+                this.register(source, 'ready')
+                await this.cacheWrite(account.id, () => cache.write(account.id, { section }))
+              }
+            }, this.sections.get(source.key)?.releaseFormats)
           } catch {
             if (!signal.aborted) this.register(source, 'failed', 'The library refresh was incomplete.')
           } finally {
@@ -448,7 +473,7 @@ export class LibraryWorker {
             }
           }
         }))
-        await playlistLoad
+        await Promise.all([playlistLoad, home])
       } catch {
         if (signal.aborted) return
         if (![...this.sources.keys()].some(key => sourceServerKey(key) === serverKey)) {
@@ -457,6 +482,16 @@ export class LibraryWorker {
         } else this.serverStatus(serverKey, 'failed', 'This Plex server can’t be reached.')
       }
     }))
+    if (signal.aborted || !refreshedSections.size) return
+    try {
+      this.rebuild(new Map([...this.sections, ...refreshedSections]))
+    } catch {
+      for (const section of refreshedSections.values()) this.register(section, 'failed', 'The library refresh was incomplete.')
+      return
+    }
+    for (const section of refreshedSections.values()) this.register(section, 'ready')
+    await Promise.all([...refreshedSections.values()].map(section =>
+      this.cacheWrite(account.id, () => cache.write(account.id, { section }))))
   }
 
   private markUnreachable(serverIDs: string[]) {
@@ -465,11 +500,37 @@ export class LibraryWorker {
     if (this.unreachable.size > known) this.rebuild()
   }
 
+  private refreshHubs(key: string) {
+    const serverKey = sourceServerKey(key)
+    const section = key.split(':')[3]
+    const server = serverKey && this.servers.get(serverKey)
+    if (!server || !section || !this.sources.get(key)?.enabled) return
+    const pending = this.hubLoads.get(key)
+    if (pending?.server === server) return pending.task
+    const task = loadHubs(server, section).then(async shelves => {
+      if (this.servers.get(serverKey) !== server || !this.sources.has(key)) return
+      this.hubs.set(key, shelves)
+      this.publish({ homeRevision: (this.state.homeRevision ?? 0) + 1 })
+      await this.cacheWrite(sourceAccount(key)!, () => cache.write(sourceAccount(key)!, { home: { key, shelves } }))
+    }).catch(() => {}).finally(() => {
+      if (this.hubLoads.get(key)?.task === task) this.hubLoads.delete(key)
+    })
+    this.hubLoads.set(key, { server, task })
+    return task
+  }
+
+  async home() {
+    await this.ready
+    return homeShelves(this.sources.values(), this.hubs, (kind, id) => this.catalog?.homeItem(kind, id))
+  }
+
   private get preferences() { return this.preferenceProjection.value }
 
   private preferencesChanged(browser = false) {
     for (const [key, source] of this.sources) {
-      this.sources.set(key, { ...source, enabled: this.preferenceProjection.isEnabled(key) })
+      const enabled = this.preferenceProjection.isEnabled(key)
+      this.sources.set(key, { ...source, enabled })
+      if (enabled && !source.enabled) void this.refreshHubs(key)
     }
     if (browser) this.emit({ preferences: this.preferences })
     this.rebuild()
@@ -547,7 +608,9 @@ export class LibraryWorker {
   albums(query: ListQuery<AlbumSort>) {
     return this.list(lists => isWholeByTitle(query) ? lists.albums : undefined, catalog => catalog.albums(query))
   }
-  artists() { return this.list(lists => lists.artists, catalog => catalog.artistRows) }
+  artists(query?: ListQuery<ArtistSort>) {
+    return this.list(lists => !query || isWholeByTitle(query) ? lists.artists : undefined, catalog => catalog.artists(query))
+  }
   tracks(query: ListQuery<TrackSort>) {
     return this.list(lists => isWholeByTitle(query) ? lists.tracks : undefined, catalog => catalog.tracks(query))
   }
@@ -629,32 +692,49 @@ export class LibraryWorker {
   async resolvePins(pins: PinnedItem[]) { await this.ready; return this.catalog?.resolvePins(pins) ?? [] }
   listPlaylists() { return this.list(lists => lists.playlists, catalog => catalog.playlistRows) }
   async hidden() { await this.ready; return this.catalog?.hidden ?? { artists: [], albums: [], tracks: [] } }
-  async search(text: string) {
+  async search(text: string, plexServerKeys?: string[]) {
     await this.ready
-    return this.catalog?.search(text) ?? { artists: [], albums: [], tracks: [], playlists: [] }
+    return this.catalog?.search(text, plexServerKeys) ?? { artists: [], albums: [], tracks: [], playlists: [] }
   }
   async album(id: string) { await this.ready; return this.catalog?.album(id) }
   async playlist(id: string) { await this.ready; return this.catalog?.playlist(id) }
 
-  async artist(id: string) {
+  async artist(id: string) { await this.ready; return this.catalog?.artist(id) }
+
+  async albumDetails(id: string) {
     await this.ready
-    const page = this.catalog?.artist(id)
-    if (!page) return
-    const cached = this.biographies.get(id)
-    if (cached) return { ...page, biography: cached }
     const version = this.sessionVersion
-    for (const media of this.catalog?.copies(id, 'artist') ?? []) {
-      try {
-        const response = await this.servers.get(media.serverKey)?.container('/library/metadata/' + encodeURIComponent(media.item.ratingKey!))
-        if (version !== this.sessionVersion) return
-        const biography = response?.Metadata?.[0]?.summary
-        if (biography) {
-          this.biographies.set(id, biography)
-          return { ...page, biography }
-        }
-      } catch {}
-    }
-    return page
+    const value = this.catalog && await this.detail.album(this.catalog, id, media => this.serverFor(media))
+    return version === this.sessionVersion ? value : undefined
+  }
+
+  async artistDetails(id: string) {
+    await this.ready
+    const version = this.sessionVersion
+    const value = this.catalog && await this.detail.artist(this.catalog, id, media => this.serverFor(media))
+    return version === this.sessionVersion ? value : undefined
+  }
+
+  async info(kind: HideableKind, id: string) {
+    await this.ready
+    const version = this.sessionVersion
+    const catalog = this.catalog
+    if (!catalog) return []
+    const exact = kind === 'track' ? catalog.ratingCopy(id)?.media : undefined
+    const group = catalog.copies(id, kind === 'track' ? 'play' : kind)
+    const copies = exact ? [exact, ...group.filter(copy => copy !== exact)] : group
+    const info = await Promise.all(copies.map(media => {
+      const { item, source } = media
+      const section = this.sections.get(source)
+      const row = this.sources.get(source)
+      const account = this.connections.get(sourceAccount(source)!)?.session.account
+      return copyInfo(kind, item, section, {
+        id: source + '||' + item.ratingKey, account: account?.name,
+        server: row?.server ?? this.servers.get(media.serverKey)?.name,
+        library: row?.library ?? item.librarySectionTitle,
+      }, () => this.serverFor(media))
+    }))
+    return version === this.sessionVersion ? info : []
   }
 
   async lyrics(id: string) {
@@ -685,10 +765,16 @@ export class LibraryWorker {
     return []
   }
 
-  async setFavorite(id: string, favorite: boolean) {
+  setFavorite(id: string, favorite: boolean) {
+    return this.setRating(id, favorite ? 'favorite' : 'unrated')
+  }
+
+  async setRating(id: string, choice: MediaRating) {
     await this.ready
     const target = this.catalog?.ratingCopy(id)
-    if (!target) throw new LibraryError('This track is no longer in your library.')
+    if (!target || (target.media.item.type && !['track', 'album'].includes(target.media.item.type))) {
+      throw new LibraryError('This item is no longer in your library.')
+    }
     const accountID = sourceAccount(target.media.source)!
     const connection = this.connections.get(accountID)
     if (!connection) throw new LibraryError('This Plex account is no longer connected.')
@@ -702,7 +788,8 @@ export class LibraryWorker {
       const media = this.catalog?.ratingCopy(target.id)?.media
       if (!media || !this.catalog) throw new LibraryError('This track is no longer in your library.')
       const { item, source, serverKey } = media
-      const rating = favorite ? this.catalog.rating.favorite : this.catalog.rating.clear
+      const rating = this.catalog.rating[choice]
+      if (!Number.isFinite(rating)) throw new LibraryError('This rating isn’t available.')
       const server = await this.serverFor(media)
       checkAccount()
       await server.request('/:/rate', { key: item.ratingKey!, identifier, rating: String(rating) }, { method: 'PUT' })

@@ -5,6 +5,7 @@
 <script lang="ts">
   import Ellipsis from 'lucide-svelte/icons/ellipsis'
   import Heart from 'lucide-svelte/icons/heart'
+  import HeartOff from 'lucide-svelte/icons/heart-off'
   import Play from 'lucide-svelte/icons/play'
   import Volume2 from 'lucide-svelte/icons/volume-2'
   import type { Snippet } from 'svelte'
@@ -31,10 +32,11 @@
   const app = useApp()
   const artist = $derived(track.artist === familiarArtist ? undefined : track.artist)
   const isPlaying = $derived(playing ?? app.currentTrack?.id === track.id)
-  const favorite = $derived(app.isFavorite(track))
+  const rating = $derived(app.rating(track))
+  const favorite = $derived(rating === 'favorite')
   const openMenu = (event: MouseEvent) => app.overlays.openMenu(event, track.title, menu())
   const label = $derived(
-    [track.title, track.artist, clock(track.durationSeconds), track.unplayableReason].filter(Boolean).join(', '),
+    [track.title, track.artist, clock(track.durationSeconds), rating === 'disliked' ? 'Disliked' : undefined, track.unplayableReason].filter(Boolean).join(', '),
   )
 </script>
 
@@ -91,7 +93,7 @@
     aria-label="Favorite {track.title}"
     onclick={() => app.toggleFavorite(track)}
   >
-    <Heart size={15} fill={favorite ? 'currentColor' : 'none'} />
+    {#if rating === 'disliked'}<HeartOff size={15} />{:else}<Heart size={15} fill={favorite ? 'currentColor' : 'none'} />{/if}
   </button>
   <span class="time">{clock(track.durationSeconds)}</span>
   <button class="icon-button" {tabindex} aria-label="More for {track.title}" aria-haspopup="menu" onclick={openMenu}>

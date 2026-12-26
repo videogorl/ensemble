@@ -14,12 +14,10 @@
   const added = new SvelteSet<string>()
   let text = $state('')
   let status = $state('')
-  const results = app.load((library) => (text ? library.search(text) : Promise.resolve(undefined)))
+  const serverKeys = $derived(playlist.kind === 'plex'
+    ? playlist.plexCopies?.filter(copy => copy.canEdit).map(copy => copy.serverKey) ?? [] : undefined)
+  const results = app.load(library => text ? library.search(text, serverKeys) : Promise.resolve(undefined))
   const tracks = $derived((results.value?.tracks ?? []).slice(0, shown))
-  const destinations = app.load(library => playlist.kind === 'plex' && tracks.length
-    ? library.playlistDestinations(tracks.map(track => track.id)) : Promise.resolve([]))
-  const compatible = $derived(new Set(destinations.value?.filter(server =>
-    playlist.plexCopies?.some(copy => copy.canEdit && copy.serverKey === server.key)).flatMap(server => server.trackIDs)))
 
   async function add(track: TrackRow) {
     added.add(track.id)
@@ -47,8 +45,7 @@
         <button
           class="icon-button"
           aria-label={added.has(track.id) ? `Added ${track.title}` : `Add ${track.title}`}
-          title={playlist.kind === 'plex' && !compatible.has(track.id) ? 'This song is on a different music source' : undefined}
-          disabled={added.has(track.id) || (playlist.kind === 'plex' && !compatible.has(track.id))}
+          disabled={added.has(track.id)}
           onclick={() => add(track)}
         >
           {#if added.has(track.id)}<Check size={18} />{:else}<Plus size={18} />{/if}
@@ -57,7 +54,7 @@
     {:else}
       <li class="hint dim">
         {#if results.failed}Search didn’t work. Try again.
-        {:else if text && results.loaded && results.value}No songs match “{text}”.
+        {:else if text && results.loaded && results.value}No songs {serverKeys ? 'on this playlist’s Plex sources ' : ''}match “{text}”.
         {:else if !text}Type a song or artist.{/if}
       </li>
     {/each}

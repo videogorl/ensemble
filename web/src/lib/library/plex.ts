@@ -9,6 +9,7 @@ export interface PlexItem {
   parentRatingKey?: string
   grandparentRatingKey?: string
   librarySectionID?: number
+  librarySectionTitle?: string
   year?: number
   leafCount?: number
   userRating?: number
@@ -17,11 +18,15 @@ export interface PlexItem {
   parentIndex?: number
   viewCount?: number
   addedAt?: number
+  lastViewedAt?: number
+  updatedAt?: number
   thumb?: string
   parentThumb?: string
   grandparentThumb?: string
   art?: string
   summary?: string
+  studio?: string
+  originallyAvailableAt?: string
   composite?: string
   smart?: boolean
   owned?: boolean
@@ -30,22 +35,50 @@ export interface PlexItem {
   playlistType?: string
   playlistItemID?: string | number
   Genre?: { tag: string }[]
-  Media?: { container?: string; Part?: { key?: string; file?: string; Stream?: PlexStream[] }[] }[]
+  Style?: { tag: string }[]
+  Similar?: { tag: string }[]
+  Country?: { tag: string }[]
+  Format?: { tag: string }[]
+  Media?: {
+    container?: string
+    audioCodec?: string
+    audioChannels?: number
+    bitrate?: number
+    Part?: { key?: string; file?: string; size?: number; Stream?: PlexStream[] }[]
+  }[]
 }
 
 interface PlexStream {
   key?: string
   streamType: number
+  codec?: string
+  bitrate?: number
+  samplingRate?: number
+  bitDepth?: number
+  channels?: number
   format?: string
   provider?: string
 }
 
-interface MediaContainer {
+interface PlexHub {
+  hubIdentifier?: string
+  key?: string
+  hubKey?: string
+  title: string
+  context?: string
+  type?: string
+  size?: number
+  more?: boolean
+  Metadata?: PlexItem[]
+}
+
+export interface MediaContainer {
   size: number
   totalSize?: number
   offset?: number
   Metadata?: PlexItem[]
   Directory?: PlexItem[]
+  Hub?: PlexHub[]
 }
 
 export interface Connection {

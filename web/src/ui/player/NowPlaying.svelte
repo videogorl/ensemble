@@ -2,6 +2,7 @@
   import ChevronDown from 'lucide-svelte/icons/chevron-down'
   import Ellipsis from 'lucide-svelte/icons/ellipsis'
   import Heart from 'lucide-svelte/icons/heart'
+  import HeartOff from 'lucide-svelte/icons/heart-off'
   import List from 'lucide-svelte/icons/list'
   import Quote from 'lucide-svelte/icons/message-square-quote'
   import Repeat from 'lucide-svelte/icons/repeat'
@@ -30,7 +31,8 @@
   const { player } = app.services
   const playback = $derived(app.player)
   const playing = $derived(playback.status === 'playing' || playback.status === 'loading')
-  const favorite = $derived(app.isFavorite(track))
+  const rating = $derived(app.rating(track))
+  const favorite = $derived(rating === 'favorite')
   const backdrop = $derived(track.artwork && app.artworkURL(track.artwork, 120))
   let dialog = $state<HTMLElement>()
   let closeButton = $state<HTMLElement>()
@@ -131,7 +133,7 @@
           aria-pressed={favorite}
           onclick={() => app.toggleFavorite(track)}
         >
-          <Heart size={19} fill={favorite ? 'currentColor' : 'none'} />
+          {#if rating === 'disliked'}<HeartOff size={19} />{:else}<Heart size={19} fill={favorite ? 'currentColor' : 'none'} />{/if}
         </button>
         <button class="icon-button" aria-label="More" aria-haspopup="menu" onclick={openMenu}><Ellipsis size={20} /></button>
       </div>
