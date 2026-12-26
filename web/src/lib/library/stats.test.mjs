@@ -78,7 +78,7 @@ test('All Time includes empty years between the first play and the five-year min
     [[2017, 1], ...Array.from({ length: 9 }, (_, index) => [2018 + index, 0])])
 })
 
-test('a comparison needs complete history that reaches back over the same stretch of the previous period', () => {
+test('a comparison needs complete history that reaches back over the same stretch of the previous period', async () => {
   const at = (day, hour) => new Date(2026, 11, day, hour).getTime() / 1000
   const snapshot = (days, comparable) => {
     const totals = new StatsTotals({ range: 'week', offset: 0 }, false, 'en', new Date(2026, 11, 25, 12))
@@ -93,4 +93,31 @@ test('a comparison needs complete history that reaches back over the same stretc
   const withheld = snapshot(listens, false)
   assert.equal(withheld.comparison, undefined)
   assert.equal(withheld.movement, undefined)
+
+  globalThis.self = {}
+  const { LibraryWorker } = await import('./worker.ts')
+  const library = new LibraryWorker(() => {})
+  Object.defineProperty(library, 'ready', { value: Promise.resolve() })
+  const today = Math.floor(Date.now() / 1000) - 60
+  const history = Array.from({ length: 30 }, (_, day) => Array.from({ length: day < 7 ? 2 : 1 }, (_, play) => ({
+    type: 'track', accountID: 1, historyKey: `${day}-${play}`, viewedAt: today - day * 86_400 - play, ratingKey: 'track',
+  }))).flat().reverse()
+  const addServer = (name, owned, container) => {
+    const key = `plex:a:${name}:1`
+    library.sources.set(key, { key, server: name, library: 'Music', enabled: true, status: 'ready' })
+    library.servers.set(`plex:a:${name}`, { resource: { owned }, container })
+  }
+  const week = () => library.plexStats([{ range: 'week', offset: 0 }]).then(([result]) => result)
+  addServer('mine', true, async (_path, query) => {
+    const rows = history.filter(row => row.viewedAt > query['viewedAt>'] && row.viewedAt < query['viewedAt<'])
+    const offset = query['X-Plex-Container-Start']
+    const page = rows.slice(offset, offset + Number(query['X-Plex-Container-Size']))
+    return { size: page.length, totalSize: rows.length, offset: Number(offset), Metadata: page }
+  })
+  addServer('friends', false, () => assert.fail('Shared history should not be requested'))
+  const owned = await week()
+  assert.deepEqual([owned.shared, owned.incomplete, owned.comparison?.change], [['friends'], false, 1])
+  addServer('broken', true, async () => { throw new Error('refused') })
+  const partial = await week()
+  assert.deepEqual([partial.missing, partial.incomplete, partial.comparison], [['plex:a:broken:1'], true, undefined])
 })

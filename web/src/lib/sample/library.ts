@@ -25,6 +25,8 @@ const sources: SourceRow[] = [
   { key: 'plex:sam:house:music', server: 'Sam’s House', library: 'Music', enabled: true, status: 'ready' },
 ]
 
+const sharedSources = new Set(['plex:sam:house:music'])
+
 function accountSources(accounts: PlexAccountRow[]) {
   return sources.filter(source => accounts.some(({ id }) => source.key.startsWith(`plex:${id}:`)))
 }
@@ -175,7 +177,12 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
   plexStats(periods: StatsPeriod[], source?: string) {
     return this.#answer(() => periods.map(period => {
       const missing = this.#missing(source)
-      return { ...this.#totals(this.#plexListens(source), period, false, missing.length > 0), missing: missing.length ? missing : undefined }
+      const shared = this.state.sources.filter(row => !source && row.enabled && sharedSources.has(row.key)).map(row => row.server)
+      const available = this.state.sources.some(row => row.enabled && !sharedSources.has(row.key) && (!source || row.key === source))
+      return {
+        ...this.#totals(this.#plexListens(source), period, false, missing.length > 0, available),
+        missing: missing.length ? missing : undefined, shared: shared.length ? shared : undefined,
+      }
     }))
   }
 
@@ -199,14 +206,15 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
   }
 
   #plexListens(source?: string) {
-    return this.#listens(source).listens.filter(listen => !listen.skipped)
+    return this.#listens(source).listens.filter(listen => !listen.skipped && !sharedSources.has(listen.source!))
       .map(({ at, source, track, title, artist, album, genres, year, plays }) =>
         ({ at, source, track, title, artist, album, genres, year, plays }))
   }
 
   #missing(source?: string) {
-    return this.state.sources.filter(row => row.enabled && row.status === 'failed' && (!source || row.key === source))
-      .map(row => row.key)
+    return this.state.sources.filter(row => row.enabled && (source
+      ? row.key === source && (row.status === 'failed' || sharedSources.has(row.key))
+      : row.status === 'failed' && !sharedSources.has(row.key))).map(row => row.key)
   }
 
   #listens(source?: string) {
@@ -235,10 +243,10 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
     return { listens }
   }
 
-  #totals(listens: Listen[], period: StatsPeriod, measured: boolean, incomplete: boolean) {
+  #totals(listens: Listen[], period: StatsPeriod, measured: boolean, incomplete: boolean, available = true) {
     const totals = new StatsTotals(period, measured)
     for (const listen of listens) totals.add(listen)
-    const snapshot = totals.snapshot(true, incomplete)
+    const snapshot = totals.snapshot(available, incomplete)
     for (const list of [snapshot.rankings, snapshot.byTime]) {
       if (!list) continue
       for (const kind of statsKinds) list[kind] = list[kind].map(entry => ({ ...entry, item: this.#item(kind, entry.copy?.track) }))

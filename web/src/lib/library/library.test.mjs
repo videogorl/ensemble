@@ -374,7 +374,7 @@ test('unchanged refreshes reuse the catalog, and changed sections and playlists 
   assert.equal((await library.listPlaylists())[0].title, 'Updated Playlist')
 })
 
-test('Plex history deduplicates sections within an account and omits unbound shared history', async t => {
+test('Plex history deduplicates sections within an account and leaves out shared servers', async t => {
   const { worker } = await workerFixture(t)
   const library = worker()
   await library.followSessions(1, [accountSession('alice'), accountSession('bob')], [])
@@ -398,7 +398,8 @@ test('Plex history deduplicates sections within an account and omits unbound sha
   bob.container = () => assert.fail('Unbound shared history should not be requested')
   const result = await load()
   assert.equal(result.plays, 1)
-  assert.equal(result.incomplete, true)
+  assert.equal(result.incomplete, false)
+  assert.deepEqual(result.shared, ['Shared Plex'])
   const [shared] = await library.plexStats([{ range: 'allTime', offset: 0 }], 'plex:bob:server:1')
   assert.equal(shared.available, false)
 })

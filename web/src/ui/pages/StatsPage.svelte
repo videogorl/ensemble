@@ -81,6 +81,7 @@
   const isPending = $derived(!snapshot && !stats.failed)
   const comparison = $derived(snapshot && comparisonText(snapshot))
   const missingNames = $derived((snapshot?.missing ?? []).flatMap(key => sources.find(source => source.key === key)?.library ?? []))
+  const leftOut = $derived(snapshot?.shared && new Intl.ListFormat('en').format(snapshot.shared))
   const title = $derived(kind ? rankingTitles[kind] : insight ? insightLabels[insight] : allInsights ? 'Insights' : 'Stats')
 
   function statsLink(extra: { ranking?: StatsKind; view?: 'insights'; insight?: InsightKind } = {}) {
@@ -156,7 +157,13 @@
     </Message>
   {:else if !snapshot}
     <Skeleton shape="rows" />
+  {:else if snapshot.shared && !snapshot.available}
+    <Message icon={ChartColumn} title="No Plex History to Count"
+      detail="Every enabled library is shared with you. Plex keeps that history on the owner’s server." />
   {:else}
+    {#if leftOut}
+      <p class="dim">{leftOut} {snapshot.shared!.length === 1 ? 'is' : 'are'} shared with you, so {snapshot.shared!.length === 1 ? 'its' : 'their'} history isn’t counted.</p>
+    {/if}
     {#if snapshot.incomplete}
       <p role="status" class="dim">Some history was unavailable{missingNames.length ? ` from ${missingNames.join(', ')}` : ''}. These totals cover the history that loaded, and comparisons and insights are left out.</p>
     {:else if snapshot.missing}

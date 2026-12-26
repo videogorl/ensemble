@@ -233,6 +233,7 @@ export interface StatsSnapshot {
   available: boolean
   incomplete: boolean
   missing?: string[]
+  shared?: string[]
   comparison?: { change: number; isPartial: boolean }
   movement?: Partial<Record<StatsMetric, Record<string, StatsMovement>>>
   plays: number

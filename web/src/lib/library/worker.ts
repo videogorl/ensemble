@@ -606,9 +606,14 @@ export class LibraryWorker {
     const listens: Listen[] = []
     const read: { server: PlexServer; section: string }[] = []
     const missing: string[] = []
+    const shared = new Set<string>()
     for (const source of sources) {
       const serverKey = sourceServerKey(source.key)!
       const server = this.servers.get(serverKey)
+      if (!selected && server?.resource.owned === false) {
+        shared.add(source.server)
+        continue
+      }
       const section = source.key.split(':')[3]
       const rows = new Map<string, Listen>()
       try {
@@ -635,9 +640,11 @@ export class LibraryWorker {
     }
     if (connections.some(connection => connection.controller.signal.aborted)) throw new Error('The Plex accounts changed.')
     for (const source of this.sources.values()) {
-      if (!selected && source.enabled && source.status === 'failed' && source.key.split(':').length < 4) missing.push(source.key)
+      if (selected || !source.enabled || source.status !== 'failed' || source.key.split(':').length === 4) continue
+      if (this.servers.get(source.key)?.resource.owned === false) shared.add(source.server)
+      else missing.push(source.key)
     }
-    return { listens, read, missing }
+    return { listens, read, missing, shared: [...shared] }
   }
 
   private async discovered() {
@@ -651,7 +658,7 @@ export class LibraryWorker {
     const totals = periods.map(period => new StatsTotals(period, false, this.locale, now))
     const intervals = totals.flatMap(total => [total.interval, ...total.before ? [total.before.interval] : []])
     const after = Math.floor(clearedAt) + 1
-    const { listens, read, missing } = await this.plexListens(selected,
+    const { listens, read, missing, shared } = await this.plexListens(selected,
       Math.max(Math.min(...intervals.map(([from]) => from)), after), Math.max(...intervals.map(([, until]) => until)))
     for (const listen of listens) for (const total of totals) total.add(listen)
     let comparable = !missing.length
@@ -670,7 +677,7 @@ export class LibraryWorker {
     const hidden = this.hiddenStats()
     return totals.map(total => this.resolvedStats({
       ...total.snapshot(read.length > 0, missing.length > 0, { hidden, comparable }),
-      missing: missing.length ? missing : comparable ? undefined : [],
+      missing: missing.length ? missing : comparable ? undefined : [], shared: shared.length ? shared : undefined,
     }))
   }
 
