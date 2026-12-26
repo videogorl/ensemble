@@ -361,9 +361,9 @@ export class PlaylistSync {
     const { database, list, records, root } = await this.currentPlaylist(cached)
     const orphans = list.items.flatMap(item => {
       const record = records.get(item.id)!
-      return record.parent?.recordName === rootName ? [] : [{
-        ...record, fields: {}, parent: { recordName: rootName },
-      }]
+      if (record.parent?.recordName === rootName) return []
+      if (record.parent) throw incomplete()
+      return [{ ...record, fields: {}, parent: { recordName: rootName } }]
     })
     await this.saveRecords(database, list.zoneID, 'update', orphans)
     const latest = orphans.length ? (await this.currentPlaylist(cached)).root : root

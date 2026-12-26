@@ -20,16 +20,7 @@
   async function add(track: TrackRow) {
     added.add(track.id)
     try {
-      if (playlist.kind === 'shared') await app.services.cloud.addToSharedPlaylist(playlist.id, [track.id])
-      else {
-        const copy = playlist.plexCopies?.length === 1 ? playlist.plexCopies[0] : undefined
-        if (!copy) {
-          const destinations = await app.services.library.playlistDestinations([track.id])
-          const matching = playlist.plexCopies?.find(copy => copy.canEdit && copy.serverKey === destinations[0]?.key)
-          if (!matching) throw new Error('This playlist has no editable copy on the song’s Plex server.')
-          await app.services.library.editPlaylist(matching.id, { kind: 'add', trackIDs: [track.id] })
-        } else await app.services.library.editPlaylist(copy.id, { kind: 'add', trackIDs: [track.id] })
-      }
+      await app.appendToPlaylist(playlist, [track.id])
       status = `Added “${track.title}”`
     } catch (error) {
       added.delete(track.id)

@@ -234,18 +234,19 @@ class AppModel {
     })
   }
 
+  async appendToPlaylist(playlist: PlaylistRow, trackIDs: string[], serverKey?: string) {
+    if (playlist.kind === 'shared') return this.services.cloud.addToSharedPlaylist(playlist.id, trackIDs)
+    const { library } = this.services
+    const copies = playlist.plexCopies ?? []
+    const target = copies.length > 1 ? serverKey ?? (await library.playlistDestinations(trackIDs))[0]?.key : undefined
+    const copy = target ? copies.find(copy => copy.serverKey === target) : copies.length === 1 ? copies[0] : undefined
+    if (!copy?.canEdit) throw new Error('This playlist has no editable copy on the selected Plex server.')
+    await library.editPlaylist(copy.id, { kind: 'add', trackIDs })
+  }
+
   async addToPlaylist(playlist: PlaylistRow, trackIDs: string[], serverKey?: string) {
-    const add = async () => {
-      if (playlist.kind === 'shared') return this.services.cloud.addToSharedPlaylist(playlist.id, trackIDs)
-      const destinations = await this.services.library.playlistDestinations(trackIDs)
-      const copies = playlist.plexCopies?.filter(copy => copy.canEdit) ?? []
-      const copy = copies.length === 1 && !serverKey ? copies[0]
-        : copies.find(copy => copy.serverKey === (serverKey ?? destinations[0]?.key))
-      if (!copy) throw new Error('This playlist has no editable copy on the selected Plex server.')
-      await this.services.library.editPlaylist(copy.id, { kind: 'add', trackIDs })
-    }
     const saved = await this.attempt(
-      add(),
+      this.appendToPlaylist(playlist, trackIDs, serverKey),
       (error) => error instanceof Error ? error.message : `Couldn’t add to “${playlist.title}”. Try again.`,
     )
     if (saved) this.overlays.show(`“${playlist.title}” updated`)
@@ -375,6 +376,7 @@ class AppModel {
     const read = () => this.artistTracks(artist.id)
     return [
       this.#playAllGroup(artist.name, read),
+      this.#addGroup(artist.name, async () => (await read()).map(({ id }) => id)),
       this.#goTo('Go to Artist', MicVocal, paths.artist(artist.id)),
       [...this.#pinGroup(artist.pinTargets), this.#hideItem('artist', artist.id, artist.name, hidden)],
     ]

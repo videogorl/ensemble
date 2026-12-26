@@ -403,11 +403,65 @@ export class Catalog {
     return groupPins(pins, pin => {
       const row = this.pinRows.get(pinIdentity(pin))
       return row?.type === pin.type ? row : undefined
+    }).map(pin => {
+      if (pin.pins.length !== 1 || pin.type === 'playlist') return pin
+      const routeID = pin.pins[0]
+      const media = this.media.get(routeID)
+      return media ? { ...pin, routeID, artwork: artwork(media, media.item.thumb ?? media.item.art) } : pin
     })
   }
 
-  album(id: string) { return this.albumPages.get(id) }
-  artist(id: string) { return this.artistPages.get(id) }
+  album(id: string): AlbumPage | undefined {
+    const direct = this.albumPages.get(id)
+    if (direct) return direct
+    const linked = this.pinRows.get(id)
+    const group = linked?.type === 'album' && this.albumPages.get(linked.routeID)
+    const media = this.media.get(id)
+    const target = group && group.album.pinTargets?.find(target => pinIdentity(target) === id)
+    if (!group || !media || !target) return
+    const tracks = new Map<string, TrackRow>()
+    for (const track of group.tracks) {
+      for (const copy of this.copies(track.id, 'play')) {
+        if (copy.source !== media.source || copy.item.parentRatingKey !== media.item.ratingKey) continue
+        const row = this.exactTracks.get(mediaID(copy))
+        if (row) tracks.set(row.id, { ...row, albumID: id })
+      }
+    }
+    return {
+      album: {
+        ...group.album, id, title: target.title, artist: albumArtist(media.item),
+        artwork: artwork(media, media.item.thumb ?? media.item.art), year: media.item.year, genres: genres(media.item),
+        addedAt: media.item.addedAt, trackCount: number(media.item.leafCount), pinTargets: [target],
+      },
+      tracks: [...tracks.values()],
+    }
+  }
+
+  artist(id: string): ArtistPage | undefined {
+    const direct = this.artistPages.get(id)
+    if (direct) return direct
+    const linked = this.pinRows.get(id)
+    const group = linked?.type === 'artist' && this.artistPages.get(linked.routeID)
+    const media = this.media.get(id)
+    const target = group && group.artist.pinTargets?.find(target => pinIdentity(target) === id)
+    if (!group || !media || !target) return
+    const pages = group.albums.flatMap(album => (album.pinTargets ?? []).flatMap(candidate => {
+      const key = pinIdentity(candidate)
+      if (candidate.sourceCompositeKey !== media.source
+        || this.media.get(key)?.item.parentRatingKey !== media.item.ratingKey) return []
+      const page = this.album(key)
+      return page ? [page] : []
+    }))
+    return {
+      artist: {
+        ...group.artist, id, name: target.title, artwork: artwork(media, media.item.thumb ?? media.item.art),
+        albumCount: pages.length, pinTargets: [target],
+      },
+      albums: pages.map(page => page.album),
+      popular: pages.flatMap(page => page.tracks).filter(track => track.playCount > 0)
+        .sort((a, b) => b.playCount - a.playCount).slice(0, 10),
+    }
+  }
   playlist(id: string) { return this.playlistPages.get(this.playlistRoutes.get(id) ?? id) }
   track(id: string) { return this.exactTracks.get(id) }
   canPlay(id: string) { return this.playableTrackIDs.has(id) }

@@ -47,16 +47,14 @@
 
 {#if request}
   <Dialog title={request.queue ? request.title : `Add “${request.title}” to Playlist`} onclose={close}>
-    {#if selection.value?.destinations.length}
-      {#if selection.value.destinations.length > 1 && !request.queue}
+    {#if (selection.value?.destinations.length ?? 0) > 1 && !request.queue}
         <label>Plex server
           <select value={serverKey} onchange={(event) => (selected = event.currentTarget.value)}>
-            {#each selection.value.destinations as server (server.key)}
+            {#each selection.value?.destinations ?? [] as server (server.key)}
               <option value={server.key}>{server.label}</option>
             {/each}
           </select>
         </label>
-      {/if}
     {/if}
     {#if selection.value?.tracks.length && (selection.value.destinations.length || app.cloud.phase === 'signedIn')}
       <button class="pill new" disabled={saving} onclick={() => startCreate()}>New Playlist…</button>

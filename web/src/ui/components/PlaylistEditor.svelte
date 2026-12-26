@@ -43,7 +43,6 @@
           const id = await cloud.createSharedPlaylist(title)
           const tracks = request.trackIDs
           close()
-          app.router.closeNowPlaying()
           app.router.go(paths.playlist(id))
           if (tracks.length) await app.attempt(
             cloud.addToSharedPlaylist(id, tracks),
@@ -60,7 +59,6 @@
           throw failed?.status === 'rejected' ? failed.reason : new Error('No compatible Plex server is available.')
         }
         close()
-        app.router.closeNowPlaying()
         app.router.go(paths.playlist(successes[0]))
         if (successes.length < targets.length) app.overlays.show('Playlist created on some servers. Refresh before retrying the others.')
       } else {

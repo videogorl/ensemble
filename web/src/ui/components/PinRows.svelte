@@ -1,6 +1,7 @@
 <script lang="ts">
   import ArrowDown from 'lucide-svelte/icons/arrow-down'
   import ArrowUp from 'lucide-svelte/icons/arrow-up'
+  import Ellipsis from 'lucide-svelte/icons/ellipsis'
   import PinOff from 'lucide-svelte/icons/pin-off'
   import type { ResolvedPin } from '../../lib/contract'
   import { useApp } from '../state/app.svelte'
@@ -56,6 +57,20 @@
     end()
   }
 
+  function menu(event: MouseEvent, pin: ResolvedPin, index: number) {
+    if (app.cloud.phase !== 'signedIn') return
+    app.overlays.openMenu(event, pin.title, [[
+      ...(index > 0 ? [{ label: 'Move Up', icon: ArrowUp, run: () => void move(index, index - 1) }] : []),
+      ...(index < pins.length - 1 ? [{ label: 'Move Down', icon: ArrowDown, run: () => void move(index, index + 1) }] : []),
+      {
+        label: 'Unpin', icon: PinOff, run: () => void app.attempt(
+          app.services.cloud.editPins({ kind: 'unpin', ids: pin.pins }),
+          'Couldn’t unpin in iCloud. Try again.',
+        ),
+      },
+    ]])
+  }
+
   function shortcut(event: KeyboardEvent, index: number) {
     if (!event.altKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return
     event.preventDefault()
@@ -78,35 +93,48 @@
         ondrop={(event) => drop(event, index)}
         ondragend={end}
         onkeydown={(event) => shortcut(event, index)}
-        oncontextmenu={(event) => {
-          if (app.cloud.phase !== 'signedIn') return
-          app.overlays.openMenu(event, pin.title, [[
-            ...(index > 0 ? [{ label: 'Move Up', icon: ArrowUp, run: () => void move(index, index - 1) }] : []),
-            ...(index < pins.length - 1 ? [{ label: 'Move Down', icon: ArrowDown, run: () => void move(index, index + 1) }] : []),
-            {
-              label: 'Unpin', icon: PinOff, run: () => void app.attempt(
-                app.services.cloud.editPins({ kind: 'unpin', ids: pin.pins }),
-                'Couldn’t unpin in iCloud. Try again.',
-              ),
-            },
-          ]])
-        }}
+        oncontextmenu={(event) => menu(event, pin, index)}
       >
         <span class="cover"><Artwork artwork={pin.artwork} size={22} /></span>
         <span class="truncate">{pin.title}</span>
       </a>
+      {#if app.cloud.phase === 'signedIn'}
+        <button class="icon-button menu" aria-label="More for pinned {pin.title}" aria-haspopup="menu"
+          onclick={(event) => menu(event, pin, index)}>
+          <Ellipsis size={15} />
+        </button>
+      {/if}
     </li>
   {/each}
 </ul>
 <span class="visually-hidden" role="status">{status}</span>
 
 <style>
+  li {
+    position: relative;
+  }
+
+  .menu {
+    position: absolute;
+    right: 0;
+    top: 0;
+    width: 30px;
+    height: 30px;
+    color: var(--dim);
+  }
+
+  @media (hover: hover) {
+    li:not(:hover):not(:focus-within) .menu {
+      opacity: 0;
+    }
+  }
+
   a {
     display: flex;
     align-items: center;
     gap: 9px;
     min-height: 30px;
-    padding: 0 9px;
+    padding: 0 32px 0 9px;
     border-radius: 7px;
   }
 
@@ -129,6 +157,8 @@
   @media (max-width: 767px) {
     a {
       min-height: 44px;
+      padding-right: 45px;
     }
+    .menu { width: 44px; height: 44px; }
   }
 </style>
