@@ -1,6 +1,6 @@
 import type {
   AlbumSort, ArtistSort, HideableKind, LibraryState, ListQuery, LyricLine, MediaRating,
-  PinnedItem, PlaylistCreate, PlexPlaylistEdit, SourceRow, TrackSort,
+  PinnedItem, PlaylistCreate, PlexPlaylistEdit, SourceRow, StatsPeriod, StatsSnapshot, TrackSort,
 } from '../contract'
 import { CatalogCache, completeMusicSections, loadPlaylists, replaceSection, sameCatalogData, validPlaylists, validSection } from './cache'
 import type { PlaylistData, SavedLists, Section } from './cache'
@@ -12,6 +12,8 @@ import type { Hub } from './hubs'
 import { copyInfo } from './info'
 import { loadLyrics } from './lyrics'
 import { identifier, LibraryError, PlexAccount, PlexError, PlexServer, safeLabel } from './plex'
+import { readPlexHistory } from './plexHistory'
+import { StatsTotals, statsInterval, type Listen } from './stats'
 import { createPlexPlaylist, editPlexPlaylist, playlistOwner, PlaylistTasks } from './playlistEdits'
 import { PreferenceProjection } from './preferences'
 import type { CloudPreferences, HiddenMediaMutation, LibraryPreferences } from './preferences'
@@ -522,6 +524,70 @@ export class LibraryWorker {
   async home() {
     await this.ready
     return homeShelves(this.sources.values(), this.hubs, (kind, id) => this.catalog?.homeItem(kind, id))
+  }
+
+  async plexStats(periods: StatsPeriod[], selected?: string, clearedAt = -1) {
+    await this.ready
+    const connections = [...this.connections.values()]
+    await Promise.all(connections.map(connection => connection.discovered.promise))
+    const sources = [...this.sources.values()].filter(source =>
+      source.enabled && source.key.split(':').length === 4 && (!selected || selected === source.key))
+    const now = new Date()
+    const totals = periods.map(period => new StatsTotals(period, false, this.locale, now))
+    const intervals = periods.map(period => statsInterval(period, now))
+    const start = Math.max(Math.min(...intervals.map(([from]) => from)), Math.floor(clearedAt) + 1)
+    const end = Math.max(...intervals.map(([, until]) => until))
+    const accounts = new Map<string, number>()
+    let completed = 0
+    for (const source of sources) {
+      const serverKey = sourceServerKey(source.key)!
+      const server = this.servers.get(serverKey)
+      if (!server) continue
+      const rows: Listen[] = []
+      try {
+        if (start < end) {
+          const account = await readPlexHistory(server, source.key, source.key.split(':')[3], start, end,
+            row => rows.push(row), accounts.get(serverKey))
+          if (account !== undefined) accounts.set(serverKey, account)
+        }
+      } catch {
+        continue
+      }
+      if (server !== this.servers.get(serverKey) || !this.sources.get(source.key)?.enabled) continue
+      for (const row of rows) for (const total of totals) total.add(row)
+      completed++
+    }
+    if (connections.some(connection => connection.controller.signal.aborted)) throw new Error('The Plex accounts changed.')
+    return totals.map(total => this.resolvedStats(total.snapshot(completed > 0, completed < sources.length)))
+  }
+
+  async resolveStats(snapshot: StatsSnapshot) {
+    await this.ready
+    return this.resolvedStats(snapshot)
+  }
+
+  private resolvedStats(snapshot: StatsSnapshot): StatsSnapshot {
+    const catalog = this.catalog
+    if (!catalog) return snapshot
+    const hidden = new Set(catalog.hidden.tracks.map(track => track.id))
+    for (const lists of [snapshot.rankings, snapshot.byTime]) {
+      if (!lists) continue
+      for (const kind of ['songs', 'albums', 'artists'] as const) {
+        lists[kind] = lists[kind].flatMap(entry => {
+          if (!entry.copy) return [entry]
+          const id = entry.copy.source + '||' + entry.copy.track
+          if (hidden.has(id)) return []
+          const track = catalog.track(id)
+          if (kind === 'songs') return [{ ...entry, item: catalog.homeItem('track', id) }]
+          const album = track?.albumID && catalog.album(track.albumID)?.album
+          if (kind === 'albums' && album) return [{ ...entry, item: { kind: 'album' as const, row: album } }]
+          const artist = track?.artistID && catalog.artist(track.artistID)?.artist
+          if (kind === 'artists' && artist) return [{ ...entry, item: { kind: 'artist' as const, row: artist } }]
+          return [entry]
+        })
+      }
+    }
+    return snapshot
   }
 
   private get preferences() { return this.preferenceProjection.value }

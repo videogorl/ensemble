@@ -222,6 +222,8 @@ export function createLibrary(ownerKey?: string): BrowserLibrary {
     refresh: () => request('refresh'),
     setSourceEnabled: (key, enabled) => request('setSourceEnabled', key, enabled),
     home: () => request('home'),
+    plexStats: (periods, source, clearedAt) => request('plexStats', periods, source, clearedAt),
+    resolveStats: snapshot => request('resolveStats', snapshot),
     albums: query => request('albums', query),
     artists: query => request('artists', query),
     tracks: query => request('tracks', query),

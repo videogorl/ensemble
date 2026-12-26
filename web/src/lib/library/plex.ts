@@ -1,6 +1,9 @@
 export interface PlexItem {
   key: string
   ratingKey?: string
+  historyKey?: string
+  viewedAt?: number
+  accountID?: number
   title?: string
   type?: string
   parentTitle?: string
@@ -92,6 +95,7 @@ export interface Resource {
   clientIdentifier: string
   provides: string
   accessToken?: string
+  owned?: boolean
   connections: Connection[]
 }
 
@@ -332,7 +336,7 @@ export class PlexServer {
     return pending
   }
 
-  async request(path: string, query: Record<string, string> = {}, options: { method?: string; retry?: boolean } = {}) {
+  async request(path: string, query: Record<string, string> = {}, options: { method?: string; retry?: boolean; keepAddress?: boolean } = {}) {
     if (!serverPath(path)) throw new Error('Plex returned an invalid media path.')
     const send = (origin: string) => {
       const url = new URL(path, origin)
@@ -345,7 +349,7 @@ export class PlexServer {
     } catch (error) {
       if (this.signal.aborted || !(error instanceof PlexError)
         || (error.status > 0 && error.status < 500 && error.status !== 401 && error.status !== 403)) throw error
-      if (this.origin === origin) this.disconnect()
+      if (this.origin === origin && !options.keepAddress) this.disconnect()
       if (options.retry === false) throw error
       const replacement = await this.connect(origin).catch(() => {
         if (this.signal.aborted) throw error
@@ -355,7 +359,7 @@ export class PlexServer {
     }
   }
 
-  async container(path: string, query?: Record<string, string>, options?: { method?: string; retry?: boolean }) {
+  async container(path: string, query?: Record<string, string>, options?: { method?: string; retry?: boolean; keepAddress?: boolean }) {
     return unpack(await (await this.request(path, query, options)).json())
   }
 

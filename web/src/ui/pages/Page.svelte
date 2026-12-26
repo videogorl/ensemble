@@ -17,6 +17,7 @@
   import SearchPage from './SearchPage.svelte'
   import SettingsPage from './SettingsPage.svelte'
   import SignedOutPage from './SignedOutPage.svelte'
+  import StatsPage from './StatsPage.svelte'
   import SongsPage from './SongsPage.svelte'
 
   const lists = {
@@ -30,6 +31,7 @@
     hidden: HiddenPage,
     search: SearchPage,
     settings: SettingsPage,
+    stats: StatsPage,
     more: MorePage,
   }
   const details = { albums: AlbumPage, artists: ArtistPage, genres: GenrePage, playlists: PlaylistPage }

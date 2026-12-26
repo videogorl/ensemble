@@ -2,6 +2,7 @@ import type { AccentColor, Cloud, CloudState } from '../contract'
 import type { BrowserLibrary, LibraryPreferences } from '../library/preferences'
 import { authControls, cloudOwnerStorageKey, configuration, loadCloudKit } from './auth'
 import { accountCache, readLocal, saveLocal } from './cache'
+import { listeningClearedAt, listeningStats } from './listening'
 import { PlaylistSync, personalKey } from './playlists'
 import { SettingsSync, accentColor, names } from './settings'
 import type { Resolve } from './settings'
@@ -352,6 +353,18 @@ export function createCloud(library: BrowserLibrary): Cloud {
       subscribers.add(listener)
       listener(state)
       return () => { subscribers.delete(listener) }
+    },
+    listeningClearedAt() {
+      const active = account
+      if (!active) return Promise.resolve(undefined)
+      return listeningClearedAt(() => confirm(active), container!.privateCloudDatabase)
+    },
+    async listeningStats(period) {
+      const active = requireAccount()
+      const snapshot = await listeningStats(() => confirm(active), container!.privateCloudDatabase, period)
+      const resolved = await library.resolveStats(snapshot)
+      current(active)
+      return resolved
     },
     signIn() {
       if (!config) return Promise.reject(new Error('iCloud is unavailable here.'))

@@ -8,6 +8,8 @@
   import ShelfCard from '../components/ShelfCard.svelte'
   import { useApp } from '../state/app.svelte'
 
+  import HomeStats from '../stats/HomeStats.svelte'
+
   const app = useApp()
   const feed = app.load(library => {
     void app.library.homeRevision
@@ -21,6 +23,7 @@
 <PageHeader title="Home" />
 <Loadable resource={feed} shape="grid" pending={refreshing} isEmpty={(shelves) => !shelves.length}>
   {#snippet children(shelves)}
+    <HomeStats />
     {#each shelves as shelf (shelf.id)}
       <Shelf title={shelf.title} subtitle={shelf.server} items={shelf.items} {key}>
         {#snippet card(item)}<ShelfCard {item} />{/snippet}

@@ -1,8 +1,9 @@
 import type {
   AlbumDetails, AlbumRow, AlbumSort, ArtistDetails, ArtistSort, CopyInfo, HomeShelf, HideableKind, Library, LibraryState,
   ListQuery, MediaRating, PinnedItem, PlaylistCreate, PlaylistRow, PlexAccountRow, PlexPlaylistEdit, PlexSignIn,
-  SharedPlaylistEdit, SourceRow, TrackRow, TrackSort,
+  SharedPlaylistEdit, SourceRow, StatsPeriod, StatsSnapshot, TrackRow, TrackSort,
 } from '../contract'
+import { StatsTotals } from '../library/stats'
 import { groupPins, pinIdentity } from '../library/pins'
 import { mediaRating, ratingFilter } from '../library/ratings'
 import { genreID, sampleLyrics, type Catalog } from './catalog'
@@ -166,6 +167,45 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
         row.key === key ? { ...row, enabled, status: enabled ? 'ready' : 'waiting', problem: undefined } : row,
       ),
     })
+  }
+
+  plexStats(periods: StatsPeriod[], source?: string) {
+    return this.#answer(() => periods.map(period => this.sampleStats(period, false, source)))
+  }
+
+  resolveStats(snapshot: StatsSnapshot) { return Promise.resolve(snapshot) }
+
+  sampleStats(period: StatsPeriod, measured: boolean, source?: string) {
+    const totals = new StatsTotals(period, measured)
+    const tracks = this.#tracks.slice(0, 28)
+    const enabled = this.state.sources.filter(row => row.enabled && (!source || row.key === source))
+    const now = new Date()
+    if (enabled.length) for (let day = 0; day < 460; day++) {
+      const date = new Date(now)
+      date.setDate(now.getDate() - day)
+      const plays = 1 + day * 17 % 26
+      for (let play = 0; play < plays && tracks.length; play++) {
+        const track = tracks[(day * 7 + play * play) % tracks.length]
+        totals.add({
+          at: date.getTime() / 1000, source: enabled[day % enabled.length].key, track: track.id,
+          title: track.title, artist: track.artist, album: track.album, plays: 1, seconds: track.durationSeconds,
+        })
+      }
+    }
+    const snapshot = totals.snapshot(true)
+    for (const list of [snapshot.rankings, snapshot.byTime]) {
+      if (!list) continue
+      for (const kind of ['songs', 'artists', 'albums'] as const) for (const entry of list[kind]) {
+        const track = tracks.find(row => row.id === entry.copy?.track)
+        if (!track) continue
+        const artist = this.#artists.find(row => row.id === track.artistID)
+        const album = this.#albums.find(row => row.id === track.albumID)
+        if (kind === 'songs') entry.item = { kind: 'track', row: track }
+        else if (kind === 'artists' && artist) entry.item = { kind: 'artist', row: artist }
+        else if (kind === 'albums' && album) entry.item = { kind: 'album', row: album }
+      }
+    }
+    return snapshot
   }
 
   home() {

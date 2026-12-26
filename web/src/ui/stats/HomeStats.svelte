@@ -1,0 +1,48 @@
+<script lang="ts">
+  import ChartColumn from 'lucide-svelte/icons/chart-column'
+  import { useApp } from '../state/app.svelte'
+  import { paths } from '../state/paths'
+  import { Resource } from '../state/resource.svelte'
+  import { counted, feedLabels, feedRanges } from './format'
+
+  const app = useApp()
+  const sources = $derived(app.library.sources.filter(source => source.enabled && source.key.split(':').length === 4)
+    .map(source => source.key).join('|'))
+  const ready = $derived(app.library.phase === 'ready' && app.library.progress === undefined)
+  const cloudReady = $derived(app.cloud.phase === 'signedIn' || app.cloud.phase === 'paused')
+  const history = $derived(app.library.historyRevision)
+  const cards = new Resource(async () => {
+    const scope = sources
+    void history
+    if (!ready || !scope) return { scope, cards: [] }
+    const cleared = cloudReady ? await app.services.cloud.listeningClearedAt() : undefined
+    const results = await app.services.library.plexStats(feedRanges.map(range => ({ range, offset: 0 })), undefined, cleared)
+    return { scope, cards: results.filter(result => result.plays > 0) }
+  })
+  const shown = $derived(cards.value?.scope === sources ? cards.value?.cards ?? [] : [])
+</script>
+
+<section aria-labelledby="your-stats">
+  <header><h2 id="your-stats">Your Stats</h2><a href={paths.stats}>View Stats</a></header>
+  <div class="cards">
+    {#each feedRanges as range (range)}
+      {const card = $derived(shown.find(result => result.period.range === range))}
+      <a class="summary" href={`${paths.stats}?range=${range}`}>
+        <ChartColumn size={20} aria-hidden="true" />
+        <span>{feedLabels[range as keyof typeof feedLabels]}</span>
+        <strong>{card ? counted(card.plays, 'Plex play') : 'Plex history'}</strong>
+        {#if card?.incomplete}<span class="dim">Partial history</span>{/if}
+      </a>
+    {/each}
+  </div>
+</section>
+
+<style>
+  section { padding-block: 10px 18px; }
+  header { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; min-block-size: 42px; }
+  header a { color: var(--accent-text); font-weight: 600; }
+  h2 { font-size: var(--text-section); }
+  .cards { display: grid; grid-template-columns: repeat(3, minmax(130px, 1fr)); overflow: auto; gap: 12px; padding: 4px; margin-inline: -4px; }
+  .summary { display: grid; align-content: start; gap: 7px; min-height: 124px; padding: 14px; border-radius: 14px; background: var(--fill); border: 1px solid var(--line); }
+  .summary :global(svg), strong { color: var(--accent-text); }
+</style>

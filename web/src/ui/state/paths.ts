@@ -10,6 +10,7 @@ export const paths = {
   search: '/search',
   settings: '/settings',
   more: '/more',
+  stats: '/stats',
   album: (id: string) => `/albums/${encodeURIComponent(id)}`,
   artist: (id: string) => `/artists/${encodeURIComponent(id)}`,
   genre: (id: string) => `/genres/${encodeURIComponent(id)}`,

@@ -178,6 +178,33 @@ export interface HomeShelf {
   items: HomeItem[]
 }
 
+export type StatsRange = 'week' | 'month' | 'sixMonths' | 'year' | 'allTime'
+export type StatsKind = 'artists' | 'songs' | 'albums'
+export interface StatsPeriod { range: StatsRange; offset: number }
+
+export interface StatsEntry {
+  id: string
+  title: string
+  subtitle?: string
+  plays: number
+  seconds?: number
+  copy?: { source: string; track: string }
+  item?: HomeItem
+}
+
+export interface StatsSnapshot {
+  period: StatsPeriod
+  available: boolean
+  incomplete: boolean
+  plays: number
+  seconds?: number
+  songCount: number
+  artistCount: number
+  buckets: { at: number; value: number }[]
+  rankings: Record<StatsKind, StatsEntry[]>
+  byTime?: Record<StatsKind, StatsEntry[]>
+}
+
 export interface SearchResults {
   artists: ArtistRow[]
   albums: AlbumRow[]
@@ -219,6 +246,7 @@ export interface LibraryState {
   progress?: { loaded: number; total: number }
   revision: number
   homeRevision?: number
+  historyRevision?: number
 }
 
 export interface PlexSignIn {
@@ -286,6 +314,8 @@ export interface Library extends Observable<LibraryState> {
   setSourceEnabled(key: string, enabled: boolean): Promise<void>
 
   home(): Promise<HomeShelf[]>
+  plexStats(periods: StatsPeriod[], source?: string, clearedAt?: number): Promise<StatsSnapshot[]>
+  resolveStats(snapshot: StatsSnapshot): Promise<StatsSnapshot>
   albums(query: ListQuery<AlbumSort>): Promise<AlbumRow[]>
   artists(query?: ListQuery<ArtistSort>): Promise<ArtistRow[]>
   tracks(query: ListQuery<TrackSort>): Promise<TrackRow[]>
@@ -372,6 +402,8 @@ export interface Cloud extends Observable<CloudState> {
   signIn(): Promise<void>
   signOut(): Promise<void>
   setAccent(accent: AccentColor): Promise<void>
+  listeningClearedAt(): Promise<number | undefined>
+  listeningStats(period: StatsPeriod): Promise<StatsSnapshot>
   editPins(command: PinCommand): Promise<void>
   openShareLink(url: string): Promise<{ playlistID: string }>
   createSharedPlaylist(title: string): Promise<string>
