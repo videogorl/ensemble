@@ -105,7 +105,10 @@
 <header>
   <button class="chip" aria-pressed={!showsHistory} onclick={() => (showsHistory = false)}>Queue</button>
   <button class="chip" aria-pressed={showsHistory} onclick={() => (showsHistory = true)}>History</button>
-  <span class="dim">{showsHistory ? '' : `${count(upcoming, 'song')} next`}</span>
+  <span class="dim" title={app.player.refiningShuffle ? 'Finding similar songs…' : undefined}>
+    {showsHistory ? '' : app.player.refiningShuffle ? 'Finding similar songs…' : `${count(upcoming, 'song')} next`}
+  </span>
+  {#if app.player.refiningShuffle}<span class="visually-hidden" role="status">Finding similar songs…</span>{/if}
   {#if !showsHistory}
     <button
       class={['icon-button', { enabled: app.player.autoplay }]}
@@ -124,8 +127,6 @@
     <button class="chip" onclick={() => player.clearUpcoming()}>Clear</button>
   {/if}
 </header>
-
-{#if app.player.refiningShuffle}<p class="dim" role="status">Finding similar songs…</p>{/if}
 
 <div class="rows" bind:this={scroller}>
   {#if queued.length}
@@ -269,7 +270,7 @@
   }
 
   section {
-    border-top: 1px solid var(--stroke);
+    border-top: 1px solid var(--line);
     margin-top: 8px;
     padding-top: 10px;
   }

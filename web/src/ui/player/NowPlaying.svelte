@@ -22,6 +22,7 @@
   import PlayGlyph from './PlayGlyph.svelte'
   import { nowPlayingMenu } from './nowPlayingMenu'
   import Queue from './Queue.svelte'
+  import { scanOnHold } from './scan'
   import Scrubber from './Scrubber.svelte'
   import VolumeControl from './VolumeControl.svelte'
 
@@ -56,6 +57,13 @@
       if (opener instanceof HTMLElement) requestAnimationFrame(() => opener.focus({ preventScroll: true }))
     }
   })
+
+  function scan(direction: number) {
+    if (!playback.durationSeconds || playback.status !== 'playing') return false
+    const target = Math.min(playback.durationSeconds - 0.25, Math.max(0, app.position + direction * 3))
+    player.seek(Math.max(0, target))
+    return true
+  }
 
   const toggleDrawer = (name: Drawer) => morph(() => (drawer.open = drawer.open === name ? undefined : name))
   const openMenu = (event: MouseEvent) =>
@@ -113,13 +121,13 @@
       >
         {#if playback.repeat === 'one'}<Repeat1 size={20} />{:else}<Repeat size={20} />{/if}
       </button>
-      <button class="skip" aria-label="Previous" onclick={() => player.previous()}>
+      <button class="skip" use:scanOnHold={() => scan(-1)} aria-label="Previous" onclick={() => player.previous()}>
         <SkipBack size={28} fill="currentColor" />
       </button>
       <button class="play" aria-label={playing ? 'Pause' : 'Play'} onclick={() => player.toggle()}>
         <PlayGlyph size={44} />
       </button>
-      <button class="skip" aria-label="Next" onclick={() => player.next()}>
+      <button class="skip" use:scanOnHold={() => scan(1)} aria-label="Next" onclick={() => player.next()}>
         <SkipForward size={28} fill="currentColor" />
       </button>
       <button

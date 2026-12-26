@@ -25,14 +25,14 @@
       </div>
     {/if}
     <Range
-    label="Position"
-    value={shown}
-    max={duration}
-    valueText="{clock(shown)} of {clock(duration)}"
-    disabled={!duration}
-    decorated={levels.length > 0}
-    oninput={(seconds) => (dragged = seconds)}
-    onchange={commit}
+      label="Position"
+      value={shown}
+      max={duration}
+      valueText="{clock(shown)} of {clock(duration)}"
+      disabled={!duration}
+      decorated={levels.length > 0}
+      oninput={(seconds) => (dragged = seconds)}
+      onchange={commit}
     />
   </div>
   {#if times}
