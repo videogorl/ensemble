@@ -36,7 +36,7 @@ final class PlexAccountConfigTests: XCTestCase {
                 .init(
                     id: String(index), name: name, url: "https://server", token: "token",
                     libraries: [
-                        .init(id: "music", key: "music", title: "Robin <robin@example.com>")
+                        .init(id: "music", key: "music", title: name)
                     ])
             })
         let entry = account.sourceInventoryEntry()

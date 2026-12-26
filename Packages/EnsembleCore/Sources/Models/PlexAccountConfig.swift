@@ -70,23 +70,24 @@ public struct PlexAccountConfig: Codable, Sendable, Identifiable, Equatable {
             servers: servers.map { server in
                 .init(
                     serverID: server.id,
-                    name: Self.inventoryLabel(server.name, excludesServerAddress: true)
+                    name: Self.inventoryLabel(server.name, excludesAddress: true)
                         ?? EnsembleSourceInventory.Server.fallbackName,
                     libraries: server.libraries.map {
                         .init(
                             libraryID: $0.key,
-                            title: Self.inventoryLabel($0.title) ?? EnsembleSourceInventory.Library.fallbackTitle)
+                            title: Self.inventoryLabel($0.title, excludesAddress: true)
+                                ?? EnsembleSourceInventory.Library.fallbackTitle)
                     },
                     updatedAt: signedInAt)
             },
             addedAt: signedInAt, updatedAt: signedInAt)
     }
 
-    private static func inventoryLabel(_ value: String?, excludesServerAddress: Bool = false) -> String? {
+    private static func inventoryLabel(_ value: String?, excludesAddress: Bool = false) -> String? {
         guard let label = value?.trimmingCharacters(in: .whitespacesAndNewlines),
             !label.isEmpty, !label.contains("@")
         else { return nil }
-        if excludesServerAddress,
+        if excludesAddress,
             label.split(whereSeparator: { $0.isWhitespace || "()<>,".contains($0) })
                 .contains(where: isServerAddress)
         {

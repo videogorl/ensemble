@@ -26,6 +26,7 @@ struct SettingsCloudState: Codable, Equatable {
     var pending: Set<String> = []
     var engineState: Data?
     var personalOwner: String?
+    var lastSourceInventoryOwner: String?
     var sourceInventoryOwner: String?
     var sourceInventoryEdits: [String: EnsembleSourceInventory.Account]?
 
@@ -174,12 +175,15 @@ struct SettingsCloudState: Codable, Equatable {
 
     mutating func adoptPersonalOwner(_ user: String?) -> Bool {
         let changed = personalOwner != user
-        let unboundEdits = personalOwner == nil && user != nil ? sourceInventoryEdits : nil
+        let previousOwner = personalOwner ?? lastSourceInventoryOwner
+        let canClaimEdits = personalOwner == nil && user != nil && (previousOwner == nil || previousOwner == user)
+        let unboundEdits = canClaimEdits ? sourceInventoryEdits : nil
         let forgot = changed ? forgetAccountValues() : false
         if let unboundEdits { sourceInventoryEdits = unboundEdits }
         if sourceInventoryOwner != user || user == nil { clearSourceInventoryRecord() }
         if user == nil { sourceInventoryEdits = nil }
         personalOwner = user
+        lastSourceInventoryOwner = user ?? previousOwner
         sourceInventoryOwner = user
         return forgot
     }

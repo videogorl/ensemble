@@ -76,7 +76,7 @@ integer `version` (currently 1) and an `accounts` array.
 All payload timestamps are Unix seconds, with fractional seconds allowed. `updatedAt` tracks
 the selected label for each account, server or library. `addedAt` records explicit Plex sign-in. Zero means the
 account was observed with no known sign-in time. A Plex name uses the Plex username, then
-the account title, then “Plex Account”. Email-like labels are skipped at every level. Server labels also exclude connection addresses. The neutral server and library labels are “Plex Server” and “Music Library”. Apple Music uses the
+the account title, then “Plex Account”. Email-like labels are skipped at every level. Server and library labels also exclude connection addresses. The neutral server and library labels are “Plex Server” and “Music Library”. Apple Music uses the
 account ID `device`, the name “Apple Music”, and an empty server list.
 
 - Account identity is `provider` plus `accountID`. Servers merge by ID within their account.
@@ -89,9 +89,11 @@ account ID `device`, the name “Apple Music”, and an empty server list.
   `afterRemoval` belong to the restored account. Older servers are discarded. A launch
   or refresh preserves `addedAt` and cannot restore a removed account. Absence, failed discovery, token expiry and local Apple Music disablement
   do not create tombstones.
+  A removal queued offline can supersede a sign-in from another device when it reconnects.
 - The inventory cache requires a matching persisted iCloud owner. Explicit edits wait locally
   for owner confirmation and for Sources to be enabled. Before the first owner is known,
   edits attach to the first confirmed owner. A switch clears the previous owner's edits.
+  After sign-out, edits wait for the last owner and are discarded if another owner signs in.
   An outgoing explicit edit is timestamped after the latest sign-in or removal this device
   knows, and restamped on a write conflict. Native Keychain publishes credential changes on
   local edits and resumes credential import or seeding when Sources is enabled. Inventory

@@ -404,7 +404,7 @@ public struct AddPlexAccountView: View {
                 .buttonStyle(EnsemblePrimaryActionButtonStyle())
                 #endif
                 .padding(.horizontal, EnsembleScaffold.AccountSetup.prominentHorizontalPadding)
-                .disabled(viewModel.selectedLibraryCompositeKeys.isEmpty)
+                .disabled(!viewModel.canConfirmLibraries)
             }
         }
     }

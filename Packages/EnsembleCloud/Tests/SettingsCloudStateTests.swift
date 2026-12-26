@@ -296,6 +296,24 @@ final class SettingsCloudStateTests: XCTestCase {
         XCTAssertNil(state.sourceInventoryToSend())
     }
 
+    func testSourceInventoryEditsAfterSignOutOnlyFollowLastOwner() throws {
+        var state = SettingsCloudState()
+        _ = state.adoptPersonalOwner("A")
+        _ = state.adoptPersonalOwner(nil)
+        state.queueSourceInventoryEdit(.init(provider: .plex, accountID: "plex", displayName: "Robin", addedAt: 1000))
+        let onDisk = try JSONEncoder().encode(state)
+
+        var returningOwner = try JSONDecoder().decode(SettingsCloudState.self, from: onDisk)
+        XCTAssertNil(returningOwner.sourceInventoryToSend())
+        _ = returningOwner.adoptPersonalOwner("A")
+        XCTAssertNotNil(returningOwner.sourceInventoryToSend())
+
+        var differentOwner = try JSONDecoder().decode(SettingsCloudState.self, from: onDisk)
+        _ = differentOwner.adoptPersonalOwner("B")
+        XCTAssertNil(differentOwner.sourceInventoryEdits)
+        XCTAssertNil(differentOwner.sourceInventoryToSend())
+    }
+
     func testLatePersonalResponseNeverRegressesAConfirmedEdit() throws {
         let name = SettingsCloudRecord.sharedPlaylistPersonalName
         func value(_ rating: Int, at date: Date) throws -> SettingsCloudValue {
