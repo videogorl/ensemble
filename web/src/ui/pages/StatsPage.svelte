@@ -4,7 +4,7 @@
   import ChevronRight from 'lucide-svelte/icons/chevron-right'
   import type { StatsKind, StatsPeriod, StatsRange } from '../../lib/contract'
   import { sourceAccount } from '../../lib/library/source'
-  import { statsRanges } from '../../lib/library/stats'
+  import { plexStatsWithCutoff, statsRanges } from '../../lib/library/stats'
   import Message from '../components/Message.svelte'
   import PageHeader from '../components/PageHeader.svelte'
   import Skeleton from '../components/Skeleton.svelte'
@@ -33,7 +33,7 @@
   let metric = $state<'time' | 'plays'>('time')
   const loadedSources = $derived(app.library.phase === 'ready' && app.library.progress === undefined)
   const liveRevision = $derived(app.library.historyRevision)
-  const scope = $derived(`${mode}|${mode === 'icloud' ? '' : keys}|${cloudReady}`)
+  const scope = $derived(`${mode}|${mode === 'icloud' ? '' : keys}|${cloudReady}|${app.cloud.scope ?? ''}`)
   const requestKey = $derived(`${scope}|${period.range}|${period.offset}|${liveRevision ?? 0}`)
   const stats = new Resource(async () => {
     const key = requestKey
@@ -41,8 +41,7 @@
     const selected = mode
     const requested = period
     if (selected === 'icloud') return { key, value: await app.services.cloud.listeningStats(requested) }
-    const cleared = cloudReady ? await app.services.cloud.listeningClearedAt() : undefined
-    const [value] = await app.services.library.plexStats([requested], selected || undefined, cleared)
+    const [value] = await plexStatsWithCutoff(app.services.cloud, app.services.library, [requested], selected || undefined)
     return { key, value }
   })
   const snapshot = $derived(stats.value?.key === requestKey ? stats.value?.value : undefined)

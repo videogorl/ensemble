@@ -425,6 +425,7 @@ export type AccentColor = 'purple' | 'blue' | 'pink' | 'red' | 'orange' | 'yello
 
 export interface CloudState {
   phase: 'unavailable' | 'signedOut' | 'opening' | 'signedIn' | 'paused'
+  scope?: string
   signInRequired: boolean
   knownPlexAccounts: PlexAccountRow[]
   accent: AccentColor

@@ -1,3 +1,4 @@
+import { PlexError, type PlexServer } from './plex'
 import { sourceServerKey } from './source'
 
 export interface ItemChange {
@@ -12,19 +13,41 @@ export interface Changes {
 }
 
 const pending = (): Changes => ({ sections: new Map(), playlists: new Set() })
+const hasChanges = ({ sections, playlists }: Changes) => sections.size > 0 || playlists.size > 0
 const kinds = { 8: 'artists', 9: 'albums', 10: 'tracks' } as const
+const maxFrameSize = 128_000
 const positiveID = (value: unknown) => (typeof value === 'string' || typeof value === 'number') && /^[1-9]\d*$/.test(String(value))
   ? String(value) : undefined
 
-export function collectChanges(data: unknown, changes: Changes, sections: ReadonlySet<string>) {
-  if (typeof data !== 'string' || data.length > 128_000) return false
+function markPlaylist(playlists: Set<string>, id: string) {
+  if (playlists.has('*')) return
+  playlists.add(id)
+  if (id === '*' || playlists.size > 64) {
+    playlists.clear()
+    playlists.add('*')
+  }
+}
+
+function markItem(sections: Changes['sections'], section: string, change: ItemChange) {
+  const items = sections.get(section)
+  if (items === null) return
+  const next = (items ?? new Map()).set(change.kind + ':' + change.id, change)
+  sections.set(section, next.size > 500 ? null : next)
+}
+
+export function collectChanges(data: string, changes: Changes, sections: ReadonlySet<string>, event?: string) {
+  if (data.length > maxFrameSize) return false
   let notification
-  try { notification = JSON.parse(data)?.NotificationContainer } catch { return false }
-  if (notification?.type === 'reachability') {
-    return Array.isArray(notification.ReachabilityNotification)
+  try {
+    const payload = JSON.parse(data)
+    notification = payload?.NotificationContainer ?? payload
+  } catch { return false }
+  const type = event || notification?.type
+  if (type === 'reachability') {
+    return Array.isArray(notification?.ReachabilityNotification)
       && notification.ReachabilityNotification.some((row: { reachability?: boolean } | null) => row?.reachability === false)
   }
-  if (notification?.type === 'activity' && Array.isArray(notification.ActivityNotification)) {
+  if (type === 'activity' && Array.isArray(notification?.ActivityNotification)) {
     for (const activity of notification.ActivityNotification) {
       const detail = activity?.Activity
       const section = positiveID(detail?.Context?.librarySectionID ?? detail?.librarySectionID)
@@ -32,120 +55,227 @@ export function collectChanges(data: unknown, changes: Changes, sections: Readon
         && section && sections.has(section)) changes.sections.set(section, null)
     }
   }
-  if (notification?.type !== 'timeline' || !Array.isArray(notification.TimelineEntry)) return false
+  if (type !== 'timeline' || !Array.isArray(notification?.TimelineEntry)) return false
   for (const entry of notification.TimelineEntry) {
     if (![0, 5, 9].includes(entry?.state)) continue
     const id = positiveID(entry.itemID)
     if (!id) continue
     if (entry.type === 15) {
-      if (changes.playlists.size < 64) changes.playlists.add(id)
-      else { changes.playlists.clear(); changes.playlists.add('*') }
+      markPlaylist(changes.playlists, id)
       continue
     }
     const section = positiveID(entry.sectionID)
     const kind = typeof entry.type === 'number' && Object.hasOwn(kinds, entry.type)
       ? kinds[entry.type as keyof typeof kinds] : undefined
     if (!section || !sections.has(section) || !kind) continue
-    const items = changes.sections.get(section)
-    if (items === null) continue
-    if (items && items.size >= 40) changes.sections.set(section, null)
-    else {
-      const change = { id, kind, deleted: entry.state === 9 }
-      changes.sections.set(section, (items ?? new Map()).set(kind + ':' + id, change))
-    }
+    markItem(changes.sections, section, { id, kind, deleted: entry.state === 9 })
   }
   return false
+}
+
+async function readEvents(body: ReadableStream<Uint8Array>, visit: (event: string, data: string) => void) {
+  const reader = body.getReader()
+  const decoder = new TextDecoder()
+  let line = ''
+  let afterCR = false
+  let size = 0
+  let event = ''
+  let data: string[] = []
+  const append = (part: string) => {
+    size += part.length
+    if (size > maxFrameSize) throw new Error('Plex sent an oversized notification.')
+    line += part
+  }
+  try {
+    for (;;) {
+      const { value: bytes, done } = await reader.read()
+      if (done) break
+      const value = decoder.decode(bytes, { stream: true })
+      let start = 0
+      for (const end of value.matchAll(/[\r\n]/g)) {
+        const at = end.index
+        const skip = afterCR && at === start && end[0] === '\n'
+        afterCR = end[0] === '\r'
+        if (!skip) {
+          append(value.slice(start, at))
+          if (!line) {
+            if (data.length) visit(event, data.join('\n'))
+            event = ''
+            data = []
+            size = 0
+          } else {
+            if (++size > maxFrameSize) throw new Error('Plex sent an oversized notification.')
+            const colon = line.indexOf(':')
+            const field = colon < 0 ? line : line.slice(0, colon)
+            const rest = colon < 0 ? '' : line.slice(colon + 1).replace(/^ /, '')
+            if (field === 'event') event = rest
+            else if (field === 'data') data.push(rest)
+          }
+          line = ''
+        }
+        start = at + 1
+      }
+      if (start < value.length) {
+        afterCR = false
+        append(value.slice(start))
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {})
+  }
 }
 
 export function retryDelay(failures: number) {
   return Math.min(60_000, 1000 * 2 ** Math.min(failures, 6))
 }
 
+type Server = Pick<PlexServer, 'origin' | 'notifications'>
 interface Target {
-  url: string
+  server: Server
+  origin?: string
   sections: ReadonlySet<string>
 }
 
-interface Socket {
+interface Subscription {
   target: Target
-  controller: AbortController
-  failures: number
-  changes: Changes
-  ws?: WebSocket
+  dirty: Changes
+  controller?: AbortController
   reconnect?: ReturnType<typeof setTimeout>
-  debounce?: ReturnType<typeof setTimeout>
+  drain?: ReturnType<typeof setTimeout>
   working?: boolean
+  opened?: boolean
+  missed?: boolean
+  denied?: boolean
+  failures: number
+  refreshFailures: number
 }
 
 export class LiveUpdates {
-  private readonly sockets = new Map<string, Socket>()
+  private readonly subscriptions = new Map<string, Subscription>()
   private readonly apply: (key: string, changes: Changes, signal: AbortSignal) => Promise<void>
 
   constructor(apply: (key: string, changes: Changes, signal: AbortSignal) => Promise<void>) {
     this.apply = apply
   }
 
-  follow(targets: ReadonlyMap<string, Target>) {
-    for (const [key, socket] of this.sockets) {
-      if (targets.get(key)?.url === socket.target.url) continue
-      this.sockets.delete(key)
-      socket.controller.abort()
-      clearTimeout(socket.reconnect)
-      clearTimeout(socket.debounce)
-      socket.ws?.close()
+  follow(targets: ReadonlyMap<string, Target>, visible = true) {
+    for (const [key, watch] of this.subscriptions) {
+      const target = targets.get(key)
+      if (target) continue
+      this.stop(watch)
+      this.subscriptions.delete(key)
     }
     for (const [key, target] of targets) {
-      const current = this.sockets.get(key)
-      if (current) { current.target = target; continue }
-      const socket: Socket = { target, controller: new AbortController(), failures: 0, changes: pending() }
-      this.sockets.set(key, socket)
-      this.connect(key, socket)
+      let watch = this.subscriptions.get(key)
+      if (!watch) {
+        watch = { target, dirty: pending(), failures: 0, refreshFailures: 0 }
+        this.subscriptions.set(key, watch)
+      } else {
+        if (target.server !== watch.target.server || target.origin !== watch.target.origin) {
+          this.stop(watch)
+          watch.denied = false
+          watch.failures = 0
+        }
+        watch.target = target
+        for (const section of watch.dirty.sections.keys()) {
+          if (!target.sections.has(section)) watch.dirty.sections.delete(section)
+        }
+      }
+      if (!visible || !target.origin) this.stop(watch)
+      else if (!watch.controller) {
+        watch.controller = new AbortController()
+        this.catchUp(watch)
+        this.schedule(key, watch)
+        if (!watch.denied) void this.connect(key, watch, watch.controller.signal)
+      }
     }
   }
 
-  private connect(key: string, socket: Socket) {
-    const { signal } = socket.controller
+  private stop(watch: Subscription) {
+    if (!watch.controller) return
+    watch.missed ||= watch.opened
+    watch.controller.abort()
+    watch.controller = undefined
+    clearTimeout(watch.reconnect)
+    clearTimeout(watch.drain)
+    watch.drain = undefined
+  }
+
+  private catchUp(watch: Subscription) {
+    if (!watch.missed) return
+    watch.missed = false
+    watch.refreshFailures = 0
+    for (const section of watch.target.sections) watch.dirty.sections.set(section, null)
+    markPlaylist(watch.dirty.playlists, '*')
+  }
+
+  private async connect(key: string, watch: Subscription, signal: AbortSignal) {
     if (signal.aborted) return
-    let ws: WebSocket
-    let openedAt = Infinity
-    const retry = () => {
-      if (signal.aborted) return
-      if (Date.now() - openedAt >= 30_000) socket.failures = 0
-      socket.reconnect = setTimeout(() => this.connect(key, socket), retryDelay(socket.failures++))
-    }
-    try { ws = new WebSocket(socket.target.url) } catch { retry(); return }
-    socket.ws = ws
-    ws.onopen = () => { openedAt = Date.now() }
-    ws.onclose = retry
-    ws.onerror = () => ws.close()
-    ws.onmessage = event => {
-      if (signal.aborted || socket.ws !== ws) return
-      if (collectChanges(event.data, socket.changes, socket.target.sections)) ws.close()
-      this.schedule(key, socket)
+    const attempt = new AbortController()
+    const opening = setTimeout(() => attempt.abort(), 15_000)
+    const linked = AbortSignal.any([signal, attempt.signal])
+    let openedAt: number | undefined
+    try {
+      const response = await watch.target.server.notifications(linked)
+      clearTimeout(opening)
+      if (!response.body || !/^text\/event-stream(?:\s*;|$)/i.test(response.headers.get('Content-Type') ?? '')) {
+        throw new Error('Plex didn’t return a notification stream.')
+      }
+      linked.throwIfAborted()
+      openedAt = Date.now()
+      watch.opened = true
+      this.catchUp(watch)
+      this.schedule(key, watch)
+      await readEvents(response.body, (event, data) => {
+        if (linked.aborted) return
+        if (collectChanges(data, watch.dirty, watch.target.sections, event)) attempt.abort()
+        this.schedule(key, watch)
+      })
+    } catch (error) {
+      if (!signal.aborted && error instanceof PlexError && [401, 403].includes(error.status)) watch.denied = true
+    } finally {
+      clearTimeout(opening)
+      attempt.abort()
+      if (!signal.aborted && !watch.denied) {
+        watch.missed ||= openedAt !== undefined
+        if (openedAt !== undefined && Date.now() - openedAt >= 30_000) watch.failures = 0
+        watch.reconnect = setTimeout(() => { void this.connect(key, watch, signal) }, retryDelay(watch.failures++))
+      }
     }
   }
 
-  private schedule(key: string, socket: Socket) {
-    const { signal } = socket.controller
-    if (signal.aborted || socket.working || socket.debounce || (!socket.changes.sections.size && !socket.changes.playlists.size)) return
-    socket.debounce = setTimeout(() => {
-      socket.debounce = undefined
-      const changes = socket.changes
-      socket.changes = pending()
-      socket.working = true
+  private schedule(key: string, watch: Subscription) {
+    const signal = watch.controller?.signal
+    if (!signal || watch.working || watch.drain || !hasChanges(watch.dirty)) return
+    watch.drain = setTimeout(() => {
+      watch.drain = undefined
+      const changes = watch.dirty
+      watch.dirty = pending()
+      watch.working = true
       void this.apply(key, changes, signal).catch(() => {}).finally(() => {
-        socket.working = false
-        this.schedule(key, socket)
+        watch.working = false
+        if (this.subscriptions.get(key) !== watch) return
+        watch.refreshFailures = hasChanges(changes) ? watch.refreshFailures + 1 : 0
+        for (const [section, items] of watch.dirty.sections) {
+          if (!items) changes.sections.set(section, null)
+          else for (const item of items.values()) markItem(changes.sections, section, item)
+        }
+        for (const section of changes.sections.keys()) {
+          if (!watch.target.sections.has(section)) changes.sections.delete(section)
+        }
+        for (const id of watch.dirty.playlists) markPlaylist(changes.playlists, id)
+        watch.dirty = changes
+        this.schedule(key, watch)
       })
-    }, 750)
+    }, watch.refreshFailures ? retryDelay(watch.refreshFailures - 1) : 750)
   }
 }
 
 export function liveTargets(
   sources: Iterable<{ key: string; enabled: boolean }>,
-  url: (key: string) => string | undefined,
+  serverFor: (key: string) => Server | undefined,
 ) {
-  const targets = new Map<string, { url: string; sections: Set<string> }>()
+  const targets = new Map<string, { server: Server; origin?: string; sections: Set<string> }>()
   for (const source of sources) {
     const key = sourceServerKey(source.key)
     const section = source.key.split(':')[3]
@@ -153,8 +283,8 @@ export function liveTargets(
     const target = targets.get(key)
     if (target) target.sections.add(section)
     else {
-      const address = url(key)
-      if (address) targets.set(key, { url: address, sections: new Set([section]) })
+      const server = serverFor(key)
+      if (server) targets.set(key, { server, origin: server.origin, sections: new Set([section]) })
     }
   }
   return targets

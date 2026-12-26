@@ -31,7 +31,7 @@ test('a truncated track page leaves the entire previous section in the cache', a
   const source = { key: 'plex:account:server:1', serverID: 'server', server: 'Music', library: 'Library' }
   const old = { ...source, artists: [], albums: [], tracks: [{ key: '/library/metadata/3', ratingKey: '3' }], genres: [] }
   const cache = new Map([[source.key, old]])
-  let incomplete = true
+  let problem = 'truncated'
   const server = {
     async container(path, query) {
       if (query.type !== '10') return { offset: 0, size: 0, totalSize: 0 }
@@ -39,15 +39,19 @@ test('a truncated track page leaves the entire previous section in the cache', a
       if (offset === 0) return {
         offset, size: 1, totalSize: 2, Metadata: [{ key: '/library/metadata/4', ratingKey: '4' }],
       }
-      return incomplete ? { offset, size: 0, totalSize: 2 } : {
-        offset, size: 1, totalSize: 2, Metadata: [{ key: '/library/metadata/5', ratingKey: '5' }],
+      return problem === 'truncated' ? { offset, size: 0, totalSize: 2 } : {
+        offset, size: 1, totalSize: 2, Metadata: [{ key: '/library/metadata/5', ratingKey: '5',
+          librarySectionID: problem === 'wrong section' ? 2 : 1 }],
       }
     },
   }
   const commit = async section => { cache.set(section.key, section) }
   await assert.rejects(replaceSection(server, source, '1', commit), /incomplete/)
   assert.equal(cache.get(source.key), old)
-  incomplete = false
+  problem = 'wrong section'
+  await assert.rejects(replaceSection(server, source, '1', commit), /inconsistent/)
+  assert.equal(cache.get(source.key), old)
+  problem = ''
   await replaceSection(server, source, '1', commit)
   assert.deepEqual(cache.get(source.key).tracks.map(track => track.ratingKey), ['4', '5'])
 })
@@ -103,8 +107,9 @@ test('only a complete section listing can prove that a music library was removed
   const music = { key: '1', type: 'artist', title: 'Music' }
   const movies = { key: '2', type: 'movie', title: 'Movies' }
   const list = reply => completeMusicSections({ container: async () => reply })
-  assert.deepEqual(await list({ size: 2, Directory: [music, movies] }), [music])
-  assert.deepEqual(await list({ size: 0 }), [])
+  assert.deepEqual(await list({ size: 2, Directory: [music, movies] }), { sections: [music], complete: true })
+  assert.deepEqual(await list({ size: 0 }), { sections: [], complete: false })
+  assert.deepEqual(await list({ size: 0, totalSize: 0 }), { sections: [], complete: true })
   for (const reply of [
     { size: 1, Metadata: [movies] },
     { size: 2, Directory: [movies] },
@@ -354,6 +359,35 @@ test('unchanged refreshes reuse the catalog, and changed sections and playlists 
   assert.equal((await library.listPlaylists())[0].title, 'Updated Playlist')
 })
 
+test('Plex history deduplicates sections within an account and omits unbound shared history', async t => {
+  const { worker } = await workerFixture(t)
+  const library = worker()
+  await library.followSessions(1, [accountSession('alice'), accountSession('bob')], [])
+  await library.refresh()
+  const alice = library.servers.get('plex:alice:server')
+  const bob = library.servers.get('plex:bob:server')
+  const history = {
+    size: 1, totalSize: 1, Metadata: [{
+      type: 'track', historyKey: '/history/1', viewedAt: Math.floor(Date.now() / 1000), accountID: 1,
+    }],
+  }
+  alice.resource = { owned: true }
+  bob.resource = { owned: true }
+  alice.container = bob.container = async () => history
+  const first = library.sources.get('plex:alice:server:1')
+  const key = 'plex:alice:server:2'
+  library.sources.set(key, { ...first, key })
+  const load = async () => (await library.plexStats([{ range: 'allTime', offset: 0 }]))[0]
+  assert.equal((await load()).plays, 2)
+  bob.resource.owned = false
+  bob.container = () => assert.fail('Unbound shared history should not be requested')
+  const result = await load()
+  assert.equal(result.plays, 1)
+  assert.equal(result.incomplete, true)
+  const [shared] = await library.plexStats([{ range: 'allTime', offset: 0 }], 'plex:bob:server:1')
+  assert.equal(shared.available, false)
+})
+
 test('the following tab clears a removed account after its in-flight cache write finishes', async t => {
   const writing = Promise.withResolvers()
   const release = Promise.withResolvers()
@@ -559,6 +593,54 @@ test('a rating waits for a playlist edit on the same server', async t => {
   editing.resolve()
   await Promise.all([edit, rating])
   assert.equal(rateCalls.length, 1)
+})
+
+test('playlist and rating writes leave invalidated live reads queued', async t => {
+  const { worker } = await workerFixture(t, { playlistTitle: () => 'Old playlist' })
+  const library = worker()
+  await library.followSessions(1, [accountSession('alice')], [])
+  await library.refresh()
+  const key = 'plex:alice:server'
+  const server = library.servers.get(key)
+  const signal = new AbortController().signal
+  const changes = {
+    sections: new Map([['1', new Map([['tracks:1', { id: '1', kind: 'tracks', deleted: false }]])]]),
+    playlists: new Set(['playlist']),
+  }
+  const started = Promise.withResolvers()
+  const finish = Promise.withResolvers()
+  const playlistStarted = Promise.withResolvers()
+  const playlistFinish = Promise.withResolvers()
+  const container = server.container.bind(server)
+  let trackReads = 0
+  let headerReads = 0
+  server.container = async (path, query) => {
+    if (path === '/library/metadata/1') {
+      if (++trackReads === 1) { started.resolve(); await finish.promise }
+      return { size: 1, Metadata: [{ key: path, ratingKey: '1', title: 'Updated track', type: 'track', userRating: 10 }] }
+    }
+    if (path === '/playlists') {
+      if (++headerReads === 1) { playlistStarted.resolve(); await playlistFinish.promise }
+      return { size: 1, totalSize: 1, Metadata: [{ key: '/playlists/playlist', ratingKey: 'playlist', title: 'Updated playlist' }] }
+    }
+    return container(path, query)
+  }
+  const reading = library.applyLive(key, changes, signal)
+  await started.promise
+  const [track] = await library.tracks({ sort: 'title' })
+  await library.setFavorite(track.id, true)
+  finish.resolve()
+  await playlistStarted.promise
+  await library.playlistTasks.run(key, async () => {})
+  playlistFinish.resolve()
+  await reading
+  assert.equal(changes.sections.size, 1)
+  assert.equal(changes.playlists.size, 1)
+  await library.applyLive(key, changes, signal)
+  assert.equal(changes.sections.size, 0)
+  assert.equal(changes.playlists.size, 0)
+  assert.equal((await library.tracks({ sort: 'title' }))[0].title, 'Updated track')
+  assert.equal((await library.listPlaylists())[0].title, 'Updated playlist')
 })
 
 test('Home publishes available shelves and retains only the failed account’s last good contribution', async t => {

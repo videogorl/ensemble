@@ -8,7 +8,7 @@ registerHooks({
   },
 })
 
-const { StatsTotals, statsInterval } = await import('./stats.ts')
+const { StatsTotals, plexStatsWithCutoff, statsInterval } = await import('./stats.ts')
 const { readPlexHistory } = await import('./plexHistory.ts')
 
 test('period totals keep Plex plays separate from measured time and retain partial listens', () => {
@@ -49,8 +49,31 @@ test('Plex history validates paging and keeps the owner and shared account histo
   assert.equal(await readPlexHistory(server, 'plex:owner:host:1', '1', 100, 200, row => taken.push(row)), 1)
   assert.deepEqual(taken.map(row => row.source), ['plex:owner:host:1'])
   server.resource.owned = false
+  server.container = () => assert.fail('Unbound shared history should not be requested')
+  await assert.rejects(readPlexHistory(server, 'plex:shared:host:1', '1', 100, 200, () => {}), /identify/)
   server.container = async () => page([item(5, 'a'), item(7, 'b')])
-  await assert.rejects(readPlexHistory(server, 'plex:shared:host:1', '1', 100, 200, () => {}), /another account/)
+  await assert.rejects(readPlexHistory(server, 'plex:shared:host:1', '1', 100, 200, () => {}, 5), /another account/)
   server.container = async () => page([item(7, 'a'), item(7, 'a')])
-  await assert.rejects(readPlexHistory(server, 'plex:shared:host:1', '1', 100, 200, () => {}), /inconsistent/)
+  await assert.rejects(readPlexHistory(server, 'plex:shared:host:1', '1', 100, 200, () => {}, 7), /inconsistent/)
+})
+
+test('a clear marker that advances during a Plex stats read invalidates the result', async () => {
+  let cutoff = 100
+  const cloud = { state: { phase: 'signedIn', scope: 'current' }, listeningClearedAt: async () => cutoff }
+  const library = {
+    async plexStats(_periods, _source, clearedAt) {
+      assert.equal(clearedAt, 100)
+      cutoff = 150
+      return [{ plays: 1 }]
+    },
+  }
+  await assert.rejects(plexStatsWithCutoff(cloud, library, [{ range: 'allTime', offset: 0 }]), /history changed/)
+})
+
+test('All Time includes empty years between the first play and the five-year minimum', () => {
+  const totals = new StatsTotals({ range: 'allTime', offset: 0 }, false, 'en', new Date(2026, 11, 25, 12))
+  assert.equal(totals.snapshot(true).buckets.length, 5)
+  totals.add({ at: new Date(2017, 0, 2).getTime() / 1000, source: 'plex:owner:host:1', plays: 1 })
+  assert.deepEqual(totals.snapshot(true).buckets.map(({ at, value }) => [new Date(at * 1000).getFullYear(), value]),
+    [[2017, 1], ...Array.from({ length: 9 }, (_, index) => [2018 + index, 0])])
 })
