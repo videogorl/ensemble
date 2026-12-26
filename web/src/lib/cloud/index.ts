@@ -1,6 +1,6 @@
 import type { AccentColor, Cloud, CloudState } from '../contract'
 import type { BrowserLibrary, LibraryPreferences } from '../library/preferences'
-import { authControls, configuration, loadCloudKit } from './auth'
+import { authControls, cloudOwnerStorageKey, configuration, loadCloudKit } from './auth'
 import { accountCache, readLocal, saveLocal } from './cache'
 import { PlaylistSync, personalKey } from './playlists'
 import { SettingsSync, accentColor, names } from './settings'
@@ -29,7 +29,7 @@ interface Account {
 export function createCloud(library: BrowserLibrary): Cloud {
   const config = configuration(import.meta.env)
   const restoreKey = config && `ensemble.icloud.restore.${config.containerIdentifier}.${config.environment}`
-  const ownerKey = config && `ensemble.icloud.owner.${config.containerIdentifier}.${config.environment}`
+  const ownerKey = config && cloudOwnerStorageKey(config)
   let browserOwner = ownerKey && readLocal(ownerKey)
   const restoring = canRestore()
   let browserAccent = accentColor(readLocal(browserAccentKey)) ?? 'blue'
@@ -350,8 +350,7 @@ export function createCloud(library: BrowserLibrary): Cloud {
     window.addEventListener('online', resume)
     window.addEventListener('storage', event => { if (event.key === ownerKey || event.key === null) followStoredOwner() })
     document.addEventListener('visibilitychange', () => { if (!document.hidden) resume() })
-    const restorePlex = browserOwner ? Promise.resolve() : library.cloud.activate(undefined, null, ownerKey).catch(() => {})
-    void restorePlex.then(initialize)
+    void initialize()
   }
 
   return {

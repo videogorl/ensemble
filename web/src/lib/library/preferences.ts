@@ -47,7 +47,7 @@ export interface BrowserLibrary extends Library {
   plexSession: PlexSessionScope
   playable(trackID: string): Promise<PlexPlayable>
   readonly cloud: {
-    activate(scope?: string, owner?: string | null, missingOwnerKey?: string): Promise<void>
+    activate(scope?: string, owner?: string | null): Promise<void>
     apply(scope: string, preferences: CloudPreferences, playlists: SharedPlaylist[], editedThrough: number): Promise<void>
     settings<T>(scope: string, changes: object[]): Promise<T>
     songs(ids: string[]): Promise<SharedSong[]>

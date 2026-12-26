@@ -12,7 +12,7 @@ registerHooks({
 })
 
 const { CatalogCache, completeMusicSections, replaceSection } = await import('./cache.ts')
-const { PlexAccount, selectAddress } = await import('./plex.ts')
+const { PlexAccount, PlexError, selectAddress } = await import('./plex.ts')
 const { PreferenceProjection } = await import('./preferences.ts')
 const { Catalog, serverUnreachable } = await import('./catalog.ts')
 const { bindCloudOwner, legacySessionKey, readSessions, removeSession, restoreCloudOwner, sessionsKey, setSession, writeSessions } =
@@ -204,19 +204,50 @@ test('rollback sign-out drops all Plex sessions after a recorded iCloud owner di
   assert.equal(restored.epoch, 1)
 })
 
+test('rollback to a different iCloud owner preserves only their legacy Plex account', () => {
+  const ownerKey = 'owner'
+  const alice = accountSession('alice')
+  const bob = accountSession('bob')
+  const chris = accountSession('chris')
+  const previous = { accounts: [alice, bob], legacyID: 'alice', epoch: 1, cloudOwner: 'first' }
+  const values = new Map([[ownerKey, 'second'], [legacySessionKey, JSON.stringify(chris)]])
+  const storage = { getItem: key => values.get(key) ?? null }
+  const current = readSessions(storage, previous)
+  assert.deepEqual(current.accounts, [bob, chris])
+  assert.deepEqual(restoreCloudOwner(current, storage, ownerKey), {
+    accounts: [chris], legacyID: 'chris', epoch: 2, cloudOwner: 'second',
+  })
+})
+
 function accountSession(id) {
   return { account: { id, name: id }, token: id, clientID: id + '-client' }
 }
 
 function workerRules({ names, project, settings }) {
   if (names) return names.titles.map(({ title }) => title ?? 'Unknown')
-  if (settings) return { ...settings.local, ...settings.remote }
+  const key = ({ kind, sourceCompositeKey, itemID }) => kind + '||' + sourceCompositeKey + '||' + itemID
+  if (settings) {
+    const stored = [...settings.local.hiddenMutations, ...(settings.remote?.hiddenMutations ?? [])]
+    const modifiedAt = Math.max(0, ...stored.map(mutation => mutation.modifiedAt)) + 1
+    const edits = (settings.identities ?? []).map(identity => ({ identity, isHidden: settings.isHidden, modifiedAt }))
+    const hiddenMutations = [...new Map([...stored, ...edits].map(mutation => [key(mutation.identity), mutation])).values()]
+    return { ...settings.local, ...settings.remote, hiddenMutations }
+  }
   const copyID = ({ sourceCompositeKey, id }) => sourceCompositeKey + '||' + id
-  const copies = project.tracks.map(copyID).sort()
+  const partition = (items, kind) => {
+    const hidden = new Set(project.settings.hiddenMutations.filter(mutation => mutation.isHidden).map(mutation => key(mutation.identity)))
+    const ids = items.map(copyID).sort()
+    return [ids.filter(id => !hidden.has(kind + '||' + id)), ids.filter(id => hidden.has(kind + '||' + id))]
+  }
+  const [tracks, hiddenTracks] = partition(project.tracks, 'track')
+  const [albums, hiddenAlbums] = partition(project.albums, 'album')
+  const [artists, hiddenArtists] = partition(project.artists, 'artist')
   return {
-    tracks: copies.length ? [copies] : [], favorites: project.tracks.filter(track => track.rating >= 8).map(copyID),
-    playlists: [], playlistTracks: [], albums: [], artists: [], genres: [], trackRating: 10, noRating: -1,
-    hiddenArtists: [], hiddenAlbums: [], hiddenTracks: [], folded: {},
+    tracks: tracks.length ? [tracks] : [], favorites: project.tracks.filter(track => track.rating >= 8).map(copyID),
+    albums: albums.length ? [{ id: 'merged:album', copies: albums, art: albums[0], genres: [], tracks: [] }] : [],
+    artists: artists.length ? [{ id: 'merged:artist', name: 'Artist', copies: artists, art: artists[0] }] : [],
+    playlists: [], playlistTracks: [], genres: [], trackRating: 10, noRating: -1,
+    hiddenArtists, hiddenAlbums, hiddenTracks, folded: {},
   }
 }
 
@@ -237,11 +268,15 @@ async function workerFixture(t, { write, discover } = {}) {
   })
   t.mock.method(CatalogCache.prototype, 'clear', async id => { cache.delete(id) })
   t.mock.method(PlexAccount.prototype, 'servers', async id => {
-    await discover?.(id)
+    if (await discover?.(id) === false) return []
     return [{
       id: 'server', name: 'Shared Plex', origin: 'https://example.invalid',
       async container(path, query) {
         if (path === '/library/sections') return { size: 1, Directory: [{ key: '1', title: 'Music', type: 'artist' }] }
+        if (query?.type === '8' || query?.type === '9') {
+          const item = { ratingKey: query.type, key: '/library/metadata/' + query.type, title: query.type === '8' ? 'Artist' : 'Album' }
+          return { size: 1, totalSize: 1, offset: 0, Metadata: [item] }
+        }
         if (query?.type === '10') {
           const track = { ratingKey: '1', key: '/library/metadata/1', title: 'Same Song', userRating: id === 'bob' ? 10 : -1 }
           return { size: 1, totalSize: 1, offset: 0, Metadata: [track] }
@@ -315,6 +350,7 @@ test('merged favorites rate the exact copy and stay pending through unrelated ac
   const refreshing = library.refresh()
   await discovering.promise
   const favoriting = library.setFavorite(alice, true)
+  await Promise.resolve()
   await library.followSessions(2, [a, b, c], [])
   assert.deepEqual(rateCalls, [])
   release.resolve()
@@ -326,9 +362,57 @@ test('merged favorites rate the exact copy and stay pending through unrelated ac
   const refreshingAgain = library.refresh()
   await discovering.promise
   const disconnectedRating = library.setFavorite(alice, false)
+  await Promise.resolve()
   await library.followSessions(3, [b, c], [])
   release.resolve()
   await assert.rejects(disconnectedRating, /Plex account changed/)
   await refreshingAgain
   assert.deepEqual(rateCalls, [['alice', '/:/rate', '10']])
+})
+
+
+test('disconnecting the last source with music leaves settled empty and denied accounts ready', async t => {
+  const { worker } = await workerFixture(t, {
+    discover: id => {
+      if (id === 'denied') throw new PlexError(401)
+      if (id === 'empty') return false
+    },
+  })
+  const library = worker()
+  const alice = accountSession('alice')
+  const empty = accountSession('empty')
+  const denied = accountSession('denied')
+  await library.followSessions(1, [alice, empty, denied], [])
+  await library.refresh()
+  assert.equal((await library.tracks({ sort: 'title' })).length, 1)
+  await library.followSessions(2, [empty, denied], [])
+  assert.equal(library.state.phase, 'ready')
+  assert.deepEqual(await library.tracks({ sort: 'title' }), [])
+})
+
+test('Undo and the Hidden page restore all copies of songs, albums and artists in the hide batch', async t => {
+  const { worker } = await workerFixture(t)
+  const accounts = ['alice', 'bob'].map(accountSession)
+  const library = worker()
+  await library.followSessions(1, accounts, [])
+  await library.refresh()
+  const ids = { track: 'plex:alice:server:1||1', album: 'merged:album', artist: 'merged:artist' }
+  for (const [kind, id] of Object.entries(ids)) {
+    const hiddenRows = async instance => (await instance.hidden())[kind === 'track' ? 'tracks' : kind + 's']
+    await library.setHidden(kind, id, true)
+    assert.equal((await hiddenRows(library)).length, 2)
+    await library.setHidden(kind, id, false)
+    assert.equal((await hiddenRows(library)).length, 0)
+
+    await library.setHidden(kind, id, true)
+    const restored = worker()
+    restored.preferenceProjection = new PreferenceProjection(workerRules, library.preferenceProjection.value)
+    await restored.followSessions(1, accounts, [])
+    await restored.refresh()
+    const rows = await hiddenRows(restored)
+    assert.equal(rows.length, 2)
+    await restored.setHidden(kind, rows[1].id, false)
+    assert.equal((await hiddenRows(restored)).length, 0)
+    await library.setHidden(kind, id, false)
+  }
 })

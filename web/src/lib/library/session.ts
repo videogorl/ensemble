@@ -48,7 +48,16 @@ export function readStoredSessions(storage: Pick<Storage, 'getItem'>): Sessions 
 }
 
 export function restoreCloudOwner(sessions: Sessions, storage: Pick<Storage, 'getItem'>, ownerKey: string) {
-  return sessions.cloudOwner && storage.getItem(ownerKey) === null ? bindCloudOwner(sessions, null) : sessions
+  if (!sessions.cloudOwner) return sessions
+  const owner = storage.getItem(ownerKey)
+  if (owner === sessions.cloudOwner) return sessions
+  const legacy = owner && parse<Partial<Session>>(storage.getItem(legacySessionKey))
+  const retained = legacy ? sessions.accounts.find(session =>
+    session.account.id === legacy.account?.id && session.token === legacy.token) : undefined
+  return {
+    ...removeSession(sessions), cloudOwner: owner,
+    accounts: retained ? [retained] : [], legacyID: retained?.account.id,
+  }
 }
 
 export function readSessions(storage: Pick<Storage, 'getItem'>, sessions = readStoredSessions(storage)): Sessions {

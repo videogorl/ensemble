@@ -34,7 +34,11 @@ function canLoad(origin: string) {
   })
 }
 
-export function createLibrary(): BrowserLibrary {
+export function createLibrary(ownerKey?: string): BrowserLibrary {
+  let sessions = readSessions({ getItem: stored })
+  if (ownerKey) {
+    try { sessions = restoreCloudOwner(sessions, localStorage, ownerKey) } catch {}
+  }
   const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name: 'ensemble-library' })
   const subscribers = new Set<(state: LibraryState) => void>()
   const cloudEdits = new Set<(scope: string, delta: LibraryPreferences, version: number) => void>()
@@ -42,7 +46,6 @@ export function createLibrary(): BrowserLibrary {
   const art = new Map<string, string>()
   const sessionSubscribers = new Set<() => void>()
   const ids = (value: ReturnType<typeof readSessions>) => new Set(value.accounts.map(session => session.account.id))
-  let sessions = readSessions({ getItem: stored })
   let accountIDs = ids(sessions)
   let sessionVersion = 0
   let state: LibraryState = { phase: 'opening', accounts: [], sources: [], revision: 0 }
@@ -130,7 +133,7 @@ export function createLibrary(): BrowserLibrary {
     preferences: parse<LibraryPreferences>(stored(preferencesKey)),
   }
   void request('initialize', input).catch(() => {})
-  void mutateSessions().catch(() => {})
+  void mutateSessions(current => ownerKey ? restoreCloudOwner(current, localStorage, ownerKey) : current).catch(() => {})
   const networkChanged = () => { void request('networkChanged').catch(() => {}) }
   window.addEventListener('online', networkChanged)
   window.addEventListener('storage', event => {
@@ -161,9 +164,8 @@ export function createLibrary(): BrowserLibrary {
       return () => { subscribers.delete(listener) }
     },
     cloud: {
-      async activate(scope, owner, missingOwnerKey) {
-        if (missingOwnerKey) await mutateSessions(current => restoreCloudOwner(current, localStorage, missingOwnerKey))
-        else if (owner !== undefined) await mutateSessions(current => bindCloudOwner(current, owner))
+      async activate(scope, owner) {
+        if (owner !== undefined) await mutateSessions(current => bindCloudOwner(current, owner))
         await request('activateCloud', scope)
       },
       apply: (scope, settings, playlists, editedThrough) => request('applyCloud', scope, settings, playlists, editedThrough),

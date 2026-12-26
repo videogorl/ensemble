@@ -57,6 +57,7 @@ export class LibraryWorker {
   private rules?: Rules
   private preferenceProjection!: PreferenceProjection
   private sharedPlaylists: SharedPlaylist[] = []
+  private lastHide?: { kind: HideableKind; id: string; identities: HiddenMediaMutation['identity'][] }
   private catalog?: Catalog
   private sections = new Map<string, Section>()
   private playlists = new Map<string, PlaylistData>()
@@ -89,7 +90,7 @@ export class LibraryWorker {
 
   private async openSaved(session: Session) {
     const lists = await cache.readLists(session.account.id)
-    if (!lists?.tracks.length || this.catalog) return
+    if (!lists?.tracks.length || this.catalog || !this.connections.has(session.account.id)) return
     this.publish({ phase: 'ready' })
     return lists
   }
@@ -242,7 +243,6 @@ export class LibraryWorker {
   }
 
   async followSessions(version: number, sessions: Session[], forgotten: string[]) {
-    await this.ready.catch(() => {})
     if (version <= this.sessionVersion) return
     this.sessionVersion = version
     const next = new Map(sessions.map(session => [session.account.id, session]))
@@ -285,12 +285,16 @@ export class LibraryWorker {
       if (!this.connections.has(id)) await cache.clear(id)
     }))
     if (!this.rules) {
-      this.publish({ phase: this.connections.size ? 'ready' : 'signedOut' })
+      this.publish({ phase: this.connections.size ? 'opening' : 'signedOut' })
       await clearing
       return
     }
     this.rebuild()
-    this.publish({ phase: this.connections.size ? (this.sections.size || this.playlists.size ? 'ready' : 'opening') : 'signedOut' })
+    const working = changed.length > 0 || [...this.connections.values()].some(connection => connection.refresh)
+    this.publish({
+      phase: !this.connections.size ? 'signedOut'
+        : working && !this.sections.size && !this.playlists.size ? 'opening' : 'ready',
+    })
     for (const connection of changed) {
       connection.cached = this.openCache(connection)
       void this.refreshAccount(connection).catch(() => {})
@@ -475,6 +479,7 @@ export class LibraryWorker {
     const hadSharedPlaylists = this.sharedPlaylists.length > 0
     this.preferenceProjection.activate(scope)
     this.sharedPlaylists = []
+    this.lastHide = undefined
     if (hadSharedPlaylists || this.preferences !== previous) this.preferencesChanged()
   }
 
@@ -516,11 +521,24 @@ export class LibraryWorker {
 
   async setHidden(kind: HideableKind, id: string, isHidden: boolean) {
     await this.ready
+    if (!isHidden) {
+      const undo = this.lastHide?.kind === kind && this.lastHide.id === id ? this.lastHide : undefined
+      const hidden = this.preferences.hiddenMutations.filter(mutation => mutation.isHidden && mutation.identity.kind === kind)
+      const selected = hidden.find(({ identity }) => id === identity.sourceCompositeKey + '||' + identity.itemID)
+      const identities = undo?.identities ?? (selected ? hidden.filter(mutation => mutation.modifiedAt === selected.modifiedAt)
+        .map(mutation => mutation.identity) : [])
+      if (identities.length) this.editPreferences({ identities, isHidden })
+      this.lastHide = undefined
+      return
+    }
     const copies = this.catalog?.copies(id, kind === 'track' ? 'play' : kind) ?? []
     const identities: HiddenMediaMutation['identity'][] = copies.map(({ item, source }) => ({
       kind, itemID: item.ratingKey!, sourceCompositeKey: source,
     }))
-    if (identities.length) this.editPreferences({ identities, isHidden })
+    if (identities.length) {
+      this.editPreferences({ identities, isHidden })
+      this.lastHide = { kind, id, identities }
+    }
   }
 
   albums(query: ListQuery<AlbumSort>) {
