@@ -1,6 +1,7 @@
 <script lang="ts">
   import Check from 'lucide-svelte/icons/check'
   import type { SourceRow } from '../../lib/contract'
+  import About from '../components/About.svelte'
   import Accounts from '../components/Accounts.svelte'
   import PageHeader from '../components/PageHeader.svelte'
   import Switch from '../components/Switch.svelte'
@@ -79,6 +80,8 @@
       </div>
     </section>
   {/if}
+
+  <About />
 </div>
 
 <style>
