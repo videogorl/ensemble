@@ -279,7 +279,10 @@ export class SettingsSync {
       await this.confirm()
       const previous = await this.currentRecord(name)
       const server = previous ? fromRecord(name, previous) : undefined
-      if (previous && (!server || !previous.recordChangeTag)) throw incomplete()
+      if (previous && (!server || !previous.recordChangeTag)) {
+        if (name === names.pins) throw new Error('iCloud returned an unreadable pins list. Your pins were not changed.')
+        throw incomplete()
+      }
       const cached = !server ? this.cache.values[name] : undefined
       const local = typeof edit === 'function' ? edit(server ?? cached) : edit
       const [resolved] = await this.resolve([{ name, local, server: server ?? cached }])

@@ -15,7 +15,6 @@ const zonePrefix = 'CloudPlaylist-'
 export interface CachedPlaylist extends SharedPlaylist {
   zoneID: ZoneID
   shared: boolean
-  linksItems: boolean
 }
 
 const playlistZone = (zone: ZoneID) => zone.zoneName.startsWith(zonePrefix)
@@ -110,6 +109,7 @@ export class PlaylistSync {
   private readonly confirm: () => Promise<void>
   private readonly changed: () => void | Promise<void>
   private readonly additions: Record<string, PendingAdd>
+  private creation?: { title: string; zoneID: ZoneID; createdAt: number }
 
   constructor(
     container: Container, owner: string, cache: Record<string, CachedPlaylist>,
@@ -155,7 +155,7 @@ export class PlaylistSync {
       canEdit = access === 'READ_WRITE'
     }
     const id = sharedPlaylistPrefix + await opaqueKey(zoneID.zoneName, shared ? zoneID.ownerRecordName! : '')
-    return { id, zoneID, title, canEdit, items, shared, linksItems: shared || root.share !== undefined }
+    return { id, zoneID, title, canEdit, items, shared }
   }
 
   async refresh(sharedOnly = false) {
@@ -270,19 +270,36 @@ export class PlaylistSync {
   async create(rawTitle: string) {
     const title = rawTitle.trim()
     if (!title) throw new Error('Enter a playlist name.')
-    const zoneID = { zoneName: zonePrefix + crypto.randomUUID().toUpperCase() }
+    const retry = this.creation?.title === title ? this.creation : undefined
+    const attempt = retry ?? { title, zoneID: { zoneName: zonePrefix + crypto.randomUUID().toUpperCase() }, createdAt: Date.now() }
+    this.creation = attempt
+    const { zoneID, createdAt } = attempt
     const database = this.database(false)
-    await this.confirm()
-    const response = checked(await accountRead(this.confirm, () => database.saveRecordZones({ zoneID })))
-    if (!response.zones?.some(zone => zone.zoneID?.zoneName === zoneID.zoneName && !zone.serverErrorCode)) throw incomplete()
-    const createdAt = Date.now()
-    await this.saveRecords(database, zoneID, 'create', [{
-      recordName: rootName, recordType: rootType,
-      fields: { schemaVersion: { value: 1, type: 'INT64' }, title: { value: title }, createdAt: { value: createdAt, type: 'TIMESTAMP' } },
-    }])
+    const existing = retry ? await zoneRecords(this.confirm, database, zoneID).catch(error => {
+      if (code(error) !== 'ZONE_NOT_FOUND') throw error
+    }) : undefined
+    if (!existing) {
+      await this.confirm()
+      const response = checked(await accountRead(this.confirm, () => database.saveRecordZones({ zoneID })))
+      if (!response.zones?.some(zone => zone.zoneID?.zoneName === zoneID.zoneName && !zone.serverErrorCode)) throw incomplete()
+    }
+    const root = existing?.records.get(rootName)
+    if (root) {
+      if (root.deleted || !supported(root, rootName, rootType) || text(root, 'title') !== title
+        || number(root, 'createdAt') !== createdAt) throw incomplete()
+    } else {
+      await this.saveRecords(database, zoneID, 'create', [{
+        recordName: rootName, recordType: rootType,
+        fields: { schemaVersion: { value: 1, type: 'INT64' }, title: { value: title }, createdAt: { value: createdAt, type: 'TIMESTAMP' } },
+      }])
+    }
     const id = sharedPlaylistPrefix + await opaqueKey(zoneID.zoneName, '')
     await this.confirm()
-    this.cache[id] = { id, zoneID, title, canEdit: true, items: [], shared: false, linksItems: false }
+    const list = existing ? await this.load({ zoneID }, false, root ? existing.records : undefined)
+      : { id, zoneID, title, canEdit: true, items: [], shared: false }
+    await this.confirm()
+    this.cache[id] = list
+    if (this.creation === attempt) this.creation = undefined
     await this.changed()
     return id
   }
@@ -449,7 +466,7 @@ export class PlaylistSync {
       const records: CloudRecord[] = []
       for (const request of requested) {
         if (typeof request !== 'string') {
-          if (!saved.has(request.recordName)) records.push(list.linksItems ? { ...request, parent: { recordName: rootName } } : request)
+          if (!saved.has(request.recordName)) records.push({ ...request, parent: { recordName: rootName } })
           continue
         }
         const record = await lookup(this.confirm, database, list.zoneID, request)

@@ -24,7 +24,7 @@
     try {
       const saved = await app.attempt(
         app.services.cloud.editPins({ kind: 'reorder', ids: ordered.flatMap(row => row.pins) }),
-        'Couldn’t reorder pins in iCloud. Try again.',
+        error => error instanceof Error ? error.message : 'Couldn’t reorder pins in iCloud. Try again.',
       )
       if (saved) status = `${pin.title}, position ${to + 1} of ${ordered.length}.`
     } finally {
@@ -65,7 +65,7 @@
       {
         label: 'Unpin', icon: PinOff, run: () => void app.attempt(
           app.services.cloud.editPins({ kind: 'unpin', ids: pin.pins }),
-          'Couldn’t unpin in iCloud. Try again.',
+          error => error instanceof Error ? error.message : 'Couldn’t unpin in iCloud. Try again.',
         ),
       },
     ]])
