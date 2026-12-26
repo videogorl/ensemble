@@ -1,6 +1,7 @@
 import type { ArtworkRef, PlayerState, TrackRow } from '../contract'
 
 const ARTWORK_SIZES = [96, 128, 192, 256, 384, 512] as const
+const DEFAULT_SEEK_OFFSET_SECONDS = 10
 
 export interface MediaSessionActions {
   play(): void
@@ -9,6 +10,7 @@ export interface MediaSessionActions {
   previous(): void
   seek(seconds: number): void
   stop(): void
+  currentPosition(): number
 }
 
 export interface MediaSessionBridge {
@@ -49,6 +51,18 @@ export function createMediaSessionBridge(
       if (typeof details.seekTime === 'number' && Number.isFinite(details.seekTime)) {
         actions.seek(details.seekTime)
       }
+    })
+    setHandler(session, 'seekbackward', details => {
+      const offset = typeof details.seekOffset === 'number' && details.seekOffset > 0
+        ? details.seekOffset
+        : DEFAULT_SEEK_OFFSET_SECONDS
+      actions.seek(Math.max(0, actions.currentPosition() - offset))
+    })
+    setHandler(session, 'seekforward', details => {
+      const offset = typeof details.seekOffset === 'number' && details.seekOffset > 0
+        ? details.seekOffset
+        : DEFAULT_SEEK_OFFSET_SECONDS
+      actions.seek(actions.currentPosition() + offset)
     })
     setHandler(session, 'stop', () => actions.stop())
   }

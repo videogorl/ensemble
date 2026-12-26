@@ -244,6 +244,9 @@ export function createPlayer(
       stop() {
         stopPlaybackToIdle()
       },
+      currentPosition() {
+        return positionStore.state
+      },
     },
   )
 
