@@ -165,6 +165,41 @@ export interface PlexSignIn {
 
 export type HideableKind = 'track' | 'album' | 'artist'
 
+export interface InfoRequest {
+  kind: HideableKind
+  id: string
+  title: string
+  artwork?: ArtworkRef
+}
+
+export interface CopyInfo {
+  id: string
+  account?: string
+  server?: string
+  library?: string
+  artist?: string
+  album?: string
+  year?: number
+  discNumber?: number
+  trackNumber?: number
+  trackCount?: number
+  albumCount?: number
+  durationSeconds?: number
+  playCount?: number
+  addedAt?: number
+  modifiedAt?: number
+  lastPlayedAt?: number
+  file?: {
+    path?: string
+    codec?: string
+    bitrate?: number
+    sampleRate?: number
+    bitDepth?: number
+    channels?: number
+    size?: number
+  }
+}
+
 export interface Playable {
   track: TrackRow
   copiesBestFirst: {
@@ -200,6 +235,7 @@ export interface Library extends Observable<LibraryState> {
   albumDetails(id: string): Promise<AlbumDetails | undefined>
   artistDetails(id: string): Promise<ArtistDetails | undefined>
   playlist(id: string): Promise<PlaylistPage | undefined>
+  info(kind: HideableKind, id: string): Promise<CopyInfo[]>
   lyrics(trackID: string): Promise<LyricLine[]>
 
   setFavorite(trackID: string, favorite: boolean): Promise<void>

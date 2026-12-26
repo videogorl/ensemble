@@ -6,6 +6,7 @@ import type { Media } from './catalog'
 import { Details } from './details'
 import { homeShelves, loadHubs } from './hubs'
 import type { Hub } from './hubs'
+import { copyInfo } from './info'
 import { loadLyrics } from './lyrics'
 import { identifier, LibraryError, PlexAccount, PlexError, PlexServer, safeLabel } from './plex'
 import { PreferenceProjection } from './preferences'
@@ -611,6 +612,28 @@ export class LibraryWorker {
     const version = this.sessionVersion
     const value = this.catalog && await this.detail.artist(this.catalog, id, media => this.serverFor(media))
     return version === this.sessionVersion ? value : undefined
+  }
+
+  async info(kind: HideableKind, id: string) {
+    await this.ready
+    const version = this.sessionVersion
+    const catalog = this.catalog
+    if (!catalog) return []
+    const exact = kind === 'track' ? catalog.ratingCopy(id)?.media : undefined
+    const group = catalog.copies(id, kind === 'track' ? 'play' : kind)
+    const copies = exact ? [exact, ...group.filter(copy => copy !== exact)] : group
+    const info = await Promise.all(copies.map(media => {
+      const { item, source } = media
+      const section = this.sections.get(source)
+      const row = this.sources.get(source)
+      const account = this.connections.get(sourceAccount(source)!)?.session.account
+      return copyInfo(kind, item, section, {
+        id: source + '||' + item.ratingKey, account: account?.name,
+        server: row?.server ?? this.servers.get(media.serverKey)?.name,
+        library: row?.library ?? item.librarySectionTitle,
+      }, () => this.serverFor(media))
+    }))
+    return version === this.sessionVersion ? info : []
   }
 
   async lyrics(id: string) {

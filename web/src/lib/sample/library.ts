@@ -1,5 +1,5 @@
 import type {
-  AlbumDetails, AlbumRow, AlbumSort, ArtistDetails, HomeShelf, HideableKind, Library, LibraryState, ListQuery, PlexAccountRow, PlexSignIn, SourceRow, TrackRow, TrackSort,
+  AlbumDetails, AlbumRow, AlbumSort, ArtistDetails, CopyInfo, HomeShelf, HideableKind, Library, LibraryState, ListQuery, PlexAccountRow, PlexSignIn, SourceRow, TrackRow, TrackSort,
 } from '../contract'
 import { genreID, sampleLyrics, type Catalog } from './catalog'
 import { coverURL } from './covers'
@@ -293,6 +293,36 @@ Later albums grew larger without losing that closeness.`,
       if (this.#isEmpty) return
       const found = this.#catalog.playlists.find((playlist) => playlist.row.id === id)
       return found && { playlist: found.row, entries: found.entries }
+    })
+  }
+
+  info(kind: HideableKind, id: string) {
+    return this.#answer<CopyInfo[]>(() => {
+      if (this.#isEmpty) return []
+      const track = kind === 'track' ? this.#catalog.tracks.find(row => row.id === id) : undefined
+      const album = kind === 'album' ? this.#catalog.albums.find(row => row.id === id) : undefined
+      const artist = kind === 'artist' ? this.#catalog.artists.find(row => row.id === id) : undefined
+      if (!track && !album && !artist) return []
+      const addedAt = track?.addedAt ?? album?.addedAt ?? this.#catalog.albums.find(row => row.artistID === id)?.addedAt
+      const folder = `/Music/${track?.artist ?? album?.artist ?? ''}/${track?.album ?? album?.title ?? ''}`
+      const first: CopyInfo = {
+        id, account: 'Robin', server: 'Living Room', library: 'Music',
+        artist: track?.artist ?? album?.artist, album: track?.album, year: album?.year,
+        discNumber: track?.discNumber, trackNumber: track?.trackNumber, albumCount: artist?.albumCount,
+        trackCount: album?.trackCount, playCount: track?.playCount,
+        durationSeconds: track?.durationSeconds ?? (album && this.#catalog.tracks.filter(row => row.albumID === id)
+          .reduce((total, row) => total + row.durationSeconds, 0)),
+        addedAt, modifiedAt: addedAt && addedAt + 86_400,
+        lastPlayedAt: track?.playCount && addedAt ? addedAt + 172_800 : undefined,
+        file: track ? { codec: 'flac', bitrate: 940, sampleRate: 44_100, bitDepth: 16, channels: 2,
+          size: 26_800_000, path: `${folder}/${track.trackNumber} ${track.title}.flac` }
+          : album ? { path: folder } : undefined,
+      }
+      const other = this.state.sources.find(source => source.enabled && source.key === 'plex:sam:house:music')
+      return other ? [first, {
+        ...first, id: 'other-' + id, account: 'Sam’s House', server: other.server, library: other.library,
+        file: track ? { codec: 'aac', bitrate: 256, channels: 2, path: `${folder}/${track.title}.m4a` } : first.file,
+      }] : [first]
     })
   }
 

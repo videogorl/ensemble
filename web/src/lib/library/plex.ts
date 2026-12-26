@@ -9,6 +9,7 @@ export interface PlexItem {
   parentRatingKey?: string
   grandparentRatingKey?: string
   librarySectionID?: number
+  librarySectionTitle?: string
   year?: number
   leafCount?: number
   userRating?: number
@@ -18,6 +19,7 @@ export interface PlexItem {
   viewCount?: number
   addedAt?: number
   lastViewedAt?: number
+  updatedAt?: number
   thumb?: string
   parentThumb?: string
   grandparentThumb?: string
@@ -34,12 +36,23 @@ export interface PlexItem {
   Similar?: { tag: string }[]
   Country?: { tag: string }[]
   Format?: { tag: string }[]
-  Media?: { container?: string; Part?: { key?: string; file?: string; Stream?: PlexStream[] }[] }[]
+  Media?: {
+    container?: string
+    audioCodec?: string
+    audioChannels?: number
+    bitrate?: number
+    Part?: { key?: string; file?: string; size?: number; Stream?: PlexStream[] }[]
+  }[]
 }
 
 interface PlexStream {
   key?: string
   streamType: number
+  codec?: string
+  bitrate?: number
+  samplingRate?: number
+  bitDepth?: number
+  channels?: number
   format?: string
   provider?: string
 }

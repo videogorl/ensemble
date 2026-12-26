@@ -7,6 +7,7 @@ import Eye from 'lucide-svelte/icons/eye'
 import EyeOff from 'lucide-svelte/icons/eye-off'
 import Heart from 'lucide-svelte/icons/heart'
 import HeartOff from 'lucide-svelte/icons/heart-off'
+import Info from 'lucide-svelte/icons/info'
 import ListEnd from 'lucide-svelte/icons/list-end'
 import ListPlus from 'lucide-svelte/icons/list-plus'
 import ListStart from 'lucide-svelte/icons/list-start'
@@ -16,7 +17,7 @@ import Repeat from 'lucide-svelte/icons/repeat'
 import Repeat1 from 'lucide-svelte/icons/repeat-1'
 import Shuffle from 'lucide-svelte/icons/shuffle'
 import type {
-  AlbumRow, ArtistRow, ArtworkRef, CloudState, HideableKind, LibraryState, PlayerState, PlaylistRow, Services, TrackRow,
+  AlbumRow, ArtistRow, ArtworkRef, CloudState, HideableKind, InfoRequest, LibraryState, PlayerState, PlaylistRow, Services, TrackRow,
 } from '../../lib/contract'
 import { count } from './format'
 import { forgetListChoices } from './listView.svelte'
@@ -288,6 +289,10 @@ class AppModel {
     return [{ label: 'Add to Shared Playlist…', icon: ListPlus, run }]
   }
 
+  #info(request: InfoRequest): MenuItem {
+    return { label: 'Get Info…', icon: Info, run: () => { this.overlays.itemInfo = request } }
+  }
+
   #hideItem(kind: HideableKind, id: string, title: string, hidden: boolean): MenuItem {
     return {
       label: hidden ? 'Unhide' : 'Hide',
@@ -318,6 +323,7 @@ class AppModel {
       ],
       transport ? this.#transportGroup() : [],
       [
+        this.#info({ ...track, kind: 'track' }),
         this.#hideItem('track', track.id, track.title, hidden),
         ...(onremove ? [{ label: onremove.label, icon: CircleX, run: onremove.run }] : []),
       ],
@@ -333,7 +339,7 @@ class AppModel {
         ...this.#goTo('Go to Album', DiscAlbum, paths.album(album.id)),
         ...this.#goTo('Go to Artist', MicVocal, album.artistID && paths.artist(album.artistID)),
       ],
-      [this.#hideItem('album', album.id, album.title, hidden)],
+      [this.#info({ ...album, kind: 'album' }), this.#hideItem('album', album.id, album.title, hidden)],
     ]
   }
 
@@ -342,7 +348,10 @@ class AppModel {
     return [
       this.#playAllGroup(artist.name, read),
       this.#goTo('Go to Artist', MicVocal, paths.artist(artist.id)),
-      [this.#hideItem('artist', artist.id, artist.name, hidden)],
+      [
+        this.#info({ ...artist, kind: 'artist', title: artist.name }),
+        this.#hideItem('artist', artist.id, artist.name, hidden),
+      ],
     ]
   }
 
