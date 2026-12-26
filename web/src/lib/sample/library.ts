@@ -57,6 +57,7 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
   #catalog: Catalog
   #scenario: Scenario
   #hidden: Record<HideableKind, Set<string>> = {
+    playlist: new Set(),
     track: new Set(['track-6-1', 'track-9-4']),
     album: new Set(['album-6']),
     artist: new Set(['artist-38']),
@@ -356,14 +357,18 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
     return this.#answer(() => (this.#isEmpty ? [] : this.#catalog.genres))
   }
 
+  get #playlists() {
+    return this.#isEmpty ? [] : this.#catalog.playlists.map(({ row }) => row).filter(row => !this.#hidden.playlist.has(row.id))
+  }
+
   playlists() {
-    return this.#answer(() => (this.#isEmpty ? [] : this.#catalog.playlists.map((playlist) => playlist.row)))
+    return this.#answer(() => this.#playlists)
   }
 
   resolvePins(pins: PinnedItem[]) {
     return this.#answer(() => {
       const rows = new Map([
-        ...this.#albums, ...this.#artists, ...this.#catalog.playlists.map(({ row }) => row),
+        ...this.#albums, ...this.#artists, ...this.#playlists,
       ].flatMap(row => (row.pinTargets ?? []).map(target => [pinIdentity(target), {
         type: target.type, routeID: row.id, title: target.title, artwork: row.artwork,
       }] as const)))
@@ -373,6 +378,8 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
 
   hidden() {
     return this.#answer(() => ({
+      playlists: this.#isEmpty ? [] : this.#catalog.playlists.map(({ row }) => row).filter(row => this.#hidden.playlist.has(row.id))
+        .map(row => ({ ...row, hidden: true })),
       artists: this.#isEmpty ? [] : this.#catalog.artists.filter((artist) => this.#hidden.artist.has(artist.id)),
       albums: this.#isEmpty ? [] : this.#catalog.albums.filter((album) => this.#hidden.album.has(album.id)),
       tracks: this.#isEmpty ? [] : this.#catalog.tracks.filter((track) => this.#hidden.track.has(track.id)),
@@ -391,7 +398,7 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
         albums: this.#albums.filter((album) => matches(album.title, album.artist)),
         tracks: (!plexServerKeys || plexServerKeys.includes('plex:robin:home') ? this.#tracks : [])
           .filter(track => matches(track.title, track.artist)).slice(0, 200),
-        playlists: this.#isEmpty ? [] : this.#catalog.playlists.map((playlist) => playlist.row).filter((row) => matches(row.title)),
+        playlists: this.#playlists.filter(row => matches(row.title)),
       }
     })
   }
@@ -453,13 +460,17 @@ Later albums grew larger without losing that closeness.`,
     return this.#answer(() => {
       if (this.#isEmpty) return
       const found = this.#catalog.playlists.find((playlist) => playlist.row.id === id)
-      return found && { playlist: found.row, entries: found.entries }
+      return found && { playlist: { ...found.row, hidden: this.#hidden.playlist.has(id) }, entries: found.entries }
     })
   }
 
   info(kind: HideableKind, id: string) {
     return this.#answer<CopyInfo[]>(() => {
       if (this.#isEmpty) return []
+      if (kind === 'playlist') {
+        const row = this.#catalog.playlists.find(playlist => playlist.row.id === id)?.row
+        return row ? [{ ...row, library: row.kind === 'shared' ? 'Shared Playlist' : 'Living Room' }] : []
+      }
       const track = kind === 'track' ? this.#catalog.tracks.find(row => row.id === id) : undefined
       const album = kind === 'album' ? this.#catalog.albums.find(row => row.id === id) : undefined
       const artist = kind === 'artist' ? this.#catalog.artists.find(row => row.id === id) : undefined

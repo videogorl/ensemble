@@ -1,19 +1,22 @@
 <script lang="ts" generics="Item extends { id: string }">
+  import type { Section } from '../state/sections'
   import type { Snippet } from 'svelte'
   import { MediaQuery } from 'svelte/reactivity'
   import Collection from './Collection.svelte'
 
   interface Props {
+    sections?: Section[]
     items: Item[]
     label: string
     card: Snippet<[item: Item, tabindex: 0 | -1]>
   }
 
-  let { items, label, card }: Props = $props()
+  let { sections, items, label, card }: Props = $props()
   const compact = new MediaQuery('(max-width: 767px)')
 </script>
 
 <Collection
+  {sections}
   {items}
   {label}
   key={(item) => item.id}

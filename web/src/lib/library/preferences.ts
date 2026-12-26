@@ -3,7 +3,7 @@ import type { SharedPlaylist, SharedSong } from './shared'
 import type { Rules } from './wasm'
 
 export interface HiddenMediaMutation {
-  identity: { kind: HideableKind | 'playlist'; itemID: string; sourceCompositeKey: string }
+  identity: { kind: HideableKind; itemID: string; sourceCompositeKey: string }
   isHidden: boolean
   modifiedAt: number
   relatedCatalogID?: string

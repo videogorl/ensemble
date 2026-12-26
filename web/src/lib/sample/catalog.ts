@@ -200,6 +200,9 @@ export function buildCatalog(): Catalog {
   for (const { row } of playlists) row.pinTargets = [{
     id: row.id, title: row.title, type: 'playlist', sourceCompositeKey: row.kind === 'shared' ? '' : 'plex:robin:home',
   }]
+  for (const row of [...artists, ...albums, ...tracks]) {
+    if (!('unplayableReason' in row && row.unplayableReason)) row.playlistServerKey = 'plex:robin:home'
+  }
   return { artists, albums, tracks, genres, playlists }
 }
 

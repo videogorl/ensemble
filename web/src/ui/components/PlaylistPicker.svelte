@@ -72,7 +72,7 @@
     {#if selection.failed}<p role="alert">Couldn’t get those songs. Try again.</p>{/if}
     <ul>
       {#each ['plex', 'shared'] as kind (kind)}
-        {const rows = $derived(app.editablePlaylists.filter(playlist => playlist.kind === kind))}
+        {const rows = $derived(app.editablePlaylists.filter(playlist => playlist.kind === kind && playlist.id !== request?.exclude))}
         {#if rows.length}<li><h3>{kind === 'plex' ? 'Plex Playlists' : 'Shared Playlists'}</h3></li>{/if}
         {#each rows as playlist (playlist.id)}
         <li>

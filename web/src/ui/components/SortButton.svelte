@@ -3,7 +3,7 @@
   import { useApp } from '../state/app.svelte'
   import type { ListView } from '../state/listView.svelte'
 
-  let { view, grouping }: { view: ListView; grouping?: { id: string; label: string }[] } = $props()
+  let { view, grouping, indexable = false }: { view: ListView; indexable?: boolean; grouping?: { id: string; label: string }[] } = $props()
   const app = useApp()
 
   function open(event: MouseEvent) {
@@ -20,6 +20,10 @@
           run: () => view.choose({ reverse: view.reversed ? undefined : '1' }),
         },
       ],
+      ...(indexable ? [[{
+        label: 'Show A–Z Index', checked: view.indexed,
+        run: () => { view.showIndex = !view.indexed },
+      }]] : []),
       ...(grouping ? [grouping.map(({ id, label }) => ({
         label: `Group by ${label}`,
         checked: id === (view.group ?? grouping[0].id),

@@ -13,16 +13,18 @@
   const app = useApp()
   const view = artistList(app.router)
   const artists = app.load((library) => library.artists(view.query))
+  const indexable = $derived(view.sort.id === 'title')
 </script>
 
 <PageHeader title="Artists">
-  {#snippet actions()}<SortButton {view} /><FavoritesFilter {view} />{/snippet}
+  {#snippet actions()}<SortButton {view} {indexable} /><FavoritesFilter {view} />{/snippet}
 </PageHeader>
 <SearchField label="Filter artists" value={view.text} onsearch={filter => view.choose({ filter })} />
 <Loadable resource={artists} shape="circles" isEmpty={(rows) => rows.length === 0}>
-  {#snippet children(rows)}
-    {const visible = $derived(view.matching(rows, row => [row.name]))}
-    {#if visible.length}<ArtistGrid artists={visible} />{:else}<Message icon={MicVocal} title="No matching artists" />{/if}
+  {#snippet children(all)}
+    {const visible = $derived(view.matching(all, row => [row.name]))}
+    {const { rows, index } = $derived(view.sectioned(visible, indexable, row => row.name))}
+    {#if rows.length}<ArtistGrid artists={rows} sections={index} />{:else}<Message icon={MicVocal} title="No matching artists" />{/if}
   {/snippet}
   {#snippet empty()}
     <Message icon={MicVocal} title={view.filtered ? 'No matching artists' : 'No artists yet'}

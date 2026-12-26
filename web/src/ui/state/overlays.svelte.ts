@@ -1,9 +1,11 @@
+import type { Action } from '../../lib/cloud/actions'
 import type { InfoRequest, PlaylistRow } from '../../lib/contract'
 import type { Icon } from 'lucide-svelte'
 
 export type IconComponent = typeof Icon
 
 export interface MenuItem {
+  action?: Action
   label: string
   icon?: IconComponent
   checked?: boolean
@@ -36,9 +38,11 @@ const toastMilliseconds = 5_000
 export class Overlays {
   menu = $state.raw<OpenMenu>()
   toast = $state.raw<Toast>()
+  customizingActions = $state(false)
   itemInfo = $state.raw<InfoRequest>()
   announcement = $state('')
-  addingToPlaylist = $state.raw<{ title: string; trackIDs: () => Promise<string[]>; queue?: boolean }>()
+  addingSongs = $state.raw<PlaylistRow>()
+  addingToPlaylist = $state.raw<{ title: string; trackIDs: () => Promise<string[]>; queue?: boolean; exclude?: string }>()
   playlistEditor = $state.raw<
     | { kind: 'create'; trackIDs: string[]; serverKey?: string; acrossSources?: boolean; title?: string }
     | { kind: 'rename' | 'delete' | 'leave'; playlist: PlaylistRow }
