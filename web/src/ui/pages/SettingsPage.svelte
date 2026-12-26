@@ -163,4 +163,18 @@
     outline: 3px solid var(--accent-text);
     outline-offset: 3px;
   }
+
+  @media (max-width: 767px) {
+    .accents {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      gap: 0;
+    }
+
+    label {
+      width: auto;
+      min-height: 60px;
+      font-size: var(--text-caption);
+    }
+  }
 </style>
