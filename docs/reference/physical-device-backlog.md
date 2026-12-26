@@ -44,6 +44,12 @@ the player, not the screen, so read positions with Device MCP's OCR source befor
 
 - Owed: listen on any iPhone for audio stutter while a loop encodes during a locked track change.
 
+### Offline refresh after a target fails, `fix/continue-offline-targets`
+
+- Refresh two offline playlists in one pass with a read failure on the first.
+  Confirm the second still updates, the first keeps its downloads, and the
+  failed pass remains eligible for retry. Only package tests ran on 2026-12-26.
+
 ### Shared UI pieces and the Lock Screen backdrop, `refactor/ui-consistency-audit` at `2e54be72f` or later
 
 - Play a song by an artist with at least two photos and lock the phone. The Lock Screen should loop the moving
