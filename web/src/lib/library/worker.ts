@@ -26,6 +26,7 @@ interface Connection {
   discovered: PromiseWithResolvers<void>
   cached?: Promise<void>
   refresh?: Promise<void>
+  rating?: Promise<void>
   progress?: { loaded: number; total: number }
 }
 
@@ -48,7 +49,7 @@ export class LibraryWorker {
   private readonly connections = new Map<string, Connection>()
   private generation = 0
   private sessionVersion = 0
-  private ratingTask?: Promise<void>
+  private readonly pendingWrites = new Map<string, Set<Promise<void>>>()
   private pin?: { value?: Pin; controller: AbortController; client: PlexAccount }
   private pageLoads = 0
   private readonly pageLoadReplies = new Map<number, (loaded: boolean) => void>()
@@ -70,7 +71,11 @@ export class LibraryWorker {
   private saved: Promise<SavedLists | undefined> = Promise.resolve(undefined)
   private saving?: ReturnType<typeof setTimeout>
 
-  constructor(private readonly emit: (event: WorkerEvent) => void) {}
+  private readonly emit: (event: WorkerEvent) => void
+
+  constructor(emit: (event: WorkerEvent) => void) {
+    this.emit = emit
+  }
 
   initialize(input: Bootstrap) {
     this.ready = this.open(input)
@@ -118,9 +123,9 @@ export class LibraryWorker {
     })
   }
 
-  private connect(session: Session) {
+  private connect(session: Session, generation = ++this.generation) {
     const connection: Connection = {
-      session, controller: new AbortController(), generation: ++this.generation, discovered: Promise.withResolvers(),
+      session, controller: new AbortController(), generation, discovered: Promise.withResolvers(),
     }
     this.connections.set(session.account.id, connection)
     return connection
@@ -162,8 +167,22 @@ export class LibraryWorker {
     this.saving ??= setTimeout(() => {
       this.saving = undefined
       const account = this.connections.keys().next().value
-      if (account && this.connections.size === 1 && this.catalog) void cache.write(account, { lists: this.catalog.lists() })
+      if (account && this.connections.size === 1 && this.catalog) {
+        const lists = this.catalog.lists()
+        void this.cacheWrite(account, () => cache.write(account, { lists }))
+      }
     }, savingPause)
+  }
+
+  private cacheWrite(account: string, write: () => Promise<void>) {
+    const pending = this.pendingWrites.get(account) ?? new Set<Promise<void>>()
+    this.pendingWrites.set(account, pending)
+    const task = write().finally(() => {
+      pending.delete(task)
+      if (!pending.size) this.pendingWrites.delete(account)
+    })
+    pending.add(task)
+    return task
   }
 
   private async list<Row>(saved: (lists: SavedLists) => Row[] | undefined, current: (catalog: Catalog) => Row[]) {
@@ -227,6 +246,8 @@ export class LibraryWorker {
     if (version <= this.sessionVersion) return
     this.sessionVersion = version
     const next = new Map(sessions.map(session => [session.account.id, session]))
+    const generations = new Map<string, number>()
+    const removed = new Set(forgotten)
     this.saved = Promise.resolve(undefined)
     for (const [id, connection] of this.connections) {
       const replacement = next.get(id)
@@ -244,7 +265,11 @@ export class LibraryWorker {
         this.art.delete(key)
       }
       for (const key of this.unreachable) if (sourceAccount(key) === id) this.unreachable.delete(key)
-      if (replacement) continue
+      if (replacement) {
+        generations.set(id, connection.generation)
+        continue
+      }
+      removed.add(id)
       for (const key of this.sources.keys()) {
         if (sourceAccount(key) !== id) continue
         this.sources.delete(key)
@@ -252,10 +277,13 @@ export class LibraryWorker {
       }
       for (const key of this.playlists.keys()) if (sourceAccount(key) === id) this.playlists.delete(key)
     }
-    const changed = [...next.values()].map(session => this.connect(session))
+    const changed = [...next.values()].map(session => this.connect(session, generations.get(session.account.id)))
     this.biographies.clear()
     this.lyricsByTrack.clear()
-    const clearing = Promise.all(forgotten.map(id => cache.clear(id)))
+    const clearing = Promise.all([...removed].map(async id => {
+      await Promise.allSettled(this.pendingWrites.get(id) ?? [])
+      if (!this.connections.has(id)) await cache.clear(id)
+    }))
     if (!this.rules) {
       this.publish({ phase: this.connections.size ? 'ready' : 'signedOut' })
       await clearing
@@ -281,7 +309,7 @@ export class LibraryWorker {
   private refreshAccount(connection: Connection) {
     if (connection.refresh) return connection.refresh
     const { controller: { signal } } = connection
-    const rating = this.ratingTask
+    const rating = connection.rating
     const task = (async () => {
       await Promise.allSettled([rating, connection.cached])
       if (signal.aborted) return
@@ -386,7 +414,7 @@ export class LibraryWorker {
           this.sections.delete(key)
           this.sources.delete(key)
         }
-        await cache.keepSections(serverKey, listed)
+        await this.cacheWrite(account.id, () => cache.keepSections(serverKey, listed))
         if (signal.aborted) return
         progress.total += records.length
         for (const { source } of records) this.register(source, 'loading')
@@ -394,7 +422,7 @@ export class LibraryWorker {
         const playlistLoad = loadPlaylists(server, serverKey).then(async data => {
           if (signal.aborted) return
           this.rebuild(this.sections, new Map(this.playlists).set(serverKey, data))
-          await cache.write(account.id, { playlists: data })
+          await this.cacheWrite(account.id, () => cache.write(account.id, { playlists: data }))
         }).catch(() => {})
         await Promise.all(records.map(async ({ id, source }) => {
           try {
@@ -402,7 +430,7 @@ export class LibraryWorker {
               if (signal.aborted) return
               this.rebuild(new Map(this.sections).set(section.key, section))
               this.register(source, 'ready')
-              await cache.write(account.id, { section })
+              await this.cacheWrite(account.id, () => cache.write(account.id, { section }))
             })
           } catch {
             if (!signal.aborted) this.register(source, 'failed', 'The library refresh was incomplete.')
@@ -563,53 +591,39 @@ export class LibraryWorker {
 
   async setFavorite(id: string, favorite: boolean) {
     await this.ready
-    const refreshes = [...this.connections.values()].map(connection => connection.refresh)
-    const previous = this.ratingTask
-    const version = this.sessionVersion
+    const target = this.catalog?.ratingCopy(id)
+    if (!target) throw new LibraryError('This track is no longer in your library.')
+    const accountID = sourceAccount(target.media.source)!
+    const connection = this.connections.get(accountID)
+    if (!connection) throw new LibraryError('This Plex account is no longer connected.')
+    const { refresh, rating: previous } = connection
+    const checkAccount = () => {
+      if (this.connections.get(accountID) !== connection) throw new LibraryError('This Plex account changed.')
+    }
     const task = (async () => {
-      await Promise.allSettled([...refreshes, previous])
-      if (version !== this.sessionVersion) return
-      const copies = this.catalog?.copies(id, 'rate') ?? []
-      if (!copies.length || !this.catalog) throw new LibraryError('This track is no longer in your library.')
+      await Promise.allSettled([refresh, previous])
+      checkAccount()
+      const media = this.catalog?.ratingCopy(target.id)?.media
+      if (!media || !this.catalog) throw new LibraryError('This track is no longer in your library.')
+      const { item, source, serverKey } = media
       const rating = favorite ? this.catalog.rating.favorite : this.catalog.rating.clear
-      const results = await Promise.allSettled(copies.map(async media => {
-        await (await this.serverFor(media)).request('/:/rate', {
-          key: media.item.ratingKey!, identifier, rating: String(rating),
-        }, { method: 'PUT' })
-        return media
-      }))
-      if (version !== this.sessionVersion) return
-      const updated = new Set<string>()
-      const changedSections = new Set<Section>()
-      const changedPlaylists: PlaylistData[] = []
-      for (const result of results) {
-        if (result.status !== 'fulfilled') continue
-        const { item, source, serverKey } = result.value
-        item.userRating = rating
-        updated.add(serverKey + '||' + item.ratingKey)
-        const section = this.sections.get(source)
-        if (section) changedSections.add(section)
-      }
-      for (const playlists of this.playlists.values()) {
-        let changed = false
-        for (const { entries } of playlists.lists) {
-          for (const entry of entries) {
-            if (!updated.has(playlists.key + '||' + entry.ratingKey)) continue
-            entry.userRating = rating
-            changed = true
-          }
-        }
-        if (changed) changedPlaylists.push(playlists)
-      }
+      const server = await this.serverFor(media)
+      checkAccount()
+      await server.request('/:/rate', { key: item.ratingKey!, identifier, rating: String(rating) }, { method: 'PUT' })
+      checkAccount()
+      item.userRating = rating
+      const section = this.sections.get(source)
+      const playlists = this.playlists.get(serverKey)
+      const entries = playlists?.lists.flatMap(list => list.entries.filter(entry => entry.ratingKey === item.ratingKey))
+      for (const entry of entries ?? []) entry.userRating = rating
       await Promise.all([
-        ...[...changedSections].map(section => cache.write(sourceAccount(section.key)!, { section })),
-        ...changedPlaylists.map(playlists => cache.write(sourceAccount(playlists.key)!, { playlists })),
+        section && this.cacheWrite(accountID, () => cache.write(accountID, { section })),
+        playlists && entries?.length && this.cacheWrite(accountID, () => cache.write(accountID, { playlists })),
       ])
-      if (version !== this.sessionVersion) return
-      if (updated.size) this.rebuild()
-      if (results.some(result => result.status === 'rejected')) throw new LibraryError('Plex couldn’t update every copy of this track.')
-    })().finally(() => { if (this.ratingTask === task) this.ratingTask = undefined })
-    this.ratingTask = task
+      checkAccount()
+      this.rebuild()
+    })().finally(() => { if (connection.rating === task) connection.rating = undefined })
+    connection.rating = task
     return task
   }
 
@@ -624,11 +638,12 @@ export class LibraryWorker {
     const copies = await Promise.allSettled(all.map(async ({ serverKey, item }) => {
       const server = this.servers.get(serverKey)
       const accountID = sourceAccount(serverKey)!
-      const generation = this.connections.get(accountID)?.generation
-      if (!server?.origin || generation === undefined) return
+      const connection = this.connections.get(accountID)
+      if (!server?.origin || !connection) return
+      const stream = await server.stream(item)
+      if (connection.controller.signal.aborted) return
       return {
-        ...await server.stream(item),
-        accountID, generation, serverKey, ratingKey: item.ratingKey!, duration: track.durationSeconds,
+        ...stream, accountID, generation: connection.generation, serverKey, ratingKey: item.ratingKey!, duration: track.durationSeconds,
       }
     }))
     const copiesBestFirst = copies.flatMap(result => {
@@ -640,16 +655,29 @@ export class LibraryWorker {
   }
 
   async report(generation: number, serverKey: string, ratingKey: string, duration: number, event: string, seconds: number) {
-    if (generation !== this.connections.get(sourceAccount(serverKey)!)?.generation) return
-    await this.servers.get(serverKey)?.request('/:/timeline', {
+    const server = await this.reportingServer(generation, serverKey)
+    await server?.request('/:/timeline', {
       ratingKey, key: '/library/metadata/' + encodeURIComponent(ratingKey), state: event, playQueueItemID: ratingKey,
       time: String(Math.round(seconds * 1000)), duration: String(Math.round(duration * 1000)),
     })
   }
 
   async scrobble(generation: number, serverKey: string, ratingKey: string) {
-    if (generation !== this.connections.get(sourceAccount(serverKey)!)?.generation) return
-    await this.servers.get(serverKey)?.request('/:/scrobble', { key: ratingKey, identifier }, { retry: false })
+    const server = await this.reportingServer(generation, serverKey)
+    await server?.request('/:/scrobble', { key: ratingKey, identifier }, { retry: false })
+  }
+
+  private async reportingServer(generation: number, serverKey: string) {
+    const accountID = sourceAccount(serverKey)!
+    let connection = this.connections.get(accountID)
+    while (generation === connection?.generation) {
+      const server = this.servers.get(serverKey)
+      if (server) return server
+      await connection.discovered.promise
+      const current = this.connections.get(accountID)
+      if (current === connection) return this.servers.get(serverKey)
+      connection = current
+    }
   }
 
   pageLoaded(id: number, loaded: boolean) {

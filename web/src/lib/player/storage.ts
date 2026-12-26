@@ -119,6 +119,11 @@ export function loadPersistedSession(
   }
 }
 
+export function forgetLegacyQueue(storage: StorageBackend, accountID: string) {
+  storage.removeItem(SESSION_STORAGE_KEY + '.' + accountID)
+  storage.removeItem(POSITION_STORAGE_KEY + '.' + accountID)
+}
+
 export function migrateLegacyQueue(storage: StorageBackend | undefined, account: string | undefined) {
   if (!storage || !account) return
   try {

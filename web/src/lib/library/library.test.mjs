@@ -11,11 +11,11 @@ registerHooks({
   },
 })
 
-const { completeMusicSections, replaceSection } = await import('./cache.ts')
-const { selectAddress } = await import('./plex.ts')
+const { CatalogCache, completeMusicSections, replaceSection } = await import('./cache.ts')
+const { PlexAccount, selectAddress } = await import('./plex.ts')
 const { PreferenceProjection } = await import('./preferences.ts')
 const { Catalog, serverUnreachable } = await import('./catalog.ts')
-const { bindCloudOwner, legacySessionKey, readSessions, removeSession, sessionsKey, setSession, writeSessions } =
+const { bindCloudOwner, legacySessionKey, readSessions, removeSession, restoreCloudOwner, sessionsKey, setSession, writeSessions } =
   await import('./session.ts')
 
 test('a library switched off in the apps is off on the web', () => {
@@ -138,7 +138,7 @@ test('imports legacy Plex storage and reconciles old-tab sign-in and sign-out wi
   edit(current => setSession(current, session('second', 'renewed')))
   assert.deepEqual(ids(), ['first', 'second', 'third'])
   assert.equal(readSessions(storage).accounts[1].token, 'renewed')
-  assert.deepEqual(JSON.parse(storage.getItem(legacySessionKey)), original)
+  assert.equal(storage.getItem(legacySessionKey), JSON.stringify(legacy))
 
   storage.removeItem(legacySessionKey)
   edit(current => current)
@@ -188,4 +188,147 @@ test('accounts sharing a Plex server keep their own playlist copies, artwork, an
   assert.equal(JSON.parse(alice.artwork)[0], 'plex:alice:server')
   assert.equal(JSON.parse(bob.artwork)[0], 'plex:bob:server')
   assert.equal(catalog.sharedSong(bob.id).plexServerID, 'server')
+})
+
+
+test('rollback sign-out drops all Plex sessions after a recorded iCloud owner disappears', () => {
+  const accounts = ['alice', 'bob'].map(accountSession)
+  const ownerKey = 'ensemble.icloud.owner.test'
+  const saved = { accounts, epoch: 0 }
+  const owned = bindCloudOwner(saved, 'owner')
+  assert.equal(restoreCloudOwner(owned, { getItem: () => 'owner' }, ownerKey), owned)
+  assert.equal(restoreCloudOwner(saved, { getItem: () => null }, ownerKey), saved)
+  assert.throws(() => restoreCloudOwner(owned, { getItem() { throw Error('Storage unavailable') } }, ownerKey))
+  const restored = restoreCloudOwner(owned, { getItem: () => null }, ownerKey)
+  assert.deepEqual(restored.accounts, [])
+  assert.equal(restored.epoch, 1)
+})
+
+function accountSession(id) {
+  return { account: { id, name: id }, token: id, clientID: id + '-client' }
+}
+
+function workerRules({ names, project, settings }) {
+  if (names) return names.titles.map(({ title }) => title ?? 'Unknown')
+  if (settings) return { ...settings.local, ...settings.remote }
+  const copyID = ({ sourceCompositeKey, id }) => sourceCompositeKey + '||' + id
+  const copies = project.tracks.map(copyID).sort()
+  return {
+    tracks: copies.length ? [copies] : [], favorites: project.tracks.filter(track => track.rating >= 8).map(copyID),
+    playlists: [], playlistTracks: [], albums: [], artists: [], genres: [], trackRating: 10, noRating: -1,
+    hiddenArtists: [], hiddenAlbums: [], hiddenTracks: [], folded: {},
+  }
+}
+
+async function workerFixture(t, { write, discover } = {}) {
+  const originalSelf = globalThis.self
+  globalThis.self = {}
+  const { LibraryWorker } = await import('./worker.ts')
+  if (originalSelf === undefined) delete globalThis.self
+  else globalThis.self = originalSelf
+  const cache = new Map()
+  const rateCalls = []
+  t.mock.method(CatalogCache.prototype, 'read', async () => {})
+  t.mock.method(CatalogCache.prototype, 'keepSections', async () => {})
+  t.mock.method(CatalogCache.prototype, 'write', async (id, row) => {
+    if (!row.section) return
+    await write?.(id)
+    cache.set(id, row.section)
+  })
+  t.mock.method(CatalogCache.prototype, 'clear', async id => { cache.delete(id) })
+  t.mock.method(PlexAccount.prototype, 'servers', async id => {
+    await discover?.(id)
+    return [{
+      id: 'server', name: 'Shared Plex', origin: 'https://example.invalid',
+      async container(path, query) {
+        if (path === '/library/sections') return { size: 1, Directory: [{ key: '1', title: 'Music', type: 'artist' }] }
+        if (query?.type === '10') {
+          const track = { ratingKey: '1', key: '/library/metadata/1', title: 'Same Song', userRating: id === 'bob' ? 10 : -1 }
+          return { size: 1, totalSize: 1, offset: 0, Metadata: [track] }
+        }
+        return { size: 0, totalSize: 0, offset: 0 }
+      },
+      async request(path, params) { rateCalls.push([id, path, params.rating]) },
+    }]
+  })
+  function worker() {
+    const library = new LibraryWorker(() => {})
+    library.rules = workerRules
+    library.preferenceProjection = new PreferenceProjection(workerRules)
+    return library
+  }
+  return { worker, cache, rateCalls }
+}
+
+test('the following tab clears a removed account after its in-flight cache write finishes', async t => {
+  const writing = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  let delayed = false
+  const { worker, cache } = await workerFixture(t, {
+    async write(id) {
+      if (id !== 'alice' || !delayed) return
+      writing.resolve()
+      await release.promise
+    },
+  })
+  const a = accountSession('alice')
+  const b = accountSession('bob')
+  const firstTab = worker()
+  const secondTab = worker()
+  await firstTab.followSessions(1, [a, b], [])
+  await secondTab.followSessions(1, [a, b], [])
+  await Promise.all([firstTab.refresh(), secondTab.refresh()])
+  delayed = true
+  const refreshing = secondTab.refresh()
+  await writing.promise
+  await firstTab.followSessions(2, [b], ['alice'])
+  assert.equal(cache.has('alice'), false)
+  const following = secondTab.followSessions(2, [b], [])
+  release.resolve()
+  await Promise.all([refreshing, following])
+  assert.deepEqual([...cache.keys()], ['bob'])
+})
+
+test('merged favorites rate the exact copy and stay pending through unrelated account changes', async t => {
+  let discovering = Promise.withResolvers()
+  let release = Promise.withResolvers()
+  let delayed = false
+  const { worker, rateCalls } = await workerFixture(t, {
+    async discover(id) {
+      if (id !== 'alice' || !delayed) return
+      discovering.resolve()
+      await release.promise
+    },
+  })
+  const library = worker()
+  const a = accountSession('alice')
+  const b = accountSession('bob')
+  const c = accountSession('chris')
+  const alice = 'plex:alice:server:1||1'
+  const bob = 'plex:bob:server:1||1'
+  await library.followSessions(1, [a, b], [])
+  await library.refresh()
+  assert.deepEqual((await library.tracks({ sort: 'title' })).map(track => [track.id, track.favorite]), [[alice, false]])
+  assert.deepEqual((await library.tracks({ sort: 'title', favoritesOnly: true })).map(track => track.id), [bob])
+
+  delayed = true
+  const refreshing = library.refresh()
+  await discovering.promise
+  const favoriting = library.setFavorite(alice, true)
+  await library.followSessions(2, [a, b, c], [])
+  assert.deepEqual(rateCalls, [])
+  release.resolve()
+  await Promise.all([favoriting, refreshing])
+  assert.deepEqual(rateCalls, [['alice', '/:/rate', '10']])
+  assert.deepEqual((await library.tracks({ sort: 'title' })).map(track => track.favorite), [true])
+  discovering = Promise.withResolvers()
+  release = Promise.withResolvers()
+  const refreshingAgain = library.refresh()
+  await discovering.promise
+  const disconnectedRating = library.setFavorite(alice, false)
+  await library.followSessions(3, [b, c], [])
+  release.resolve()
+  await assert.rejects(disconnectedRating, /Plex account changed/)
+  await refreshingAgain
+  assert.deepEqual(rateCalls, [['alice', '/:/rate', '10']])
 })

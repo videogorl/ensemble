@@ -41,10 +41,17 @@ function legacySession(sessions: Sessions) {
   return sessions.accounts.find(session => session.account.id === sessions.legacyID)
 }
 
-export function readSessions(storage: Pick<Storage, 'getItem'>): Sessions {
+export function readStoredSessions(storage: Pick<Storage, 'getItem'>): Sessions {
   const stored = parse<Sessions>(storage.getItem(sessionsKey))
-  const sessions = stored && Array.isArray(stored.accounts) && stored.accounts.every(validSession)
+  return stored && Array.isArray(stored.accounts) && stored.accounts.every(validSession)
     && Number.isSafeInteger(stored.epoch) ? stored : { accounts: [], epoch: 0 }
+}
+
+export function restoreCloudOwner(sessions: Sessions, storage: Pick<Storage, 'getItem'>, ownerKey: string) {
+  return sessions.cloudOwner && storage.getItem(ownerKey) === null ? bindCloudOwner(sessions, null) : sessions
+}
+
+export function readSessions(storage: Pick<Storage, 'getItem'>, sessions = readStoredSessions(storage)): Sessions {
   const raw = storage.getItem(legacySessionKey)
   const previous = legacySession(sessions)
   if (raw === null) {
@@ -53,6 +60,7 @@ export function readSessions(storage: Pick<Storage, 'getItem'>): Sessions {
   }
   const legacy = parse<Partial<Session>>(raw)
   if (!legacy || typeof legacy !== 'object') return sessions
+  if (previous && legacy.account?.id === previous.account.id && legacy.token === previous.token) return sessions
   const clientID = legacy.clientID ?? parse<string>(storage.getItem(clientKey)) ?? crypto.randomUUID()
   const session = { ...legacy, clientID }
   if (!validSession(session)) return sessions
@@ -67,8 +75,10 @@ export function writeSessions(storage: Pick<Storage, 'getItem' | 'setItem' | 're
   if (storage.getItem(sessionsKey) !== next) storage.setItem(sessionsKey, next)
   const legacy = legacySession(sessions)
   if (legacy) {
-    const raw = JSON.stringify(legacy)
-    if (storage.getItem(legacySessionKey) !== raw) storage.setItem(legacySessionKey, raw)
+    const current = parse<Partial<Session>>(storage.getItem(legacySessionKey))
+    if (current?.account?.id !== legacy.account.id || current?.token !== legacy.token) {
+      storage.setItem(legacySessionKey, JSON.stringify(legacy))
+    }
   } else if (storage.getItem(legacySessionKey) !== null) {
     storage.removeItem(legacySessionKey)
   }

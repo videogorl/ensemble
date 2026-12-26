@@ -1,7 +1,8 @@
+import { forgetLegacyQueue } from '../player/storage'
 import type { LibraryState, PlexSignIn } from '../contract'
 import { serverPath } from './plex'
 import type { BrowserLibrary, LibraryPreferences } from './preferences'
-import { bindCloudOwner, legacySessionKey, parse, readSessions, removeSession, sessionsKey, setSession, writeSessions } from './session'
+import { bindCloudOwner, legacySessionKey, parse, readSessions, readStoredSessions, removeSession, restoreCloudOwner, sessionsKey, setSession, writeSessions } from './session'
 import { sourceAccount } from './source'
 import type { Bootstrap, LibraryWorker, WorkerEvent } from './worker'
 
@@ -60,20 +61,23 @@ export function createLibrary(): BrowserLibrary {
     })
   }
 
-  async function mutateSessions(edit = (current: typeof sessions) => current, forget = false) {
+  async function mutateSessions(edit = (current: typeof sessions) => current) {
     const change = await navigator.locks.request(sessionsKey, async () => {
-      const current = readSessions(localStorage)
+      const persisted = readStoredSessions(localStorage)
+      const current = readSessions(localStorage, persisted)
       const next = edit(current)
       writeSessions(localStorage, next)
       const previous = sessions
       sessions = next
       if (next.epoch !== previous.epoch) void request('cancelSignIn').catch(() => {})
-      if (JSON.stringify(next.accounts) === JSON.stringify(previous.accounts)) return
       accountIDs = ids(next)
+      const forgotten = [...new Set([...ids(previous), ...ids(persisted), ...ids(current)])]
+        .filter(id => !accountIDs.has(id))
+      for (const id of forgotten) forgetLegacyQueue(localStorage, id)
+      if (!forgotten.length && JSON.stringify(next.accounts) === JSON.stringify(previous.accounts)) return
       for (const key of art.keys()) {
         if (!accountIDs.has(sourceAccount(key)!)) art.delete(key)
       }
-      const forgotten = forget ? [...ids(current)].filter(id => !accountIDs.has(id)) : []
       const applied = request('followSessions', ++sessionVersion, next.accounts, forgotten)
       const accounts = next.accounts.map(session => session.account)
       const sources = state.sources.filter(source => accountIDs.has(sourceAccount(source.key)!))
@@ -157,8 +161,9 @@ export function createLibrary(): BrowserLibrary {
       return () => { subscribers.delete(listener) }
     },
     cloud: {
-      async activate(scope, owner) {
-        if (owner !== undefined) await mutateSessions(current => bindCloudOwner(current, owner), true)
+      async activate(scope, owner, missingOwnerKey) {
+        if (missingOwnerKey) await mutateSessions(current => restoreCloudOwner(current, localStorage, missingOwnerKey))
+        else if (owner !== undefined) await mutateSessions(current => bindCloudOwner(current, owner))
         await request('activateCloud', scope)
       },
       apply: (scope, settings, playlists, editedThrough) => request('applyCloud', scope, settings, playlists, editedThrough),
@@ -185,7 +190,7 @@ export function createLibrary(): BrowserLibrary {
       } }
     },
     async signOut(accountID) {
-      await mutateSessions(current => removeSession(current, accountID), true).catch(error => {
+      await mutateSessions(current => removeSession(current, accountID)).catch(error => {
         if (!failed || (accountID === undefined ? accountIDs.size > 0 : accountIDs.has(accountID))) throw error
       })
     },

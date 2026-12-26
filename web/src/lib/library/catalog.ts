@@ -40,7 +40,6 @@ interface Projection {
   artists: ArtistGroup[]
   tracks: string[][]
   playbackCopies?: string[][]
-  mutationCopies?: string[][]
   genres: { id: string; name: string; key: string }[]
   sharedPlaylists?: Record<string, SharedResolution[]>
   playlistTracks: string[]
@@ -95,7 +94,8 @@ export class Catalog {
   private readonly genresByAlbum = new Map<string, string[]>()
   private readonly exactTracks = new Map<string, TrackRow>()
   private readonly playableTrackIDs = new Map<string, string[]>()
-  private readonly ratingTrackIDs = new Map<string, string[]>()
+  private readonly sharedRatingIDs = new Map<string, string>()
+  private readonly favoriteTrackRows: TrackRow[]
   private readonly albumCopies = new Map<string, string[]>()
   private readonly artistCopies = new Map<string, string[]>()
   private readonly media = new Map<string, Media>()
@@ -205,9 +205,6 @@ export class Catalog {
     for (const group of playableCopies) {
       for (const id of group) this.playableTrackIDs.set(id, group)
     }
-    for (const group of projection.mutationCopies ?? playableCopies) {
-      for (const id of group) this.ratingTrackIDs.set(id, group)
-    }
     for (const media of [...tracks, ...extra.values()]) {
       const id = mediaID(media)
       const { item } = media
@@ -217,7 +214,7 @@ export class Catalog {
         album: albumNames.get(id), albumID: item.parentRatingKey ? albumIDs.get(scope(media.source, item.parentRatingKey)) : undefined,
         artwork: artwork(media, item.thumb ?? item.parentThumb ?? item.grandparentThumb),
         discNumber: number(item.parentIndex, 1), trackNumber: number(item.index), durationSeconds: number(item.duration) / 1000,
-        favorite: copies.some(copy => favorites.has(copy)), playCount: number(item.viewCount), addedAt: item.addedAt,
+        favorite: favorites.has(id), playCount: number(item.viewCount), addedAt: item.addedAt,
         unplayableReason: unplayableReason(copies),
       })
     }
@@ -241,6 +238,10 @@ export class Catalog {
     }).sort((a, b) => this.compareTitles(a.title, b.title))
     this.trackRows = projection.tracks.map(copies => this.exactTracks.get(copies[0])!)
       .sort((a, b) => this.compareTitles(a.title, b.title))
+    this.favoriteTrackRows = projection.tracks.flatMap(copies => {
+      const ratingID = copies.find(id => favorites.has(id))
+      return ratingID ? [this.exactTracks.get(ratingID)!] : []
+    }).sort((a, b) => this.compareTitles(a.title, b.title))
     const popularByArtist = new Map<string, TrackRow[]>()
     for (const track of this.trackRows) {
       if (!track.artistID || track.playCount <= 0) continue
@@ -288,11 +289,8 @@ export class Catalog {
         const chosen = resolution.chosen!
         const copies = [chosen, ...resolution.copies.filter(copy => copy !== chosen)]
         this.playableTrackIDs.set(id, copies)
-        this.ratingTrackIDs.set(id, copies)
-        const track = {
-          ...row, id, favorite: copies.some(copy => favorites.has(copy)),
-          unplayableReason: unplayableReason(copies),
-        }
+        this.sharedRatingIDs.set(id, chosen)
+        const track = { ...row, id, unplayableReason: unplayableReason(copies) }
         this.exactTracks.set(id, track)
         return track
       })
@@ -327,8 +325,8 @@ export class Catalog {
 
   tracks(query: ListQuery<TrackSort>) {
     const genre = query.genre ? this.genreKeys.get(query.genre) ?? this.rules<string>({ fold: query.genre }) : undefined
-    const rows = this.trackRows.filter(track => (!query.favoritesOnly || track.favorite)
-      && (!genre || (track.albumID && this.genresByAlbum.get(track.albumID)?.includes(genre))))
+    const source = query.favoritesOnly ? this.favoriteTrackRows : this.trackRows
+    const rows = source.filter(track => !genre || (track.albumID && this.genresByAlbum.get(track.albumID)?.includes(genre)))
     const sort = query.sort
     if (sort === 'artist' || sort === 'album') rows.sort((a, b) => this.compareTitles(a[sort] ?? '', b[sort] ?? ''))
     if (sort === 'plays') rows.sort((a, b) => a.playCount - b.playCount)
@@ -349,8 +347,14 @@ export class Catalog {
   playlist(id: string) { return this.playlistPages.get(id) }
   track(id: string) { return this.exactTracks.get(id) }
   canPlay(id: string) { return this.playableTrackIDs.has(id) }
-  copies(id: string, mode: 'play' | 'rate' | 'artist' | 'album') {
-    const ids = { play: this.playableTrackIDs, rate: this.ratingTrackIDs, artist: this.artistCopies, album: this.albumCopies }
+  ratingCopy(id: string) {
+    const exactID = this.sharedRatingIDs.get(id) ?? id
+    const media = this.media.get(exactID)
+    if (media) return { id: exactID, media }
+  }
+
+  copies(id: string, mode: 'play' | 'artist' | 'album') {
+    const ids = { play: this.playableTrackIDs, artist: this.artistCopies, album: this.albumCopies }
     return (ids[mode].get(id) ?? [id]).flatMap(copy => {
       const media = this.media.get(copy)
       return media ? [media] : []

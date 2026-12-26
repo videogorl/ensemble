@@ -183,9 +183,9 @@ export function createCloud(library: BrowserLibrary): Cloud {
       const previousOwner = readLocal(ownerKey!) ?? browserOwner
       if (previousOwner && previousOwner !== key) await library.signOut()
       current(active)
+      rememberOwner(key)
       await library.cloud.activate(scope, key)
       current(active)
-      rememberOwner(key)
       await enqueue(active, () => showAccount(active, 0, 0))
       current(active)
       saveLocal(restoreKey!, 'yes')
@@ -350,7 +350,8 @@ export function createCloud(library: BrowserLibrary): Cloud {
     window.addEventListener('online', resume)
     window.addEventListener('storage', event => { if (event.key === ownerKey || event.key === null) followStoredOwner() })
     document.addEventListener('visibilitychange', () => { if (!document.hidden) resume() })
-    void initialize()
+    const restorePlex = browserOwner ? Promise.resolve() : library.cloud.activate(undefined, null, ownerKey).catch(() => {})
+    void restorePlex.then(initialize)
   }
 
   return {
