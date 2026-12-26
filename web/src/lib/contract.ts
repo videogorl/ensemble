@@ -147,7 +147,7 @@ export interface LyricLine {
 
 export interface Library extends Observable<LibraryState> {
   signIn(): Promise<PlexSignIn>
-  signOut(): Promise<void>
+  signOut(accountID?: string): Promise<void>
   refresh(): Promise<void>
   setSourceEnabled(key: string, enabled: boolean): Promise<void>
 

@@ -437,8 +437,7 @@ describe('player coordination', () => {
       playable: async () => ({ track, copiesBestFirst: [makeCopy(track.id)] }),
     }
     const engine = createFakeEngine()
-    const plexSession = { current: true, account: 'account', subscribe() {} }
-    const options = { storage, plexSession }
+    const options = { storage }
     let clock = 0
     const first = createPlayer(library, { ...options, engine, now: () => clock, nextEntryID: () => 'first' })
     const second = createPlayer(library, { ...options, engine: createFakeEngine(), nextEntryID: () => 'second' })
@@ -466,7 +465,7 @@ describe('player coordination', () => {
     assert.equal(restored.state.queue[restored.state.index].entryID, 'second')
     assert.equal(restored.position.state, 0)
 
-    storage.setItem(`ensemble.player.position.${plexSession.account}`, '61')
+    storage.setItem('ensemble.player.position', '61')
     assert.equal(restore().position.state, 0)
   })
 
@@ -583,38 +582,61 @@ describe('player coordination', () => {
   })
 })
 
-it('scopes saved queues to Plex accounts and clears Shared Playlist entries on iCloud sign-out', () => {
+it('copies the legacy queue, keeps playback when accounts are added, and removes only disconnected tracks', async () => {
   const storage = memoryStorage()
-  const library = { artworkURL: () => undefined, playable: () => new Promise(() => {}) }
-  let account = 'first'
+  const first = makeTrack('plex:first:server:1||1')
+  const second = makeTrack('plex:second:server:1||2')
+  const library = {
+    artworkURL: () => undefined,
+    playable: async id => ({ track: id === first.id ? first : second, copiesBestFirst: [makeCopy(id)] }),
+  }
+  const accounts = new Set(['first'])
   const accountListeners = new Set()
   const cloudListeners = new Set()
   const plexSession = {
     current: true,
-    get account() { return account },
+    accounts,
+    legacyAccount: 'first',
     subscribe(listener) { accountListeners.add(listener) },
   }
   const cloud = { state: { phase: 'signedIn' }, subscribe(listener) { cloudListeners.add(listener) } }
   const options = { engine: createFakeEngine(), storage, plexSession, cloud }
+  const legacyQueue = JSON.stringify({ queue: [{ track: first, entryID: 'old' }], index: 0, repeat: 'all' })
+  const legacyPosition = JSON.stringify({ entryID: 'old', position: 8 })
+  storage.setItem('ensemble.player.session.first', legacyQueue)
+  storage.setItem('ensemble.player.position.first', legacyPosition)
   const player = createPlayer(library, options)
-  const local = makeTrack('plex')
+  assert.equal(player.position.state, 8)
+  assert.equal(storage.getItem('ensemble.player.session.first'), legacyQueue)
+  assert.equal(storage.getItem('ensemble.player.position.first'), legacyPosition)
+  const ids = () => player.state.queue.map(entry => entry.track.id)
+  assert.deepEqual(ids(), [first.id])
+
+  player.toggle()
+  await flushMicrotasks()
+  accounts.add('second')
+  for (const listener of accountListeners) listener()
+  assert.equal(player.state.status, 'playing')
+  assert.equal(player.position.state, 8)
   const shared = makeTrack(JSON.stringify(['shared:private-playlist', 'item']))
-  player.play([shared, local])
-  player.setRepeat('all')
+  player.playLast([second, shared])
 
   cloud.state = { phase: 'paused' }
   for (const listener of cloudListeners) listener(cloud.state)
-  assert.equal(player.state.queue.length, 2)
-  player.play([shared, local])
-  assert.equal(player.state.queue.length, 2)
+  assert.deepEqual(ids(), [first.id, second.id, shared.id])
   cloud.state = { phase: 'signedOut' }
   for (const listener of cloudListeners) listener(cloud.state)
-  assert.deepEqual(player.state.queue.map(entry => entry.track.id), [local.id])
-  assert.equal(player.state.status, 'idle')
-  assert.equal(createPlayer(library, options).state.queue[0].track.id, local.id)
+  assert.deepEqual(ids(), [first.id, second.id])
+  assert.equal(player.state.status, 'playing')
 
-  account = 'second'
+  accounts.delete('first')
   for (const listener of accountListeners) listener()
-  assert.equal(player.state.queue.length, 0)
+  assert.deepEqual(ids(), [second.id])
+  assert.equal(player.state.status, 'idle')
+  assert.equal(createPlayer(library, options).state.queue[0].track.id, second.id)
+
+  accounts.delete('second')
+  for (const listener of accountListeners) listener()
+  accounts.add('first')
   assert.equal(createPlayer(library, options).state.queue.length, 0)
 })

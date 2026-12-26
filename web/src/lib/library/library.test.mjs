@@ -4,8 +4,8 @@ import test from 'node:test'
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    if (specifier === './plex' && context.parentURL?.endsWith('/library/cache.ts')) {
-      return nextResolve('./plex.ts', context)
+    if (specifier.startsWith('./') && !specifier.endsWith('.ts') && context.parentURL?.includes('/library/')) {
+      return nextResolve(specifier + '.ts', context)
     }
     return nextResolve(specifier, context)
   },
@@ -14,6 +14,9 @@ registerHooks({
 const { completeMusicSections, replaceSection } = await import('./cache.ts')
 const { selectAddress } = await import('./plex.ts')
 const { PreferenceProjection } = await import('./preferences.ts')
+const { Catalog, serverUnreachable } = await import('./catalog.ts')
+const { bindCloudOwner, legacySessionKey, readSessions, removeSession, sessionsKey, setSession, writeSessions } =
+  await import('./session.ts')
 
 test('a library switched off in the apps is off on the web', () => {
   const rules = ({ settings }) => ({ ...settings.local, ...settings.remote })
@@ -110,4 +113,79 @@ test('only a complete section listing can prove that a music library was removed
     { size: 2, Directory: [movies, { key: '1', title: 'Music' }] },
     { size: 2, Directory: [movies, { ...music, key: '2' }] },
   ]) await assert.rejects(list(reply), /incomplete/)
+})
+
+
+test('imports legacy Plex storage and reconciles old-tab sign-in and sign-out with new-tab writes', () => {
+  const values = new Map()
+  const storage = {
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: key => values.delete(key),
+  }
+  const session = (id, token = id) => ({ account: { id, name: id }, token, clientID: id + '-client' })
+  const original = session('first')
+  const { clientID, ...legacy } = original
+  storage.setItem('ensemble.plex.client', JSON.stringify(clientID))
+  storage.setItem(legacySessionKey, JSON.stringify(legacy))
+  const edit = change => writeSessions(storage, change(readSessions(storage)))
+  const ids = () => readSessions(storage).accounts.map(({ account }) => account.id)
+  edit(current => bindCloudOwner(current, 'owner-a'))
+  assert.deepEqual(readSessions(storage).accounts, [original])
+
+  edit(current => setSession(current, session('second')))
+  edit(current => setSession(current, session('third')))
+  edit(current => setSession(current, session('second', 'renewed')))
+  assert.deepEqual(ids(), ['first', 'second', 'third'])
+  assert.equal(readSessions(storage).accounts[1].token, 'renewed')
+  assert.deepEqual(JSON.parse(storage.getItem(legacySessionKey)), original)
+
+  storage.removeItem(legacySessionKey)
+  edit(current => current)
+  assert.deepEqual(ids(), ['second', 'third'])
+  assert.equal(storage.getItem(legacySessionKey), null)
+
+  storage.setItem(legacySessionKey, JSON.stringify({ ...legacy, token: 'old-tab-login' }))
+  edit(current => current)
+  assert.deepEqual(ids(), ['second', 'third', 'first'])
+  assert.equal(readSessions(storage).accounts[2].token, 'old-tab-login')
+  edit(current => removeSession(current, 'second'))
+  assert.deepEqual(ids(), ['third', 'first'])
+  edit(current => bindCloudOwner(current, 'owner-b'))
+  assert.deepEqual(ids(), [])
+  assert.equal(storage.getItem(legacySessionKey), null)
+  assert.equal(JSON.parse(storage.getItem(sessionsKey)).epoch, 1)
+})
+
+test('accounts sharing a Plex server keep their own playlist copies, artwork, and reachability', () => {
+  const item = (ratingKey, title) => ({ key: '/library/metadata/' + ratingKey, ratingKey, title, thumb: '/thumb/' + ratingKey })
+  const sections = ['alice', 'bob'].map(account => ({
+    key: `plex:${account}:server:1`, serverID: 'server', server: 'Home', library: 'Music',
+    tracks: [item('1', account)], artists: [], albums: [], genres: [],
+  }))
+  const playlists = sections.map(({ key, serverID, tracks }) => ({
+    key: key.slice(0, -2), serverID, lists: [{ item: item('2', 'Playlist'), entries: tracks }],
+  }))
+  const rules = ({ names, project }) => {
+    if (names) return names.titles.map(({ title }) => title ?? 'Unknown')
+    assert.deepEqual(project.reachableServers, ['plex:bob:server'])
+    assert.deepEqual(project.playlistTracks, [])
+    const copyID = ({ sourceCompositeKey, id }) => sourceCompositeKey + '||' + id
+    return {
+      tracks: project.tracks.map(track => [copyID(track)]),
+      playlists: project.playlists.map(copyID), playlistTracks: [], artists: [], albums: [], genres: [],
+      hiddenArtists: [], hiddenAlbums: [], hiddenTracks: [], favorites: [], folded: {},
+    }
+  }
+  const catalog = new Catalog(sections, playlists, {}, rules, 'en', sections.map(({ key }) => key),
+    new Set(['plex:alice:server']), [])
+  const alice = catalog.playlist('plex:alice:server||2').entries[0].track
+  const bob = catalog.playlist('plex:bob:server||2').entries[0].track
+  assert.equal(alice.title, 'alice')
+  assert.equal(bob.title, 'bob')
+  assert.equal(alice.unplayableReason, serverUnreachable)
+  assert.equal(bob.unplayableReason, undefined)
+  assert.equal(JSON.parse(alice.artwork)[0], 'plex:alice:server')
+  assert.equal(JSON.parse(bob.artwork)[0], 'plex:bob:server')
+  assert.equal(catalog.sharedSong(bob.id).plexServerID, 'server')
 })

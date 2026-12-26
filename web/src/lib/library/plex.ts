@@ -196,9 +196,9 @@ export class PlexAccount {
     return (await this.send(new URL(path, plexTV), token, options)).json()
   }
 
-  async openPin() {
+  async openPin(signal?: AbortSignal) {
     const pin = await this.accountRequest<Pin>('/api/v2/pins', undefined, {
-      method: 'POST', body: new URLSearchParams({ strong: 'true' }),
+      method: 'POST', body: new URLSearchParams({ strong: 'true' }), signal,
       headers: { 'X-Plex-Provides': 'controller' },
     })
     if (!Number.isSafeInteger(pin.id) || !pin.code) throw new Error('Plex couldn’t start sign-in.')
@@ -226,10 +226,14 @@ export class PlexAccount {
     const resources = await this.accountRequest<Resource[]>(
       '/api/v2/resources?includeHttps=1&includeRelay=1&includeIPv6=1', token, { signal },
     )
-    if (!Array.isArray(resources)) throw new Error('Plex couldn’t list servers.')
-    const servers = resources.filter(resource => typeof resource?.provides === 'string'
-      && resource.provides.split(',').includes('server') && validScope(resource.clientIdentifier)
-      && Array.isArray(resource.connections))
+    if (!Array.isArray(resources) || resources.some(resource => typeof resource?.provides !== 'string')) {
+      throw new Error('Plex couldn’t list servers.')
+    }
+    const servers = resources.filter(resource => resource.provides.split(',').includes('server'))
+    if (servers.some(server => !validScope(server.clientIdentifier) || typeof server.name !== 'string'
+      || !Array.isArray(server.connections) || (server.accessToken != null && typeof server.accessToken !== 'string'))) {
+      throw new Error('Plex returned incomplete server details.')
+    }
     return servers.map(server => new PlexServer(this, server, server.accessToken || token, signal))
   }
 }

@@ -1,0 +1,75 @@
+import { validScope } from './plex'
+import type { Account } from './plex'
+
+export interface Session { token: string; account: Account; clientID: string }
+interface Sessions { accounts: Session[]; legacyID?: string; epoch: number; cloudOwner?: string | null }
+
+export const sessionsKey = 'ensemble.plex.sessions'
+export const legacySessionKey = 'ensemble.plex.session'
+const clientKey = 'ensemble.plex.client'
+
+export function parse<Value>(raw: string | null): Value | undefined {
+  try { return raw === null ? undefined : JSON.parse(raw) } catch { return undefined }
+}
+
+function validSession(value: Partial<Session> | undefined): value is Session {
+  return !!value && typeof value.token === 'string' && !!value.token && validScope(value.clientID)
+    && validScope(value.account?.id) && typeof value.account?.name === 'string'
+}
+
+export function setSession(sessions: Sessions, session: Session): Sessions {
+  const id = session.account.id
+  const accounts = sessions.accounts.some(existing => existing.account.id === id)
+    ? sessions.accounts.map(existing => existing.account.id === id ? session : existing)
+    : [...sessions.accounts, session]
+  return { ...sessions, accounts, legacyID: sessions.legacyID ?? id }
+}
+
+export function removeSession(sessions: Sessions, id?: string): Sessions {
+  if (id === undefined) return { ...sessions, accounts: [], legacyID: undefined, epoch: sessions.epoch + 1 }
+  const accounts = sessions.accounts.filter(session => session.account.id !== id)
+  return { ...sessions, accounts, legacyID: sessions.legacyID === id ? accounts[0]?.account.id : sessions.legacyID }
+}
+
+export function bindCloudOwner(sessions: Sessions, owner: string | null): Sessions {
+  if (sessions.cloudOwner === owner) return sessions
+  const current = sessions.cloudOwner || owner === null ? removeSession(sessions) : sessions
+  return { ...current, cloudOwner: owner }
+}
+
+function legacySession(sessions: Sessions) {
+  return sessions.accounts.find(session => session.account.id === sessions.legacyID)
+}
+
+export function readSessions(storage: Pick<Storage, 'getItem'>): Sessions {
+  const stored = parse<Sessions>(storage.getItem(sessionsKey))
+  const sessions = stored && Array.isArray(stored.accounts) && stored.accounts.every(validSession)
+    && Number.isSafeInteger(stored.epoch) ? stored : { accounts: [], epoch: 0 }
+  const raw = storage.getItem(legacySessionKey)
+  const previous = legacySession(sessions)
+  if (raw === null) {
+    if (!previous) return sessions
+    return { ...removeSession(sessions, previous.account.id), legacyID: undefined }
+  }
+  const legacy = parse<Partial<Session>>(raw)
+  if (!legacy || typeof legacy !== 'object') return sessions
+  const clientID = legacy.clientID ?? parse<string>(storage.getItem(clientKey)) ?? crypto.randomUUID()
+  const session = { ...legacy, clientID }
+  if (!validSession(session)) return sessions
+  const retained = previous && previous.account.id !== session.account.id
+    ? removeSession(sessions, previous.account.id)
+    : sessions
+  return { ...setSession(retained, session), legacyID: session.account.id }
+}
+
+export function writeSessions(storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>, sessions: Sessions) {
+  const next = JSON.stringify(sessions)
+  if (storage.getItem(sessionsKey) !== next) storage.setItem(sessionsKey, next)
+  const legacy = legacySession(sessions)
+  if (legacy) {
+    const raw = JSON.stringify(legacy)
+    if (storage.getItem(legacySessionKey) !== raw) storage.setItem(legacySessionKey, raw)
+  } else if (storage.getItem(legacySessionKey) !== null) {
+    storage.removeItem(legacySessionKey)
+  }
+}

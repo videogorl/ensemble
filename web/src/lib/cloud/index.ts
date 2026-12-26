@@ -180,10 +180,12 @@ export function createCloud(library: BrowserLibrary): Cloud {
       }
       account = active
       await confirm(active)
-      if (browserOwner && browserOwner !== key) await library.signOut()
+      const previousOwner = readLocal(ownerKey!) ?? browserOwner
+      if (previousOwner && previousOwner !== key) await library.signOut()
+      current(active)
+      await library.cloud.activate(scope, key)
       current(active)
       rememberOwner(key)
-      await library.cloud.activate(scope)
       await enqueue(active, () => showAccount(active, 0, 0))
       current(active)
       saveLocal(restoreKey!, 'yes')
@@ -304,6 +306,7 @@ export function createCloud(library: BrowserLibrary): Cloud {
       initialization = undefined
       finishAuth(new Error(signedOut))
       leaveAccount()
+      void library.cloud.activate(undefined, null).catch(() => {})
     }
   }
 
