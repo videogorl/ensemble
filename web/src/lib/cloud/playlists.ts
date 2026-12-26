@@ -1,6 +1,6 @@
 import { sharedPlaylistPrefix } from '../library/shared'
 import type { SharedItem, SharedPlaylist, SharedSong } from '../library/shared'
-import { AccountCheckError, accountRead, checked, field, incomplete, lookup, opaqueKey, zoneRecords } from './transport'
+import { AccountCheckError, accountRead, checked, code, field, incomplete, lookup, opaqueKey, zoneRecords } from './transport'
 import type { CloudRecord, Container, Database, ShareResult, Zone, ZoneID } from './transport'
 
 const itemID = /^[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}$/
@@ -13,6 +13,7 @@ const zonePrefix = 'CloudPlaylist-'
 export interface CachedPlaylist extends SharedPlaylist {
   zoneID: ZoneID
   shared: boolean
+  linksItems: boolean
 }
 
 const playlistZone = (zone: ZoneID) => zone.zoneName.startsWith(zonePrefix)
@@ -73,7 +74,6 @@ function encodeItem(song: SharedSong, addedAt: number): CloudRecord {
   const record: CloudRecord = {
     recordName: crypto.randomUUID().toUpperCase(),
     recordType: itemType,
-    parent: { recordName: rootName },
     fields: {
       schemaVersion: { value: 1, type: 'INT64' },
       addedAt: { value: addedAt, type: 'TIMESTAMP' },
@@ -151,7 +151,7 @@ export class PlaylistSync {
       canEdit = access === 'READ_WRITE'
     }
     const id = sharedPlaylistPrefix + await opaqueKey(zoneID.zoneName, shared ? zoneID.ownerRecordName! : '')
-    return { id, zoneID, title, canEdit, items, shared }
+    return { id, zoneID, title, canEdit, items, shared, linksItems: shared || root.share !== undefined }
   }
 
   async refresh(sharedOnly = false) {
@@ -260,7 +260,7 @@ export class PlaylistSync {
       if (!saved && !uncertain) {
         delete this.additions[key]
         await this.changed()
-        throw error instanceof Error ? error : new Error('iCloud couldn’t add the selected songs. Try again.')
+        throw error instanceof Error && !code(error) ? error : new Error('iCloud couldn’t add the selected songs. Try again.')
       }
       const remaining = pending.records.length - saved - uncertain
       const progress = [
@@ -311,7 +311,7 @@ export class PlaylistSync {
       const records: CloudRecord[] = []
       for (const request of requested) {
         if (typeof request !== 'string') {
-          if (!saved.has(request.recordName)) records.push(request)
+          if (!saved.has(request.recordName)) records.push(list.linksItems ? { ...request, parent: { recordName: rootName } } : request)
           continue
         }
         const record = await lookup(this.confirm, database, list.zoneID, request)
@@ -328,7 +328,12 @@ export class PlaylistSync {
         await this.confirm()
         const batch = database.newRecordsBatch({ zoneID: list.zoneID, atomic: true })
         for (const record of chunk) batch[action](record)
-        const response = checked(await accountRead(this.confirm, () => batch.commit()))
+        const response = await accountRead(this.confirm, () => batch.commit())
+        if (pending && response.errors?.length) {
+          const rejected = new Set(chunk.map(record => record.recordName))
+          pending.uncertain = pending.uncertain.filter(id => !rejected.has(id))
+        }
+        checked(response)
         if (chunk.some(record => !response.records?.some(saved =>
           saved.recordName === record.recordName && !saved.serverErrorCode))) throw incomplete()
         if (action === 'create') {

@@ -289,6 +289,38 @@ test('retrying a partially saved add reuses the IDs from the batch with a lost r
   assert.deepEqual(batches.map(batch => batch.length), [100, 100, 2])
 })
 
+test('songs link to the playlist only once it is shared, and a rejected add keeps nothing to retry', async () => {
+  const sent = []
+  let current = root
+  let errors
+  const database = {
+    async fetchAllRecordZones() { return { zones: [{ zoneID }] } },
+    async fetchRecordZoneChanges() { return page(zoneID, [current], 'cursor') },
+    newRecordsBatch() {
+      const records = []
+      return {
+        create(record) { records.push(record) },
+        async commit() {
+          sent.push(...records.map(record => record.parent?.recordName))
+          return errors ? { records: [], errors } : { records }
+        },
+      }
+    },
+  }
+  const additions = {}
+  const container = { privateCloudDatabase: database, sharedCloudDatabase: noZones }
+  const client = new PlaylistSync(container, 'owner', {}, confirm, noop, additions)
+  const { loaded: [playlist] } = await client.refresh()
+  const add = title => client.add(playlist.id, [title], async () => [{ title }])
+  await add('Before sharing')
+  current = { ...root, share: { recordName: 'share' } }
+  await add('After sharing')
+  assert.deepEqual(sent, [undefined, 'playlist'])
+  errors = [Object.assign(new Error('could not encrypt bytes'), { serverErrorCode: 'DO_NOT_RETRY' })]
+  await assert.rejects(add('Rejected'), /couldn’t add the selected songs/)
+  assert.deepEqual(additions, {})
+})
+
 function sharedBrowserStorage() {
   const stores = { accounts: new Map(), pending: new Map() }
   const answer = result => {

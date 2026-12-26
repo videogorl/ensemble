@@ -21,6 +21,7 @@ export interface CloudRecord {
   fields: Record<string, Field | undefined>
   modified?: { timestamp?: number }
   parent?: { recordName: string }
+  share?: { recordName: string }
   zoneID?: ZoneID
   deleted?: boolean
   currentUserParticipant?: Participant
