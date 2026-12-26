@@ -15,6 +15,7 @@ export interface StorageBackend {
 
 export interface PersistedSession {
   queue: QueueEntry[]
+  hasUserQueueEdits: boolean
   index: number
   repeat: RepeatMode
   shuffled: boolean
@@ -109,6 +110,7 @@ export function loadPersistedSession(
     const shuffled = typeof candidate.shuffled === 'boolean' ? candidate.shuffled : false
     return {
       queue,
+      hasUserQueueEdits: candidate.hasUserQueueEdits === true,
       index,
       repeat,
       shuffled,
@@ -183,7 +185,7 @@ export function savePersistedSession(
   try {
     if (session.queue.length === 0) {
       storage.setItem(SESSION_STORAGE_KEY + scope, JSON.stringify({
-        queue: [], index: -1, repeat: session.repeat, shuffled: session.shuffled,
+        queue: [], hasUserQueueEdits: false, index: -1, repeat: session.repeat, shuffled: session.shuffled,
       }))
       storage.removeItem(POSITION_STORAGE_KEY + scope)
       return
@@ -193,6 +195,7 @@ export function savePersistedSession(
     const keptIDs = new Set(queue.map(entry => entry.entryID))
     storage.setItem(SESSION_STORAGE_KEY + scope, JSON.stringify({
       queue,
+      hasUserQueueEdits: session.hasUserQueueEdits,
       index: session.index - start,
       repeat: session.repeat,
       shuffled: session.shuffled,

@@ -113,7 +113,9 @@ export function createPlayer(
     : 0
   const initialPosition = initialDuration > 0 ? Math.min(restoredPosition, initialDuration) : restoredPosition
 
+  let hasUserQueueEdits = !!queueState.entries.length && persistedSession?.hasUserQueueEdits === true
   const stateStore = createObservable<PlayerState>({
+    hasUserQueueEdits,
     queue: queueState.entries,
     index: queueState.index,
     status: restoredTrack ? 'paused' : 'idle',
@@ -139,6 +141,7 @@ export function createPlayer(
     const saved = filterQueue(queueState, libraryEntry)
     savePersistedSession(storage, {
       queue: saved.entries,
+      hasUserQueueEdits,
       index: saved.index,
       position: currentEntry(saved) === currentEntry(queueState) ? positionStore.state : 0,
       repeat: saved.repeat,
@@ -216,6 +219,7 @@ export function createPlayer(
     const next: PlayerState = {
       ...stateStore.state,
       queue: queueState.entries,
+      hasUserQueueEdits,
       index: queueState.index,
       repeat: queueState.repeat,
       shuffled: queueState.shuffled,
@@ -653,6 +657,7 @@ export function createPlayer(
 
   function playTracks(tracks: TrackRow[], playOptions?: { startAt?: number; shuffle?: boolean }): void {
     tracks = allowedTracks(tracks)
+    hasUserQueueEdits = false
     consecutiveFailures = 0
     preloaded = undefined
     if (tracks.length === 0) {
@@ -726,6 +731,7 @@ export function createPlayer(
         return
       }
       queueState = insertNext(queueState, tracks, nextEntryID)
+      hasUserQueueEdits = true
       emitState({})
       refreshPreloadValidity()
       persistSessionNow()
@@ -738,6 +744,7 @@ export function createPlayer(
         return
       }
       queueState = appendLast(queueState, tracks, nextEntryID)
+      hasUserQueueEdits = true
       emitState({})
       refreshPreloadValidity()
       persistSessionNow()
@@ -764,6 +771,7 @@ export function createPlayer(
       const nextQueue = moveEntry(queueState, entryID, toIndex)
       if (nextQueue === queueState) return
       queueState = nextQueue
+      hasUserQueueEdits = true
       emitState({})
       refreshPreloadValidity()
       persistSessionNow()
@@ -772,6 +780,7 @@ export function createPlayer(
       const removed = removeEntry(queueState, entryID)
       if (!removed.changed) return
       queueState = removed.state
+      hasUserQueueEdits = true
       if (!removed.removedCurrent) {
         emitState({})
         refreshPreloadValidity()
@@ -812,8 +821,9 @@ export function createPlayer(
     },
     clearUpcoming() {
       const nextQueue = clearUpcomingEntries(queueState)
-      if (nextQueue === queueState) return
+      if (nextQueue === queueState && !hasUserQueueEdits) return
       queueState = nextQueue
+      hasUserQueueEdits = false
       emitState({})
       refreshPreloadValidity()
       persistSessionNow()

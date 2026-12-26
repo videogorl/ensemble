@@ -4,11 +4,12 @@
 
   interface Props {
     title: string
+    closeButton?: boolean
     onclose: () => void
     children: Snippet
   }
 
-  let { title, onclose, children }: Props = $props()
+  let { title, closeButton = true, onclose, children }: Props = $props()
   let dialog = $state<HTMLDialogElement>()
   const titleID = $props.id()
 
@@ -22,7 +23,9 @@
   <div class="content">
     <header>
       <h2 id={titleID}>{title}</h2>
-      <button class="icon-button" aria-label="Close" onclick={() => dialog?.close()}><X size={18} /></button>
+      {#if closeButton}
+        <button class="icon-button" aria-label="Close" onclick={() => dialog?.close()}><X size={18} /></button>
+      {/if}
     </header>
     {@render children()}
   </div>

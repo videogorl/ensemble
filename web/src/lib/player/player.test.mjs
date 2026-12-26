@@ -640,3 +640,42 @@ it('copies the legacy queue, keeps playback when accounts are added, and removes
   accounts.add('first')
   assert.equal(createPlayer(library, options).state.queue.length, 0)
 })
+
+
+it('persists queue protection and resets it on clear, play, and shuffle play', async () => {
+  const storage = memoryStorage()
+  const tracks = ['one', 'two', 'three'].map(id => makeTrack(id))
+  const library = {
+    artworkURL: () => undefined,
+    playable: async id => ({ track: tracks.find(track => track.id === id), copiesBestFirst: [makeCopy(id)] }),
+  }
+  const create = () => createPlayer(library, { engine: createFakeEngine(), storage })
+  const player = create()
+  player.play(tracks)
+  await flushMicrotasks()
+  player.toggle()
+  assert.equal(player.state.hasUserQueueEdits, false)
+  player.playNext([tracks[1]])
+  assert.equal(player.state.hasUserQueueEdits, true)
+  assert.equal(create().state.hasUserQueueEdits, true)
+  player.clearUpcoming()
+  assert.equal(player.state.hasUserQueueEdits, false)
+
+  player.playLast(tracks.slice(1))
+  assert.equal(player.state.hasUserQueueEdits, true)
+  player.play(tracks, { shuffle: true })
+  await flushMicrotasks()
+  player.toggle()
+  assert.equal(player.state.hasUserQueueEdits, false)
+
+  const movable = player.state.queue.at(-1)
+  player.move(movable.entryID, 0)
+  assert.equal(player.state.hasUserQueueEdits, true)
+  player.play(tracks, { shuffle: false })
+  await flushMicrotasks()
+  player.toggle()
+  assert.equal(player.state.hasUserQueueEdits, false)
+  player.remove(player.state.queue.at(-1).entryID)
+  assert.equal(player.state.hasUserQueueEdits, true)
+  assert.equal(create().state.hasUserQueueEdits, true)
+})

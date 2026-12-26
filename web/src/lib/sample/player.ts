@@ -3,7 +3,7 @@ import { Store } from './store'
 
 const tickMilliseconds = 250
 const idle: PlayerState = {
-  queue: [], index: -1, status: 'idle', durationSeconds: 0, repeat: 'off', shuffled: false, volume: 0.8,
+  queue: [], hasUserQueueEdits: false, index: -1, status: 'idle', durationSeconds: 0, repeat: 'off', shuffled: false, volume: 0.8,
 }
 
 const enqueue = (tracks: TrackRow[]): QueueEntry[] => tracks.map((track) => ({ entryID: crypto.randomUUID(), track }))
@@ -67,18 +67,20 @@ export class SamplePlayer extends Store<PlayerState> implements Player {
     }
     const ordered = enqueue(tracks)
     this.#unshuffled = options.shuffle ? ordered : undefined
-    this.#update({ queue: options.shuffle ? shuffle(ordered) : ordered, shuffled: options.shuffle ?? false })
+    this.#update({ hasUserQueueEdits: false, queue: options.shuffle ? shuffle(ordered) : ordered, shuffled: options.shuffle ?? false })
     this.#start(options.startAt ?? 0)
   }
 
   playNext(tracks: TrackRow[]) {
-    if (this.state.status === 'idle') return this.play(tracks)
-    this.#update({ queue: this.state.queue.toSpliced(this.state.index + 1, 0, ...enqueue(tracks)) })
+    if (!tracks.length) return
+    if (!this.state.queue[this.state.index]) return this.play(tracks)
+    this.#update({ hasUserQueueEdits: true, queue: this.state.queue.toSpliced(this.state.index + 1, 0, ...enqueue(tracks)) })
   }
 
   playLast(tracks: TrackRow[]) {
-    if (this.state.status === 'idle') return this.play(tracks)
-    this.#update({ queue: [...this.state.queue, ...enqueue(tracks)] })
+    if (!tracks.length) return
+    if (!this.state.queue[this.state.index]) return this.play(tracks)
+    this.#update({ hasUserQueueEdits: true, queue: [...this.state.queue, ...enqueue(tracks)] })
   }
 
   toggle() {
@@ -105,22 +107,24 @@ export class SamplePlayer extends Store<PlayerState> implements Player {
     this.#start(this.state.queue.findIndex((entry) => entry.entryID === entryID))
   }
 
-  #rearrange(queue: QueueEntry[]) {
+  #rearrange(queue: QueueEntry[], hasUserQueueEdits = this.state.hasUserQueueEdits) {
     const current = this.state.queue[this.state.index]
-    this.#update({ queue, index: queue.indexOf(current) })
+    this.#update({ queue, hasUserQueueEdits, index: queue.indexOf(current) })
   }
 
   move(entryID: string, toIndex: number) {
     const from = this.state.queue.findIndex((entry) => entry.entryID === entryID)
-    this.#rearrange(this.state.queue.toSpliced(from, 1).toSpliced(toIndex, 0, this.state.queue[from]))
+    if (from < 0 || from === toIndex) return
+    this.#rearrange(this.state.queue.toSpliced(from, 1).toSpliced(toIndex, 0, this.state.queue[from]), true)
   }
 
   remove(entryID: string) {
-    this.#rearrange(this.state.queue.filter((entry) => entry.entryID !== entryID))
+    const queue = this.state.queue.filter((entry) => entry.entryID !== entryID)
+    if (queue.length !== this.state.queue.length) this.#rearrange(queue, true)
   }
 
   clearUpcoming() {
-    this.#update({ queue: this.state.queue.slice(0, this.state.index + 1) })
+    this.#update({ hasUserQueueEdits: false, queue: this.state.queue.slice(0, this.state.index + 1) })
   }
 
   setRepeat(repeat: RepeatMode) {

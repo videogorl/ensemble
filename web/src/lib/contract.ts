@@ -180,6 +180,7 @@ export type RepeatMode = 'off' | 'all' | 'one'
 
 export interface PlayerState {
   queue: QueueEntry[]
+  hasUserQueueEdits: boolean
   index: number
   status: 'idle' | 'loading' | 'playing' | 'paused' | 'failed'
   problem?: string
