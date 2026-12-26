@@ -20,7 +20,7 @@
 <svelte:head><title>{title ? `${title} · Ensemble` : 'Ensemble'}</title></svelte:head>
 
 <header>
-  {#if backTo}
+  {#if backTo && !app.browseSection}
     <button class="icon-button back" aria-label="Back" onclick={() => app.router.back(backTo)}>
       <ChevronLeft size={22} />
     </button>

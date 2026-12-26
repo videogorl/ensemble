@@ -1,5 +1,5 @@
 import { getContext, setContext } from 'svelte'
-import { SvelteMap } from 'svelte/reactivity'
+import { MediaQuery, SvelteMap } from 'svelte/reactivity'
 import { fromStore } from 'svelte/store'
 import CircleX from 'lucide-svelte/icons/circle-x'
 import DiscAlbum from 'lucide-svelte/icons/disc-3'
@@ -23,6 +23,9 @@ import { Router } from './router.svelte'
 
 const artworkSizes = [96, 192, 384, 640, 1200]
 
+const browseSections = ['artists', 'genres', 'playlists'] as const
+export type BrowseSection = (typeof browseSections)[number]
+
 interface TrackMenuOptions {
   hidden?: boolean
   play?: () => void
@@ -32,6 +35,7 @@ interface TrackMenuOptions {
 class AppModel {
   readonly router = new Router()
   readonly overlays = new Overlays()
+  readonly #fitsColumns = new MediaQuery('(min-width: 1024px)')
   readonly #library: { readonly current: LibraryState }
   readonly #player: { readonly current: PlayerState }
   readonly #position: { readonly current: number }
@@ -74,6 +78,11 @@ class AppModel {
 
   get nowPlayingVisible() {
     return this.router.nowPlayingOpen && this.currentTrack !== undefined
+  }
+
+  get browseSection(): BrowseSection | undefined {
+    if (this.signedOut || !this.#fitsColumns.current || this.router.segments.length > 2) return undefined
+    return browseSections.find((section) => section === this.router.segments[0])
   }
 
   get editablePlaylists() {
