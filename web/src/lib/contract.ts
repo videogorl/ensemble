@@ -337,9 +337,16 @@ export interface PlayerState {
   volume: number
 }
 
+export interface PlayOptions {
+  startAt?: number
+  shuffle?: boolean
+  autoplay?: boolean
+}
+
 export interface Player extends Observable<PlayerState> {
   readonly position: Observable<number>
-  play(tracks: TrackRow[], options?: { startAt?: number; shuffle?: boolean }): void
+  prepare(): void
+  play(tracks: TrackRow[], options?: PlayOptions): void
   playNext(tracks: TrackRow[]): void
   playLast(tracks: TrackRow[]): void
   toggle(): void

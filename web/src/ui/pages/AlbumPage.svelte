@@ -60,6 +60,7 @@
             menu={() => app.albumMenu(album)}
             onplay={() => app.play(tracks)}
             onshuffle={() => app.shuffle(tracks)}
+            onradio={() => app.shuffle(tracks, { autoplay: true })}
           />
         {/snippet}
       </Hero>

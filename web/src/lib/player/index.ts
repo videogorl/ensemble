@@ -1,4 +1,4 @@
-import type { Cloud, CloudState, Library, Player, PlayerState, RepeatMode, TrackRow } from '../contract'
+import type { Cloud, CloudState, Library, PlayOptions, Player, PlayerState, RepeatMode, TrackRow } from '../contract'
 import type { PlexPlayable, PlexSessionScope } from '../library/preferences'
 import { trackAccount } from '../library/source'
 import { isSharedPlaylistTrack } from '../library/shared'
@@ -256,10 +256,14 @@ export function createPlayer(
     return promise
   }
 
-  function updateAutoplay(enabled: boolean) {
-    if (autoplay === enabled) return
+  function saveAutoplay(enabled: boolean) {
     autoplay = enabled
     try { storage?.setItem(AUTOPLAY_KEY, String(enabled)) } catch {}
+  }
+
+  function updateAutoplay(enabled: boolean) {
+    if (autoplay === enabled) return
+    saveAutoplay(enabled)
     stationRequest = undefined
     stationAttempt = undefined
     queueState = pruneAutoplay(queueState, enabled)
@@ -704,7 +708,7 @@ export function createPlayer(
     persistSessionNow()
   }
 
-  function playTracks(tracks: TrackRow[], playOptions?: { startAt?: number; shuffle?: boolean }): void {
+  function playTracks(tracks: TrackRow[], playOptions?: PlayOptions): void {
     tracks = allowedTracks(tracks)
     hasUserQueueEdits = false
     consecutiveFailures = 0
@@ -718,6 +722,7 @@ export function createPlayer(
       return
     }
     engine.primeForAutoplay()
+    if (playOptions?.autoplay) saveAutoplay(true)
     queueState = replaceQueue(queueState, tracks, playOptions, nextEntryID, random)
     void loadCurrentTrack(0, undefined)
   }
@@ -774,6 +779,9 @@ export function createPlayer(
       subscribe(listener) {
         return positionStore.subscribe(listener)
       },
+    },
+    prepare() {
+      if (stateStore.state.status !== 'playing' && stateStore.state.status !== 'loading') engine.primeForAutoplay()
     },
     play: playTracks,
     playNext(tracks) {

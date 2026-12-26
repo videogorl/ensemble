@@ -1,4 +1,4 @@
-import type { Player, PlayerState, QueueEntry, RepeatMode, TrackRow } from '../contract'
+import type { PlayOptions, Player, PlayerState, QueueEntry, RepeatMode, TrackRow } from '../contract'
 import { appendAutoplay, autoplaySeed, pruneAutoplay } from '../player/autoplay'
 import { firstFutureAutoplay, type QueueState } from '../player/queue'
 import { Store } from './store'
@@ -62,7 +62,9 @@ export class SamplePlayer extends Store<PlayerState> implements Player {
     this.#update({ status: 'paused' })
   }
 
-  play(tracks: TrackRow[], options: { startAt?: number; shuffle?: boolean } = {}) {
+  prepare() {}
+
+  play(tracks: TrackRow[], options: PlayOptions = {}) {
     if (!tracks.length) {
       clearInterval(this.#timer)
       this.position.set(0)
@@ -70,7 +72,7 @@ export class SamplePlayer extends Store<PlayerState> implements Player {
     }
     const ordered = enqueue(tracks)
     this.#unshuffled = options.shuffle ? ordered : undefined
-    this.#update({ hasUserQueueEdits: false, queue: options.shuffle ? shuffle(ordered) : ordered, shuffled: options.shuffle ?? false })
+    this.#update({ autoplay: options.autoplay ?? this.state.autoplay, autoplayNotice: undefined, hasUserQueueEdits: false, queue: options.shuffle ? shuffle(ordered) : ordered, shuffled: options.shuffle ?? false })
     this.#start(options.startAt ?? 0)
   }
 
