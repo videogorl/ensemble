@@ -10,7 +10,7 @@
   import SidebarSection from './SidebarSection.svelte'
 
   const app = useApp()
-  const playlists = $derived(app.playlists.value ?? [])
+  const playlists = $derived((!app.signedOut && app.playlists.value) || [])
   const smart = $derived(playlists.filter(({ kind }) => kind === 'smart'))
   const regular = $derived(playlists.filter(({ kind }) => kind !== 'smart'))
   const playlistsSettled = $derived(app.signedOut || app.playlists.loaded || app.playlists.failed)
