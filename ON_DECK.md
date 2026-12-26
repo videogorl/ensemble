@@ -5,15 +5,14 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
-## Web sign-in to iCloud fails in Ardia on iPhone (confirmed, 2026-12-25)
+## Web sign-in to iCloud sometimes ends in Apple's "Authentication Error" (confirmed, 2026-12-25)
 
-- Evidence: on Felicity's iPhone 16 Pro, Apple's sign-in tab in Ardia stays on "Signing In…", then shows "Authentication
-  Error". No approval message appeared on any device. The same account signs in with Safari on that phone. On the iPhone
-  SE, Safari shows the same error within seconds for the guest account; opening Apple's `validateToken` request there gave
-  an empty page. The cause is unknown and may differ between the two.
-- Impact: the web app can't be used in Ardia on iPhone. Safari works.
-- Next step: inspect that tab in Ardia while it signs in and read the replies from `validateToken` and `requestPCS`. Don't
-  switch the CloudKit token to a URL redirect first: the page fails before it hands anything back.
+- Evidence: Apple's own page showed it in three places: Ardia on the Mac, Ardia on Felicity's iPhone 16 Pro after a long
+  "Signing In…", and Safari on the iPhone SE. A later try worked on the Mac, and the SE was found signed in after its
+  failures. Ardia on the iPhone has not been seen to work; Safari there did on the first try. The cause is unknown.
+- Impact: the first sign-in can fail for no visible reason. The page says to try again.
+- Next step: inspect the tab during a failure and read the replies from `validateToken` and `requestPCS`. Don't switch the
+  CloudKit token to a URL redirect first: Apple's page fails before it hands anything back.
 
 ## Audit, 2026-12-24: bugs found and left open
 
