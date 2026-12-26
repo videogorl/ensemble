@@ -162,7 +162,8 @@
       detail="Every enabled library is shared with you. Plex keeps that history on the owner’s server." />
   {:else}
     {#if leftOut}
-      <p class="dim">{leftOut} {snapshot.shared!.length === 1 ? 'is' : 'are'} shared with you, so {snapshot.shared!.length === 1 ? 'its' : 'their'} history isn’t counted.</p>
+      {const one = $derived(snapshot.shared!.length === 1)}
+      <p class="dim note">{leftOut} {one ? 'is' : 'are'} shared with you, so {one ? 'its' : 'their'} history isn’t counted.</p>
     {/if}
     {#if snapshot.incomplete}
       <p role="status" class="dim">Some history was unavailable{missingNames.length ? ` from ${missingNames.join(', ')}` : ''}. These totals cover the history that loaded, and comparisons and insights are left out.</p>

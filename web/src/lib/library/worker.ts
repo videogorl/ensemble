@@ -640,7 +640,7 @@ export class LibraryWorker {
     }
     if (connections.some(connection => connection.controller.signal.aborted)) throw new Error('The Plex accounts changed.')
     for (const source of this.sources.values()) {
-      if (selected || !source.enabled || source.status !== 'failed' || source.key.split(':').length === 4) continue
+      if (selected || !source.enabled || source.status !== 'failed' || source.key.split(':').length >= 4) continue
       if (this.servers.get(source.key)?.resource.owned === false) shared.add(source.server)
       else missing.push(source.key)
     }
