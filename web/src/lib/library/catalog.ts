@@ -237,7 +237,7 @@ export class Catalog {
       const { item } = media
       const copies = this.playableTrackIDs.get(id) ?? [id]
       this.exactTracks.set(id, {
-        id, title: names.get(id)!, genres: genres(item), artist: trackArtist(item), artistID: artistID(media, item.grandparentRatingKey),
+        id, playlistServerKey: media.serverKey, title: names.get(id)!, genres: genres(item), artist: trackArtist(item), artistID: artistID(media, item.grandparentRatingKey),
         album: albumNames.get(id), albumID: item.parentRatingKey ? albumIDs.get(scope(media.source, item.parentRatingKey)) : undefined,
         artwork: artwork(media, item.thumb ?? item.parentThumb ?? item.grandparentThumb),
         discNumber: number(item.parentIndex, 1), trackNumber: number(item.index), durationSeconds: number(item.duration) / 1000,
@@ -267,6 +267,7 @@ export class Catalog {
       }
       this.genresByAlbum.set(group.id, group.genres)
       const rows = group.tracks.map(id => this.exactTracks.get(id)!)
+      album.playlistServerKey = rows[0]?.playlistServerKey
       album.trackCount ||= rows.length
       album.durationSeconds = rows.reduce((seconds, track) => seconds + track.durationSeconds, 0)
       this.albumPages.set(group.id, { album, tracks: rows })
@@ -305,10 +306,11 @@ export class Catalog {
         return this.pinTarget(media, 'artist', media.item.title ?? artist.name)
       })
       this.artistCopies.set(group.id, group.copies)
+      const albums = (albumsByArtist.get(group.id) ?? []).sort((a, b) => (b.year ?? 0) - (a.year ?? 0)
+        || this.compareTitles(a.title, b.title))
+      artist.playlistServerKey = albums.find(album => album.playlistServerKey)?.playlistServerKey
       this.artistPages.set(group.id, {
-        artist,
-        albums: (albumsByArtist.get(group.id) ?? []).sort((a, b) => (b.year ?? 0) - (a.year ?? 0)
-          || this.compareTitles(a.title, b.title)),
+        artist, albums,
         favorites: favoritesByArtist.get(group.id) ?? [],
         popular: (popularByArtist.get(group.id) ?? []).sort((a, b) => b.playCount - a.playCount).slice(0, 10),
       })
@@ -531,7 +533,7 @@ export class Catalog {
     }
     return {
       album: {
-        ...group.album, id, title: target.title, artist: albumArtist(media.item),
+        ...group.album, id, playlistServerKey: media.serverKey, title: target.title, artist: albumArtist(media.item),
         artwork: artwork(media, media.item.thumb ?? media.item.art), year: media.item.year, genres: genres(media.item),
         addedAt: media.item.addedAt, trackCount: number(media.item.leafCount), pinTargets: [target],
         modifiedAt: media.item.updatedAt, releaseFormat: media.releaseFormat, ...this.albumRating(media),
@@ -557,7 +559,7 @@ export class Catalog {
     }))
     return {
       artist: {
-        ...group.artist, id, name: target.title, artwork: artwork(media, media.item.thumb ?? media.item.art),
+        ...group.artist, id, playlistServerKey: media.serverKey, name: target.title, artwork: artwork(media, media.item.thumb ?? media.item.art),
         albumCount: pages.length, pinTargets: [target],
       },
       albums: pages.map(page => page.album),

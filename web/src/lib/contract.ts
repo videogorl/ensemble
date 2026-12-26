@@ -38,6 +38,7 @@ export type ReleaseFormat = 'album' | 'ep' | 'single'
 
 export interface AlbumRow {
   id: string
+  playlistServerKey?: string
   pinTargets?: PinTarget[]
   title: string
   artist?: string
@@ -58,6 +59,7 @@ export interface AlbumRow {
 
 export interface ArtistRow {
   id: string
+  playlistServerKey?: string
   pinTargets?: PinTarget[]
   name: string
   artwork?: ArtworkRef
@@ -68,6 +70,7 @@ export interface ArtistRow {
 
 export interface TrackRow {
   id: string
+  playlistServerKey?: string
   genres?: string[]
   title: string
   artist?: string

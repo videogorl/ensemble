@@ -1,6 +1,7 @@
 import { getContext, setContext } from 'svelte'
 import { MediaQuery, SvelteMap } from 'svelte/reactivity'
 import { fromStore } from 'svelte/store'
+import History from 'lucide-svelte/icons/history'
 import CircleX from 'lucide-svelte/icons/circle-x'
 import DiscAlbum from 'lucide-svelte/icons/disc-3'
 import Eye from 'lucide-svelte/icons/eye'
@@ -33,6 +34,7 @@ import { count } from './format'
 import { forgetListChoices } from './listView.svelte'
 import { Overlays, type IconComponent, type MenuGroup, type MenuItem } from './overlays.svelte'
 import { paths } from './paths'
+import { RecentPlaylists } from './recentPlaylists.svelte'
 import { RecentSearches } from './recentSearches.svelte'
 import { Resource } from './resource.svelte'
 import { sharing } from './sharing'
@@ -56,6 +58,7 @@ class AppModel {
   readonly router = new Router()
   readonly overlays = new Overlays()
   pendingQueueReplacement = $state.raw<() => void>()
+  readonly recentPlaylists = new RecentPlaylists()
   readonly recentSearches = new RecentSearches()
   readonly #fitsColumns = new MediaQuery('(min-width: 1024px)')
   readonly #library: { readonly current: LibraryState }
@@ -82,6 +85,7 @@ class AppModel {
     })
     services.library.subscribe(({ phase }) => {
       if (phase !== 'signedOut') return
+      this.recentPlaylists.clear()
       this.recentSearches.clear()
       forgetListChoices()
     })
@@ -295,8 +299,10 @@ class AppModel {
   }
 
   async appendToPlaylist(playlist: PlaylistRow, trackIDs: string[], serverKey?: string) {
+    const { scope } = this.cloud
     if (playlist.kind === 'shared') {
       await this.services.cloud.addToSharedPlaylist(playlist.id, trackIDs)
+      this.recentPlaylists.remember(scope, playlist.id)
       return 0
     }
     const { library } = this.services
@@ -304,7 +310,9 @@ class AppModel {
     const target = copies.length > 1 ? serverKey ?? (await library.playlistDestinations(trackIDs))[0]?.key : undefined
     const copy = target ? copies.find(copy => copy.serverKey === target) : copies.length === 1 ? copies[0] : undefined
     if (!copy?.canEdit) throw new Error('This playlist has no editable copy on the selected Plex server.')
-    return library.editPlaylist(copy.id, { kind: 'add', trackIDs })
+    const skipped = await library.editPlaylist(copy.id, { kind: 'add', trackIDs })
+    if (skipped < trackIDs.length) this.recentPlaylists.remember(scope, copy.id, copy.serverKey)
+    return skipped
   }
 
   async addToPlaylist(playlist: PlaylistRow, trackIDs: string[], serverKey?: string) {
@@ -371,12 +379,25 @@ class AppModel {
     return [{ action, label: album ? 'Go to Album' : 'Go to Artist', icon: album ? DiscAlbum : MicVocal, run: () => this.router.go(path) }]
   }
 
-  #addGroup(title: string, trackIDs: () => Promise<string[]>): MenuGroup {
+  #addGroup(title: string, trackIDs: () => Promise<string[]>, source?: TrackRow | AlbumRow | ArtistRow): MenuGroup {
     if (!this.library.sources.some(source => source.enabled) && !this.editablePlaylists.length) return []
     const run = () => {
       this.overlays.addingToPlaylist = { title, trackIDs }
     }
-    return [{ action: 'addToPlaylist', label: 'Add to Playlist…', icon: ListPlus, run }]
+    const group: MenuGroup = [{ action: 'addToPlaylist', label: 'Add to Playlist…', icon: ListPlus, run }]
+    if (!source) return group
+    const server = source.playlistServerKey
+    const target = () => this.recentPlaylists.target(this.cloud.scope, this.editablePlaylists, server, this.cloud.phase === 'signedIn')
+    const recent = target()
+    if (recent) group.push({
+      action: 'addToRecentPlaylist', label: `Add to ${recent.title}`, icon: History,
+      run: () => void this.attempt(trackIDs().then(ids => {
+        const current = target()
+        if (!ids.length || current?.id !== recent.id || current.title !== recent.title) return run()
+        void this.addToPlaylist(current, ids, server)
+      }), 'Couldn’t get those songs. Try again.'),
+    })
+    return group
   }
 
   #pinGroup(targets?: PinTarget[]): MenuGroup {
@@ -415,7 +436,7 @@ class AppModel {
     const radio = { label: 'Start Track Radio', icon: Radio, run: () => this.play([exact], 0, { shuffle: false, autoplay: true }) }
     return [
       track.unplayableReason ? [] : this.#playGroup(track.title, async () => [track], { play, shuffle, radio }),
-      this.#addGroup(track.title, async () => [track.id]),
+      this.#addGroup(track.title, async () => [track.id], track),
       this.#ratingGroup(exact),
       [
         ...this.#goTo('goToAlbum', track.albumID && paths.album(track.albumID)),
@@ -435,7 +456,7 @@ class AppModel {
     const read = () => this.albumTracks(album.id)
     return [
       this.#playAllGroup(album.title, read, true),
-      this.#addGroup(album.title, async () => (await read()).map(({ id }) => id)),
+      this.#addGroup(album.title, async () => (await read()).map(({ id }) => id), album),
       this.#ratingGroup(album),
       [
         ...this.#goTo('goToAlbum', paths.album(album.id)),
@@ -451,7 +472,7 @@ class AppModel {
     const read = () => this.artistTracks(artist.id)
     return [
       this.#playAllGroup(artist.name, read, true),
-      this.#addGroup(artist.name, async () => (await read()).map(({ id }) => id)),
+      this.#addGroup(artist.name, async () => (await read()).map(({ id }) => id), artist),
       this.#goTo('goToArtist', paths.artist(artist.id)),
       sharing(this.overlays, artist),
       this.#pinGroup(artist.pinTargets),
