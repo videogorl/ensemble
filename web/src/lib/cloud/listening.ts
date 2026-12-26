@@ -1,10 +1,10 @@
-import type { StatsPeriod } from '../contract'
-import { StatsTotals, statsInterval, type Listen } from '../library/stats'
+import type { Listen, ListeningHistory } from '../contract'
 import { code, field, incomplete, lookup, zonePages, type CloudRecord, type Database } from './transport'
 
 const zone = { zoneName: 'EnsembleListening' }
 const swiftEpoch = 978307200
 const maxBytes = 8_000_000
+const maxListens = 500_000
 
 function version(record: CloudRecord) {
   const value = field(record, 'schemaVersion') ?? 1
@@ -73,30 +73,39 @@ async function readDay(record: CloudRecord, start: number, end: number): Promise
       artist: typeof row.artistName === 'string' ? row.artistName : undefined,
       album: typeof row.albumName === 'string' ? row.albumName : undefined,
       plays: Number(row.completed), seconds: row.secondsListened,
+      skipped: row.skipped === true,
+      genres: Array.isArray(row.genreNames) ? row.genreNames.filter(genre => typeof genre === 'string') : undefined,
+      year: Number.isSafeInteger(row.year) ? row.year as number : undefined,
+      device: typeof row.deviceName === 'string' ? row.deviceName : undefined,
+      platform: typeof row.devicePlatform === 'string' ? row.devicePlatform : undefined,
+      context: typeof row.contextKind === 'string'
+        ? { kind: row.contextKind, id: typeof row.contextID === 'string' ? row.contextID : undefined } : undefined,
     }
   })
 }
 
-export async function listeningStats(confirm: () => Promise<void>, database: Database, period: StatsPeriod,
-  readCutoff: () => Promise<number | undefined>) {
+export async function listeningHistory(confirm: () => Promise<void>, database: Database,
+  readCutoff: () => Promise<number | undefined>): Promise<ListeningHistory> {
   const cleared = await readCutoff()
-  const totals = new StatsTotals(period, true, navigator.language)
-  const [start, end] = statsInterval(period)
+  const listens: Listen[] = []
+  const unreadable: number[] = []
   const seenDays = new Set<string>()
-  let partial = false
   let pages = 0
   try {
     for await (const page of zonePages(confirm, database, zone, undefined, ['ListeningDay'])) {
       if (++pages > 500) throw incomplete()
       for (const record of page.records) {
         if (record.deleted || record.recordType !== 'ListeningDay') continue
-        if (seenDays.has(record.recordName)) { partial = true; continue }
+        const day = Date.parse(String(field(record, 'day')).slice(0, 10)) / 1000
+        if (seenDays.has(record.recordName)) { unreadable.push(day); continue }
         if (seenDays.size >= 25_000) throw incomplete()
         seenDays.add(record.recordName)
-        const rows = await readDay(record, Math.max(start, cleared ?? 0), end).catch(() => undefined)
-        if (!rows) { partial = true; continue }
+        const rows = await readDay(record, cleared ?? 0, Infinity).catch(() => undefined)
+        if (!rows) { unreadable.push(day); continue }
         for (const row of rows) {
-          if (row.at > (cleared ?? 0)) totals.add(row)
+          if (row.at <= (cleared ?? 0)) continue
+          if (listens.length >= maxListens) throw incomplete()
+          listens.push(row)
         }
       }
     }
@@ -104,5 +113,5 @@ export async function listeningStats(confirm: () => Promise<void>, database: Dat
     if (code(error) !== 'ZONE_NOT_FOUND' || pages) throw error
   }
   if (cleared !== await readCutoff()) throw new Error('Listening history changed. Try again.')
-  return totals.snapshot(true, partial)
+  return { listens, unreadable }
 }

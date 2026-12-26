@@ -203,10 +203,39 @@ export interface StatsEntry {
   item?: HomeItem
 }
 
+export type StatsMetric = 'plays' | 'time'
+export type StatsMovement = number | 'new'
+
+export interface Listen {
+  at: number
+  track?: string
+  source: string
+  title?: string
+  artist?: string
+  album?: string
+  plays: number
+  seconds?: number
+  skipped?: boolean
+  genres?: string[]
+  year?: number
+  device?: string
+  platform?: string
+  context?: { kind: string; id?: string }
+}
+
+export interface ListeningHistory {
+  listens: Listen[]
+  unreadable: number[]
+}
+
 export interface StatsSnapshot {
   period: StatsPeriod
   available: boolean
   incomplete: boolean
+  missing?: string[]
+  shared?: string[]
+  comparison?: { change: number; isPartial: boolean }
+  movement?: Partial<Record<StatsMetric, Record<string, StatsMovement>>>
   plays: number
   seconds?: number
   songCount: number
@@ -214,6 +243,52 @@ export interface StatsSnapshot {
   buckets: { at: number; value: number }[]
   rankings: Record<StatsKind, StatsEntry[]>
   byTime?: Record<StatsKind, StatsEntry[]>
+}
+
+export type InsightKind = 'listeningTime' | 'listeningClock' | 'discovery' | 'devices' | 'genres' | 'decades'
+  | 'sources' | 'onRepeat' | 'topAlbum' | 'mostSkipped' | 'milestones' | 'playlists'
+
+export interface InsightShare { label: string; fraction: number }
+export interface InsightPoint { at: number; value: number; partial?: boolean }
+
+export type InsightNoun = 'minute' | 'play'
+
+export type InsightChart =
+  | { type: 'bars'; noun: InsightNoun; unit: 'day' | 'week' | 'month' | 'year'; points: InsightPoint[]; split?: number; earlier?: number; recent?: number }
+  | { type: 'clock'; noun: InsightNoun; values: number[]; firstWeekday: number }
+  | { type: 'shares'; shares: InsightShare[] }
+  | { type: 'cumulative'; points: InsightPoint[]; marks: number[] }
+
+export interface InsightRow {
+  title: string
+  detail: string
+  subtitle?: string
+  section?: string
+  group?: string
+  kind?: StatsKind
+  copy?: { source: string; track: string }
+  item?: HomeItem
+  playlistID?: string
+}
+
+export interface InsightCard {
+  kind: InsightKind
+  label: string
+  headline: string
+  number: string
+  caption: string
+  facts: string[]
+  chart: InsightChart
+  trend?: 'up' | 'down'
+  rows: InsightRow[]
+  compactRows?: number
+  calendar?: { start: number; end: number; firstWeekday: number; days: [number, number][]; current: number; longest: number; note?: string }
+}
+
+export interface StatsInsights {
+  cards: InsightCard[]
+  thin?: string
+  missing?: string[]
 }
 
 export interface SearchResults {
@@ -339,7 +414,9 @@ export interface Library extends Observable<LibraryState> {
 
   home(): Promise<HomeShelf[]>
   plexStats(periods: StatsPeriod[], source?: string, clearedAt?: number): Promise<StatsSnapshot[]>
-  resolveStats(snapshot: StatsSnapshot): Promise<StatsSnapshot>
+  recordedStats(history: ListeningHistory, period: StatsPeriod): Promise<StatsSnapshot>
+  plexInsights(period: StatsPeriod, source?: string, clearedAt?: number): Promise<StatsInsights>
+  recordedInsights(history: ListeningHistory, period: StatsPeriod): Promise<StatsInsights>
   albums(query: ListQuery<AlbumSort>): Promise<AlbumRow[]>
   artists(query?: ListQuery<ArtistSort>): Promise<ArtistRow[]>
   tracks(query: ListQuery<TrackSort>): Promise<TrackRow[]>
@@ -453,6 +530,7 @@ export interface Cloud extends Observable<CloudState> {
   setAccent(accent: AccentColor): Promise<void>
   listeningClearedAt(): Promise<number | undefined>
   listeningStats(period: StatsPeriod): Promise<StatsSnapshot>
+  listeningInsights(period: StatsPeriod): Promise<StatsInsights>
   editActions(edit: ActionEdit): Promise<void>
   editPins(command: PinCommand): Promise<void>
   openShareLink(url: string): Promise<{ playlistID: string }>

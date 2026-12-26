@@ -1,4 +1,4 @@
-import type { Listen } from './stats'
+import type { Listen } from '../contract'
 import { validScope, type PlexServer } from './plex'
 
 export async function readPlexHistory(
@@ -41,6 +41,18 @@ export async function readPlexHistory(
     offset += rows.length
   } while (offset < total!)
   return account
+}
+
+export async function earliestPlexPlay(server: PlexServer, section: string, after: number, before: number) {
+  const page = await server.container('/status/sessions/history/all', {
+    sort: 'viewedAt:asc', librarySectionID: section, 'viewedAt>': String(Math.floor(after)), 'viewedAt<': String(Math.ceil(before)),
+    accountID: '1', 'X-Plex-Container-Start': '0', 'X-Plex-Container-Size': '1',
+  }, { retry: false, keepAddress: true })
+  const row = page.Metadata?.[0]
+  if (!Number.isSafeInteger(page.totalSize) || (!row && page.totalSize)) throw new Error('Plex returned incomplete play history.')
+  if (!row) return
+  if (row.accountID !== 1 || !Number.isSafeInteger(row.viewedAt)) throw new Error('Plex returned inconsistent play history.')
+  return row.viewedAt
 }
 
 function text(value: unknown) { return typeof value === 'string' ? value : undefined }
