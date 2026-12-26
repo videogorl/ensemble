@@ -58,6 +58,8 @@
     measure()
   })
 
+  export const offsetOf = (index: number) => Math.floor(index / columns) * stride
+
   export async function focusItem(index: number) {
     lastFocused = Math.max(0, Math.min(items.length - 1, index))
     holdsFocus = true

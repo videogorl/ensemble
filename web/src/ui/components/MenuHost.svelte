@@ -83,8 +83,9 @@
     onkeydown={handleKeydown}
   >
     {#each menu.groups as group}
-      <div class="group" role="group">
-        {#each group as item}
+      <div class="group" role="group" aria-label={group.heading}>
+        {#if group.heading}<div class="heading truncate" aria-hidden="true">{group.heading}</div>{/if}
+        {#each group.items as item}
           {const Icon = $derived(item.icon)}
           <button
             role={item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
@@ -95,7 +96,8 @@
             <span class="icon">
               {#if Icon}<Icon size={16} />{:else if item.checked}<Check size={16} />{/if}
             </span>
-            {item.label}
+            <span class="label">{item.label}</span>
+            {#if Icon && item.checked}<Check size={16} />{/if}
           </button>
         {/each}
       </div>
@@ -132,6 +134,13 @@
     border-top: 1px solid var(--line);
   }
 
+  .heading {
+    padding: 3px 12px 3px 8px;
+    color: var(--glass-dim);
+    font-size: var(--text-small);
+    font-weight: 600;
+  }
+
   button {
     display: flex;
     gap: 9px;
@@ -152,6 +161,10 @@
     button:hover:not(:focus) {
       background: var(--fill);
     }
+  }
+
+  .label {
+    flex: 1;
   }
 
   .icon {

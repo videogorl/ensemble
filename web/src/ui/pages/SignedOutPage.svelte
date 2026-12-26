@@ -16,12 +16,25 @@
 </script>
 
 <PageHeader {title} />
-<Message
-  icon={CircleUser}
-  title="Sign in to see your music"
-  detail={app.cloud.signInRequired
-    ? 'Sign in with iCloud, then connect Plex in this browser.'
-    : 'Connect Plex in this browser to see your music here.'}
->
-  <a class="pill primary" href={paths.settings}>Sign In</a>
-</Message>
+<div class="message">
+  <Message
+    icon={CircleUser}
+    title="Sign in to see your music"
+    detail={app.cloud.signInRequired
+      ? 'Sign in with iCloud, then connect Plex in this browser.'
+      : 'Connect Plex in this browser to see your music here.'}
+  >
+    <a class="pill primary" href={paths.settings}>Sign In</a>
+  </Message>
+</div>
+
+<style>
+  @media (min-width: 768px) {
+    .message {
+      --message-top: 0px;
+      display: grid;
+      align-content: center;
+      min-height: calc(100dvh - var(--header-height) - var(--player-clearance));
+    }
+  }
+</style>

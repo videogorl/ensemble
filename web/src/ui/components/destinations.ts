@@ -14,14 +14,14 @@ import { paths } from '../state/paths'
 const destination = (href: string, title: string, icon: IconComponent) => ({ href, title, icon })
 
 const songs = destination(paths.songs, 'Songs', Music)
-const artists = destination(paths.artists, 'Artists', MicVocal)
+export const artists = destination(paths.artists, 'Artists', MicVocal)
 const albums = destination(paths.albums, 'Albums', Disc)
-const genres = destination(paths.genres, 'Genres', Guitar)
-const playlists = destination(paths.playlists, 'Playlists', ListMusic)
+export const genres = destination(paths.genres, 'Genres', Guitar)
+export const playlists = destination(paths.playlists, 'Playlists', ListMusic)
 const favorites = destination(paths.favorites, 'Favorites', Heart)
 const hidden = destination(paths.hidden, 'Hidden', EyeOff)
 
-export const libraryDestinations = [songs, artists, albums, genres, playlists, favorites, hidden]
+export const libraryDestinations = [songs, artists, albums, genres, favorites, hidden]
 export const moreDestinations = [songs, genres, favorites, hidden, destination(paths.settings, 'Settings', Settings)]
 export const tabDestinations = [
   artists,

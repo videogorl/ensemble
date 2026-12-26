@@ -5,6 +5,7 @@
   import { useApp } from '../state/app.svelte'
   import Range from './Range.svelte'
 
+  let { disabled = false }: { disabled?: boolean } = $props()
   const app = useApp()
   const volume = $derived(app.player.volume)
   const Icon = $derived(volume === 0 ? VolumeX : volume < 0.5 ? Volume1 : Volume2)
@@ -23,7 +24,14 @@
 <svelte:window onpointerdown={(event) => !root?.contains(event.target as Node) && (open = false)} />
 
 <span class="volume" role="group" aria-label="Volume" bind:this={root} {@attach (node) => node.addEventListener('keydown', closeOnEscape)}>
-  <button class="icon-button" aria-label="Volume" aria-expanded={open} bind:this={toggle} onclick={() => (open = !open)}>
+  <button
+    class="icon-button"
+    aria-label="Volume"
+    aria-expanded={open}
+    {disabled}
+    bind:this={toggle}
+    onclick={() => (open = !open)}
+  >
     <Icon size={19} />
   </button>
   {#if open}

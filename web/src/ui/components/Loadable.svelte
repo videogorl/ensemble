@@ -12,11 +12,12 @@
     resource: Resource<Value>
     shape: 'grid' | 'circles' | 'rows' | 'detail'
     isEmpty: (value: Value) => boolean
+    settlesPage?: boolean
     empty: Snippet
     children: Snippet<[value: Value]>
   }
 
-  let { resource, shape, isEmpty, empty, children }: Props = $props()
+  let { resource, shape, isEmpty, settlesPage = true, empty, children }: Props = $props()
   const app = useApp()
 
   const hasContent = $derived(resource.loaded && !isEmpty(resource.value as Value))
@@ -34,7 +35,7 @@
   }
 
   $effect(() => {
-    if (outcome !== 'loading') void app.router.contentReady()
+    if (settlesPage && outcome !== 'loading') void app.router.contentReady()
   })
 </script>
 

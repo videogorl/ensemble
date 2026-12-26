@@ -1,0 +1,224 @@
+<script module lang="ts">
+  const scrollTops = new Map<BrowseSection, number>()
+</script>
+
+<script lang="ts">
+  import Users from 'lucide-svelte/icons/users'
+  import { untrack, type Snippet } from 'svelte'
+  import type { ArtworkRef, Library } from '../../lib/contract'
+  import { useApp, type BrowseSection } from '../state/app.svelte'
+  import { count } from '../state/format'
+  import type { MenuGroup } from '../state/overlays.svelte'
+  import { paths } from '../state/paths'
+  import Artwork from './Artwork.svelte'
+  import Collection from './Collection.svelte'
+  import { artists, genres, playlists } from './destinations'
+  import Loadable from './Loadable.svelte'
+  import Message from './Message.svelte'
+  import OpenSharedLink from './OpenSharedLink.svelte'
+  import PageHeader from './PageHeader.svelte'
+
+  interface Row {
+    id: string
+    href: string
+    title: string
+    subtitle?: string
+    artwork?: ArtworkRef
+    shared?: boolean
+    menu?: () => MenuGroup[]
+  }
+
+  let { section, selectedID, detail }: { section: BrowseSection; selectedID?: string; detail: Snippet } = $props()
+  const app = useApp()
+
+  const lists = {
+    artists: {
+      ...artists,
+      prompt: 'Select an Artist',
+      read: async (library: Library): Promise<Row[]> =>
+        (await library.artists()).map((artist) => ({
+          ...artist,
+          href: paths.artist(artist.id),
+          title: artist.name,
+          menu: () => app.artistMenu(artist),
+        })),
+    },
+    genres: {
+      ...genres,
+      prompt: 'Select a Genre',
+      read: async (library: Library): Promise<Row[]> =>
+        (await library.genres()).map(({ id, name }) => ({ id, href: paths.genre(id), title: name })),
+    },
+    playlists: {
+      ...playlists,
+      prompt: 'Select a Playlist',
+      read: async (library: Library): Promise<Row[]> =>
+        (await library.playlists()).map((playlist) => ({
+          ...playlist,
+          href: paths.playlist(playlist.id),
+          subtitle: count(playlist.trackCount, 'song'),
+          shared: playlist.kind === 'shared',
+          menu: () => app.playlistMenu(playlist),
+        })),
+    },
+  }
+
+  const list = $derived(lists[section])
+  const rows = app.load((library) => list.read(library))
+  const rowHeight = $derived(section === 'genres' ? 40 : 54)
+  let scroller = $state<HTMLElement>()
+  let collection = $state<ReturnType<typeof Collection<Row>>>()
+
+  function showSelection(id?: string) {
+    const index = rows.value?.findIndex((row) => row.id === id) ?? -1
+    if (index < 0 || !scroller || !collection) return
+    const top = collection.offsetOf(index)
+    const { scrollTop, clientHeight } = scroller
+    if (top < scrollTop || top > scrollTop + clientHeight * 0.75) scroller.scrollTop = top - clientHeight / 3
+  }
+
+  $effect(() => {
+    if (scroller && collection) scroller.scrollTop = scrollTops.get(section) ?? 0
+  })
+
+  $effect(() => {
+    const id = selectedID
+    if (collection) untrack(() => showSelection(id))
+  })
+</script>
+
+<div class="columns">
+  <section
+    class="list"
+    aria-label={list.title}
+    data-keeps-focus
+    bind:this={scroller}
+    onscroll={(event) => scrollTops.set(section, event.currentTarget.scrollTop)}
+  >
+    <header>
+      <svelte:element this={selectedID ? 'h2' : 'h1'} class="title truncate" tabindex="-1">{list.title}</svelte:element>
+      {#if section === 'playlists'}<OpenSharedLink />{/if}
+    </header>
+    <Loadable resource={rows} shape="rows" isEmpty={(value) => value.length === 0} settlesPage={!selectedID}>
+      {#snippet children(value)}
+        <Collection bind:this={collection} items={value} label={list.title} key={(row) => row.id} cellHeight={() => rowHeight}>
+          {#snippet cell(row, _index, tabindex)}
+            <a
+              class={['row', { selected: row.id === selectedID }]}
+              href={row.href}
+              data-primary
+              {tabindex}
+              aria-current={row.id === selectedID ? 'page' : undefined}
+              oncontextmenu={(event) => row.menu && app.overlays.openMenu(event, row.title, row.menu())}
+            >
+              {#if section !== 'genres'}
+                <span class="cover"><Artwork artwork={row.artwork} size={40} round={section === 'artists'} /></span>
+              {/if}
+              <span class="text">
+                <span class="truncate">{row.title}</span>
+                {#if row.subtitle}<span class="subtitle truncate">{row.subtitle}</span>{/if}
+              </span>
+              {#if row.shared}<Users class="shared" size={14} aria-label="Shared" />{/if}
+            </a>
+          {/snippet}
+        </Collection>
+      {/snippet}
+      {#snippet empty()}<Message icon={list.icon} title="No {list.title}" />{/snippet}
+    </Loadable>
+  </section>
+  <div class="detail">
+    {#if selectedID}
+      {@render detail()}
+    {:else}
+      <PageHeader title={list.title} titleInPage />
+      {#if rows.value?.length}<Message icon={list.icon} title={list.prompt} />{/if}
+    {/if}
+  </div>
+</div>
+
+<style>
+  .columns {
+    display: grid;
+    grid-template-columns: 280px minmax(0, 1fr);
+    margin-left: calc(-1 * var(--gutter));
+  }
+
+  .list {
+    position: sticky;
+    top: 0;
+    height: 100dvh;
+    padding: 0 10px var(--player-clearance);
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    border-right: 1px solid var(--line);
+    scrollbar-width: thin;
+  }
+
+  header {
+    position: sticky;
+    z-index: 2;
+    top: 0;
+    display: flex;
+    align-items: center;
+    height: var(--header-height);
+    margin-inline: -10px;
+    padding-inline: 18px 10px;
+    background: var(--background);
+  }
+
+  .title {
+    flex: 1;
+    font-size: var(--text-title);
+    font-weight: 700;
+    letter-spacing: -0.015em;
+  }
+
+  .detail {
+    min-width: 0;
+    padding-left: var(--gutter);
+  }
+
+  .row {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    height: 100%;
+    padding: 0 8px;
+    border-radius: 8px;
+  }
+
+  .row:hover {
+    background: var(--fill);
+  }
+
+  .row.selected {
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    font-weight: 600;
+  }
+
+  .row:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .cover {
+    --artwork-radius: 6px;
+    flex: none;
+    width: 40px;
+  }
+
+  .text {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .subtitle {
+    color: var(--dim);
+    font-size: var(--text-small);
+    font-weight: 400;
+  }
+
+  .row > :global(.shared) {
+    color: var(--dim);
+  }
+</style>

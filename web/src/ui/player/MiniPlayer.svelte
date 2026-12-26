@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Ellipsis from 'lucide-svelte/icons/ellipsis'
   import List from 'lucide-svelte/icons/list'
   import SkipBack from 'lucide-svelte/icons/skip-back'
   import SkipForward from 'lucide-svelte/icons/skip-forward'
@@ -14,41 +15,50 @@
   const track = $derived(app.currentTrack)
   const playing = $derived(app.player.status === 'playing' || app.player.status === 'loading')
 
+  function openMenu(event: MouseEvent) {
+    if (track) app.overlays.openMenu(event, track.title, app.trackMenu(track, { play: false, transport: true }))
+  }
+
   function openQueue() {
     drawer.open = 'queue'
     app.router.openNowPlaying()
   }
 </script>
 
-{#if track}
-  <section
-    class="mini"
-    aria-label="Player"
-    oncontextmenu={(event) => app.overlays.openMenu(event, track.title, app.trackMenu(track, { play: () => player.toggle() }))}
-  >
+{#snippet song(title: string, detail: string)}
+  <span class="cover" style:view-transition-name={app.nowPlayingVisible ? undefined : 'now-playing-artwork'}>
+    <Artwork artwork={track?.artwork} size={40} />
+  </span>
+  <span class="text">
+    <span class="title truncate">{title}</span>
+    {#if detail}<span class={['detail truncate', { problem: app.player.problem }]}>{detail}</span>{/if}
+  </span>
+{/snippet}
+
+<section class="mini" aria-label="Player" oncontextmenu={track && openMenu}>
+  {#if track}
     <button class="song" aria-label="Open Now Playing: {track.title}" onclick={() => app.router.openNowPlaying()}>
-      <span class="cover" style:view-transition-name={app.nowPlayingVisible ? undefined : 'now-playing-artwork'}>
-        <Artwork artwork={track.artwork} size={40} />
-      </span>
-      <span class="text">
-        <span class="title truncate">{track.title}</span>
-        <span class={['detail truncate', { problem: app.player.problem }]}>{app.player.problem ?? track.artist ?? ''}</span>
-      </span>
+      {@render song(track.title, app.player.problem ?? track.artist ?? '')}
     </button>
-    <div class="wide scrub"><Scrubber /></div>
-    <button class="icon-button wide" aria-label="Previous" onclick={() => player.previous()}>
-      <SkipBack size={18} fill="currentColor" />
-    </button>
-    <button class="icon-button" aria-label={playing ? 'Pause' : 'Play'} onclick={() => player.toggle()}>
-      <PlayGlyph size={20} />
-    </button>
-    <button class="icon-button" aria-label="Next" onclick={() => player.next()}>
-      <SkipForward size={18} fill="currentColor" />
-    </button>
-    <span class="wide"><VolumeControl /></span>
-    <button class="icon-button wide" aria-label="Queue" onclick={openQueue}><List size={18} /></button>
-  </section>
-{/if}
+  {:else}
+    <div class="song">{@render song('Nothing Playing', '')}</div>
+  {/if}
+  <div class="wide scrub"><Scrubber /></div>
+  <button class="icon-button wide" aria-label="Previous" disabled={!track} onclick={() => player.previous()}>
+    <SkipBack size={18} fill="currentColor" />
+  </button>
+  <button class="icon-button" aria-label={playing ? 'Pause' : 'Play'} disabled={!track} onclick={() => player.toggle()}>
+    <PlayGlyph size={20} />
+  </button>
+  <button class="icon-button" aria-label="Next" disabled={!track} onclick={() => player.next()}>
+    <SkipForward size={18} fill="currentColor" />
+  </button>
+  <span class="wide"><VolumeControl disabled={!track} /></span>
+  <button class="icon-button wide" aria-label="Queue" disabled={!track} onclick={openQueue}><List size={18} /></button>
+  <button class="icon-button wide" aria-label="Track Actions" aria-haspopup="menu" disabled={!track} onclick={openMenu}>
+    <Ellipsis size={18} />
+  </button>
+</section>
 
 <style>
   .mini {

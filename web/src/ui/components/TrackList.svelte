@@ -13,7 +13,8 @@
     familiarArtist?: string
     hidden?: boolean
     playlist?: { title: string; remove(entryID: string): void }
-    onplay?: (index: number) => void
+    queue?: { tracks: TrackRow[]; offset: number }
+    playsAlone?: boolean
   }
 
   let {
@@ -25,15 +26,23 @@
     familiarArtist,
     hidden = false,
     playlist,
-    onplay,
+    queue = { tracks, offset: 0 },
+    playsAlone = false,
   }: Props = $props()
   const app = useApp()
 
-  function menu(track: TrackRow, index: number, play: () => void) {
+  function play(index: number) {
+    if (playsAlone) app.play([tracks[index]])
+    else app.play(queue.tracks, queue.offset + index)
+  }
+
+  function menu(track: TrackRow, index: number) {
     const entryID = entryIDs?.[index]
     const onremove =
       playlist && entryID ? { label: `Remove from “${playlist.title}”`, run: () => playlist.remove(entryID) } : undefined
-    return app.trackMenu(track, { hidden, play, onremove })
+    const shuffleFromHere =
+      playsAlone || queue.tracks.length < 2 ? undefined : () => app.play(queue.tracks, queue.offset + index, { shuffle: true })
+    return app.trackMenu(track, { hidden, play: () => play(index), shuffleFromHere, onremove })
   }
 </script>
 
@@ -44,7 +53,6 @@
   cellHeight={(width) => (width >= 720 ? (lead === 'number' ? 44 : 50) : 62)}
 >
   {#snippet cell(track, index, tabindex)}
-    {const play = () => (onplay ? onplay(index) : app.play(tracks, index))}
-    <TrackItem {track} {tabindex} {lead} {layout} {familiarArtist} onplay={play} menu={() => menu(track, index, play)} />
+    <TrackItem {track} {tabindex} {lead} {layout} {familiarArtist} onplay={() => play(index)} menu={() => menu(track, index)} />
   {/snippet}
 </Collection>

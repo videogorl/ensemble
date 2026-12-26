@@ -1,6 +1,7 @@
 <script lang="ts">
   import Check from 'lucide-svelte/icons/check'
   import type { SourceRow } from '../../lib/contract'
+  import About from '../components/About.svelte'
   import Accounts from '../components/Accounts.svelte'
   import PageHeader from '../components/PageHeader.svelte'
   import Switch from '../components/Switch.svelte'
@@ -79,6 +80,8 @@
       </div>
     </section>
   {/if}
+
+  <About />
 </div>
 
 <style>
@@ -162,5 +165,19 @@
   input:focus-visible + .swatch {
     outline: 3px solid var(--accent-text);
     outline-offset: 3px;
+  }
+
+  @media (max-width: 767px) {
+    .accents {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      gap: 0;
+    }
+
+    label {
+      width: auto;
+      min-height: 60px;
+      font-size: var(--text-caption);
+    }
   }
 </style>
