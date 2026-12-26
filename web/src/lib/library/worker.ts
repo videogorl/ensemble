@@ -1,5 +1,5 @@
 import type { AlbumSort, HideableKind, LibraryState, ListQuery, LyricLine, SourceRow, TrackSort } from '../contract'
-import { CatalogCache, completeMusicSections, loadPlaylists, replaceSection, validPlaylists, validSection } from './cache'
+import { CatalogCache, completeMusicSections, loadPlaylists, replaceSection, sameCatalogData, validPlaylists, validSection } from './cache'
 import type { PlaylistData, SavedLists, Section } from './cache'
 import { Catalog, serverUnreachable } from './catalog'
 import type { Media } from './catalog'
@@ -354,6 +354,8 @@ export class LibraryWorker {
       return server && sourceAccount(key) === account.id ? [server] : []
     }))
     const accountProblem = `plex:${account.id}`
+    const refreshedSections = new Map<string, Section>()
+    const refreshedPlaylists = new Map<string, PlaylistData>()
     let servers: PlexServer[]
     try {
       servers = await this.client(clientID).servers(token, signal)
@@ -413,28 +415,36 @@ export class LibraryWorker {
           },
         }))
         const listed = new Set(records.map(({ source }) => source.key))
+        let removed = false
         for (const key of this.sources.keys()) {
           if (sourceServerKey(key) !== serverKey || listed.has(key)) continue
-          this.sections.delete(key)
+          if (this.sections.delete(key)) removed = true
           this.sources.delete(key)
         }
+        if (removed) this.rebuild()
         await this.cacheWrite(account.id, () => cache.keepSections(serverKey, listed))
         if (signal.aborted) return
         progress.total += records.length
         for (const { source } of records) this.register(source, 'loading')
         this.publish()
-        const playlistLoad = loadPlaylists(server, serverKey).then(async data => {
-          if (signal.aborted) return
-          this.rebuild(this.sections, new Map(this.playlists).set(serverKey, data))
-          await this.cacheWrite(account.id, () => cache.write(account.id, { playlists: data }))
+        const playlistLoad = loadPlaylists(server, serverKey).then(data => {
+          if (!signal.aborted && !sameCatalogData(this.playlists.get(serverKey), data)) {
+            refreshedPlaylists.set(serverKey, data)
+          }
         }).catch(() => {})
         await Promise.all(records.map(async ({ id, source }) => {
           try {
             await replaceSection(server, source, id, async section => {
               if (signal.aborted) return
-              this.rebuild(new Map(this.sections).set(section.key, section))
-              this.register(source, 'ready')
-              await this.cacheWrite(account.id, () => cache.write(account.id, { section }))
+              if (sameCatalogData(this.sections.get(section.key), section)) {
+                this.register(source, 'ready')
+              } else if (!this.sections.size) {
+                this.rebuild(new Map([[section.key, section]]))
+                this.register(source, 'ready')
+                await this.cacheWrite(account.id, () => cache.write(account.id, { section }))
+              } else {
+                refreshedSections.set(section.key, section)
+              }
             })
           } catch {
             if (!signal.aborted) this.register(source, 'failed', 'The library refresh was incomplete.')
@@ -454,6 +464,18 @@ export class LibraryWorker {
         } else this.serverStatus(serverKey, 'failed', 'This Plex server can’t be reached.')
       }
     }))
+    if (signal.aborted || (!refreshedSections.size && !refreshedPlaylists.size)) return
+    try {
+      this.rebuild(new Map([...this.sections, ...refreshedSections]), new Map([...this.playlists, ...refreshedPlaylists]))
+    } catch {
+      for (const section of refreshedSections.values()) this.register(section, 'failed', 'The library refresh was incomplete.')
+      return
+    }
+    for (const section of refreshedSections.values()) this.register(section, 'ready')
+    await Promise.all([
+      ...[...refreshedSections.values()].map(section => this.cacheWrite(account.id, () => cache.write(account.id, { section }))),
+      ...[...refreshedPlaylists.values()].map(playlists => this.cacheWrite(account.id, () => cache.write(account.id, { playlists }))),
+    ])
   }
 
   private markUnreachable(serverIDs: string[]) {

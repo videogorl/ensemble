@@ -180,6 +180,21 @@ export function validPlaylists(data: PlaylistData) {
       && Array.isArray(list.entries) && list.entries.every(item => item && validMetadata(item)))
 }
 
+export function sameCatalogData(before: unknown, after: unknown): boolean {
+  if (before === after) return true
+  if (!before || !after || typeof before !== 'object' || typeof after !== 'object') return false
+  if (Array.isArray(before)) {
+    return Array.isArray(after) && before.length === after.length
+      && before.every((item, index) => sameCatalogData(item, after[index]))
+  }
+  if (Array.isArray(after)) return false
+  const left = before as Record<string, unknown>
+  const right = after as Record<string, unknown>
+  const keys = Object.keys(left)
+  return keys.length === Object.keys(right).length
+    && keys.every(key => Object.hasOwn(right, key) && sameCatalogData(left[key], right[key]))
+}
+
 export async function completeMusicSections(server: Pick<PlexServer, 'container'>) {
   const sections = whole({ ...await server.container('/library/sections'), Metadata: undefined })
   if (new Set(sections.map(section => section?.key)).size !== sections.length

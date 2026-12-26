@@ -276,12 +276,12 @@ function workerRules({ names, project, settings }) {
     tracks: tracks.length ? [tracks] : [], favorites: project.tracks.filter(track => track.rating >= 8).map(copyID),
     albums: albums.length ? [{ id: 'merged:album', copies: albums, art: albums[0], genres: [], tracks: [] }] : [],
     artists: artists.length ? [{ id: 'merged:artist', name: 'Artist', copies: artists, art: artists[0] }] : [],
-    playlists: [], playlistTracks: [], genres: [], trackRating: 10, noRating: -1,
+    playlists: project.playlists.map(copyID), playlistTracks: [], genres: [], trackRating: 10, noRating: -1,
     hiddenArtists, hiddenAlbums, hiddenTracks, folded: {},
   }
 }
 
-async function workerFixture(t, { write, discover } = {}) {
+async function workerFixture(t, { write, discover, trackTitle = () => 'Same Song', playlistTitle } = {}) {
   const originalSelf = globalThis.self
   globalThis.self = {}
   const { LibraryWorker } = await import('./worker.ts')
@@ -303,12 +303,16 @@ async function workerFixture(t, { write, discover } = {}) {
       id: 'server', name: 'Shared Plex', origin: 'https://example.invalid',
       async container(path, query) {
         if (path === '/library/sections') return { size: 1, Directory: [{ key: '1', title: 'Music', type: 'artist' }] }
+        if (path === '/playlists' && playlistTitle) {
+          const item = { ratingKey: 'playlist', key: '/playlists/playlist', title: playlistTitle() }
+          return { size: 1, Metadata: [item] }
+        }
         if (query?.type === '8' || query?.type === '9') {
           const item = { ratingKey: query.type, key: '/library/metadata/' + query.type, title: query.type === '8' ? 'Artist' : 'Album' }
           return { size: 1, totalSize: 1, offset: 0, Metadata: [item] }
         }
         if (query?.type === '10') {
-          const track = { ratingKey: '1', key: '/library/metadata/1', title: 'Same Song', userRating: id === 'bob' ? 10 : -1 }
+          const track = { ratingKey: '1', key: '/library/metadata/1', title: trackTitle(id), userRating: id === 'bob' ? 10 : -1 }
           return { size: 1, totalSize: 1, offset: 0, Metadata: [track] }
         }
         return { size: 0, totalSize: 0, offset: 0 }
@@ -325,11 +329,34 @@ async function workerFixture(t, { write, discover } = {}) {
   return { worker, cache, rateCalls }
 }
 
+test('unchanged refreshes reuse the catalog, and changed sections and playlists publish once', async t => {
+  let changed = false
+  const { worker } = await workerFixture(t, {
+    trackTitle: () => changed ? 'Updated Song' : 'Same Song',
+    playlistTitle: () => changed ? 'Updated Playlist' : 'Same Playlist',
+  })
+  const library = worker()
+  await library.followSessions(1, [accountSession('alice')], [])
+  await library.refresh()
+  const initialRevision = library.state.revision
+
+  await library.refresh()
+  assert.equal(library.state.revision, initialRevision)
+  assert.equal(library.state.sources[0].status, 'ready')
+
+  changed = true
+  await library.refresh()
+  assert.equal(library.state.revision, initialRevision + 1)
+  assert.equal((await library.tracks({ sort: 'title' }))[0].title, 'Updated Song')
+  assert.equal((await library.listPlaylists())[0].title, 'Updated Playlist')
+})
+
 test('the following tab clears a removed account after its in-flight cache write finishes', async t => {
   const writing = Promise.withResolvers()
   const release = Promise.withResolvers()
   let delayed = false
   const { worker, cache } = await workerFixture(t, {
+    trackTitle: id => id === 'alice' && delayed ? 'Updated Song' : 'Same Song',
     async write(id) {
       if (id !== 'alice' || !delayed) return
       writing.resolve()
