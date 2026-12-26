@@ -21,7 +21,7 @@ const playlists = destination(paths.playlists, 'Playlists', ListMusic)
 const favorites = destination(paths.favorites, 'Favorites', Heart)
 const hidden = destination(paths.hidden, 'Hidden', EyeOff)
 
-export const libraryDestinations = [songs, artists, albums, genres, playlists, favorites, hidden]
+export const libraryDestinations = [songs, artists, albums, genres, favorites, hidden]
 export const moreDestinations = [songs, genres, favorites, hidden, destination(paths.settings, 'Settings', Settings)]
 export const tabDestinations = [
   artists,

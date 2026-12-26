@@ -2,15 +2,37 @@
   import ListMusic from 'lucide-svelte/icons/list-music'
   import Search from 'lucide-svelte/icons/search'
   import Users from 'lucide-svelte/icons/users'
+  import type { PlaylistRow } from '../../lib/contract'
   import { useApp } from '../state/app.svelte'
   import { paths } from '../state/paths'
+  import Artwork from './Artwork.svelte'
   import { isWithin, libraryDestinations } from './destinations'
+  import SidebarSection from './SidebarSection.svelte'
 
   const app = useApp()
   const playlists = $derived(app.playlists.value ?? [])
-  const inPlaylist = $derived(playlists.some(({ id }) => app.router.path === paths.playlist(id)))
-  const selected = (href: string) => isWithin(app.router.path, href) && !(href === paths.playlists && inPlaylist)
+  const smart = $derived(playlists.filter(({ kind }) => kind === 'smart'))
+  const regular = $derived(playlists.filter(({ kind }) => kind !== 'smart'))
+  const playlistsSettled = $derived(app.signedOut || app.playlists.loaded || app.playlists.failed)
+  const allPlaylistsSelected = $derived(
+    isWithin(app.router.path, paths.playlists) && !playlists.some(({ id }) => app.router.path === paths.playlist(id)),
+  )
+  const selected = (href: string) => isWithin(app.router.path, href)
 </script>
+
+{#snippet playlistRow(playlist: PlaylistRow)}
+  {const href = $derived(paths.playlist(playlist.id))}
+  <a
+    class={['item', { selected: app.router.path === href }]}
+    aria-current={app.router.path === href ? 'page' : undefined}
+    oncontextmenu={(event) => app.overlays.openMenu(event, playlist.title, app.playlistMenu(playlist))}
+    {href}
+  >
+    <span class="cover"><Artwork artwork={playlist.artwork} size={22} /></span>
+    <span class="truncate">{playlist.title}</span>
+    {#if playlist.kind === 'shared'}<Users class="shared" size={14} aria-label="Shared" />{/if}
+  </a>
+{/snippet}
 
 <nav aria-label="Library">
   <a class={['search', { selected: selected(paths.search) }]} href={paths.search} aria-keyshortcuts="/">
@@ -22,19 +44,22 @@
       <Icon size={17} stroke-width={1.9} /><span>{title}</span>
     </a>
   {/each}
-  {#if playlists.length}
-    <h2>Playlists</h2>
-    {#each playlists as playlist (playlist.id)}
-      {const href = $derived(paths.playlist(playlist.id))}
+  {#if playlistsSettled}
+    {#if smart.length}
+      <SidebarSection title="Smart Playlists">
+        {#each smart as playlist (playlist.id)}{@render playlistRow(playlist)}{/each}
+      </SidebarSection>
+    {/if}
+    <SidebarSection title="Playlists">
       <a
-        class={['item', { selected: app.router.path === href }]}
-        aria-current={app.router.path === href ? 'page' : undefined}
-        {href}
+        class={['item', { selected: allPlaylistsSelected }]}
+        aria-current={allPlaylistsSelected ? 'page' : undefined}
+        href={paths.playlists}
       >
-        <ListMusic size={17} stroke-width={1.9} /><span class="truncate">{playlist.title}</span>
-        {#if playlist.kind === 'shared'}<Users class="shared" size={14} aria-label="Shared" />{/if}
+        <ListMusic size={17} stroke-width={1.9} /><span>All Playlists</span>
       </a>
-    {/each}
+      {#each regular as playlist (playlist.id)}{@render playlistRow(playlist)}{/each}
+    </SidebarSection>
   {/if}
 </nav>
 
@@ -80,8 +105,15 @@
     color: var(--dim);
   }
 
-  .item span {
+  .item > span:not(.cover) {
     flex: 1;
+  }
+
+  .cover {
+    --artwork-radius: 4px;
+    flex: none;
+    width: 22px;
+    margin: 0 -2px 0 -3px;
   }
 
   a:hover {
