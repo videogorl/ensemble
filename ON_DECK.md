@@ -1628,3 +1628,14 @@ Evidence: Stats fixture seeding arrives asynchronously; StatsViewModel does not 
 - Next step: read the MusicKit JS paragraph in `docs/reference/web-client-design.md`, then prototype sign-in and one
   library read. It needs a developer token signed with a MusicKit private key, so a server or a scheduled job must mint
   it. The key itself never reaches the browser or the repository.
+
+## Web: Invite People never opens, because Apple's share window is broken (confirmed, 2026-12-26)
+
+- Evidence: `shareWithUI` ends in `SHARE_UI_TIMEOUT` after 15 seconds on the live site: iPad Safari with a real account, and
+  Chrome and Playwright's WebKit with none. Apple's frame (`ck-share-ui`, build 2420ProjectDev22, the same in the 8 languages tried)
+  throws "hostname cdn.apple-cloudkit.com is not supported", because it accepts only `icloud.com` addresses.
+- Impact: nobody can be invited from the web. The menu item waits 15 seconds, then shows an error. The native apps can
+  still invite, and joining from a link on the web is separate code.
+- Next step: save the `cloudkit.share` record from the web app and show its link, or hide the item until Apple fixes the
+  frame. Updating an existing share rewrites its participants, so keep everyone already on it. If Apple's frame returns,
+  it also reads `document.referrer`, which `web/index.html` and `web/public/_headers` blank.
