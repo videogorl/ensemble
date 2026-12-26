@@ -11,6 +11,7 @@ import { Details } from './details'
 import { homeShelves, loadHubs } from './hubs'
 import type { Hub } from './hubs'
 import { copyInfo } from './info'
+import { nearestTracks } from './similarity'
 import { loadTrackRadio } from './stations'
 import { loadLyrics } from './lyrics'
 import { identifier, LibraryError, PlexAccount, PlexError, PlexServer, safeLabel } from './plex'
@@ -59,6 +60,7 @@ export class LibraryWorker {
   private readonly connections = new Map<string, Connection>()
   private generation = 0
   private sessionVersion = 0
+  private similarityRequest = 0
   private readonly pendingWrites = new Map<string, Set<Promise<void>>>()
   private pin?: { value?: Pin; controller: AbortController; client: PlexAccount }
   private pageLoads = 0
@@ -771,6 +773,16 @@ export class LibraryWorker {
       })
     })
     return { mood: { id, name: copies[0].name }, tracks }
+  }
+
+  async nearestTracks(ids: string[]) {
+    await this.ready
+    const request = ++this.similarityRequest
+    const version = this.sessionVersion
+    const catalog = this.catalog
+    if (!catalog) return {}
+    return nearestTracks(ids.slice(0, 48), catalog, media => this.serverFor(media),
+      () => version === this.sessionVersion && request === this.similarityRequest)
   }
 
   async trackRadio(id: string) {

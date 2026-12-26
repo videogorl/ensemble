@@ -22,6 +22,7 @@ export interface QueueState {
 
 export type IDGenerator = () => string
 export type RandomSource = () => number
+export type OrderTracks = (entries: QueueEntry[], random: RandomSource, lead?: QueueEntry) => QueueEntry[]
 
 export function emptyQueueState(repeat: RepeatMode = 'off', shuffled = false): QueueState {
   return {
@@ -64,6 +65,7 @@ export function replaceQueue(
   options: { startAt?: number; shuffle?: boolean } | undefined,
   nextID: IDGenerator,
   random: RandomSource = Math.random,
+  order: OrderTracks = fisherYates,
 ): QueueState {
   const shuffled = options?.shuffle ?? state.shuffled
   if (tracks.length === 0) {
@@ -86,7 +88,7 @@ export function replaceQueue(
     const chosen = originalOrder[chosenIndex]
     const remaining = originalOrder.filter((_, idx) => idx !== chosenIndex)
     return {
-      entries: [chosen, ...fisherYates(remaining, random)],
+      entries: [chosen, ...order(remaining, random, chosen)],
       index: 0,
       repeat: state.repeat,
       shuffled: true,
@@ -95,7 +97,7 @@ export function replaceQueue(
   }
 
   return {
-    entries: fisherYates(originalOrder, random),
+    entries: order(originalOrder, random),
     index: 0,
     repeat: state.repeat,
     shuffled: true,
@@ -202,8 +204,18 @@ export function moveEntry(state: QueueState, entryID: string, toIndex: number): 
     ...state,
     entries,
     index,
-    originalOrder: state.shuffled ? state.originalOrder : entries,
+    originalOrder: state.shuffled ? carryMove(state.originalOrder, entries, targetIndex) : entries,
   }
+}
+
+function carryMove(original: QueueEntry[], entries: QueueEntry[], index: number) {
+  const moved = entries[index]
+  const reordered = original.filter(entry => entry !== moved)
+  const before = reordered.indexOf(entries[index - 1])
+  const after = reordered.indexOf(entries[index + 1])
+  const target = before >= 0 ? before + 1 : after >= 0 ? after : original.indexOf(moved)
+  reordered.splice(Math.max(0, target), 0, moved)
+  return reordered
 }
 
 export function removeEntry(
@@ -293,6 +305,7 @@ export function setShuffleMode(
   state: QueueState,
   shuffled: boolean,
   random: RandomSource = Math.random,
+  order: OrderTracks = fisherYates,
 ): QueueState {
   if (state.shuffled === shuffled) return state
   if (state.entries.length === 0) {
@@ -305,18 +318,20 @@ export function setShuffleMode(
     if (!active) {
       return {
         ...state,
-        entries: fisherYates(originalOrder, random),
+        entries: order(originalOrder, random),
         index: 0,
         shuffled: true,
         originalOrder,
       }
     }
-    const rest = originalOrder.filter((entry, idx) => idx !== state.index && entry.source !== 'autoplay')
-    const autoplay = originalOrder.filter((entry, idx) => idx !== state.index && entry.source === 'autoplay')
+    const past = originalOrder.slice(0, state.index + 1)
+    const future = originalOrder.slice(state.index + 1)
+    const next = future.filter(entry => entry.source === 'upNext')
+    const rest = future.filter(entry => entry.source === undefined)
+    const autoplay = future.filter(entry => entry.source === 'autoplay')
     return {
       ...state,
-      entries: [active, ...fisherYates(rest, random), ...autoplay],
-      index: 0,
+      entries: [...past, ...next, ...order(rest, random, next.at(-1) ?? active), ...autoplay],
       shuffled: true,
       originalOrder,
     }
@@ -353,7 +368,7 @@ export function advanceIndex(
       action: 'play',
     }
   }
-  if (state.repeat === 'all') {
+  if (state.repeat === 'all' || (state.repeat === 'one' && reason === 'manual')) {
     if (reason === 'skip' && state.entries.length === 1) {
       return { state, action: 'stop' }
     }
@@ -361,9 +376,6 @@ export function advanceIndex(
       state: { ...state, index: 0 },
       action: 'play',
     }
-  }
-  if (reason === 'manual' && state.repeat === 'one') {
-    return { state, action: 'restart' }
   }
   return { state, action: 'stop' }
 }
@@ -375,18 +387,12 @@ export function retreatIndex(
   if (state.entries.length === 0) {
     return { state, action: 'none' }
   }
-  if (positionSeconds >= PREVIOUS_RESTART_SECONDS) {
+  if (positionSeconds > PREVIOUS_RESTART_SECONDS) {
     return { state, action: 'restart' }
   }
   if (state.index > 0) {
     return {
       state: { ...state, index: state.index - 1 },
-      action: 'play',
-    }
-  }
-  if (state.repeat === 'all' && state.entries.length > 1) {
-    return {
-      state: { ...state, index: state.entries.length - 1 },
       action: 'play',
     }
   }

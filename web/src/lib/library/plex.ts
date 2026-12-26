@@ -4,6 +4,7 @@ import { streamingBitrate } from './streamingQuality'
 export interface PlexItem {
   key: string
   ratingKey?: string
+  distance?: number
   title?: string
   type?: string
   parentTitle?: string

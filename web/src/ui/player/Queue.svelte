@@ -125,6 +125,8 @@
   {/if}
 </header>
 
+{#if app.player.refiningShuffle}<p class="dim" role="status">Finding similar songs…</p>{/if}
+
 <div class="rows" bind:this={scroller}>
   {#if queued.length}
     <Collection

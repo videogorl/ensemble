@@ -1,5 +1,6 @@
 <script lang="ts">
   import { isStreamingQuality, streamingBitrate } from '../../lib/library/streamingQuality'
+  import Switch from './Switch.svelte'
   import { useApp } from '../state/app.svelte'
 
   const app = useApp()
@@ -24,6 +25,10 @@
         <option value={quality}>{labels[quality]}{streamingBitrate[quality] ? ` (${streamingBitrate[quality]} kbps)` : ''}</option>
       {/each}
     </select>
+  </div>
+  <div class="row">
+    <div class="text"><b>Smart Shuffle</b><span class="dim">Shuffle similar songs together</span></div>
+    <Switch label="Smart Shuffle" checked={app.player.smartShuffle} onchange={enabled => app.services.player.setSmartShuffle(enabled)} />
   </div>
 </section>
 

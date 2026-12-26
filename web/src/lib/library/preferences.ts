@@ -44,6 +44,7 @@ export type PlexPlayable = Omit<Playable, 'copiesBestFirst'> & {
 }
 
 export interface BrowserLibrary extends Library {
+  nearestTracks(ids: string[]): Promise<Record<string, Record<string, number>>>
   plexSession: PlexSessionScope
   playable(trackID: string, quality?: StreamingQuality): Promise<PlexPlayable>
   readonly cloud: {

@@ -236,7 +236,7 @@ export class Catalog {
       const { item } = media
       const copies = this.playableTrackIDs.get(id) ?? [id]
       this.exactTracks.set(id, {
-        id, title: names.get(id)!, artist: trackArtist(item), artistID: artistID(media, item.grandparentRatingKey),
+        id, title: names.get(id)!, genres: genres(item), artist: trackArtist(item), artistID: artistID(media, item.grandparentRatingKey),
         album: albumNames.get(id), albumID: item.parentRatingKey ? albumIDs.get(scope(media.source, item.parentRatingKey)) : undefined,
         artwork: artwork(media, item.thumb ?? item.parentThumb ?? item.grandparentThumb),
         discNumber: number(item.parentIndex, 1), trackNumber: number(item.index), durationSeconds: number(item.duration) / 1000,

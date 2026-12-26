@@ -1,5 +1,5 @@
 import type { Cloud, CloudState, Library, PlayOptions, Player, PlayerState, RepeatMode, StreamingQuality, TrackRow } from '../contract'
-import type { PlexPlayable, PlexSessionScope } from '../library/preferences'
+import type { BrowserLibrary, PlexPlayable, PlexSessionScope } from '../library/preferences'
 import { isStreamingQuality } from '../library/streamingQuality'
 import { trackAccount } from '../library/source'
 import { isSharedPlaylistTrack } from '../library/shared'
@@ -28,6 +28,7 @@ import {
   type QueueState,
   type RandomSource,
 } from './queue'
+import { smartOrder } from './smartShuffle'
 import { createPlaybackReporter } from './reporting'
 import {
   clampVolume,
@@ -48,7 +49,7 @@ const MAX_CONSECUTIVE_FAILURES = 3
 const POSITION_TICK_MS = 250
 const POSITION_PERSIST_INTERVAL_MS = 2_000
 
-export type PlayerLibrary = Pick<Library, 'artworkURL'> & Partial<Pick<Library, 'trackRadio'>> & { playable(trackID: string, quality?: StreamingQuality): Promise<PlexPlayable> }
+export type PlayerLibrary = Pick<Library, 'artworkURL'> & Partial<Pick<Library, 'trackRadio'>> & Partial<Pick<BrowserLibrary, 'nearestTracks'>> & { playable(trackID: string, quality?: StreamingQuality): Promise<PlexPlayable> }
 
 export interface CreatePlayerOptions extends AudioEngineOptions {
   engine?: AudioEngine
@@ -116,12 +117,14 @@ export function createPlayer(
   const initialPosition = initialDuration > 0 ? Math.min(restoredPosition, initialDuration) : restoredPosition
 
   let hasUserQueueEdits = !!queueState.entries.length && persistedSession?.hasUserQueueEdits === true
+  let smartShuffle = readPlayerPreference(storage, 'smartShuffle') === 'true'
   let autoplay = readPlayerPreference(storage, 'autoplay') === 'true'
   const savedQuality = readPlayerPreference(storage, 'streamingQuality')
   let streamingQuality: StreamingQuality = isStreamingQuality(savedQuality) ? savedQuality : 'high'
   const stateStore = createObservable<PlayerState>({
     autoplay,
     streamingQuality,
+    smartShuffle,
     hasUserQueueEdits,
     queue: queueState.entries,
     index: queueState.index,
@@ -140,6 +143,7 @@ export function createPlayer(
   let pendingSeekSeconds: number | undefined = restoredTrack ? initialPosition : undefined
   let positionTimer: ReturnType<typeof setInterval> | undefined
   let lastPositionPersistAt = 0
+  let refinement = 0
   let stationRequest: { seedID: string; promise: Promise<void> } | undefined
   let stationAttempt: string | undefined
   let preloaded: { trackID: string; promise: Promise<PlexPlayable> } | undefined
@@ -234,6 +238,38 @@ export function createPlayer(
       delete next.problem
     }
     stateStore.set(next)
+  }
+
+  function cancelRefinement() {
+    refinement += 1
+    if (stateStore.state.refiningShuffle) emitState({ refiningShuffle: false })
+  }
+
+  function refineShuffle() {
+    const revision = ++refinement
+    if (!smartShuffle || !queueState.shuffled || !library.nearestTracks) return
+    const entries = queueState.entries
+    const start = entries.findIndex((entry, index) => index > queueState.index + 1 && entry.source === undefined)
+    if (start < 0) return
+    let end = start
+    while (end < entries.length && end < start + 47 && entries[end].source === undefined) end += 1
+    if (end - start < 2) return
+    const tracks = entries.slice(start - 1, end).map(entry => entry.track.id)
+    emitState({ refiningShuffle: true })
+    void library.nearestTracks([...new Set(tracks)]).then(neighbours => {
+      if (refinement !== revision || !Object.keys(neighbours).length || queueState.index + 1 >= end - 1) return
+      const first = Math.max(start, queueState.index + 2)
+      const current = queueState.entries
+      if (!entries.slice(first - 1, end).every((entry, offset) => current[first - 1 + offset] === entry)) return
+      const ordered = smartOrder(neighbours)(current.slice(first, end), random, current[first - 1])
+      if (!ordered.every((entry, offset) => entry === current[first + offset]) || ordered.length !== end - first) {
+        queueState = { ...queueState, entries: [...current.slice(0, first), ...ordered, ...current.slice(end)] }
+        emitState({})
+        persistSessionNow()
+      }
+    }).catch(() => {}).finally(() => {
+      if (refinement === revision) emitState({ refiningShuffle: false })
+    })
   }
 
   function refreshAutoplay() {
@@ -413,11 +449,11 @@ export function createPlayer(
       activeEntryID = undefined
       pendingSeekSeconds = undefined
       positionStore.set(0)
-      emitState({ status: 'idle', problem: undefined })
-      mediaSession.syncPlayback('idle', 0, stateStore.state.durationSeconds)
+      emitState({ status: 'paused', problem: undefined })
+      mediaSession.syncPlayback('paused', 0, stateStore.state.durationSeconds)
       persistSessionNow()
       void refreshAutoplay()?.then(() => {
-        if (generation !== loadGeneration || stateStore.state.status !== 'idle') return
+        if (generation !== loadGeneration || stateStore.state.status !== 'paused') return
         const continuation = advanceIndex(queueState, 'ended')
         if (continuation.action === 'stop') return
         queueState = continuation.state
@@ -639,16 +675,27 @@ export function createPlayer(
     void loadCurrentTrack(startAt, undefined)
   }
 
+  function selectPaused() {
+    stopPlaybackToIdle(false)
+    const track = currentEntry(queueState)?.track
+    if (!track) return
+    emitState({ status: 'paused' })
+    mediaSession.syncTrack(track)
+    mediaSession.syncPlayback('paused', 0, track.durationSeconds)
+    persistSessionNow()
+  }
+
   function nextTrack(): void {
     if (queueState.entries.length === 0) return
     consecutiveFailures = 0
     const advanced = advanceIndex(queueState, 'manual')
-    if (advanced.action === 'stop') {
-      stopPlaybackToIdle()
+    const paused = stateStore.state.status === 'paused'
+    queueState = advanced.state
+    if (advanced.action === 'stop' || paused) {
+      selectPaused()
       return
     }
     engine.primeForAutoplay()
-    queueState = advanced.state
     void loadCurrentTrack(0, undefined)
   }
 
@@ -683,8 +730,12 @@ export function createPlayer(
       void loadCurrentTrack(0, undefined)
       return
     }
-    engine.primeForAutoplay()
     queueState = retreated.state
+    if (stateStore.state.status === 'paused') {
+      selectPaused()
+      return
+    }
+    engine.primeForAutoplay()
     void loadCurrentTrack(0, undefined)
   }
 
@@ -714,6 +765,7 @@ export function createPlayer(
 
   function playTracks(tracks: TrackRow[], playOptions?: PlayOptions): void {
     tracks = allowedTracks(tracks)
+    cancelRefinement()
     hasUserQueueEdits = false
     consecutiveFailures = 0
     preloaded = undefined
@@ -727,8 +779,9 @@ export function createPlayer(
     }
     engine.primeForAutoplay()
     if (playOptions?.autoplay) saveAutoplay(true)
-    queueState = replaceQueue(queueState, tracks, playOptions, nextEntryID, random)
+    queueState = replaceQueue(queueState, tracks, playOptions, nextEntryID, random, smartShuffle ? smartOrder() : undefined)
     void loadCurrentTrack(0, undefined)
+    refineShuffle()
   }
 
   if (typeof globalThis.addEventListener === 'function') {
@@ -760,6 +813,7 @@ export function createPlayer(
   }
 
   plexSession?.subscribe(() => {
+    cancelRefinement()
     stationRequest = undefined
     stationAttempt = undefined
     preloaded = undefined
@@ -795,6 +849,7 @@ export function createPlayer(
         playTracks(tracks)
         return
       }
+      cancelRefinement()
       queueState = pruneAutoplay(insertNext(queueState, tracks, nextEntryID), autoplay)
       hasUserQueueEdits = true
       emitState({})
@@ -808,6 +863,7 @@ export function createPlayer(
         playTracks(tracks)
         return
       }
+      cancelRefinement()
       queueState = pruneAutoplay(appendLast(queueState, tracks, nextEntryID), autoplay)
       hasUserQueueEdits = true
       emitState({})
@@ -835,6 +891,7 @@ export function createPlayer(
     move(entryID, toIndex) {
       const nextQueue = moveEntry(queueState, entryID, toIndex)
       if (nextQueue === queueState) return
+      cancelRefinement()
       queueState = nextQueue
       hasUserQueueEdits = true
       emitState({})
@@ -844,6 +901,7 @@ export function createPlayer(
     remove(entryID) {
       const removed = removeEntry(queueState, entryID)
       if (!removed.changed) return
+      cancelRefinement()
       queueState = removed.state
       hasUserQueueEdits = true
       if (!removed.removedCurrent) {
@@ -887,6 +945,7 @@ export function createPlayer(
     clearUpcoming() {
       const nextQueue = clearUpcomingEntries(queueState)
       if (nextQueue === queueState && !hasUserQueueEdits) return
+      cancelRefinement()
       queueState = nextQueue
       stationRequest = undefined
       hasUserQueueEdits = false
@@ -912,13 +971,22 @@ export function createPlayer(
       persistSessionNow()
       void refreshAutoplay()
     },
+    setSmartShuffle(enabled) {
+      if (smartShuffle === enabled) return
+      smartShuffle = enabled
+      savePlayerPreference(storage, 'smartShuffle', String(enabled))
+      if (!enabled) cancelRefinement()
+      emitState({ smartShuffle })
+    },
     setShuffled(shuffled: boolean) {
-      const nextQueue = setShuffleMode(queueState, shuffled, random)
+      const nextQueue = setShuffleMode(queueState, shuffled, random, smartShuffle ? smartOrder() : undefined)
       if (nextQueue === queueState) return
+      cancelRefinement()
       queueState = nextQueue
       emitState({})
       refreshPreloadValidity()
       persistSessionNow()
+      refineShuffle()
     },
     setVolume(volume: number) {
       const clamped = clampVolume(volume)

@@ -66,6 +66,7 @@ export interface ArtistRow {
 
 export interface TrackRow {
   id: string
+  genres?: string[]
   title: string
   artist?: string
   artistID?: string
@@ -339,6 +340,8 @@ export type RepeatMode = 'off' | 'all' | 'one'
 
 export interface PlayerState {
   streamingQuality: StreamingQuality
+  smartShuffle: boolean
+  refiningShuffle?: boolean
   autoplay: boolean
   autoplayNotice?: string
   queue: QueueEntry[]
@@ -373,6 +376,7 @@ export interface Player extends Observable<PlayerState> {
   remove(entryID: string): void
   clearUpcoming(): void
   setStreamingQuality(quality: StreamingQuality): void
+  setSmartShuffle(enabled: boolean): void
   setAutoplay(enabled: boolean): void
   setRepeat(mode: RepeatMode): void
   setShuffled(shuffled: boolean): void
