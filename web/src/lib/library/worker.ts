@@ -10,6 +10,8 @@ import { Details } from './details'
 import { homeShelves, loadHubs } from './hubs'
 import type { Hub } from './hubs'
 import { copyInfo } from './info'
+import { LiveUpdates, liveTargets, type Changes } from './live'
+import { updateLivePlaylists, updateLiveSection } from './liveRefresh'
 import { loadLyrics } from './lyrics'
 import { identifier, LibraryError, PlexAccount, PlexError, PlexServer, safeLabel } from './plex'
 import { readPlexHistory } from './plexHistory'
@@ -80,6 +82,8 @@ export class LibraryWorker {
   private readonly art = new Map<string, string>()
   private readonly detail = new Details()
   private readonly lyricsByTrack = new Map<string, Promise<LyricLine[]>>()
+  private visible = false
+  private readonly live = new LiveUpdates((key, changes, signal) => this.applyLive(key, changes, signal))
   private state = initial
   private ready: Promise<void> = Promise.resolve()
   private saved: Promise<SavedLists | undefined> = Promise.resolve(undefined)
@@ -165,6 +169,7 @@ export class LibraryWorker {
       ...this.state, ...patch, accounts: connections.map(({ session }) => session.account),
       sources: [...this.sources.values()], progress,
     }
+    this.syncLive()
     this.emit({ state: this.state, artwork: [...this.art], sessionVersion: this.sessionVersion })
   }
 
@@ -496,21 +501,67 @@ export class LibraryWorker {
       this.cacheWrite(account.id, () => cache.write(account.id, { section }))))
   }
 
+  setLiveVisible(visible: boolean) {
+    this.visible = visible
+    this.syncLive()
+  }
+
+  private syncLive() {
+    this.live.follow(this.visible
+      ? liveTargets(this.sources.values(), key => this.servers.get(key)?.notificationURL())
+      : new Map())
+  }
+
+  private async applyLive(key: string, changes: Changes, signal: AbortSignal) {
+    const account = sourceAccount(key)!
+    const connection = this.connections.get(account)
+    const server = this.servers.get(key)
+    if (!connection || !server) return
+    await Promise.allSettled([connection.refresh, connection.rating])
+    const current = () => !signal.aborted && !connection.refresh && this.servers.get(key) === server
+    if (!current()) return
+    const reader: Pick<PlexServer, 'container'> = {
+      container: (path, query) => server.container(path, query, { signal, retry: false, keepAddress: true }),
+    }
+    for (const [id, items] of changes.sections) {
+      if (!current()) return
+      const source = key + ':' + id
+      const known = this.sections.get(source)
+      if (!known || !this.sources.get(source)?.enabled) continue
+      await updateLiveSection(reader, known, id, items, async section => {
+        if (!current() || this.sections.get(source) !== known || !this.sources.get(source)?.enabled
+          || sameCatalogData(known, section)) return
+        this.rebuild(new Map(this.sections).set(source, section))
+        await this.cacheWrite(account, () => cache.write(account, { section }))
+        if (current()) await this.refreshHubs(source, reader)
+      }).catch(() => {})
+    }
+    if (changes.playlists.size && current()) {
+      await this.playlistTasks.refresh(key, async active => {
+        const known = this.playlists.get(key) ?? { key, serverID: server.id, lists: [] }
+        const data = await updateLivePlaylists(reader, known, changes.playlists)
+        if (!active() || !current() || sameCatalogData(known, data)) return
+        this.rebuild(this.sections, new Map(this.playlists).set(key, data))
+        await this.cacheWrite(account, () => cache.write(account, { playlists: data }))
+      }).catch(() => {})
+    }
+  }
+
   private markUnreachable(serverIDs: string[]) {
     const known = this.unreachable.size
     for (const serverID of serverIDs) this.unreachable.add(serverID)
     if (this.unreachable.size > known) this.rebuild()
   }
 
-  private refreshHubs(key: string) {
+  private refreshHubs(key: string, reader?: Pick<PlexServer, 'container'>) {
     const serverKey = sourceServerKey(key)
     const section = key.split(':')[3]
     const server = serverKey && this.servers.get(serverKey)
     if (!server || !section || !this.sources.get(key)?.enabled) return
     const pending = this.hubLoads.get(key)
     if (pending?.server === server) return pending.task
-    const task = loadHubs(server, section).then(async shelves => {
-      if (this.servers.get(serverKey) !== server || !this.sources.has(key)) return
+    const task = loadHubs(reader ?? server, section).then(async shelves => {
+      if (this.servers.get(serverKey) !== server || !this.sources.has(key) || sameCatalogData(this.hubs.get(key), shelves)) return
       this.hubs.set(key, shelves)
       this.publish({ homeRevision: (this.state.homeRevision ?? 0) + 1 })
       await this.cacheWrite(sourceAccount(key)!, () => cache.write(sourceAccount(key)!, { home: { key, shelves } }))
@@ -913,7 +964,9 @@ export class LibraryWorker {
 
   async scrobble(generation: number, serverKey: string, ratingKey: string) {
     const server = await this.reportingServer(generation, serverKey)
-    await server?.request('/:/scrobble', { key: ratingKey, identifier }, { retry: false })
+    if (!server) return
+    await server.request('/:/scrobble', { key: ratingKey, identifier }, { retry: false })
+    if (this.servers.get(serverKey) === server) this.publish({ historyRevision: (this.state.historyRevision ?? 0) + 1 })
   }
 
   private async reportingServer(generation: number, serverKey: string) {
