@@ -45,7 +45,7 @@
     {/if}
     {#if tracks.length}
       <h2 class="section-title">Songs</h2>
-      <TrackList {tracks} onplay={(index) => app.play([tracks[index]])} />
+      <TrackList {tracks} playsAlone />
     {/if}
   {/snippet}
   {#snippet empty()}

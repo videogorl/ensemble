@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Ellipsis from 'lucide-svelte/icons/ellipsis'
   import List from 'lucide-svelte/icons/list'
   import SkipBack from 'lucide-svelte/icons/skip-back'
   import SkipForward from 'lucide-svelte/icons/skip-forward'
@@ -15,7 +16,7 @@
   const playing = $derived(app.player.status === 'playing' || app.player.status === 'loading')
 
   function openMenu(event: MouseEvent) {
-    if (track) app.overlays.openMenu(event, track.title, app.trackMenu(track, { play: () => player.toggle() }))
+    if (track) app.overlays.openMenu(event, track.title, app.trackMenu(track, { play: false, transport: true }))
   }
 
   function openQueue() {
@@ -54,6 +55,9 @@
   </button>
   <span class="wide"><VolumeControl disabled={!track} /></span>
   <button class="icon-button wide" aria-label="Queue" disabled={!track} onclick={openQueue}><List size={18} /></button>
+  <button class="icon-button wide" aria-label="Track Actions" aria-haspopup="menu" disabled={!track} onclick={openMenu}>
+    <Ellipsis size={18} />
+  </button>
 </section>
 
 <style>

@@ -47,7 +47,7 @@
 
   const toggleDrawer = (name: Drawer) => morph(() => (drawer.open = drawer.open === name ? undefined : name))
   const openMenu = (event: MouseEvent) =>
-    app.overlays.openMenu(event, track.title, app.trackMenu(track, { play: () => player.toggle() }))
+    app.overlays.openMenu(event, track.title, app.trackMenu(track, { play: false }))
 </script>
 
 <div

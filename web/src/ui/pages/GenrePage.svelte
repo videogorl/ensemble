@@ -1,10 +1,12 @@
 <script lang="ts">
   import Guitar from 'lucide-svelte/icons/guitar'
   import AlbumGrid from '../components/AlbumGrid.svelte'
+  import ListActions from '../components/ListActions.svelte'
   import Loadable from '../components/Loadable.svelte'
   import Message from '../components/Message.svelte'
   import PageHeader from '../components/PageHeader.svelte'
   import { useApp } from '../state/app.svelte'
+  import { count } from '../state/format'
   import { paths } from '../state/paths'
 
   let { id }: { id: string } = $props()
@@ -20,6 +22,13 @@
   {/snippet}
 </PageHeader>
 <Loadable resource={albums} shape="grid" isEmpty={(rows) => rows.length === 0}>
-  {#snippet children(rows)}<AlbumGrid albums={rows} />{/snippet}
+  {#snippet children(rows)}
+    <ListActions
+      summary={count(rows.length, 'album')}
+      onplay={() => app.playFrom(() => app.genreTracks(id))}
+      onshuffle={() => app.shuffleFrom(() => app.genreTracks(id))}
+    />
+    <AlbumGrid albums={rows} />
+  {/snippet}
   {#snippet empty()}<Message icon={Guitar} title="Nothing in this genre" />{/snippet}
 </Loadable>

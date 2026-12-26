@@ -59,7 +59,7 @@
           lead="number"
           layout="artist"
           familiarArtist={album.artist}
-          onplay={(index) => app.play(tracks, disc.start + index)}
+          queue={{ tracks, offset: disc.start }}
         />
       {/each}
     {/if}
