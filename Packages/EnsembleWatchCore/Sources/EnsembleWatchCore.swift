@@ -6,6 +6,7 @@ import EnsembleCloud
 import EnsembleDomain
 import EnsemblePersistence
 import EnsemblePlex
+import struct EnsembleRules.MusicSourceIdentifier
 import enum EnsembleRules.SettingsCloudRecord
 import Foundation
 import MediaPlayer
@@ -66,7 +67,8 @@ public struct WatchSourceLibraryRow: Identifiable, Equatable, Sendable {
     }
 
     public static func flagKey(accountId: String, serverId: String, libraryKey: String) -> String {
-        "\(accountId):\(serverId):\(libraryKey)"
+        MusicSourceIdentifier(type: .plex, accountId: accountId, serverId: serverId, libraryId: libraryKey)
+            .libraryFlagKey
     }
 }
 

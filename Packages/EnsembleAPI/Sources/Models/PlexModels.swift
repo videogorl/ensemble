@@ -1,3 +1,4 @@
+import EnsembleDomain
 import EnsembleSupport
 import Foundation
 
@@ -257,7 +258,7 @@ public struct PlexAlbum: Codable, Sendable, Identifiable {
         format = try container.decodeIfPresent([PlexTag].self, forKey: .format)
 
         let decodedTitle = try container.decodeIfPresent(String.self, forKey: .title)
-        title = PlexTitleFallback.albumTitle(from: decodedTitle, media: media)
+        title = PlexTitleFallback.albumTitle(from: decodedTitle, filePath: media?.first?.part?.first?.file)
 
         parentTitle = try container.decodeIfPresent(String.self, forKey: .parentTitle)
         summary = try container.decodeIfPresent(String.self, forKey: .summary)
@@ -420,9 +421,9 @@ public struct PlexTrack: Codable, Sendable, Identifiable {
         grandparentRatingKey = try container.decodeIfPresent(String.self, forKey: .grandparentRatingKey)
         media = try container.decodeIfPresent([PlexMedia].self, forKey: .media)
         let decodedTitle = try container.decodeIfPresent(String.self, forKey: .title)
-        title = PlexTitleFallback.trackTitle(from: decodedTitle, media: media)
+        title = PlexTitleFallback.trackTitle(from: decodedTitle, filePath: media?.first?.part?.first?.file)
         let decodedParentTitle = try container.decodeIfPresent(String.self, forKey: .parentTitle)
-        parentTitle = PlexTitleFallback.albumTitle(from: decodedParentTitle, media: media)
+        parentTitle = PlexTitleFallback.albumTitle(from: decodedParentTitle, filePath: media?.first?.part?.first?.file)
         grandparentTitle = try container.decodeIfPresent(String.self, forKey: .grandparentTitle)
         originalTitle = try container.decodeIfPresent(String.self, forKey: .originalTitle)
         summary = try container.decodeIfPresent(String.self, forKey: .summary)
@@ -449,50 +450,6 @@ public struct PlexTrack: Codable, Sendable, Identifiable {
         } else {
             playlistItemID = nil
         }
-    }
-}
-
-private enum PlexTitleFallback {
-    static func trackTitle(from title: String?, media: [PlexMedia]?) -> String {
-        normalized(title)
-            ?? fileStem(from: media)
-            ?? "Unknown Track"
-    }
-
-    static func albumTitle(from title: String?, media: [PlexMedia]?) -> String {
-        normalized(title)
-            ?? parentDirectoryName(from: media)
-            ?? fileStem(from: media)
-            ?? "Unknown Album"
-    }
-
-    private static func normalized(_ value: String?) -> String? {
-        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
-            return nil
-        }
-        return trimmed
-    }
-
-    private static func fileStem(from media: [PlexMedia]?) -> String? {
-        guard
-            let filePath = media?.first?.part?.first?.file,
-            !filePath.isEmpty
-        else {
-            return nil
-        }
-        return normalized(URL(fileURLWithPath: filePath).deletingPathExtension().lastPathComponent)
-    }
-
-    private static func parentDirectoryName(from media: [PlexMedia]?) -> String? {
-        guard
-            let filePath = media?.first?.part?.first?.file,
-            !filePath.isEmpty
-        else {
-            return nil
-        }
-
-        let directoryPath = URL(fileURLWithPath: filePath).deletingLastPathComponent().path
-        return normalized(URL(fileURLWithPath: directoryPath).lastPathComponent)
     }
 }
 

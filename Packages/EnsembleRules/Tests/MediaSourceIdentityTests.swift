@@ -15,6 +15,13 @@ final class MediaSourceIdentityTests: XCTestCase {
         XCTAssertEqual(identity?.librarySourceKey, "plex:account:server:library")
     }
 
+    func testLibraryFlagKeyLeavesOutTheProvider() {
+        XCTAssertEqual(
+            MusicSourceIdentifier(compositeKey: "plex:account:server:library")?.libraryFlagKey,
+            "account:server:library"
+        )
+    }
+
     func testParsesServerScopedSourceKey() {
         let identity = MediaSourceIdentity.parse("plex:account:server")
 

@@ -5,6 +5,27 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Web sign-in to iCloud sometimes ends in Apple's "Authentication Error" (confirmed, 2026-12-25)
+
+- Evidence: Apple's own page showed it in three places: Ardia on the Mac, Ardia on Felicity's iPhone 16 Pro after a long
+  "Signing In…", and Safari on the iPhone SE. A later try worked on the Mac, and the SE was found signed in after its
+  failures. Ardia on the iPhone has not been seen to work; Safari there did on the first try. The cause is unknown.
+- Impact: the first sign-in can fail for no visible reason. The page says to try again.
+- Next step: inspect the tab during a failure and read the replies from `validateToken` and `requestPCS`. Don't switch the
+  CloudKit token to a URL redirect first: Apple's page fails before it hands anything back.
+
+## Web lock screen shows 10-second skips instead of previous and next song (confirmed, 2026-12-25)
+
+- Evidence: Safari on the iPhone SE (iOS 27.2.1), live site. Playing, pausing, advancing to the next song while locked and the
+  10-second skips all work. In a bare test page, previous and next appear once `seekbackward` and `seekforward` are not
+  registered and `nexttrack`/`previoustrack` are registered in the `playing` event. Registered before the first playback,
+  they are ignored in a freshly started Safari.
+- The app keeps the 10-second buttons even with both changes. Also ruled out there: cover art, position state, a
+  same-origin AAC file, and registering again every 2 seconds.
+- Impact: skipping a song means opening the page.
+- Next step: grow the bare page toward the app's page (CloudKit script, worker, resumed position) until the buttons
+  change. Restart Safari between runs, because other tabs affect the result. `web/src/lib/player/mediaSession.ts`.
+
 ## Audit, 2026-12-24: bugs found and left open
 
 Read from the code by two readers each; none was reproduced. All are low impact unless marked.
@@ -1591,3 +1612,11 @@ Evidence: Stats fixture seeding arrives asynchronously; StatsViewModel does not 
 - Impact: VoiceOver users may lose Now Playing's controls during playback, and Device MCP or XCUITest can't drive it.
 - Next step: open Now Playing while playing with VoiceOver's Accessibility Inspector, toggle Aurora and the visualizer
   to find which layer hides the tree.
+
+## Suspected: two web tabs retrying the same Shared Playlist add can lose the newer retry (2026-12-25)
+
+- Evidence: code review of `4662dad1b`, not reproduced. `web/src/lib/cloud/playlists.ts` keys a waiting add by playlist and
+  tracks. If tabs A and B hold the same waiting add, B finishes it, B adds the same songs again and loses the reply,
+  then A finishes the old one, A's save deletes B's newer row.
+- Impact: retrying in B could add those songs twice. It needs two tabs, the same selection twice and a lost reply.
+- Next step: give each add its own ID and delete a stored row only when that ID matches.

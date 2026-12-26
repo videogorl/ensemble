@@ -1,0 +1,160 @@
+import './ts-resolve.mjs'
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+
+const {
+  PREVIOUS_RESTART_SECONDS,
+  advanceIndex,
+  appendLast,
+  clearUpcomingEntries,
+  emptyQueueState,
+  insertNext,
+  jumpToEntry,
+  moveEntry,
+  peekNextEntry,
+  removeEntry,
+  replaceQueue,
+  restoreQueueState,
+  retreatIndex,
+  setRepeatMode,
+  setShuffleMode,
+} = await import('./queue.ts')
+
+function makeTrack(id) {
+  return {
+    id,
+    title: `Track ${id}`,
+    discNumber: 1,
+    trackNumber: Number(id.replace(/\D/g, '')) || 1,
+    durationSeconds: 180,
+    favorite: false,
+    playCount: 0,
+  }
+}
+
+function sequentialIDs() {
+  let count = 0
+  return () => `e${++count}`
+}
+
+function trackIDs(state) {
+  return state.entries.map(entry => entry.track.id)
+}
+
+describe('queue rules', () => {
+  it('replaces queue, shuffles keeping startAt first, and restores original order', () => {
+    const nextID = sequentialIDs()
+    const tracks = ['a', 'b', 'c', 'd'].map(makeTrack)
+    const initial = replaceQueue(emptyQueueState(), tracks, { startAt: 2 }, nextID)
+
+    assert.deepEqual(trackIDs(initial), ['a', 'b', 'c', 'd'])
+    assert.equal(initial.index, 2)
+    assert.equal(initial.shuffled, false)
+
+    const shuffled = setShuffleMode(initial, true, () => 0)
+    assert.equal(shuffled.shuffled, true)
+    assert.equal(shuffled.index, 0)
+    assert.equal(shuffled.entries[0].track.id, 'c')
+    assert.deepEqual([...trackIDs(shuffled)].sort(), ['a', 'b', 'c', 'd'])
+
+    const movedToSecond = { ...shuffled, index: 2 }
+    const activeID = movedToSecond.entries[2].track.id
+    const unshuffled = setShuffleMode(movedToSecond, false)
+    assert.equal(unshuffled.shuffled, false)
+    assert.deepEqual(trackIDs(unshuffled), ['a', 'b', 'c', 'd'])
+    assert.equal(unshuffled.entries[unshuffled.index].track.id, activeID)
+  })
+
+  it('keeps playNext, playLast, remove, and clearUpcoming consistent across un-shuffle', () => {
+    const nextID = sequentialIDs()
+    const base = replaceQueue(
+      emptyQueueState(),
+      ['a', 'b', 'c', 'd'].map(makeTrack),
+      { startAt: 1, shuffle: true },
+      nextID,
+      () => 0,
+    )
+    assert.equal(base.entries[0].track.id, 'b')
+
+    const withNext = insertNext(base, [makeTrack('x')], nextID)
+    assert.equal(withNext.entries[1].track.id, 'x')
+
+    const withLast = appendLast(withNext, [makeTrack('z')], nextID)
+    assert.equal(withLast.entries.at(-1).track.id, 'z')
+
+    const removedID = withLast.entries.find(entry => entry.track.id === 'a').entryID
+    const afterRemove = removeEntry(withLast, removedID)
+    assert.equal(afterRemove.removedCurrent, false)
+    assert.equal(afterRemove.changed, true)
+
+    const restored = setShuffleMode(afterRemove.state, false)
+    assert.deepEqual(trackIDs(restored), ['b', 'x', 'c', 'd', 'z'])
+    assert.equal(restored.entries[restored.index].track.id, 'b')
+
+    const cleared = clearUpcomingEntries(afterRemove.state)
+    assert.deepEqual(trackIDs(cleared), ['b'])
+    const clearedRestored = setShuffleMode(cleared, false)
+    assert.deepEqual(trackIDs(clearedRestored), ['b'])
+  })
+
+  it('tracks current index accurately across move and remove', () => {
+    const nextID = sequentialIDs()
+    let state = replaceQueue(emptyQueueState(), ['a', 'b', 'c', 'd'].map(makeTrack), { startAt: 1 }, nextID)
+
+    state = moveEntry(state, state.entries[3].entryID, 0)
+    assert.deepEqual(trackIDs(state), ['d', 'a', 'b', 'c'])
+    assert.equal(state.index, 2)
+    assert.equal(state.entries[state.index].track.id, 'b')
+
+    state = moveEntry(state, state.entries[2].entryID, 0)
+    assert.deepEqual(trackIDs(state), ['b', 'd', 'a', 'c'])
+    assert.equal(state.index, 0)
+
+    const removedCurrent = removeEntry(state, state.entries[0].entryID)
+    assert.equal(removedCurrent.removedCurrent, true)
+    assert.deepEqual(trackIDs(removedCurrent.state), ['d', 'a', 'c'])
+    assert.equal(removedCurrent.state.index, 0)
+  })
+
+  it('handles repeat off, all, one and previous 3-second restart rule', () => {
+    const nextID = sequentialIDs()
+    const base = replaceQueue(emptyQueueState(), ['a', 'b'].map(makeTrack), { startAt: 1 }, nextID)
+
+    assert.equal(advanceIndex(base, 'ended').action, 'stop')
+    assert.equal(peekNextEntry(base), undefined)
+
+    const repeatAll = setRepeatMode(base, 'all')
+    const wrapped = advanceIndex(repeatAll, 'ended')
+    assert.equal(wrapped.action, 'play')
+    assert.equal(wrapped.state.index, 0)
+    assert.equal(peekNextEntry(repeatAll)?.track.id, 'a')
+
+    const repeatOne = setRepeatMode(base, 'one')
+    assert.equal(advanceIndex(repeatOne, 'ended').action, 'restart')
+    assert.equal(peekNextEntry(repeatOne), undefined)
+
+    assert.equal(retreatIndex(base, PREVIOUS_RESTART_SECONDS).action, 'restart')
+    const back = retreatIndex(base, PREVIOUS_RESTART_SECONDS - 0.1)
+    assert.equal(back.action, 'play')
+    assert.equal(back.state.index, 0)
+
+    const atStartRepeatAll = retreatIndex(setRepeatMode({ ...base, index: 0 }, 'all'), 1)
+    assert.equal(atStartRepeatAll.action, 'play')
+    assert.equal(atStartRepeatAll.state.index, 1)
+
+    const atStartRepeatOff = retreatIndex({ ...base, index: 0 }, 1)
+    assert.equal(atStartRepeatOff.action, 'restart')
+
+    const jumped = jumpToEntry(base, base.entries[0].entryID)
+    assert.equal(jumped.found, true)
+    assert.equal(jumped.state.index, 0)
+
+    const restored = restoreQueueState({
+      entries: base.entries,
+      index: 99,
+      repeat: 'all',
+      shuffled: false,
+    })
+    assert.equal(restored.index, 1)
+  })
+})

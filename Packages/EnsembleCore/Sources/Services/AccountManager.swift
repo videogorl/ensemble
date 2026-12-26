@@ -93,6 +93,16 @@ public final class AccountManager {
         public var isAppleMusicInitialSyncPending: Bool
         public var isAwaitingCloudSources: Bool
         public var credentialLoadState: AccountCredentialLoadState
+        var sourceInventoryAccounts: [EnsembleSourceInventory.Account] {
+            var accounts = plexAccounts.map { $0.sourceInventoryEntry() }
+            if isAppleMusicEnabled {
+                accounts.append(
+                    .init(
+                        provider: .appleMusic, accountID: MusicSourceIdentifier.appleMusic.accountId,
+                        displayName: MusicSourceType.appleMusic.capabilities.displayName))
+            }
+            return accounts
+        }
         public var sourceConfiguration: SourceConfigurationSnapshot {
             AccountManager.makeSourceConfigurationSnapshot(
                 plexAccounts: plexAccounts,
@@ -345,6 +355,7 @@ public final class AccountManager {
     /// Callback invoked when synced credentials arrive with new account IDs
     /// not present locally. DependencyContainer wires this to account discovery.
     public var onNewAccountsFromSync: (([SyncableAccountCredential]) -> Void)?
+    var onSourceInventoryEdit: ((EnsembleSourceInventory.Account) -> Void)?
 
     private func removedAccountTokens() throws -> [String: String] {
         guard let json = try keychain.get(KeychainKey.removedPlexAccountTokens) else { return [:] }
@@ -567,12 +578,15 @@ public final class AccountManager {
     /// Apply the most recently received synced library flags to a discovered account
     /// before it is persisted locally. This preserves remote library selection across
     /// first-connect flows where account discovery finishes after the KVS payload arrives.
-    public func applyingSyncedLibraryFlags(to account: PlexAccountConfig) -> PlexAccountConfig {
+    public func applyingSyncedLibraryFlags(
+        to account: PlexAccountConfig, excludingServerIDs: Set<String> = []
+    ) -> PlexAccountConfig {
         guard !syncedLibraryFlagEntries.isEmpty else { return account }
 
         let existingLibrariesByKey = localLibrariesByFlagKey(for: account.id)
 
         let updatedServers = account.servers.map { server in
+            guard !excludingServerIDs.contains(server.id) else { return server }
             let updatedLibraries = server.libraries.map { library in
                 let key = libraryFlagKey(accountId: account.id, serverId: server.id, libraryKey: library.key)
                 guard let remoteEntry = syncedLibraryFlagEntries[key] else { return library }
@@ -639,18 +653,30 @@ public final class AccountManager {
     // MARK: - Account Management
 
     @discardableResult
-    public func addPlexAccount(_ account: PlexAccountConfig, fromCloudSync: Bool = false) -> Bool {
+    public func addPlexAccount(
+        _ account: PlexAccountConfig, fromCloudSync: Bool = false, serversWithLibraryErrors: Set<String> = []
+    ) -> Bool {
         if credentialLoadState != .loaded, accountLoadTask == nil { loadAccounts() }
         let replacesUnreadable = hasUnreadableStoredAccounts && !fromCloudSync
         guard credentialLoadState == .loaded || replacesUnreadable else { return false }
-        let resolvedAccount = applyingSyncedLibraryFlags(to: preservingExistingConfiguration(in: account))
-        guard !plexAccounts.contains(resolvedAccount) else { return true }
+        let resolvedAccount = applyingSyncedLibraryFlags(
+            to: preservingExistingConfiguration(in: account, serversWithLibraryErrors: serversWithLibraryErrors),
+            excludingServerIDs: serversWithLibraryErrors)
+        guard !plexAccounts.contains(resolvedAccount) else {
+            if !fromCloudSync {
+                onSourceInventoryEdit?(account.sourceInventoryEntry(signedInAt: Date().timeIntervalSince1970))
+            }
+            return true
+        }
         guard
             storeAccounts(
                 plexAccounts.filter { $0.id != resolvedAccount.id } + [resolvedAccount],
                 replacingUnreadable: replacesUnreadable)
         else { return false }
-        if !fromCloudSync { try? setRemovedAccountToken(nil, for: resolvedAccount.id) }
+        if !fromCloudSync {
+            try? setRemovedAccountToken(nil, for: resolvedAccount.id)
+            onSourceInventoryEdit?(account.sourceInventoryEntry(signedInAt: Date().timeIntervalSince1970))
+        }
         publishAccountChange(syncCredentials: !fromCloudSync, replacingUnreadableRemote: true)
         return true
     }
@@ -679,6 +705,11 @@ public final class AccountManager {
             try? setRemovedAccountToken(nil, for: id)
             return false
         }
+        let removedAt = Date().timeIntervalSince1970
+        onSourceInventoryEdit?(
+            .init(
+                provider: .plex, accountID: id, displayName: EnsembleSourceInventory.Account.plexFallbackName,
+                updatedAt: removedAt, removedAt: removedAt))
         publishAccountChange(excludingRemote: { $0.accountId == id })
         return true
     }
@@ -1248,7 +1279,8 @@ public final class AccountManager {
     }
 
     private func libraryFlagKey(accountId: String, serverId: String, libraryKey: String) -> String {
-        "\(accountId):\(serverId):\(libraryKey)"
+        MusicSourceIdentifier(type: .plex, accountId: accountId, serverId: serverId, libraryId: libraryKey)
+            .libraryFlagKey
     }
 
     private func shouldSuppressLibraryFlagsDuringFirstConnect(_ flags: [String: Bool]) -> Bool {
@@ -1312,14 +1344,20 @@ public final class AccountManager {
         libraryFlagModifiedAt[key] ?? 0
     }
 
-    private func preservingExistingConfiguration(in account: PlexAccountConfig) -> PlexAccountConfig {
+    private func preservingExistingConfiguration(
+        in account: PlexAccountConfig, serversWithLibraryErrors: Set<String>
+    ) -> PlexAccountConfig {
         guard let existingAccount = plexAccounts.first(where: { $0.id == account.id }) else {
             return account
         }
         let existingLibrariesByKey = localLibrariesByFlagKey(for: account.id)
 
-        var didChange = false
         var updatedServers = account.servers.map { server in
+            if serversWithLibraryErrors.contains(server.id),
+                let cachedLibraries = existingAccount.servers.first(where: { $0.id == server.id })?.libraries
+            {
+                return server.replacing(libraries: cachedLibraries)
+            }
             let updatedLibraries = server.libraries.map { library in
                 let key = libraryFlagKey(accountId: account.id, serverId: server.id, libraryKey: library.key)
                 guard let existingLibrary = existingLibrariesByKey[key],
@@ -1327,7 +1365,6 @@ public final class AccountManager {
                     return library
                 }
 
-                didChange = true
                 return PlexLibraryConfig(
                     id: library.id,
                     key: library.key,
@@ -1344,15 +1381,9 @@ public final class AccountManager {
 
         let discoveredServerIDs = Set(updatedServers.map(\.id))
         let omittedServers = existingAccount.servers.filter { !discoveredServerIDs.contains($0.id) }
-        if !omittedServers.isEmpty {
-            // Plex resources can omit servers that are temporarily offline. Keep
-            // their cached configuration until the account is explicitly removed.
-            updatedServers.append(contentsOf: omittedServers)
-            didChange = true
-        }
+        updatedServers.append(contentsOf: omittedServers)
 
-        guard didChange else { return account }
-        return account.replacing(servers: updatedServers)
+        return updatedServers == account.servers ? account : account.replacing(servers: updatedServers)
     }
 
     private func localLibrariesByFlagKey(for accountId: String) -> [String: PlexLibraryConfig] {

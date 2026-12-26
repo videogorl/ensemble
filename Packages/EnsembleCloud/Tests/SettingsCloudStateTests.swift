@@ -203,6 +203,117 @@ final class SettingsCloudStateTests: XCTestCase {
         XCTAssertEqual(state.personalOwner, "B")
     }
 
+    func testSourceInventoryConflictsAndOwnerChangesKeepTombstonesScoped() throws {
+        let name = EnsembleSourceInventory.recordName
+        func value(_ accounts: [EnsembleSourceInventory.Account], at date: Date) throws -> SettingsCloudValue {
+            let payload = try XCTUnwrap(EnsembleSourceInventory(accounts: accounts).payload())
+            return .setting(payload: payload, modifiedAt: date)
+        }
+        let tombstone = try value(
+            [
+                .init(provider: .plex, accountID: "plex", displayName: "Plex Account", updatedAt: 20, removedAt: 20)
+            ], at: old)
+        let staleRefresh = try value(
+            [
+                .init(provider: .plex, accountID: "plex", displayName: "Robin", addedAt: 10, updatedAt: 30)
+            ], at: new)
+        var state = SettingsCloudState()
+        _ = state.adoptPersonalOwner("A")
+        XCTAssertTrue(state.saveLocal(tombstone, for: name))
+        _ = state.receive(staleRefresh, isNewerSchema: false, systemFields: fields, for: name)
+        guard case let .setting(merged, _)? = state.valueToSend(name) else { return XCTFail("Missing merged removal") }
+        XCTAssertEqual(EnsembleSourceInventory.decoded(from: merged)?.accounts.first?.isRemoved, true)
+        let future = SettingsCloudValue.setting(payload: #"{"version":2,"accounts":[]}"#, modifiedAt: new)
+        XCTAssertFalse(state.receive(future, isNewerSchema: false, systemFields: fields, for: name))
+        guard case let .setting(retained, _)? = state.value(for: name) else {
+            return XCTFail("Missing retained removal")
+        }
+        XCTAssertEqual(retained, merged)
+        XCTAssertNil(state.valueToSend(name))
+        XCTAssertTrue(state.adoptPersonalOwner("B"))
+        XCTAssertNil(state.value(for: name))
+        XCTAssertFalse(state.pending.contains(name))
+    }
+
+    func testLegacyInventoryIsDiscardedEvenWhenPersonalOwnerAlreadyMatches() async throws {
+        let name = EnsembleSourceInventory.recordName
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let inventory = EnsembleSourceInventory(accounts: [
+            .init(provider: .plex, accountID: "person-A", displayName: "Person A")
+        ])
+        var legacy = SettingsCloudState()
+        legacy.personalOwner = "person-B"
+        XCTAssertTrue(
+            legacy.saveLocal(.setting(payload: try XCTUnwrap(inventory.payload()), modifiedAt: old), for: name))
+        try JSONEncoder().encode(legacy).write(to: directory.appendingPathComponent("settings-cloud.json"))
+        let store = SettingsCloudStore(directory: directory, isEnabled: false)
+        await store.adoptAccount("person-B")
+        let payload = await store.settingPayload(for: name)
+        let hasRecord = await store.hasRecord(name)
+        XCTAssertNil(payload)
+        XCTAssertFalse(hasRecord)
+    }
+
+    func testQueuedSourceInventoryEditsBindAndRebaseAgainstConflicts() throws {
+        let name = EnsembleSourceInventory.recordName
+        func account(_ time: Double, removal: Bool) -> EnsembleSourceInventory.Account {
+            .init(
+                provider: .plex, accountID: "plex", displayName: "Robin", addedAt: removal ? 0 : time,
+                updatedAt: time, removedAt: removal ? time : nil)
+        }
+        func remote(_ account: EnsembleSourceInventory.Account) throws -> SettingsCloudValue {
+            .setting(payload: try XCTUnwrap(EnsembleSourceInventory(accounts: [account]).payload()), modifiedAt: new)
+        }
+        func materialized(_ state: SettingsCloudState) throws -> EnsembleSourceInventory.Account {
+            guard case let .setting(payload, _)? = state.sourceInventoryToSend() else {
+                throw CocoaError(.coderValueNotFound)
+            }
+            return try XCTUnwrap(EnsembleSourceInventory.decoded(from: payload)?.accounts.first)
+        }
+        var state = SettingsCloudState()
+        let signIn = account(990, removal: false)
+        state.queueSourceInventoryEdit(signIn)
+        state = try JSONDecoder().decode(SettingsCloudState.self, from: JSONEncoder().encode(state))
+        XCTAssertNil(state.sourceInventoryToSend())
+        _ = state.adoptPersonalOwner("A")
+        _ = state.receive(
+            try remote(account(1000, removal: true)), isNewerSchema: false, systemFields: fields, for: name)
+        XCTAssertGreaterThan(try materialized(state).addedAt, 1000)
+        _ = state.receive(
+            try remote(account(1200, removal: true)), isNewerSchema: false, systemFields: fields, for: name)
+        XCTAssertGreaterThan(try materialized(state).addedAt, 1200)
+        let sent = try XCTUnwrap(state.sourceInventoryEdits)
+        state.queueSourceInventoryEdit(account(995, removal: true))
+        state.confirmSourceInventoryEdits(sent)
+        _ = state.receive(
+            try remote(account(1300, removal: false)), isNewerSchema: false, systemFields: fields, for: name)
+        let removal = try materialized(state)
+        XCTAssertGreaterThan(try XCTUnwrap(removal.removedAt), 1300)
+        XCTAssertTrue(removal.isRemoved)
+        _ = state.adoptPersonalOwner("B")
+        XCTAssertNil(state.sourceInventoryToSend())
+    }
+
+    func testSourceInventoryEditsAfterSignOutOnlyFollowLastOwner() throws {
+        var state = SettingsCloudState()
+        _ = state.adoptPersonalOwner("A")
+        _ = state.adoptPersonalOwner(nil)
+        state.queueSourceInventoryEdit(.init(provider: .plex, accountID: "plex", displayName: "Robin", addedAt: 1000))
+        let onDisk = try JSONEncoder().encode(state)
+
+        var returningOwner = try JSONDecoder().decode(SettingsCloudState.self, from: onDisk)
+        XCTAssertNil(returningOwner.sourceInventoryToSend())
+        _ = returningOwner.adoptPersonalOwner("A")
+        XCTAssertNotNil(returningOwner.sourceInventoryToSend())
+
+        var differentOwner = try JSONDecoder().decode(SettingsCloudState.self, from: onDisk)
+        _ = differentOwner.adoptPersonalOwner("B")
+        XCTAssertNil(differentOwner.sourceInventoryEdits)
+        XCTAssertNil(differentOwner.sourceInventoryToSend())
+    }
+
     func testLatePersonalResponseNeverRegressesAConfirmedEdit() throws {
         let name = SettingsCloudRecord.sharedPlaylistPersonalName
         func value(_ rating: Int, at date: Date) throws -> SettingsCloudValue {

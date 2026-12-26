@@ -61,44 +61,49 @@ user chose, never merged results: each client merges its own library.
 - An empty value is written as an explicit empty payload, never as a deleted record. A missing record means "not
   migrated yet" and a failed fetch means "unknown". Neither clears local data.
 
-### 3.4 Synced accounts, servers and libraries (not built)
+### 3.4 Synced accounts, servers and libraries (built)
 
-Felicity asked on 2026-11-10 to sync everything about sources except the
-tokens, when the **Sources** sync switch is on. A new device or the web app
-then shows the whole setup and only asks the user to sign in.
-
-Add one `SyncedSetting`, `ensemble.sync.sourceInventory`, a JSON array of
-accounts:
+Native apps publish the source inventory in the private `EnsembleSettings` zone as the
+`SyncedSetting` named `ensemble.sync.sourceInventory`. Its payload is a JSON object with an
+integer `version` (currently 1) and an `accounts` array.
 
 | Level | Fields |
 |---|---|
-| Account | `provider` (`plex` or `appleMusic`), `accountID`, `displayName`, `addedAt`, `removedAt` |
-| Server (Plex) | `serverID`, `name`, `removedAt` |
-| Library | `libraryID`, `title`, `kind` (music only today) |
+| Account | `provider` (`plex` or `appleMusic`), `accountID`, `displayName`, `addedAt`, `updatedAt`, optional `removedAt`, `servers` |
+| Server (Plex) | `serverID`, `name`, `updatedAt`, optional `afterRemoval`, `libraries` |
+| Library | `libraryID`, `title`, `kind` (`music`), `updatedAt` |
 
-- Which libraries are switched on stays in the existing `libraryFlags`
-  setting, keyed by source key. The inventory supplies the names to show next
-  to those switches; it does not duplicate them.
-- Server connection addresses are not synced. They change and include home
-  network addresses; each device gets fresh ones from plex.tv after sign-in.
-- No tokens, passwords, or anything that grants access.
+All payload timestamps are Unix seconds, with fractional seconds allowed. `updatedAt` tracks
+the selected label for each account, server or library. `addedAt` records explicit Plex sign-in. Zero means the
+account was observed with no known sign-in time. A Plex name uses the Plex username, then
+the account title, then “Plex Account”. Email-like labels are skipped at every level. Server and library labels also exclude connection addresses. The neutral server and library labels are “Plex Server” and “Music Library”. Apple Music uses the
+account ID `device`, the name “Apple Music”, and an empty server list.
 
-Behavior:
-
-- Settings shows every account, server and library from the inventory, each
-  marked signed in on this device or with a **Sign in** button (section 3.5).
-  After sign-in the device matches the result to the entry by account ID and
-  applies the library switches.
-- Only an explicit removal by the user sets `removedAt`. A device that is not
-  signed in, or can't reach a server, never removes anything. Entries merge
-  per account and per server, newest change wins, like library flags.
-- With the Sources switch off, a device neither writes nor applies the
-  inventory, matching how the switch works today.
-- On native, Plex accounts with tokens already arrive through iCloud Keychain
-  (the existing Sources feature, `bootstrapSources`). That path stays; the
-  inventory adds the web app and Apple Music, which is authorized per device.
-- The per-feature sync switches in `SyncSettingsManager` keep working: a
-  switched-off feature neither sends nor applies its record.
+- Account identity is `provider` plus `accountID`. Servers merge by ID within their account.
+  A real label wins over its fallback. Newer labels then win, with a lexical tie-break. Libraries merge by section ID
+  within a server and keep entries missing from partial observations. Library switches remain
+  in the existing `libraryFlags` record, keyed by source key.
+- Only successful explicit Plex removal creates an account tombstone. A later explicit
+  sign-in can supersede it. The account retains the latest `removedAt` after sign-in and
+  is active when `addedAt` is greater. Servers marked with the latest removal time in
+  `afterRemoval` belong to the restored account. Older servers are discarded. A launch
+  or refresh preserves `addedAt` and cannot restore a removed account. Absence, failed discovery, token expiry and local Apple Music disablement
+  do not create tombstones.
+  A removal queued offline can supersede a sign-in from another device when it reconnects.
+- The inventory cache requires a matching persisted iCloud owner. Explicit edits wait locally
+  for owner confirmation and for Sources to be enabled. Before the first owner is known,
+  edits attach to the first confirmed owner. A switch clears the previous owner's edits.
+  After sign-out, edits wait for the last owner and are discarded if another owner signs in.
+  An outgoing explicit edit is timestamped after the latest sign-in or removal this device
+  knows, and restamped on a write conflict. Native Keychain publishes credential changes on
+  local edits and resumes credential import or seeding when Sources is enabled. Inventory
+  sync then publishes the matching explicit edits. Version 1 readers keep their last good
+  value if they receive a malformed or newer inventory.
+- The inventory contains no Plex tokens, passwords, account emails or server connection
+  addresses. Native accounts and credentials continue through iCloud Keychain as before.
+- The web reads the inventory and offers **Sign in** for active Plex accounts that are
+  missing from the browser. Plex discovery supplies connections after sign-in. Apple Music
+  authorization and its web UI are covered by section 3.5.
 
 ### 3.5 Signing in without syncing tokens
 
@@ -232,7 +237,9 @@ fallback if section 7's browser test fails on size or speed; both versions would
 
 The browser calls Plex servers directly over their `*.plex.direct` HTTPS addresses. Chrome asks before a public site
 reaches a home-network address, so onboarding explains that prompt and prefers the remote address when local access is
-refused. The cache is rebuilt from Plex with paged requests. Safari may delete a site's data after 7 days unused
+refused. Covers and audio load from the page, not the worker, so an address counts as playable only once the page has
+loaded an image from it. On an iPhone, Safari let the worker reach a home address but refused the page (2026-12-25).
+The cache is rebuilt from Plex with paged requests. Safari may delete a site's data after 7 days unused
 unless it is installed, so nothing in the cache is authoritative.
 
 ### 5.4 Playback
@@ -316,8 +323,11 @@ transcoder to produce MP3 or AAC.
 **Same repository, in a top-level `web/` folder**, so a rule change and both apps that use it land in one commit.
 
 - `ensemble` is public, so the web source is too. No keys or tokens in the folder.
-- A Cloudflare Worker with static assets serves `web/dist` at **`ensemble.videogorl.app`**. `videogorl.app` is on
-  Cloudflare; this address has no DNS record yet.
+- A Cloudflare Worker with static assets, `ensemble-web`, serves `web/dist` at **`ensemble.videogorl.app`**. It went
+  live on 2026-12-25, with iCloud from version 2. `web/wrangler.jsonc` holds its address and `web/public/_headers` its content
+  security policy.
+- On the public address, Chrome asks before the page may reach a Plex server on the home network. If that is refused,
+  the app uses the server's internet address.
 - `ensemble.videogorl.me` stays the marketing site, from `ensemble-site`, and keeps universal links. Separate
   addresses also keep the web app's Plex token out of reach of the marketing site's scripts.
 - A short `web/CLAUDE.md` covers the web toolchain. Xcode ignores the folder.
@@ -356,9 +366,9 @@ library switches, accent color, Shared Playlists, light and dark, phone width.
 **Not in:** Apple Music playback (songs that exist only there show dimmed with the reason), Feed, Stats, offline, creating
 or inviting people to Shared Playlists, live updates between devices, Visualizer, and editing Plex playlists.
 
-**Sign-in:** Plex is required to play. iCloud is optional: without it the web keeps its choices in that browser only and
-hides Shared Playlists. Section 3.4 is not needed for this release, because Plex lists the servers after sign-in and
-`libraryFlags` already carries the switches by source key.
+**Sign-in:** iCloud is the only sign-in (Felicity, 2026-12-25). Plex is then connected once per browser, because its
+servers need a Plex token and tokens never go in CloudKit. If the iCloud session ends while someone is listening, the
+music and settings stay, changes wait, and a banner offers Sign In. Signing out clears both from the browser.
 
 | Slice | Contents | Proves it works |
 |---|---|---|
@@ -384,6 +394,7 @@ separate visual identity.
 | Sync accounts, servers and libraries without tokens | Yes, 2026-11-10; not built |
 | Same repository, `web/` folder | Yes, 2026-11-10; reviewed 2026-12-24 |
 | Web UI framework | Svelte, 2026-11-10; reviewed 2026-12-24 |
+| Web sign-in | iCloud only, with Plex connected after it, 2026-12-25 |
 | Address | `ensemble.videogorl.app`, 2026-11-17; reviewed 2026-12-24 |
 | Rules written once in Swift and shared as WebAssembly | Yes, 2026-12-24 |
 | Build the web app after the browser test | Go, 2026-12-24 |

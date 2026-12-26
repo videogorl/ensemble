@@ -3,13 +3,13 @@
 import PackageDescription
 
 let package = Package(
-    name: "RulesProbe",
+    name: "EnsembleWeb",
     platforms: [.macOS(.v15)],
     dependencies: [
         .package(path: "../Packages/EnsembleRules"),
         .package(path: "../Packages/EnsembleDomain"),
     ],
     targets: [
-        .executableTarget(name: "RulesProbe", dependencies: ["EnsembleRules", "EnsembleDomain"])
+        .executableTarget(name: "EnsembleWeb", dependencies: ["EnsembleRules", "EnsembleDomain"])
     ]
 )

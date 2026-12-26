@@ -14,6 +14,237 @@ public enum EnsembleKVSKey {
     public static let mergingPreferences = "ensemble.sync.mergingPreferences"
 }
 
+public struct EnsembleSourceInventory: Codable, Equatable, Sendable {
+    public static let recordName = "ensemble.sync.sourceInventory"
+    public let version: Int
+    public private(set) var accounts: [Account]
+
+    public enum Provider: String, Codable, Sendable { case plex, appleMusic }
+
+    public struct Library: Codable, Equatable, Sendable {
+        public enum Kind: String, Codable, Sendable { case music }
+
+        public static let fallbackTitle = "Music Library"
+        public let libraryID: String
+        public var title: String
+        public let kind: Kind
+        public var updatedAt: TimeInterval
+
+        public init(libraryID: String, title: String, updatedAt: TimeInterval = 0) {
+            self.libraryID = libraryID
+            self.title = title
+            kind = .music
+            self.updatedAt = updatedAt
+        }
+
+        fileprivate func merging(_ other: Self) -> Self {
+            EnsembleSourceInventory.labelRank(title, fallback: Self.fallbackTitle, at: updatedAt)
+                > EnsembleSourceInventory.labelRank(other.title, fallback: Self.fallbackTitle, at: other.updatedAt)
+                ? self : other
+        }
+    }
+
+    public struct Server: Codable, Equatable, Sendable {
+        public static let fallbackName = "Plex Server"
+        public let serverID: String
+        public var name: String
+        public var libraries: [Library]
+        public var updatedAt: TimeInterval
+        public var afterRemoval: TimeInterval?
+
+        public init(
+            serverID: String, name: String, libraries: [Library], updatedAt: TimeInterval = 0,
+            afterRemoval: TimeInterval? = nil
+        ) {
+            self.serverID = serverID
+            self.name = name
+            self.libraries = libraries.sorted { $0.libraryID < $1.libraryID }
+            self.updatedAt = updatedAt
+            self.afterRemoval = afterRemoval
+        }
+
+        fileprivate func merging(_ other: Self) -> Self {
+            if afterRemoval != other.afterRemoval {
+                return (afterRemoval ?? -.infinity) > (other.afterRemoval ?? -.infinity) ? self : other
+            }
+            let localRank = EnsembleSourceInventory.labelRank(name, fallback: Self.fallbackName, at: updatedAt)
+            let remoteRank = EnsembleSourceInventory.labelRank(
+                other.name, fallback: Self.fallbackName, at: other.updatedAt)
+            var winner = localRank > remoteRank ? self : other
+            winner.libraries = EnsembleSourceInventory.merge(libraries, other.libraries, keyedBy: \.libraryID) {
+                $0.merging($1)
+            }
+            return winner
+        }
+    }
+
+    public struct Account: Codable, Equatable, Sendable {
+        public static let plexFallbackName = "Plex Account"
+
+        public let provider: Provider
+        public let accountID: String
+        public var displayName: String
+        public var servers: [Server]
+        public var addedAt: TimeInterval
+        public var updatedAt: TimeInterval
+        public var removedAt: TimeInterval?
+
+        public var isRemoved: Bool { removedAt.map { $0 >= addedAt } ?? false }
+
+        public init(
+            provider: Provider, accountID: String, displayName: String, servers: [Server] = [],
+            addedAt: TimeInterval = 0, updatedAt: TimeInterval = 0, removedAt: TimeInterval? = nil
+        ) {
+            self.provider = provider
+            self.accountID = accountID
+            self.displayName = displayName
+            self.servers = servers.sorted { $0.serverID < $1.serverID }
+            self.addedAt = addedAt
+            self.updatedAt = updatedAt
+            self.removedAt = removedAt
+        }
+
+        public var inventoryKey: String { "\(provider.rawValue):\(accountID)" }
+
+        fileprivate func merging(_ other: Self) -> Self {
+            let localRank = EnsembleSourceInventory.labelRank(
+                displayName, fallback: Self.plexFallbackName, at: updatedAt)
+            let remoteRank = EnsembleSourceInventory.labelRank(
+                other.displayName, fallback: Self.plexFallbackName, at: other.updatedAt)
+            var winner = localRank > remoteRank ? self : other
+            winner.addedAt = max(addedAt, other.addedAt)
+            winner.removedAt = [removedAt, other.removedAt].compactMap { $0 }.max()
+            winner.servers =
+                winner.isRemoved
+                ? []
+                : EnsembleSourceInventory.merge(
+                    servers, other.servers, keyedBy: \.serverID
+                ) { $0.merging($1) }.filter { $0.afterRemoval == winner.removedAt }
+            return winner
+        }
+
+        fileprivate func observing(_ observation: Self, previous: Self?, at date: TimeInterval) -> Self {
+            guard !isRemoved else { return self }
+            var updated = self
+            if observation.displayName != Self.plexFallbackName, observation.displayName != displayName,
+                displayName == Self.plexFallbackName
+                    || previous.map({ $0.displayName != observation.displayName }) == true
+            {
+                updated.displayName = observation.displayName
+                updated.updatedAt = max(date, updatedAt)
+            }
+            let previousServerIDs = Set(previous?.servers.map(\.serverID) ?? [])
+            var observedServers = observation.servers
+            if removedAt != nil {
+                let knownServerIDs = Set(servers.map(\.serverID))
+                observedServers = observedServers.filter {
+                    knownServerIDs.contains($0.serverID)
+                        || (previous != nil && !previousServerIDs.contains($0.serverID))
+                }
+            }
+            for index in observedServers.indices { observedServers[index].afterRemoval = removedAt }
+            updated.servers = EnsembleSourceInventory.merge(servers, observedServers, keyedBy: \.serverID) { old, new in
+                var observed = old
+                let previousServer = previous?.servers.first { $0.serverID == new.serverID }
+                if new.name != Server.fallbackName, new.name != old.name,
+                    old.name == Server.fallbackName || previousServer.map({ $0.name != new.name }) == true
+                {
+                    observed.name = new.name
+                    observed.updatedAt = max(date, old.updatedAt)
+                }
+                observed.libraries = EnsembleSourceInventory.merge(old.libraries, new.libraries, keyedBy: \.libraryID) {
+                    old, new in
+                    let previousLibrary = previousServer?.libraries.first { $0.libraryID == new.libraryID }
+                    guard new.title != Library.fallbackTitle, new.title != old.title,
+                        old.title == Library.fallbackTitle || previousLibrary.map({ $0.title != new.title }) == true
+                    else { return old }
+                    return new
+                }
+                return observed
+            }
+            return updated
+        }
+    }
+
+    public func applying(_ edits: [Account]) -> Self {
+        edits.reduce(self) { inventory, edit in
+            let current = inventory.accounts.first { $0.inventoryKey == edit.inventoryKey }
+            let floor = max(current?.addedAt ?? 0, current?.removedAt ?? 0)
+            let stamp = max(edit.removedAt ?? edit.addedAt, floor.nextUp)
+            var applied = edit
+            if edit.isRemoved {
+                applied.removedAt = stamp
+            } else {
+                applied.addedAt = stamp
+                applied.removedAt = current?.removedAt
+                for index in applied.servers.indices {
+                    applied.servers[index].afterRemoval = applied.removedAt
+                    applied.servers[index].updatedAt = stamp
+                    for library in applied.servers[index].libraries.indices {
+                        applied.servers[index].libraries[library].updatedAt = stamp
+                    }
+                }
+            }
+            applied.updatedAt = stamp
+            return inventory.merged(with: Self(accounts: [applied]))
+        }
+    }
+
+    private static func labelRank(_ label: String, fallback: String, at date: TimeInterval) -> (
+        Int, TimeInterval, String
+    ) {
+        (label == fallback ? 0 : 1, date, label)
+    }
+
+    public init(accounts: [Account] = []) {
+        version = 1
+        self.accounts = accounts.sorted { $0.inventoryKey < $1.inventoryKey }
+    }
+
+    public static func decoded(from payload: String) -> Self? {
+        guard let inventory = try? JSONDecoder().decode(Self.self, from: Data(payload.utf8)),
+            inventory.version == 1
+        else { return nil }
+        return inventory
+    }
+
+    public func payload() -> String? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return (try? encoder.encode(self)).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    public func merged(with server: Self) -> Self {
+        Self(accounts: Self.merge(accounts, server.accounts, keyedBy: \.inventoryKey) { $0.merging($1) })
+    }
+
+    public func observing(_ observations: [Account], previous: [Account] = [], at date: TimeInterval) -> Self {
+        let stamped = observations.map { account in
+            var account = account
+            account.updatedAt = date
+            for index in account.servers.indices {
+                account.servers[index].updatedAt = date
+                for library in account.servers[index].libraries.indices {
+                    account.servers[index].libraries[library].updatedAt = date
+                }
+            }
+            return account
+        }
+        return Self(
+            accounts: Self.merge(accounts, stamped, keyedBy: \.inventoryKey) { old, new in
+                old.observing(new, previous: previous.first { $0.inventoryKey == new.inventoryKey }, at: date)
+            })
+    }
+
+    private static func merge<Entry>(
+        _ local: [Entry], _ remote: [Entry], keyedBy key: KeyPath<Entry, String>,
+        conflict: (Entry, Entry) -> Entry
+    ) -> [Entry] {
+        let entries = Dictionary((local + remote).map { ($0[keyPath: key], $0) }, uniquingKeysWith: conflict)
+        return entries.keys.sorted().compactMap { entries[$0] }
+    }
+}
+
 public struct EnsembleMergingPreferences: Codable, Equatable, Sendable {
     public var isEnabled: Bool
     public var mergeArtists: Bool

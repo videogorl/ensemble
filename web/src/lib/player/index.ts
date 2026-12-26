@@ -1,0 +1,854 @@
+import type { Cloud, CloudState, Library, Player, PlayerState, RepeatMode, TrackRow } from '../contract'
+import type { PlexPlayable, PlexSessionScope } from '../library/preferences'
+import { trackAccount } from '../library/source'
+import { isSharedPlaylistTrack } from '../library/shared'
+import { createAudioEngine, type AudioEngine, type AudioEngineOptions } from './engine'
+import { createMediaSessionBridge } from './mediaSession'
+import { createObservable } from './observable'
+import {
+  advanceIndex,
+  appendLast,
+  clearUpcomingEntries,
+  currentEntry,
+  emptyQueueState,
+  filterQueue,
+  insertNext,
+  jumpToEntry,
+  moveEntry,
+  peekNextEntry,
+  removeEntry,
+  replaceQueue,
+  restoreQueueState,
+  retreatIndex,
+  setRepeatMode,
+  setShuffleMode,
+  type IDGenerator,
+  type QueueState,
+  type RandomSource,
+} from './queue'
+import { createPlaybackReporter } from './reporting'
+import {
+  clampVolume,
+  defaultStorage,
+  loadPersistedPosition,
+  loadPersistedSession,
+  loadPersistedVolume,
+  migrateLegacyQueue,
+  savePersistedPosition,
+  savePersistedSession,
+  savePersistedVolume,
+  type StorageBackend,
+} from './storage'
+
+const MAX_CONSECUTIVE_FAILURES = 3
+const POSITION_TICK_MS = 250
+const POSITION_PERSIST_INTERVAL_MS = 2_000
+const PRELOAD_REMAINING_SECONDS = 15
+const PRELOAD_PROGRESS_RATIO = 0.75
+
+export type PlayerLibrary = Pick<Library, 'artworkURL'> & { playable(trackID: string): Promise<PlexPlayable> }
+
+export interface CreatePlayerOptions extends AudioEngineOptions {
+  engine?: AudioEngine
+  storage?: StorageBackend
+  random?: RandomSource
+  nextEntryID?: IDGenerator
+  now?: () => number
+  plexSession?: PlexSessionScope
+  cloud?: Pick<Cloud, 'state' | 'subscribe'>
+}
+
+function defaultEntryID(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+function trackFailureMessage(track: TrackRow): string {
+  if (track.unplayableReason) return track.unplayableReason
+  return `Couldn’t play “${track.title}”.`
+}
+
+export function createPlayer(
+  library: PlayerLibrary,
+  options: CreatePlayerOptions = {},
+): Player {
+  const storage = 'storage' in options ? options.storage : defaultStorage()
+  const random = options.random ?? Math.random
+  const nextEntryID = options.nextEntryID ?? defaultEntryID
+  const now = options.now ?? Date.now
+  const engine = options.engine ?? createAudioEngine(options)
+  const reporter = createPlaybackReporter(now)
+
+  const initialVolume = loadPersistedVolume(storage)
+  engine.setVolume(initialVolume)
+
+  const { plexSession, cloud } = options
+  const canPersist = () => !plexSession || plexSession.current
+  const accountConnected = (id?: string) => !id || !plexSession || plexSession.accounts.has(id)
+  const belongsToConnectedAccount = (track: TrackRow) => accountConnected(trackAccount(track.id))
+  const libraryEntry = ({ track }: { track: TrackRow }) => !isSharedPlaylistTrack(track)
+  const hasSharedPlaylists = ({ phase }: Pick<CloudState, 'phase'>) => phase === 'signedIn' || phase === 'paused'
+  const allowedTracks = (tracks: TrackRow[]) => tracks.filter(track =>
+    belongsToConnectedAccount(track) && (!cloud || hasSharedPlaylists(cloud.state) || !isSharedPlaylistTrack(track)))
+  migrateLegacyQueue(storage, plexSession?.legacyAccount)
+  const persistedSession = canPersist() ? loadPersistedSession(storage) : undefined
+  let queueState: QueueState = persistedSession
+    ? restoreQueueState({
+        entries: persistedSession.queue,
+        index: persistedSession.index,
+        repeat: persistedSession.repeat,
+        shuffled: persistedSession.shuffled,
+        originalOrder: persistedSession.originalOrder,
+      })
+    : emptyQueueState()
+
+  queueState = filterQueue(queueState, ({ track }) => belongsToConnectedAccount(track))
+  const restoredEntry = currentEntry(queueState)
+  const restoredTrack = restoredEntry?.track
+  const initialDuration = restoredTrack?.durationSeconds ?? 0
+  const restoredPosition = restoredEntry
+    ? loadPersistedPosition(storage, restoredEntry.entryID)
+    : 0
+  const initialPosition = initialDuration > 0 ? Math.min(restoredPosition, initialDuration) : restoredPosition
+
+  let hasUserQueueEdits = !!queueState.entries.length && persistedSession?.hasUserQueueEdits === true
+  const stateStore = createObservable<PlayerState>({
+    hasUserQueueEdits,
+    queue: queueState.entries,
+    index: queueState.index,
+    status: restoredTrack ? 'paused' : 'idle',
+    durationSeconds: initialDuration,
+    repeat: queueState.repeat,
+    shuffled: queueState.shuffled,
+    volume: initialVolume,
+  })
+  const positionStore = createObservable<number>(initialPosition)
+
+  let loadGeneration = 0
+  let consecutiveFailures = 0
+  let activeEntryID: string | undefined
+  let activeAccountID: string | undefined
+  let pendingSeekSeconds: number | undefined = restoredTrack ? initialPosition : undefined
+  let positionTimer: ReturnType<typeof setInterval> | undefined
+  let lastPositionPersistAt = 0
+  let preloaded: { trackID: string; promise: Promise<PlexPlayable> } | undefined
+
+  function persistSessionNow(): void {
+    if (!canPersist()) return
+    lastPositionPersistAt = now()
+    const saved = filterQueue(queueState, libraryEntry)
+    savePersistedSession(storage, {
+      queue: saved.entries,
+      hasUserQueueEdits,
+      index: saved.index,
+      position: currentEntry(saved) === currentEntry(queueState) ? positionStore.state : 0,
+      repeat: saved.repeat,
+      shuffled: saved.shuffled,
+      originalOrder: saved.originalOrder,
+    })
+  }
+
+  function persistPositionThrottled(): void {
+    const active = currentEntry(queueState)
+    if (canPersist() && active && libraryEntry(active) && now() - lastPositionPersistAt >= POSITION_PERSIST_INTERVAL_MS) {
+      lastPositionPersistAt = now()
+      savePersistedPosition(storage, active.entryID, positionStore.state)
+    }
+  }
+
+  function stopPositionTicker(): void {
+    if (positionTimer !== undefined) {
+      clearInterval(positionTimer)
+      positionTimer = undefined
+    }
+  }
+
+  function maybePreloadNext(positionSeconds: number, durationSeconds: number): void {
+    const upcoming = peekNextEntry(queueState)
+    if (!upcoming) {
+      preloaded = undefined
+      return
+    }
+    const active = currentEntry(queueState)
+    if (active && upcoming.track.id === active.track.id) return
+    if (preloaded?.trackID === upcoming.track.id) return
+
+    const nearEnd = durationSeconds > 0
+      && (durationSeconds - positionSeconds <= PRELOAD_REMAINING_SECONDS
+        || positionSeconds / durationSeconds >= PRELOAD_PROGRESS_RATIO)
+    if (!nearEnd) return
+
+    const trackID = upcoming.track.id
+    const promise = library.playable(trackID)
+    preloaded = { trackID, promise }
+    void promise.catch(() => {
+      if (preloaded?.trackID === trackID) preloaded = undefined
+    })
+  }
+
+  function refreshPreloadValidity(): void {
+    const upcoming = peekNextEntry(queueState)
+    if (!upcoming || preloaded?.trackID !== upcoming.track.id) {
+      preloaded = undefined
+    }
+    if (stateStore.state.status === 'playing') {
+      maybePreloadNext(positionStore.state, stateStore.state.durationSeconds)
+    }
+  }
+
+  function startPositionTicker(): void {
+    stopPositionTicker()
+    positionTimer = setInterval(() => {
+      if (stateStore.state.status !== 'playing') {
+        stopPositionTicker()
+        return
+      }
+      const duration = engine.duration || stateStore.state.durationSeconds
+      const current = engine.currentTime
+      const clamped = duration > 0 ? Math.min(current, duration) : current
+      positionStore.set(clamped)
+      reporter.observePlaying(clamped, duration)
+      maybePreloadNext(clamped, duration)
+      persistPositionThrottled()
+    }, POSITION_TICK_MS)
+  }
+
+  function emitState(patch: Partial<PlayerState>): void {
+    const next: PlayerState = {
+      ...stateStore.state,
+      queue: queueState.entries,
+      hasUserQueueEdits,
+      index: queueState.index,
+      repeat: queueState.repeat,
+      shuffled: queueState.shuffled,
+      ...patch,
+    }
+    if (next.problem === undefined) {
+      delete next.problem
+    }
+    stateStore.set(next)
+  }
+
+  const mediaSession = createMediaSessionBridge(
+    (ref, pixels) => library.artworkURL(ref, pixels),
+    {
+      play() {
+        if (stateStore.state.status !== 'playing') {
+          resumeOrStartCurrent()
+        }
+      },
+      pause() {
+        pausePlayback()
+      },
+      next() {
+        nextTrack()
+      },
+      previous() {
+        previousTrack()
+      },
+      seek(seconds) {
+        seekTo(seconds)
+      },
+      stop() {
+        stopPlaybackToIdle()
+      },
+      currentPosition() {
+        return positionStore.state
+      },
+    },
+  )
+
+  if (restoredTrack) {
+    mediaSession.syncTrack(restoredTrack)
+    mediaSession.syncPlayback('paused', initialPosition, initialDuration)
+  }
+
+  function finishActiveTrack(reachedEnd: boolean): void {
+    const duration = engine.duration || stateStore.state.durationSeconds
+    const seconds = reachedEnd ? Math.max(positionStore.state, duration) : positionStore.state
+    reporter.finishPlay(seconds, duration, reachedEnd)
+    activeAccountID = undefined
+  }
+
+  function stopPlaybackToIdle(persist = true): void {
+    loadGeneration += 1
+    stopPositionTicker()
+    finishActiveTrack(false)
+    engine.stop()
+    activeEntryID = undefined
+    pendingSeekSeconds = undefined
+    positionStore.set(0)
+    emitState({
+      status: 'idle',
+      problem: undefined,
+      durationSeconds: currentEntry(queueState)?.track.durationSeconds ?? 0,
+    })
+    mediaSession.syncPlayback('idle', 0, stateStore.state.durationSeconds)
+    if (persist) persistSessionNow()
+  }
+
+  function pausePlayback(): void {
+    const currentStatus = stateStore.state.status
+    if (currentStatus === 'playing') {
+      const currentPos = engine.currentTime
+      stopPositionTicker()
+      engine.pause()
+      positionStore.set(currentPos)
+      emitState({ status: 'paused' })
+      reporter.reportState('paused', currentPos)
+      mediaSession.syncPlayback('paused', currentPos, stateStore.state.durationSeconds)
+      persistSessionNow()
+      return
+    }
+    if (currentStatus === 'loading') {
+      loadGeneration += 1
+      stopPositionTicker()
+      engine.stop()
+      activeEntryID = undefined
+      emitState({ status: 'paused' })
+      mediaSession.syncPlayback('paused', positionStore.state, stateStore.state.durationSeconds)
+      persistSessionNow()
+    }
+  }
+
+  function handleTrackFailure(generation: number, track: TrackRow, offline: boolean): void {
+    if (generation !== loadGeneration) return
+    stopPositionTicker()
+    engine.stop()
+    activeEntryID = undefined
+    reporter.clear()
+
+    if (offline) {
+      emitState({
+        status: 'failed',
+        problem: 'Connection lost. Check your network and try again.',
+      })
+      mediaSession.syncPlayback('failed', positionStore.state, stateStore.state.durationSeconds)
+      persistSessionNow()
+      return
+    }
+
+    consecutiveFailures += 1
+    const problem = trackFailureMessage(track)
+
+    if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+      emitState({
+        status: 'failed',
+        problem: `Stopped after ${MAX_CONSECUTIVE_FAILURES} tracks failed to play. ${problem}`,
+      })
+      mediaSession.syncPlayback('failed', 0, stateStore.state.durationSeconds)
+      persistSessionNow()
+      return
+    }
+
+    const advanced = advanceIndex(queueState, 'skip')
+    if (advanced.action === 'stop') {
+      emitState({ status: 'failed', problem })
+      mediaSession.syncPlayback('failed', 0, stateStore.state.durationSeconds)
+      persistSessionNow()
+      return
+    }
+
+    emitState({ status: 'failed', problem })
+    queueState = advanced.state
+    void loadCurrentTrack(0, problem)
+  }
+
+  function handleTrackEnded(generation: number): void {
+    if (generation !== loadGeneration) return
+    stopPositionTicker()
+    finishActiveTrack(true)
+
+    const advanced = advanceIndex(queueState, 'ended')
+    if (advanced.action === 'stop') {
+      engine.stop()
+      activeEntryID = undefined
+      pendingSeekSeconds = undefined
+      positionStore.set(0)
+      emitState({ status: 'idle', problem: undefined })
+      mediaSession.syncPlayback('idle', 0, stateStore.state.durationSeconds)
+      persistSessionNow()
+      return
+    }
+
+    queueState = advanced.state
+    void loadCurrentTrack(0, undefined)
+  }
+
+  async function loadCurrentTrack(
+    startPositionSeconds: number,
+    carryProblem: string | undefined,
+  ): Promise<void> {
+    const entry = currentEntry(queueState)
+    if (!entry) {
+      stopPlaybackToIdle()
+      return
+    }
+
+    const generation = ++loadGeneration
+    stopPositionTicker()
+    finishActiveTrack(false)
+    activeEntryID = undefined
+    pendingSeekSeconds = startPositionSeconds > 0 ? startPositionSeconds : undefined
+
+    const track = entry.track
+    const initialDurationSeconds = track.durationSeconds
+    positionStore.set(startPositionSeconds)
+    emitState({
+      status: 'loading',
+      problem: carryProblem,
+      durationSeconds: initialDurationSeconds,
+    })
+    mediaSession.syncTrack(track)
+    mediaSession.syncPlayback('loading', startPositionSeconds, initialDurationSeconds)
+    persistSessionNow()
+
+    let playable: PlexPlayable
+    try {
+      if (preloaded?.trackID === track.id) {
+        const cachedPromise = preloaded.promise
+        preloaded = undefined
+        playable = await cachedPromise
+      } else {
+        playable = await library.playable(track.id)
+      }
+    } catch {
+      const offline = typeof navigator !== 'undefined' && navigator.onLine === false
+      handleTrackFailure(generation, track, offline)
+      return
+    }
+
+    if (generation !== loadGeneration) return
+
+    const effectiveTrack = playable.track ?? track
+    const copies = playable.copiesBestFirst.filter(copy => accountConnected(copy.accountID))
+    if (!copies.length) {
+      const offline = typeof navigator !== 'undefined' && navigator.onLine === false
+      handleTrackFailure(generation, effectiveTrack, offline)
+      return
+    }
+
+    const seekTarget = pendingSeekSeconds ?? startPositionSeconds
+    const result = await engine.playCandidates(
+      copies,
+      seekTarget,
+      () => generation !== loadGeneration,
+      event => {
+        if (generation !== loadGeneration) return
+        if (event.type === 'ended') {
+          handleTrackEnded(generation)
+          return
+        }
+        if (event.type === 'duration') {
+          if (Math.abs(event.durationSeconds - stateStore.state.durationSeconds) > 0.25) {
+            emitState({ durationSeconds: event.durationSeconds })
+            mediaSession.syncPlayback(
+              stateStore.state.status,
+              positionStore.state,
+              event.durationSeconds,
+            )
+          }
+          return
+        }
+        if (event.type === 'paused') {
+          if (stateStore.state.status === 'playing') {
+            const pos = engine.currentTime
+            stopPositionTicker()
+            positionStore.set(pos)
+            emitState({ status: 'paused' })
+            reporter.reportState('paused', pos)
+            mediaSession.syncPlayback('paused', pos, stateStore.state.durationSeconds)
+            persistSessionNow()
+          }
+          return
+        }
+        if (event.type === 'playing') {
+          if (stateStore.state.status === 'paused') {
+            emitState({ status: 'playing', problem: undefined })
+            startPositionTicker()
+            reporter.reportState('playing', engine.currentTime)
+            mediaSession.syncPlayback('playing', engine.currentTime, stateStore.state.durationSeconds)
+          }
+          return
+        }
+        if (event.type === 'error') {
+          const stoppedAt = engine.currentTime || positionStore.state
+          stopPositionTicker()
+          engine.stop()
+          activeEntryID = undefined
+          pendingSeekSeconds = stoppedAt
+          positionStore.set(stoppedAt)
+          reporter.reportState('paused', stoppedAt)
+          const problem = event.network
+            ? 'Playback stopped because the network connection was lost.'
+            : trackFailureMessage(effectiveTrack)
+          emitState({ status: 'failed', problem })
+          mediaSession.syncPlayback('failed', stoppedAt, stateStore.state.durationSeconds)
+          persistSessionNow()
+        }
+      },
+    )
+
+    if (generation !== loadGeneration || result.status === 'cancelled') return
+
+    if (result.status === 'failed') {
+      handleTrackFailure(generation, effectiveTrack, result.offline)
+      return
+    }
+
+    activeAccountID = copies.find(copy => copy === result.copy)?.accountID
+    if (!accountConnected(activeAccountID)) {
+      stopPlaybackToIdle()
+      mediaSession.clear()
+      return
+    }
+    activeEntryID = entry.entryID
+    const resolvedDuration = engine.duration || effectiveTrack.durationSeconds || stateStore.state.durationSeconds
+    const latestSeekTarget = pendingSeekSeconds ?? seekTarget
+    if (latestSeekTarget !== seekTarget) engine.seek(latestSeekTarget)
+
+    if (result.status === 'autoplayBlocked') {
+      emitState({
+        status: 'paused',
+        problem: undefined,
+        durationSeconds: resolvedDuration,
+      })
+      mediaSession.syncPlayback('paused', positionStore.state, resolvedDuration)
+      persistSessionNow()
+      return
+    }
+
+    pendingSeekSeconds = undefined
+
+    consecutiveFailures = 0
+    const startedAt = engine.currentTime || latestSeekTarget
+    positionStore.set(startedAt)
+    emitState({
+      status: 'playing',
+      problem: undefined,
+      durationSeconds: resolvedDuration,
+    })
+    reporter.beginPlay(result.copy, startedAt)
+    mediaSession.syncPlayback('playing', startedAt, resolvedDuration)
+    startPositionTicker()
+    maybePreloadNext(startedAt, resolvedDuration)
+    persistSessionNow()
+  }
+
+  function resumeOrStartCurrent(): void {
+    const entry = currentEntry(queueState)
+    if (!entry) return
+
+    if (
+      stateStore.state.status === 'paused'
+      && engine.hasActiveSource()
+      && activeEntryID === entry.entryID
+    ) {
+      if (pendingSeekSeconds !== undefined) {
+        engine.seek(pendingSeekSeconds)
+        pendingSeekSeconds = undefined
+      }
+      const generation = loadGeneration
+      void engine.resume().then(outcome => {
+        if (generation !== loadGeneration) return
+        if (outcome === 'playing') {
+          consecutiveFailures = 0
+          const pos = engine.currentTime
+          positionStore.set(pos)
+          emitState({ status: 'playing', problem: undefined })
+          reporter.reportState('playing', pos)
+          mediaSession.syncPlayback('playing', pos, stateStore.state.durationSeconds)
+          startPositionTicker()
+          maybePreloadNext(pos, stateStore.state.durationSeconds)
+          return
+        }
+        if (outcome === 'autoplayBlocked') {
+          emitState({ status: 'paused', problem: undefined })
+          mediaSession.syncPlayback('paused', positionStore.state, stateStore.state.durationSeconds)
+          return
+        }
+        void loadCurrentTrack(positionStore.state, undefined)
+      })
+      return
+    }
+
+    engine.primeForAutoplay()
+    consecutiveFailures = 0
+    const startAt = stateStore.state.status === 'idle'
+      ? 0
+      : (pendingSeekSeconds ?? positionStore.state)
+    void loadCurrentTrack(startAt, undefined)
+  }
+
+  function nextTrack(): void {
+    if (queueState.entries.length === 0) return
+    consecutiveFailures = 0
+    const advanced = advanceIndex(queueState, 'manual')
+    if (advanced.action === 'stop') {
+      stopPlaybackToIdle()
+      return
+    }
+    engine.primeForAutoplay()
+    queueState = advanced.state
+    void loadCurrentTrack(0, undefined)
+  }
+
+  function previousTrack(): void {
+    if (queueState.entries.length === 0) return
+    consecutiveFailures = 0
+    const currentPos = stateStore.state.status === 'playing'
+      ? engine.currentTime
+      : positionStore.state
+    const retreated = retreatIndex(queueState, currentPos)
+    if (retreated.action === 'none') return
+    if (retreated.action === 'restart') {
+      const entry = currentEntry(queueState)
+      if (
+        entry
+        && activeEntryID === entry.entryID
+        && engine.hasActiveSource()
+        && (stateStore.state.status === 'playing' || stateStore.state.status === 'paused')
+      ) {
+        engine.seek(0)
+        positionStore.set(0)
+        if (stateStore.state.status === 'playing') {
+          reporter.resetPlay(0)
+        } else {
+          reporter.reportState('paused', 0)
+        }
+        mediaSession.syncPlayback(stateStore.state.status, 0, stateStore.state.durationSeconds)
+        persistSessionNow()
+        return
+      }
+      engine.primeForAutoplay()
+      void loadCurrentTrack(0, undefined)
+      return
+    }
+    engine.primeForAutoplay()
+    queueState = retreated.state
+    void loadCurrentTrack(0, undefined)
+  }
+
+  function seekTo(seconds: number): void {
+    if (!Number.isFinite(seconds)) return
+    const hasCurrentSource = engine.hasActiveSource() && activeEntryID === currentEntry(queueState)?.entryID
+    const duration = (hasCurrentSource ? engine.duration : 0) || stateStore.state.durationSeconds
+    const clamped = duration > 0
+      ? Math.min(Math.max(0, seconds), duration)
+      : Math.max(0, seconds)
+
+    if (hasCurrentSource) {
+      engine.seek(clamped)
+      pendingSeekSeconds = undefined
+    } else {
+      pendingSeekSeconds = clamped
+    }
+    positionStore.set(clamped)
+    if (stateStore.state.status === 'playing') {
+      reporter.reportState('playing', clamped)
+    } else if (stateStore.state.status === 'paused') {
+      reporter.reportState('paused', clamped)
+    }
+    mediaSession.syncPlayback(stateStore.state.status, clamped, duration)
+    persistSessionNow()
+  }
+
+  function playTracks(tracks: TrackRow[], playOptions?: { startAt?: number; shuffle?: boolean }): void {
+    tracks = allowedTracks(tracks)
+    hasUserQueueEdits = false
+    consecutiveFailures = 0
+    preloaded = undefined
+    if (tracks.length === 0) {
+      queueState = replaceQueue(queueState, [], playOptions, nextEntryID, random)
+      stopPlaybackToIdle()
+      mediaSession.clear()
+      return
+    }
+    engine.primeForAutoplay()
+    queueState = replaceQueue(queueState, tracks, playOptions, nextEntryID, random)
+    void loadCurrentTrack(0, undefined)
+  }
+
+  if (typeof globalThis.addEventListener === 'function') {
+    globalThis.addEventListener('pagehide', () => {
+      persistSessionNow()
+    })
+  }
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        persistSessionNow()
+      }
+    })
+  }
+
+  function pruneQueue(next: QueueState, stop = false) {
+    if (next === queueState && !stop) return
+    const removedCurrent = currentEntry(next) !== currentEntry(queueState)
+    queueState = next
+    if (removedCurrent || stop) {
+      preloaded = undefined
+      stopPlaybackToIdle()
+      mediaSession.clear()
+    } else {
+      emitState({})
+      refreshPreloadValidity()
+      persistSessionNow()
+    }
+  }
+
+  plexSession?.subscribe(() => {
+    preloaded = undefined
+    pruneQueue(filterQueue(queueState, ({ track }) => belongsToConnectedAccount(track)), !accountConnected(activeAccountID))
+  })
+  cloud?.subscribe(state => {
+    if (!hasSharedPlaylists(state)) pruneQueue(filterQueue(queueState, libraryEntry))
+  })
+
+  return {
+    get state() {
+      return stateStore.state
+    },
+    subscribe(listener) {
+      return stateStore.subscribe(listener)
+    },
+    position: {
+      get state() {
+        return positionStore.state
+      },
+      subscribe(listener) {
+        return positionStore.subscribe(listener)
+      },
+    },
+    play: playTracks,
+    playNext(tracks) {
+      tracks = allowedTracks(tracks)
+      if (tracks.length === 0) return
+      if (!currentEntry(queueState)) {
+        playTracks(tracks)
+        return
+      }
+      queueState = insertNext(queueState, tracks, nextEntryID)
+      hasUserQueueEdits = true
+      emitState({})
+      refreshPreloadValidity()
+      persistSessionNow()
+    },
+    playLast(tracks) {
+      tracks = allowedTracks(tracks)
+      if (tracks.length === 0) return
+      if (!currentEntry(queueState)) {
+        playTracks(tracks)
+        return
+      }
+      queueState = appendLast(queueState, tracks, nextEntryID)
+      hasUserQueueEdits = true
+      emitState({})
+      refreshPreloadValidity()
+      persistSessionNow()
+    },
+    toggle() {
+      if (stateStore.state.status === 'playing' || stateStore.state.status === 'loading') {
+        pausePlayback()
+      } else {
+        resumeOrStartCurrent()
+      }
+    },
+    next: nextTrack,
+    previous: previousTrack,
+    seek: seekTo,
+    jump(entryID) {
+      const jumped = jumpToEntry(queueState, entryID)
+      if (!jumped.found) return
+      consecutiveFailures = 0
+      engine.primeForAutoplay()
+      queueState = jumped.state
+      void loadCurrentTrack(0, undefined)
+    },
+    move(entryID, toIndex) {
+      const nextQueue = moveEntry(queueState, entryID, toIndex)
+      if (nextQueue === queueState) return
+      queueState = nextQueue
+      hasUserQueueEdits = true
+      emitState({})
+      refreshPreloadValidity()
+      persistSessionNow()
+    },
+    remove(entryID) {
+      const removed = removeEntry(queueState, entryID)
+      if (!removed.changed) return
+      queueState = removed.state
+      hasUserQueueEdits = true
+      if (!removed.removedCurrent) {
+        emitState({})
+        refreshPreloadValidity()
+        persistSessionNow()
+        return
+      }
+      const wasActive = stateStore.state.status === 'playing' || stateStore.state.status === 'loading'
+      loadGeneration += 1
+      stopPositionTicker()
+      finishActiveTrack(false)
+      engine.stop()
+      activeEntryID = undefined
+      pendingSeekSeconds = undefined
+
+      const nextActive = currentEntry(queueState)
+      if (!nextActive) {
+        positionStore.set(0)
+        emitState({ status: 'idle', problem: undefined, durationSeconds: 0 })
+        mediaSession.clear()
+        persistSessionNow()
+        return
+      }
+      if (wasActive) {
+        engine.primeForAutoplay()
+        consecutiveFailures = 0
+        void loadCurrentTrack(0, undefined)
+        return
+      }
+      positionStore.set(0)
+      emitState({
+        status: 'paused',
+        problem: undefined,
+        durationSeconds: nextActive.track.durationSeconds,
+      })
+      mediaSession.syncTrack(nextActive.track)
+      mediaSession.syncPlayback('paused', 0, nextActive.track.durationSeconds)
+      persistSessionNow()
+    },
+    clearUpcoming() {
+      const nextQueue = clearUpcomingEntries(queueState)
+      if (nextQueue === queueState && !hasUserQueueEdits) return
+      queueState = nextQueue
+      hasUserQueueEdits = false
+      emitState({})
+      refreshPreloadValidity()
+      persistSessionNow()
+    },
+    setRepeat(mode: RepeatMode) {
+      const nextQueue = setRepeatMode(queueState, mode)
+      if (nextQueue === queueState) return
+      queueState = nextQueue
+      emitState({})
+      refreshPreloadValidity()
+      persistSessionNow()
+    },
+    setShuffled(shuffled: boolean) {
+      const nextQueue = setShuffleMode(queueState, shuffled, random)
+      if (nextQueue === queueState) return
+      queueState = nextQueue
+      emitState({})
+      refreshPreloadValidity()
+      persistSessionNow()
+    },
+    setVolume(volume: number) {
+      const clamped = clampVolume(volume)
+      engine.setVolume(clamped)
+      emitState({ volume: clamped })
+      savePersistedVolume(storage, clamped)
+    },
+  }
+}
