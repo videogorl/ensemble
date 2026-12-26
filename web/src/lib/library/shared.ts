@@ -65,7 +65,7 @@ export function sharedPage(
     playlist: {
       id: list.id, title: list.title, kind: 'shared', canEdit: list.canEdit, sharedAccess: list.access,
       pinTargets: list.pinID ? [{ id: list.pinID, sourceCompositeKey: '', type: 'playlist', title: list.title }] : undefined,
-      trackCount: entries.length, artwork: entries.find(entry => entry.track.artwork)?.track.artwork,
+      lastPlayedAt: list.lastPlayedAt, trackCount: entries.length, artwork: entries.find(entry => entry.track.artwork)?.track.artwork,
       durationSeconds: entries.reduce((total, entry) => total + entry.track.durationSeconds, 0),
     },
     entries,

@@ -22,6 +22,7 @@ export interface PlexItem {
   viewCount?: number
   addedAt?: number
   lastViewedAt?: number
+  lastRatedAt?: number
   updatedAt?: number
   thumb?: string
   parentThumb?: string

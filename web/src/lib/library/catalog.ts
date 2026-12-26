@@ -1,3 +1,4 @@
+import { tracksByAlbum } from './trackOrder'
 import type {
   AlbumPage, AlbumRow, AlbumSort, ArtistPage, ArtistRow, ArtistSort, GenreRow, HomeItem, ListQuery, MediaRating,
   PinTarget, PinnedItem, PlaylistPage, ResolvedPin, SearchResults, TrackRow, TrackSort,
@@ -242,7 +243,7 @@ export class Catalog {
         discNumber: number(item.parentIndex, 1), trackNumber: number(item.index), durationSeconds: number(item.duration) / 1000,
         favorite: this.exactRatings.get(id) === 'favorite', rating: this.exactRatings.get(id) ?? 'unrated',
         userRating: item.userRating, playCount: number(item.viewCount), addedAt: item.addedAt,
-        modifiedAt: item.updatedAt, lastPlayedAt: item.lastViewedAt,
+        modifiedAt: item.updatedAt, lastPlayedAt: item.lastViewedAt, lastRatedAt: item.lastRatedAt,
         unplayableReason: unplayableReason(copies),
       })
     }
@@ -336,6 +337,7 @@ export class Catalog {
         id, title: media.item.title ?? '', kind: media.item.smart ? 'smart' : 'plex', canEdit,
         plexCopies: [{ id, serverKey: media.serverKey, canEdit }],
         pinTargets: [this.pinTarget(media, 'playlist', media.item.title ?? '')],
+        addedAt: media.item.addedAt, modifiedAt: media.item.updatedAt, lastPlayedAt: media.item.lastViewedAt,
         trackCount: entries.length, durationSeconds: entries.reduce((sum, entry) => sum + entry.track.durationSeconds, 0),
         artwork: artwork(media, media.item.composite ?? media.item.thumb) ?? entries[0]?.track.artwork,
       }
@@ -452,7 +454,13 @@ export class Catalog {
     const sort = query.sort
     const numeric = { plays: 'playCount', added: 'addedAt', modified: 'modifiedAt', played: 'lastPlayedAt',
       rating: 'userRating', duration: 'durationSeconds' } as const
-    if (sort === 'artist' || sort === 'album') rows.sort((a, b) => this.compareTitles(a[sort] ?? '', b[sort] ?? ''))
+    if (sort === 'album') return rows.sort((a, b) => tracksByAlbum(a, b, (left, right) => this.compareTitles(left, right), query.descending))
+    if (sort === 'favorited') {
+      const direction = query.descending ? -1 : 1
+      const date = (row: TrackRow) => row.lastRatedAt ?? row.addedAt ?? direction * Infinity
+      return rows.sort((a, b) => date(a) === date(b) ? 0 : direction * (date(a) - date(b)))
+    }
+    if (sort === 'artist') rows.sort((a, b) => this.compareTitles(a.artist ?? '', b.artist ?? ''))
     else if (sort !== 'title') rows.sort((a, b) => numericOrder(a[numeric[sort]], b[numeric[sort]]))
     return query.descending ? rows.reverse() : rows
   }

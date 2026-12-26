@@ -912,10 +912,14 @@ export class LibraryWorker {
       await server.request('/:/rate', { key: item.ratingKey!, identifier, rating: String(rating) }, { method: 'PUT' })
       checkAccount()
       item.userRating = rating
+      item.lastRatedAt = Math.floor(Date.now() / 1000)
       const section = this.sections.get(source)
       const playlists = this.playlists.get(serverKey)
       const entries = playlists?.lists.flatMap(list => list.entries.filter(entry => entry.ratingKey === item.ratingKey))
-      for (const entry of entries ?? []) entry.userRating = rating
+      for (const entry of entries ?? []) {
+        entry.userRating = rating
+        entry.lastRatedAt = item.lastRatedAt
+      }
       await Promise.all([
         section && this.cacheWrite(accountID, () => cache.write(accountID, { section })),
         playlists && entries?.length && this.cacheWrite(accountID, () => cache.write(accountID, { playlists })),

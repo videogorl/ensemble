@@ -4,10 +4,14 @@
   import Message from '../components/Message.svelte'
   import OpenSharedLink from '../components/OpenSharedLink.svelte'
   import PageHeader from '../components/PageHeader.svelte'
+  import SearchField from '../components/SearchField.svelte'
+  import SortButton from '../components/SortButton.svelte'
+  import { playlistGrouping, playlistList, playlistSections } from '../state/playlistList'
   import PlaylistGrid from '../components/PlaylistGrid.svelte'
   import { useApp } from '../state/app.svelte'
 
   const app = useApp()
+  const view = playlistList(app.router)
 </script>
 
 <PageHeader title="Playlists">
@@ -15,19 +19,22 @@
     {#if app.cloud.phase === 'signedIn' || app.library.sources.some(source => source.enabled)}
       <button class="pill" onclick={() => (app.overlays.playlistEditor = { kind: 'create', trackIDs: [] })}>New Playlist…</button>
     {/if}
+    <SortButton {view} grouping={playlistGrouping} />
     <OpenSharedLink />
   {/snippet}
 </PageHeader>
+<SearchField label="Filter playlists" value={view.text} onsearch={filter => view.choose({ filter })} />
 <Loadable resource={app.playlists} shape="grid" isEmpty={(rows) => rows.length === 0}>
   {#snippet children(rows)}
-    {const shared = $derived(rows.filter((playlist) => playlist.kind === 'shared'))}
-    {const own = $derived(rows.filter((playlist) => playlist.kind !== 'shared'))}
-    {#if shared.length}
-      <h2 class="section-title first">Shared Playlists</h2>
-      <PlaylistGrid playlists={shared} />
-      {#if own.length}<h2 class="section-title">Your Playlists</h2>{/if}
+    {const sections = $derived(playlistSections(rows, view))}
+    {#if sections.some(section => section.rows.length)}
+      {#each sections as section, index (section.id)}
+        {#if section.title}<h2 class={['section-title', { first: index === 0 }]}>{section.title}</h2>{/if}
+        <PlaylistGrid playlists={section.rows} />
+      {/each}
+    {:else}
+      <Message icon={ListMusic} title="No matching playlists" />
     {/if}
-    {#if own.length}<PlaylistGrid playlists={own} />{/if}
   {/snippet}
   {#snippet empty()}
     <Message icon={ListMusic} title="No playlists yet" detail="Playlists you make in Plex or share with someone show up here." />

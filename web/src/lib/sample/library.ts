@@ -4,6 +4,7 @@ import type {
   SharedPlaylistEdit, SourceRow, StatsPeriod, StatsSnapshot, TrackRow, TrackSort,
 } from '../contract'
 import { StatsTotals } from '../library/stats'
+import { tracksByAlbum } from '../library/trackOrder'
 import { groupPins, pinIdentity } from '../library/pins'
 import { mediaRating, ratingFilter } from '../library/ratings'
 import { genreID, sampleLyrics, type Catalog } from './catalog'
@@ -42,7 +43,8 @@ const albumOrder: Record<AlbumSort, (a: AlbumRow, b: AlbumRow) => number> = {
 const trackOrder: Record<TrackSort, (a: TrackRow, b: TrackRow) => number> = {
   title: (a, b) => byText(a.title, b.title),
   artist: (a, b) => byText(a.artist ?? '', b.artist ?? ''),
-  album: (a, b) => byText(a.album ?? '', b.album ?? '') || a.discNumber - b.discNumber || a.trackNumber - b.trackNumber,
+  album: (a, b) => tracksByAlbum(a, b, byText),
+  favorited: (a, b) => (a.lastRatedAt ?? a.addedAt ?? 0) - (b.lastRatedAt ?? b.addedAt ?? 0),
   added: (a, b) => (a.addedAt ?? 0) - (b.addedAt ?? 0),
   plays: (a, b) => a.playCount - b.playCount,
   modified: (a, b) => (a.modifiedAt ?? 0) - (b.modifiedAt ?? 0),
@@ -260,8 +262,8 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
       const rows = this.#tracks
         .filter((track) => !albumsInGenre || albumsInGenre.has(track.albumID ?? ''))
         .filter((track) => !rated || mediaRating(track) === rated)
-        .sort(trackOrder[sort])
-      return descending ? rows.reverse() : rows
+        .sort(sort === 'album' ? (a, b) => tracksByAlbum(a, b, byText, descending) : trackOrder[sort])
+      return descending && sort !== 'album' ? rows.reverse() : rows
     })
   }
 

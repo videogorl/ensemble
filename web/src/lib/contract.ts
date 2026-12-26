@@ -82,6 +82,7 @@ export interface TrackRow {
   addedAt?: number
   modifiedAt?: number
   lastPlayedAt?: number
+  lastRatedAt?: number
   unplayableReason?: string
 }
 
@@ -98,6 +99,9 @@ export interface PlaylistRow {
   kind: 'plex' | 'smart' | 'shared'
   trackCount: number
   durationSeconds?: number
+  addedAt?: number
+  modifiedAt?: number
+  lastPlayedAt?: number
   artwork?: ArtworkRef
   otherOwnerName?: string
   canEdit: boolean
@@ -214,7 +218,7 @@ export interface SearchResults {
 
 export type AlbumSort = 'title' | 'artist' | 'year' | 'added' | 'modified' | 'rating' | 'duration'
 export type ArtistSort = 'title' | 'added' | 'modified'
-export type TrackSort = 'title' | 'artist' | 'album' | 'added' | 'modified' | 'played' | 'rating' | 'plays' | 'duration'
+export type TrackSort = 'title' | 'artist' | 'album' | 'added' | 'modified' | 'played' | 'rating' | 'plays' | 'duration' | 'favorited'
 
 export interface ListQuery<Sort> {
   sort: Sort
