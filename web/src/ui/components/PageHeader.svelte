@@ -3,6 +3,7 @@
   import type { Snippet } from 'svelte'
   import { useApp } from '../state/app.svelte'
   import { paths } from '../state/paths'
+  import ProfileMenuButton from './ProfileMenuButton.svelte'
 
   interface Props {
     title: string
@@ -14,13 +15,12 @@
   let { title, backTo, titleInPage = false, actions }: Props = $props()
   const app = useApp()
   const onSettings = $derived(app.router.path === paths.settings)
-  const initial = $derived((app.library.accounts[0]?.name ?? '').trim().charAt(0).toUpperCase())
 </script>
 
 <svelte:head><title>{title ? `${title} · Ensemble` : 'Ensemble'}</title></svelte:head>
 
 <header>
-  {#if backTo}
+  {#if backTo && !app.browseSection}
     <button class="icon-button back" aria-label="Back" onclick={() => app.router.back(backTo)}>
       <ChevronLeft size={22} />
     </button>
@@ -28,7 +28,7 @@
   {#if titleInPage}<span class="space"></span>{:else}<h1 class="truncate" tabindex="-1">{title}</h1>{/if}
   {@render actions?.()}
   {#if !app.signedOut}
-    <a class="account" href={paths.settings} aria-label="Settings"><span class={{ initial }}>{initial}</span></a>
+    <ProfileMenuButton />
   {:else if !onSettings}
     <a class="pill primary" href={paths.settings}>Sign In</a>
   {/if}
@@ -62,31 +62,6 @@
 
   .back {
     margin-left: -8px;
-  }
-
-  .account {
-    display: grid;
-    place-items: center;
-    width: var(--control);
-    height: var(--control);
-    margin-right: calc((28px - var(--control)) / 2);
-    border-radius: 50%;
-  }
-
-  .account span {
-    display: grid;
-    place-items: center;
-    width: 28px;
-    height: 28px;
-    border-radius: 50%;
-    background: var(--fill-strong);
-    font-size: var(--text-small);
-    font-weight: 600;
-  }
-
-  .account .initial {
-    background: var(--accent-fill);
-    color: var(--on-accent);
   }
 
   @media (prefers-reduced-transparency: reduce) {

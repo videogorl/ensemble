@@ -190,6 +190,14 @@ h1:focus {
   color: var(--on-accent);
 }
 
+.text-button {
+  flex: none;
+  min-height: max(28px, var(--control));
+  color: var(--accent-text);
+  font-weight: 600;
+  line-height: max(28px, var(--control));
+}
+
 .chip {
   flex: none;
   min-height: 30px;
@@ -260,6 +268,11 @@ h1:focus {
     background: var(--fill-strong);
   }
 
+  .text-button:hover {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
   .pill.primary:hover {
     filter: brightness(1.06);
   }
@@ -267,8 +280,15 @@ h1:focus {
 
 @media (max-width: 767px) {
   .chip {
+    position: relative;
     min-height: 36px;
     padding: 0 14px;
+  }
+
+  .chip::after {
+    content: '';
+    position: absolute;
+    inset: -4px 0;
   }
 }
 

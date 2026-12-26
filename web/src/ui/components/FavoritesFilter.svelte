@@ -1,17 +1,16 @@
 <script lang="ts">
   import Heart from 'lucide-svelte/icons/heart'
-  import { useApp } from '../state/app.svelte'
+  import type { ListView } from '../state/listView.svelte'
 
-  const app = useApp()
-  const active = $derived(app.router.query.has('favorites'))
+  let { view }: { view: ListView } = $props()
 </script>
 
 <button
   class="icon-button"
-  aria-pressed={active}
+  aria-pressed={view.favoritesOnly}
   aria-label="Only favorites"
   title="Only favorites"
-  onclick={() => app.router.setQuery({ favorites: active ? undefined : '1' })}
+  onclick={() => view.choose({ favorites: view.favoritesOnly ? undefined : '1' })}
 >
-  <Heart size={18} fill={active ? 'currentColor' : 'none'} />
+  <Heart size={18} fill={view.favoritesOnly ? 'currentColor' : 'none'} />
 </button>

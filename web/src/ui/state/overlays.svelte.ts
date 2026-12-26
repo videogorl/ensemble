@@ -11,9 +11,14 @@ export interface MenuItem {
 
 export type MenuGroup = MenuItem[]
 
+interface HeadedGroup {
+  heading?: string
+  items: MenuGroup
+}
+
 interface OpenMenu {
   title: string
-  groups: MenuGroup[]
+  groups: HeadedGroup[]
   x: number
   y: number
   alignEnd: boolean
@@ -34,7 +39,7 @@ export class Overlays {
   addingToPlaylist = $state.raw<{ title: string; trackIDs: () => Promise<string[]> }>()
   #toastTimer?: ReturnType<typeof setTimeout>
 
-  openMenu(event: MouseEvent, title: string, groups: MenuGroup[]) {
+  openMenu(event: MouseEvent, title: string, groups: (MenuGroup | HeadedGroup)[]) {
     event.preventDefault()
     event.stopPropagation()
     const origin = event.currentTarget as HTMLElement
@@ -43,7 +48,9 @@ export class Overlays {
     const box = origin.getBoundingClientRect()
     this.menu = {
       title,
-      groups: groups.filter((group) => group.length > 0),
+      groups: groups
+        .map((group) => (Array.isArray(group) ? { items: group } : group))
+        .filter(({ items }) => items.length > 0),
       x: fromButton ? box.right : fromKeyboard ? box.left + 48 : event.clientX,
       y: fromButton || fromKeyboard ? box.bottom : event.clientY,
       alignEnd: fromButton,

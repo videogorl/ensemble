@@ -8,8 +8,9 @@
   const usesSpace = (target: Element) => target.matches('button:not([data-primary]), input[type=radio]')
 
   function focusSearch() {
-    if (app.router.nowPlayingOpen || app.router.path !== paths.search) app.router.go(paths.search)
-    else document.querySelector<HTMLElement>('main [data-search]')?.focus()
+    const field = document.querySelector<HTMLElement>('main [data-search]')
+    if (field && !app.router.nowPlayingOpen) field.focus()
+    else app.router.go(paths.search)
   }
 
   function handleKeydown(event: KeyboardEvent) {

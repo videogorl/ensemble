@@ -14,6 +14,7 @@
 
 <style>
   button {
+    position: relative;
     flex: none;
     width: 46px;
     height: 28px;
@@ -21,6 +22,12 @@
     border-radius: 14px;
     background: var(--control-line);
     transition: background 0.2s;
+  }
+
+  button::after {
+    content: '';
+    position: absolute;
+    inset: -8px 0;
   }
 
   span {

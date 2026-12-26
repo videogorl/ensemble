@@ -24,7 +24,7 @@
     display: grid;
     justify-items: center;
     max-width: 380px;
-    margin: clamp(32px, 12vh, 140px) auto 0;
+    margin: var(--message-top, clamp(32px, 12vh, 140px)) auto 0;
     color: var(--dim);
     text-align: center;
   }

@@ -121,7 +121,7 @@ export class Router {
       if (!place.focusedLink) return
       const link = document.querySelector<HTMLElement>(`main a[href="${CSS.escape(place.focusedLink)}"]`)
       link?.focus({ preventScroll: true })
-    } else if (announceArrival && !document.activeElement?.matches('input, textarea')) {
+    } else if (announceArrival && !document.activeElement?.closest('input, textarea, [data-keeps-focus]')) {
       document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true })
     }
   }

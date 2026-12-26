@@ -1,4 +1,5 @@
 <script lang="ts">
+  import BrowseColumns from '../components/BrowseColumns.svelte'
   import { useApp } from '../state/app.svelte'
   import AlbumPage from './AlbumPage.svelte'
   import AlbumsPage from './AlbumsPage.svelte'
@@ -40,7 +41,17 @@
   const Detail = $derived(id ? details[section as keyof typeof details] : undefined)
 </script>
 
-{#key app.router.pageKey}
-  {#if app.signedOut && (Detail || (List && !signedOutPages.includes(List)))}<SignedOutPage {section} />
-  {:else if Detail && id}<Detail {id} />{:else if List}<List />{:else}<NotFoundPage />{/if}
-{/key}
+{#if app.browseSection}
+  {#key app.browseSection}
+    <BrowseColumns section={app.browseSection} selectedID={id}>
+      {#snippet detail()}
+        {#key app.router.pageKey}{#if Detail && id}<Detail {id} />{/if}{/key}
+      {/snippet}
+    </BrowseColumns>
+  {/key}
+{:else}
+  {#key app.router.pageKey}
+    {#if app.signedOut && (Detail || (List && !signedOutPages.includes(List)))}<SignedOutPage {section} />
+    {:else if Detail && id}<Detail {id} />{:else if List}<List />{:else}<NotFoundPage />{/if}
+  {/key}
+{/if}
