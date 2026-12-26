@@ -206,6 +206,12 @@ function installLocalStorage(t, entries) {
   } })
 }
 
+async function publishCloudOwner(_scope, owner) {
+  const key = 'ensemble.icloud.owner.iCloud.test.development'
+  if (owner === null) localStorage.removeItem(key)
+  else if (owner !== undefined) localStorage.setItem(key, owner)
+}
+
 function installBrowser(t, container) {
   const node = () => ({ setAttribute() {}, append() {}, addEventListener() {}, showModal() {}, close() {}, querySelector() {} })
   installGlobals(t, {
@@ -214,7 +220,7 @@ function installBrowser(t, container) {
   })
 }
 
-test('a second iCloud owner replaces the first, whose Plex connection ends and whose late failure is ignored', async t => {
+test('a second iCloud owner replaces the first and its late projection failure is ignored', async t => {
   const { createCloud } = await import('./index.ts')
   const first = Promise.withResolvers()
   const projecting = Promise.withResolvers()
@@ -231,10 +237,10 @@ test('a second iCloud owner replaces the first, whose Plex connection ends and w
   }
   installBrowser(t, container)
   let projections = 0
-  let disconnected = 0
-  const cloud = createCloud({ async signOut() { disconnected++ }, cloud: {
+  const owners = []
+  const cloud = createCloud({ cloud: {
     subscribeEdits() {},
-    async activate() {},
+    async activate(scope, key) { if (key) owners.push(key) },
     async apply() {},
     async settings() {
       if (++projections === 1) {
@@ -254,7 +260,9 @@ test('a second iCloud owner replaces the first, whose Plex connection ends and w
   first.reject(new Error('A late failure'))
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(cloud.state.phase, 'signedIn')
-  assert.equal(disconnected, 1)
+  assert.deepEqual(owners, await Promise.all(
+    ['first', 'second'].map(owner => opaqueKey('iCloud.test', 'development', owner)),
+  ))
 })
 
 test('restoring an older iCloud owner leaves the current owner and Plex alone', async t => {
@@ -449,7 +457,7 @@ test('failed account checks keep unsent edits and signing out discards them', as
   const edit = { name: names.accent, value: { payload: 'pink', modifiedAt: 1 } }
   seeded.value.settings.pending.edit = edit
   await seeded.save()
-  const library = { cloud: { subscribeEdits() {}, async activate() {}, async apply() {}, settings: () => never } }
+  const library = { cloud: { subscribeEdits() {}, activate: publishCloudOwner, async apply() {}, settings: () => never } }
 
   await assert.rejects(createCloud(library).signIn())
   await new Promise(resolve => setTimeout(resolve, 10))
@@ -518,7 +526,7 @@ test('signing out in one tab signs out the others', async t => {
   }
   installBrowser(t, container)
   installLocalStorage(t)
-  const library = { cloud: { subscribeEdits() {}, async activate() {}, async apply() {}, async settings() { return [] } } }
+  const library = { cloud: { subscribeEdits() {}, activate: publishCloudOwner, async apply() {}, async settings() { return [] } } }
   const tabs = [createCloud(library), createCloud(library)]
   await Promise.all(tabs.map(tab => tab.signIn()))
   const restored = Promise.withResolvers()

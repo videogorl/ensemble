@@ -59,11 +59,6 @@ export function createCloud(library: BrowserLibrary): Cloud {
     return !!restoreKey && readLocal(restoreKey) === 'yes'
   }
 
-  function rememberOwner(key?: string) {
-    browserOwner = key
-    if (ownerKey) saveLocal(ownerKey, key)
-  }
-
   function requireAccount() {
     if (!account) throw new Error('Sign in to iCloud first.')
     return account
@@ -180,12 +175,10 @@ export function createCloud(library: BrowserLibrary): Cloud {
       }
       account = active
       await confirm(active)
-      const previousOwner = readLocal(ownerKey!) ?? browserOwner
-      if (previousOwner && previousOwner !== key) await library.signOut()
       current(active)
-      rememberOwner(key)
       await library.cloud.activate(scope, key)
       current(active)
+      browserOwner = key
       await enqueue(active, () => showAccount(active, 0, 0))
       current(active)
       saveLocal(restoreKey!, 'yes')
@@ -306,7 +299,6 @@ export function createCloud(library: BrowserLibrary): Cloud {
       initialization = undefined
       finishAuth(new Error(signedOut))
       leaveAccount()
-      void library.cloud.activate(undefined, null).catch(() => {})
     }
   }
 
@@ -377,7 +369,8 @@ export function createCloud(library: BrowserLibrary): Cloud {
       const owner = browserOwner
       finishAuth(new Error(signedOut))
       if (restoreKey) saveLocal(restoreKey)
-      rememberOwner()
+      await library.cloud.activate(undefined, null).catch(() => {})
+      browserOwner = undefined
       if (owner) void cache.forget(owner).catch(() => {})
       leaveAccount()
       try { container?.signOut() } catch { throw new Error('iCloud couldn’t sign out. Try again.') }

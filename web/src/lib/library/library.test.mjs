@@ -157,6 +157,36 @@ test('imports legacy Plex storage and reconciles old-tab sign-in and sign-out wi
   assert.equal(JSON.parse(storage.getItem(sessionsKey)).epoch, 1)
 })
 
+test('session reconciliation waits for the revision and the iCloud owner to become visible', async () => {
+  const { visibleSessions } = await import('./sessionRevision.ts')
+  const expected = { accounts: [accountSession('alice')], cloudOwner: 'owner', epoch: 1, revision: 5 }
+  let snapshot = JSON.stringify({ ...expected, accounts: [], revision: 4 })
+  let owner = null
+  const storage = { getItem: key => key === sessionsKey ? snapshot : owner }
+  const events = new EventTarget()
+  const waiting = visibleSessions(storage, 5, 'icloud.owner', events)
+  snapshot = JSON.stringify(expected)
+  events.dispatchEvent(new Event('storage'))
+  owner = 'owner'
+  events.dispatchEvent(new Event('storage'))
+  assert.deepEqual(await waiting, expected)
+})
+
+test('publishes the legacy session before the versioned list', () => {
+  const keys = []
+  const storage = { getItem: () => null, setItem: key => keys.push(key), removeItem() {} }
+  const first = setSession({ accounts: [], epoch: 0, revision: 1 }, accountSession('alice'))
+  writeSessions(storage, first)
+  assert.deepEqual(keys, [legacySessionKey, sessionsKey])
+})
+
+test('confirmed iCloud binding uses the revision owner over a stale legacy owner key', () => {
+  const accounts = [accountSession('alice')]
+  const sessions = { accounts, cloudOwner: 'current', revision: 3, epoch: 0 }
+  assert.equal(bindCloudOwner(sessions, 'current', 'older'), sessions)
+  assert.deepEqual(bindCloudOwner({ accounts, epoch: 0 }, 'current', 'older').accounts, [])
+})
+
 test('accounts sharing a Plex server keep their own playlist copies, artwork, and reachability', () => {
   const item = (ratingKey, title) => ({ key: '/library/metadata/' + ratingKey, ratingKey, title, thumb: '/thumb/' + ratingKey })
   const sections = ['alice', 'bob'].map(account => ({

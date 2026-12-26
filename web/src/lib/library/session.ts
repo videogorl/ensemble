@@ -2,7 +2,7 @@ import { validScope } from './plex'
 import type { Account } from './plex'
 
 export interface Session { token: string; account: Account; clientID: string }
-interface Sessions { accounts: Session[]; legacyID?: string; epoch: number; cloudOwner?: string | null }
+interface Sessions { accounts: Session[]; legacyID?: string; epoch: number; cloudOwner?: string | null; revision?: number }
 
 export const sessionsKey = 'ensemble.plex.sessions'
 export const legacySessionKey = 'ensemble.plex.session'
@@ -31,9 +31,10 @@ export function removeSession(sessions: Sessions, id?: string): Sessions {
   return { ...sessions, accounts, legacyID: sessions.legacyID === id ? accounts[0]?.account.id : sessions.legacyID }
 }
 
-export function bindCloudOwner(sessions: Sessions, owner: string | null): Sessions {
+export function bindCloudOwner(sessions: Sessions, owner: string | null, legacyOwner?: string | null): Sessions {
   if (sessions.cloudOwner === owner) return sessions
-  const current = sessions.cloudOwner || owner === null ? removeSession(sessions) : sessions
+  const previous = sessions.cloudOwner ?? legacyOwner
+  const current = owner === null || (previous && previous !== owner) ? removeSession(sessions) : sessions
   return { ...current, cloudOwner: owner }
 }
 
@@ -44,7 +45,8 @@ function legacySession(sessions: Sessions) {
 export function readStoredSessions(storage: Pick<Storage, 'getItem'>): Sessions {
   const stored = parse<Sessions>(storage.getItem(sessionsKey))
   return stored && Array.isArray(stored.accounts) && stored.accounts.every(validSession)
-    && Number.isSafeInteger(stored.epoch) ? stored : { accounts: [], epoch: 0 }
+    && Number.isSafeInteger(stored.epoch) && (stored.revision === undefined || Number.isSafeInteger(stored.revision))
+    ? stored : { accounts: [], epoch: 0 }
 }
 
 export function restoreCloudOwner(sessions: Sessions, storage: Pick<Storage, 'getItem'>, ownerKey: string) {
@@ -80,8 +82,6 @@ export function readSessions(storage: Pick<Storage, 'getItem'>, sessions = readS
 }
 
 export function writeSessions(storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>, sessions: Sessions) {
-  const next = JSON.stringify(sessions)
-  if (storage.getItem(sessionsKey) !== next) storage.setItem(sessionsKey, next)
   const legacy = legacySession(sessions)
   if (legacy) {
     const current = parse<Partial<Session>>(storage.getItem(legacySessionKey))
@@ -91,4 +91,6 @@ export function writeSessions(storage: Pick<Storage, 'getItem' | 'setItem' | 're
   } else if (storage.getItem(legacySessionKey) !== null) {
     storage.removeItem(legacySessionKey)
   }
+  const next = JSON.stringify(sessions)
+  if (storage.getItem(sessionsKey) !== next) storage.setItem(sessionsKey, next)
 }
