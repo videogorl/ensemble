@@ -1,4 +1,4 @@
-import type { Cloud, Library, Playable, Player, PlayerState, RepeatMode, TrackRow } from '../contract'
+import type { Cloud, CloudState, Library, Playable, Player, PlayerState, RepeatMode, TrackRow } from '../contract'
 import type { PlexSessionScope } from '../library/preferences'
 import { isSharedPlaylistTrack } from '../library/shared'
 import { createAudioEngine, type AudioEngine, type AudioEngineOptions } from './engine'
@@ -87,8 +87,9 @@ export function createPlayer(
   const canPersist = () => !plexSession || (plexSession.current && !!plexSession.account)
   const persistedSession = canPersist() ? loadPersistedSession(storage, sessionScope()) : undefined
   const libraryEntry = ({ track }: { track: TrackRow }) => !isSharedPlaylistTrack(track)
+  const hasSharedPlaylists = ({ phase }: Pick<CloudState, 'phase'>) => phase === 'signedIn' || phase === 'paused'
   const allowedTracks = (tracks: TrackRow[]) =>
-    cloud && cloud.state.phase !== 'signedIn' ? tracks.filter(track => !isSharedPlaylistTrack(track)) : tracks
+    cloud && !hasSharedPlaylists(cloud.state) ? tracks.filter(track => !isSharedPlaylistTrack(track)) : tracks
   let queueState: QueueState = persistedSession
     ? restoreQueueState({
         entries: persistedSession.queue,
@@ -678,8 +679,8 @@ export function createPlayer(
     previousScope = sessionScope()
     mediaSession.clear()
   })
-  cloud?.subscribe(({ phase }) => {
-    if (phase === 'signedIn' || phase === 'paused') return
+  cloud?.subscribe(state => {
+    if (hasSharedPlaylists(state)) return
     const next = filterQueue(queueState, libraryEntry)
     if (next === queueState) return
     const removedCurrent = currentEntry(next) !== currentEntry(queueState)

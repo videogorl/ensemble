@@ -197,6 +197,15 @@ function installGlobals(t, globals) {
   }
 }
 
+function installLocalStorage(t, entries) {
+  const saved = new Map(entries)
+  installGlobals(t, { localStorage: {
+    getItem: key => saved.get(key) ?? null,
+    setItem: (key, value) => saved.set(key, value),
+    removeItem: key => saved.delete(key),
+  } })
+}
+
 function installBrowser(t, container) {
   const node = () => ({ setAttribute() {}, append() {}, addEventListener() {}, showModal() {}, close() {}, querySelector() {} })
   installGlobals(t, {
@@ -246,6 +255,29 @@ test('a second iCloud owner replaces the first, whose Plex connection ends and w
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(cloud.state.phase, 'signedIn')
   assert.equal(disconnected, 1)
+})
+
+test('restoring an older iCloud owner leaves the current owner and Plex alone', async t => {
+  const { createCloud } = await import('./index.ts')
+  const never = new Promise(() => {})
+  let disconnected = 0
+  const ownerKey = 'ensemble.icloud.owner.iCloud.test.development'
+  const current = await opaqueKey('iCloud.test', 'development', 'current')
+  installLocalStorage(t, [[ownerKey, current]])
+  installBrowser(t, {
+    async setUpAuth() { return { userRecordName: 'older' } },
+    async fetchCurrentUserIdentity() { return { userRecordName: 'current' } },
+    whenUserSignsIn: () => never,
+    whenUserSignsOut: () => never,
+    privateCloudDatabase: noZones,
+    sharedCloudDatabase: noZones,
+  })
+  const cloud = createCloud({ async signOut() { disconnected++ }, cloud: {
+    subscribeEdits() {}, async activate() {}, async apply() {}, async settings() { return [] },
+  } })
+  await new Promise(resolve => cloud.subscribe(state => { if (state.phase === 'signedIn') resolve() }))
+  assert.equal(disconnected, 0)
+  assert.equal(localStorage.getItem(ownerKey), current)
 })
 
 test('retrying a partially saved add reuses the IDs from the batch with a lost reply', async () => {
@@ -345,7 +377,10 @@ function sharedBrowserStorage() {
     get: key => answer(structuredClone(stores[name].get(JSON.stringify(key)))),
     getAll: ({ account }) => answer([...stores[name].values()].filter(row => row.account === account).map(row => structuredClone(row))),
     put: (value, key = [value.account, value.kind, value.id]) => stores[name].set(JSON.stringify(key), structuredClone(value)),
-    delete: key => stores[name].delete(JSON.stringify(key)),
+    delete: key => {
+      if (!key.account) stores[name].delete(JSON.stringify(key))
+      else for (const [id, row] of stores[name]) if (row.account === key.account && row.kind === key.kind) stores[name].delete(id)
+    },
   })
   const transaction = () => {
     const active = { objectStore }
@@ -354,7 +389,7 @@ function sharedBrowserStorage() {
   }
   return {
     indexedDB: { open: () => answer({ transaction }) },
-    IDBKeyRange: { bound: ([account]) => ({ account }) },
+    IDBKeyRange: { bound: ([account, kind]) => ({ account, kind }) },
   }
 }
 
@@ -394,6 +429,7 @@ test('a tab saving its older snapshot keeps pending edits and retries another ta
 test('failed account checks keep unsent edits and signing out discards them', async t => {
   const { createCloud } = await import('./index.ts')
   installGlobals(t, sharedBrowserStorage())
+  installLocalStorage(t)
   const never = new Promise(() => {})
   let identify = async () => { throw new Error('Offline') }
   let setUp = async () => ({ userRecordName: 'owner' })
@@ -454,18 +490,25 @@ test('failed account checks keep unsent edits and signing out discards them', as
 
   const cloud = createCloud(library)
   await cloud.signIn()
+  const otherTab = await accountCache().open(key)
+  otherTab.value.settings.pending.unseen = edit
+  otherTab.value.additions.selection = { records: [], saved: [], uncertain: ['song'] }
+  await otherTab.save()
   await cloud.signOut()
   assert.equal(cloud.state.signInRequired, true)
+  await expiring.setAccent('red').catch(() => {})
   await new Promise(resolve => setTimeout(resolve, 10))
-  const { settings, playlists } = await snapshot()
-  assert.deepEqual({ settings, playlists }, { settings: { values: {}, pending: {}, syncToken: undefined }, playlists: {} })
+  const { settings, playlists, additions } = await snapshot()
+  assert.deepEqual({ settings, playlists }, { settings: { values: {}, pending: {} }, playlists: {} })
+  assert.deepEqual(additions.selection.uncertain, ['song'])
 })
 
 test('signing out in one tab signs out the others', async t => {
   const { createCloud } = await import('./index.ts')
   const never = new Promise(() => {})
+  let setUp = async () => ({ userRecordName: 'owner' })
   const container = {
-    async setUpAuth() { return { userRecordName: 'owner' } },
+    setUpAuth: () => setUp(),
     async fetchCurrentUserIdentity() { return { userRecordName: 'owner' } },
     whenUserSignsIn: () => never,
     whenUserSignsOut: () => never,
@@ -474,20 +517,22 @@ test('signing out in one tab signs out the others', async t => {
     sharedCloudDatabase: noZones,
   }
   installBrowser(t, container)
-  const saved = new Map()
-  installGlobals(t, { localStorage: {
-    getItem: key => saved.get(key) ?? null,
-    setItem: (key, value) => saved.set(key, value),
-    removeItem: key => saved.delete(key),
-  } })
+  installLocalStorage(t)
   const library = { cloud: { subscribeEdits() {}, async activate() {}, async apply() {}, async settings() { return [] } } }
   const tabs = [createCloud(library), createCloud(library)]
   await Promise.all(tabs.map(tab => tab.signIn()))
+  const restored = Promise.withResolvers()
+  setUp = () => restored.promise
+  tabs.push(createCloud(library))
   await tabs[0].signOut()
   assert.equal(tabs[1].state.phase, 'signedIn')
   window.dispatchEvent(Object.assign(new Event('storage'), { key: null }))
-  assert.equal(tabs[1].state.phase, 'signedOut')
-  assert.equal(tabs[1].state.signInRequired, true)
+  restored.resolve({ userRecordName: 'owner' })
+  await new Promise(resolve => setTimeout(resolve, 10))
+  for (const tab of tabs) {
+    assert.equal(tab.state.phase, 'signedOut')
+    assert.equal(tab.state.signInRequired, true)
+  }
 })
 
 test('a saved sign-in that failed to restore tries again when the network returns', async t => {
@@ -505,12 +550,7 @@ test('a saved sign-in that failed to restore tries again when the network return
     privateCloudDatabase: noZones,
     sharedCloudDatabase: noZones,
   })
-  const saved = new Map([['ensemble.icloud.restore.iCloud.test.development', 'yes']])
-  installGlobals(t, { localStorage: {
-    getItem: key => saved.get(key) ?? null,
-    setItem: (key, value) => saved.set(key, value),
-    removeItem: key => saved.delete(key),
-  } })
+  installLocalStorage(t, [['ensemble.icloud.restore.iCloud.test.development', 'yes']])
   const cloud = createCloud({ cloud: {
     subscribeEdits() {}, async activate() {}, async apply() {}, async settings() { return [] },
   } })

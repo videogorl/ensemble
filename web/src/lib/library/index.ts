@@ -172,7 +172,12 @@ export function createLibrary(): BrowserLibrary {
       return { link, finished, cancel: () => { void request('cancelSignIn', id).catch(() => {}) } }
     },
     async signOut() {
-      if (!failed) return request('signOut')
+      try {
+        await request('signOut')
+        return
+      } catch (error) {
+        if (!failed) throw error
+      }
       save(storage.session, null)
       showSession(null, undefined, 'Plex was disconnected.')
     },

@@ -42,7 +42,7 @@ export function saveLocal(key: string, value?: string) {
 
 export function accountCache() {
   let connection: Promise<IDBDatabase> | undefined
-  const transaction = async (mode: IDBTransactionMode) => {
+  const database = () => {
     connection ??= new Promise((resolve, reject) => {
       const request = indexedDB.open('ensemble.icloud', 2)
       request.onupgradeneeded = () => {
@@ -55,18 +55,31 @@ export function accountCache() {
       request.onerror = () => reject(request.error)
       request.onblocked = () => reject(new Error('iCloud cache is unavailable.'))
     })
-    return (await connection).transaction(['accounts', 'pending'], mode)
+    return connection
   }
+  const transaction = (db: IDBDatabase, mode: IDBTransactionMode) => db.transaction(['accounts', 'pending'], mode)
+  const completion = (active: IDBTransaction) => new Promise<void>((resolve, reject) => {
+    active.oncomplete = () => resolve()
+    active.onabort = () => reject(active.error)
+  })
 
   return {
-    async open(account: string) {
+    async forget(account: string) {
+      const forgetting = transaction(await database(), 'readwrite')
+      const completed = completion(forgetting)
+      const edits: PendingKind = 'edits'
+      forgetting.objectStore('accounts').delete(account)
+      forgetting.objectStore('pending').delete(IDBKeyRange.bound([account, edits], [account, edits, []]))
+      await completed
+    },
+    async open(account: string, owned = () => true) {
       const value: AccountCache = { settings: { values: {}, pending: {} }, playlists: {}, additions: {} }
       let persisted = new Map<string, string>()
       let queue: Promise<void> = Promise.resolve()
       const enqueue = (operation: () => Promise<void>) => queue = queue.then(operation).catch(() => {})
 
       const adoptPending = () => enqueue(async () => {
-        const store = (await transaction('readonly')).objectStore('pending')
+        const store = transaction(await database(), 'readonly').objectStore('pending')
         const rows: PendingRow[] = await success(store.getAll(IDBKeyRange.bound([account], [account, []])))
         const stored = new Map(rows.map(row => [pendingKey(row.kind, row.id), row.entry]))
         const pending = pendingEntries(value)
@@ -86,11 +99,10 @@ export function accountCache() {
       })
 
       const save = () => enqueue(async () => {
-        const saving = await transaction('readwrite')
-        const completed = new Promise<void>((resolve, reject) => {
-          saving.oncomplete = () => resolve()
-          saving.onabort = () => reject(saving.error)
-        })
+        const db = await database()
+        if (!owned()) return
+        const saving = transaction(db, 'readwrite')
+        const completed = completion(saving)
         const { settings: { syncToken, values }, playlists } = value
         saving.objectStore('accounts').put({ settings: { syncToken, values }, playlists }, account)
         const store = saving.objectStore('pending')
@@ -109,16 +121,8 @@ export function accountCache() {
         persisted = current
       })
 
-      const clear = () => {
-        value.settings.values = {}
-        value.settings.pending = {}
-        delete value.settings.syncToken
-        for (const id of Object.keys(value.playlists)) delete value.playlists[id]
-        return save()
-      }
-
       try {
-        const accounts = (await transaction('readonly')).objectStore('accounts')
+        const accounts = transaction(await database(), 'readonly').objectStore('accounts')
         const snapshot: { settings: Omit<SettingsCache, 'pending'>; playlists: AccountCache['playlists'] } | undefined
           = await success(accounts.get(account))
         if (snapshot) {
@@ -127,7 +131,7 @@ export function accountCache() {
         }
       } catch {}
       await adoptPending()
-      return { value, save, clear, adoptPending }
+      return { value, save, adoptPending }
     },
   }
 }
