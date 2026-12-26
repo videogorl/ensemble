@@ -1,19 +1,7 @@
 import type { HomeItem, HomeShelf, SourceRow } from '../contract'
 import { itemID, serverPath, validScope } from './plex'
-import type { MediaContainer, PlexItem, PlexServer } from './plex'
+import type { MediaContainer, PlexServer } from './plex'
 import { sourceServerKey } from './source'
-
-interface PlexHub {
-  hubIdentifier?: string
-  key?: string
-  hubKey?: string
-  title: string
-  context?: string
-  type?: string
-  size?: number
-  more?: boolean
-  Metadata?: PlexItem[]
-}
 
 type Reference = {
   key: string
@@ -27,6 +15,7 @@ type Reference = {
 export type Hub = { id: string; title: string; items: Reference[] }
 export type SavedHubs = { key: string; shelves: Hub[] }
 
+const compareKeys = (a: string, b: string) => a < b ? -1 : Number(a > b)
 const limit = 12
 const globalTitles = new Map([
   ['music.recent.added', 'Recently Added'],
@@ -41,25 +30,25 @@ export async function loadHubs(server: Pick<PlexServer, 'container'>, section: s
   return readHubs(response)
 }
 
-export function readHubs(response: MediaContainer & { Hub?: PlexHub[] }): Hub[] {
-  const hubs = response.Hub ?? []
+export function readHubs(response: MediaContainer): Hub[] {
+  const hubs = response.Hub
   const incomplete = () => new Error('Plex returned incomplete Home shelves.')
   if (!Array.isArray(hubs) || hubs.length !== response.size
-    || (response.Hub === undefined && response.size === 0)
     || (response.totalSize !== undefined && response.totalSize !== hubs.length)
     || (response.offset !== undefined && response.offset !== 0)) throw incomplete()
 
   return hubs.flatMap(hub => {
     if (typeof hub?.title !== 'string') throw incomplete()
     const rows = hub.Metadata ?? []
-    if (!Array.isArray(rows) || (hub.size !== undefined && hub.size !== rows.length)
+    if (hub.Metadata === null || !Array.isArray(rows) || (hub.size !== undefined && hub.size !== rows.length)
       || (!rows.length && hub.size !== 0) || (hub.more && rows.length < limit)) throw incomplete()
 
     const identifier = hub.hubIdentifier ?? hub.key ?? hub.hubKey ?? hub.title
     if (typeof identifier !== 'string' || (hub.context !== undefined && typeof hub.context !== 'string')) throw incomplete()
-    const normalized = identifier.replace(/\.\d+$/, '')
+    const normalized = identifier.includes('#') ? identifier : identifier.replace(/\.\d+$/, '')
     const title = globalTitles.get(normalized)
-    const id = title ? normalized : [normalized, hub.context?.trim(), hub.title.trim()].filter(Boolean).join('#')
+    const context = [hub.context?.trim(), hub.title.trim()].filter(Boolean).join('|')
+    const id = title || identifier.includes('#') || !context ? normalized : normalized + '#' + context
     const items = rows.slice(0, limit).flatMap<Reference>(item => {
       if (!item || typeof item.title !== 'string' || !serverPath(item.key) || !itemID(item)) throw incomplete()
       const kind = (item.type ?? hub.type)?.toLowerCase()
@@ -78,7 +67,8 @@ export function homeShelves(
   saved: ReadonlyMap<string, Hub[]>,
   resolve: (kind: HomeItem['kind'], id: string) => HomeItem | undefined,
 ): HomeShelf[] {
-  const enabled = new Map([...sources].filter(source => source.enabled).map(source => [source.key, source]))
+  const enabled = new Map([...sources].filter(source => source.enabled)
+    .sort((a, b) => compareKeys(a.key, b.key)).map(source => [source.key, source]))
   const groups = new Map<string, { title: string; kind: string; server?: string; hubs: number;
     entries: { item: HomeItem; ref: Reference; source: string; physical: string }[] }>()
   for (const source of enabled.values()) {
@@ -109,7 +99,7 @@ export function homeShelves(
         const date = most || group.kind === 'music.recent.played' ? 'played' : 'added'
         return (most ? (b.ref.plays ?? 0) - (a.ref.plays ?? 0) : 0)
           || (b.ref[date] ?? 0) - (a.ref[date] ?? 0)
-          || (a.source + ':' + a.ref.key).localeCompare(b.source + ':' + b.ref.key, 'en')
+          || compareKeys(a.source + ':' + a.ref.key, b.source + ':' + b.ref.key)
       })
     }
     const seen = new Set<string>()

@@ -172,7 +172,7 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
         { id: 'recent', title: 'Recently Added', items: [...this.#albums].sort((a, b) => (b.addedAt ?? 0) - (a.addedAt ?? 0))
           .slice(0, 16).map(row => ({ kind: 'album', row })) },
         { id: 'played', title: 'Recently Played', items: this.#tracks.filter(({ playCount }) => playCount > 0)
-          .slice(6, 22).map(row => ({ kind: 'track', row })) },
+          .sort((a, b) => (b.lastPlayedAt ?? 0) - (a.lastPlayedAt ?? 0)).slice(0, 16).map(row => ({ kind: 'track', row })) },
         { id: 'popular', title: 'Most Played', items: [...this.#tracks].sort((a, b) => b.playCount - a.playCount)
           .slice(0, 16).map(row => ({ kind: 'track', row })) },
         { id: 'discover', title: 'Artists You Might Like', server: 'Living Room', items: this.#artists.slice(0, 16)

@@ -8,6 +8,14 @@
 
   let { request }: { request: InfoRequest } = $props()
   const app = useApp()
+  const opener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
+
+  function close() {
+    app.overlays.itemInfo = undefined
+    const target = opener?.isConnected ? opener : document.querySelector<HTMLElement>('main h1')
+    target?.focus({ preventScroll: true })
+  }
+
   const copies = app.load(library => library.info(request.kind, request.id))
   const kindName = { track: 'Song', album: 'Album', artist: 'Artist' }
   const dates = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
@@ -41,7 +49,7 @@
   }
 </script>
 
-<Dialog title="Get Info" onclose={() => { app.overlays.itemInfo = undefined }}>
+<Dialog title="Get Info" onclose={close}>
   <div class="content">
     <div class="item">
       <div class="cover"><Artwork artwork={request.artwork} size={64} round={request.kind === 'artist'} /></div>
@@ -50,7 +58,7 @@
     {#if copies.value?.length}
       {#each copies.value as copy (copy.id)}
         <section>
-          <h4>{copy.library ?? 'Library Details'}{#if copy.server} · {copy.server}{/if}</h4>
+          <h4>{[copy.library ?? 'Library Details', copy.server].filter(Boolean).join(' · ')}</h4>
           <MediaFacts fields={fields(copy)} />
           {#if copy.file && Object.values(copy.file).some(Boolean)}
             {const file = $derived(copy.file)}
@@ -74,6 +82,7 @@
 <style>
   .content {
     overflow: auto;
+    block-size: min(520px, calc(100dvh - 90px));
     min-block-size: 0;
     scrollbar-width: thin;
   }

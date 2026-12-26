@@ -82,7 +82,7 @@ export function buildCatalog(): Catalog {
       genres: [genreNames[(artist * 3) % genreNames.length]],
       artwork: index % 37 === 36 ? undefined : `cover:${index}`,
       trackCount: 0,
-      releaseFormat: index === 10 || index % 17 === 2 ? 'single' : index % 11 === 3 ? 'ep' : 'album',
+      releaseFormat: boxSet ? 'album' : index === 10 || index % 17 === 2 ? 'single' : index % 11 === 3 ? 'ep' : 'album',
       favorite: index % 11 === 2,
       rating: index % 11 === 2 ? 'favorite' : index % 13 === 4 ? 'disliked' : 'unrated',
       userRating: index % 11 === 2 ? 10 : index % 13 === 4 ? 2 : index % 13 === 6 ? 6 : 0,
@@ -91,21 +91,25 @@ export function buildCatalog(): Catalog {
     }
   })
 
-  const regularTracks = trackTotal - boxSets * boxSetSize
-  const regularAlbums = albumCount - boxSets
+  const singles = albums.filter(album => album.releaseFormat === 'single').length
+  const eps = albums.filter(album => album.releaseFormat === 'ep').length
+  const regularTracks = trackTotal - boxSets * boxSetSize - singles - eps * 4
+  const regularAlbums = albumCount - boxSets - singles - eps
+  const share = Math.floor(regularTracks / regularAlbums)
   let regularIndex = 0
   const tracks = albums.flatMap((album, albumIndex) => {
     const boxSet = albumIndex % boxSetEvery === boxSetEvery - 1
-    const share = Math.floor(regularTracks / regularAlbums)
-    const standard = boxSet ? boxSetSize : share + (regularIndex++ < regularTracks % regularAlbums ? 1 : 0)
-    const count = album.releaseFormat === 'single' ? 1 : album.releaseFormat === 'ep' ? 4 : standard
+    const count = boxSet ? boxSetSize : album.releaseFormat === 'single' ? 1 : album.releaseFormat === 'ep' ? 4
+      : share + (regularIndex++ < regularTracks % regularAlbums ? 1 : 0)
     album.trackCount = count
     return Array.from({ length: count }, (_, index): TrackRow => {
-      const favorite = pick(40) === 0
       const guest = index % 9 === 5 ? pick(artistNames.length) : undefined
+      const title = songTitle(pick)
+      const durationSeconds = 95 + pick(290)
+      const favorite = pick(40) === 0
       return {
         id: `track-${albumIndex}-${index}`,
-        title: songTitle(pick),
+        title,
         artist: guest === undefined ? album.artist : `${album.artist} & ${artistNames[guest]}`,
         artistID: album.artistID,
         album: album.title,
@@ -113,7 +117,7 @@ export function buildCatalog(): Catalog {
         artwork: album.artwork,
         discNumber: boxSet ? Math.floor(index / 24) + 1 : 1,
         trackNumber: boxSet ? (index % 24) + 1 : index + 1,
-        durationSeconds: 95 + pick(290),
+        durationSeconds,
         favorite,
         rating: favorite ? 'favorite' : (albumIndex + index) % 23 === 0 ? 'disliked' : 'unrated',
         userRating: favorite ? 10 : (albumIndex + index) % 23 === 0 ? 2 : 0,

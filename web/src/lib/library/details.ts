@@ -1,7 +1,7 @@
 import type { AlbumDetails, AlbumRow, ArtistDetails } from '../contract'
 import type { Catalog, Media } from './catalog'
 import { itemID, serverPath, validScope, whole } from './plex'
-import type { PlexItem, PlexServer } from './plex'
+import type { PlexServer } from './plex'
 
 export const metadataPath = (id: string) => '/library/metadata/' + encodeURIComponent(id)
 
@@ -71,9 +71,8 @@ export class Details {
         const server = await serverFor(copy)
         const path = metadataPath(copy.item.ratingKey!) + '/related'
         const references = await this.cache.read(server, path, async () => {
-          const response: { Hub?: { type?: string; Metadata?: PlexItem[] }[] } = await server.container(path) as
-            Awaited<ReturnType<PlexServer['container']>> & { Hub?: { type?: string; Metadata?: PlexItem[] }[] }
-          const entries = response.Hub?.find(hub => hub?.type === 'album')?.Metadata
+          const { Hub } = await server.container(path)
+          const entries = Hub?.find(hub => hub?.type === 'album')?.Metadata
           return (Array.isArray(entries) ? entries.slice(0, 40) : []).flatMap<Related>(item => {
             const key = item && itemID(item)
             return key ? [{ key, section: item.librarySectionID }] : []

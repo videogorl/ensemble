@@ -57,12 +57,25 @@ interface PlexStream {
   provider?: string
 }
 
+interface PlexHub {
+  hubIdentifier?: string
+  key?: string
+  hubKey?: string
+  title: string
+  context?: string
+  type?: string
+  size?: number
+  more?: boolean
+  Metadata?: PlexItem[]
+}
+
 export interface MediaContainer {
   size: number
   totalSize?: number
   offset?: number
   Metadata?: PlexItem[]
   Directory?: PlexItem[]
+  Hub?: PlexHub[]
 }
 
 export interface Connection {

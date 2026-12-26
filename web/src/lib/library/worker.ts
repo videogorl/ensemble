@@ -494,10 +494,7 @@ export class LibraryWorker {
 
   async home() {
     await this.ready
-    const sources = [...this.sources.values()].sort((a, b) =>
-      a.server.localeCompare(b.server, this.locale) || a.library.localeCompare(b.library, this.locale)
-      || a.key.localeCompare(b.key))
-    return homeShelves(sources, this.hubs, (kind, id) => this.catalog?.homeItem(kind, id))
+    return homeShelves(this.sources.values(), this.hubs, (kind, id) => this.catalog?.homeItem(kind, id))
   }
 
   private get preferences() { return this.preferenceProjection.value }
