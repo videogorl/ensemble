@@ -1,5 +1,5 @@
 import type {
-  AlbumRow, AlbumSort, HomeShelf, HideableKind, Library, LibraryState, ListQuery, PlexAccountRow, PlexSignIn, SourceRow, TrackRow, TrackSort,
+  AlbumDetails, AlbumRow, AlbumSort, ArtistDetails, HomeShelf, HideableKind, Library, LibraryState, ListQuery, PlexAccountRow, PlexSignIn, SourceRow, TrackRow, TrackSort,
 } from '../contract'
 import { genreID, sampleLyrics, type Catalog } from './catalog'
 import { coverURL } from './covers'
@@ -250,15 +250,40 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
       if (!artist) return undefined
       return {
         artist,
-        biography:
-          id === 'artist-12'
-            ? undefined
-            : `${artist.name} began as a weekend recording project above a bicycle shop, trading tapes with friends before anyone thought to call it a band. The early records were made on whatever was in the room: a borrowed upright piano, a radio between stations, rain on a tin gutter.\n\nLater albums grew larger without losing that closeness. The songs still sound as if they were written for one listener, late, with the window open.`,
         albums: this.#albums.filter((album) => album.artistID === id).sort((a, b) => (b.year ?? 0) - (a.year ?? 0)),
+        favorites: this.#tracks.filter(track => track.artistID === id && track.favorite),
         popular: this.#tracks
           .filter((track) => track.artistID === id)
           .sort((a, b) => b.playCount - a.playCount)
           .slice(0, 10),
+      }
+    })
+  }
+
+  albumDetails(id: string) {
+    return this.#answer<AlbumDetails | undefined>(() => {
+      const album = this.#albums.find(row => row.id === id)
+      if (!album) return
+      return {
+        summary: 'Recorded at the end of summer, when the rehearsal room windows stayed open until midnight.',
+        label: 'Tidemark Records', released: `${album.year}-09-14`, genres: album.genres, styles: ['Chamber Pop'],
+        moreBy: this.#albums.filter(row => row.id !== id && row.artistID === album.artistID).slice(0, 16),
+        related: this.#albums.filter(row => row.artistID !== album.artistID && row.genres[0] === album.genres[0]).slice(0, 16),
+      }
+    })
+  }
+
+  artistDetails(id: string) {
+    return this.#answer<ArtistDetails | undefined>(() => {
+      const artist = this.#artists.find(row => row.id === id)
+      if (!artist) return
+      return {
+        biography: id === 'artist-12' ? undefined :
+          `${artist.name} began as a weekend recording project above a bicycle shop. The early records were made on whatever was in the room: a borrowed upright piano, a radio between stations, rain on a tin gutter.
+
+Later albums grew larger without losing that closeness.`,
+        country: 'Canada', genres: this.#albums.find(row => row.artistID === id)?.genres ?? [], styles: ['Chamber Pop'],
+        related: this.#artists.filter(row => row.id !== id).slice(0, 12),
       }
     })
   }

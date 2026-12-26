@@ -3,6 +3,7 @@ import { CatalogCache, completeMusicSections, loadPlaylists, replaceSection, val
 import type { PlaylistData, SavedLists, Section } from './cache'
 import { Catalog, serverUnreachable } from './catalog'
 import type { Media } from './catalog'
+import { Details } from './details'
 import { homeShelves, loadHubs } from './hubs'
 import type { Hub } from './hubs'
 import { loadLyrics } from './lyrics'
@@ -69,7 +70,7 @@ export class LibraryWorker {
   private readonly hubLoads = new Map<string, { server: PlexServer; task: Promise<void> }>()
   private readonly sources = new Map<string, SourceRow>()
   private readonly art = new Map<string, string>()
-  private readonly biographies = new Map<string, string>()
+  private readonly detail = new Details()
   private readonly lyricsByTrack = new Map<string, Promise<LyricLine[]>>()
   private state = initial
   private ready: Promise<void> = Promise.resolve()
@@ -286,7 +287,6 @@ export class LibraryWorker {
       for (const key of this.playlists.keys()) if (sourceAccount(key) === id) this.playlists.delete(key)
     }
     const changed = [...next.values()].map(session => this.connect(session, generations.get(session.account.id)))
-    this.biographies.clear()
     this.lyricsByTrack.clear()
     const clearing = Promise.all([...removed].map(async id => {
       await Promise.allSettled(this.pendingWrites.get(id) ?? [])
@@ -445,7 +445,7 @@ export class LibraryWorker {
               this.rebuild(new Map(this.sections).set(section.key, section))
               this.register(source, 'ready')
               await this.cacheWrite(account.id, () => cache.write(account.id, { section }))
-            })
+            }, this.sections.get(source.key)?.releaseFormats)
           } catch {
             if (!signal.aborted) this.register(source, 'failed', 'The library refresh was incomplete.')
           } finally {
@@ -597,25 +597,20 @@ export class LibraryWorker {
   async album(id: string) { await this.ready; return this.catalog?.album(id) }
   async playlist(id: string) { await this.ready; return this.catalog?.playlist(id) }
 
-  async artist(id: string) {
+  async artist(id: string) { await this.ready; return this.catalog?.artist(id) }
+
+  async albumDetails(id: string) {
     await this.ready
-    const page = this.catalog?.artist(id)
-    if (!page) return
-    const cached = this.biographies.get(id)
-    if (cached) return { ...page, biography: cached }
     const version = this.sessionVersion
-    for (const media of this.catalog?.copies(id, 'artist') ?? []) {
-      try {
-        const response = await this.servers.get(media.serverKey)?.container('/library/metadata/' + encodeURIComponent(media.item.ratingKey!))
-        if (version !== this.sessionVersion) return
-        const biography = response?.Metadata?.[0]?.summary
-        if (biography) {
-          this.biographies.set(id, biography)
-          return { ...page, biography }
-        }
-      } catch {}
-    }
-    return page
+    const value = this.catalog && await this.detail.album(this.catalog, id, media => this.serverFor(media))
+    return version === this.sessionVersion ? value : undefined
+  }
+
+  async artistDetails(id: string) {
+    await this.ready
+    const version = this.sessionVersion
+    const value = this.catalog && await this.detail.artist(this.catalog, id, media => this.serverFor(media))
+    return version === this.sessionVersion ? value : undefined
   }
 
   async lyrics(id: string) {

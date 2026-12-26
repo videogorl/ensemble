@@ -7,6 +7,8 @@ export interface Observable<State> {
 
 export type ArtworkRef = string
 
+export type ReleaseFormat = 'album' | 'ep' | 'single'
+
 export interface AlbumRow {
   id: string
   title: string
@@ -16,6 +18,7 @@ export interface AlbumRow {
   genres: string[]
   artwork?: ArtworkRef
   trackCount: number
+  releaseFormat?: ReleaseFormat
   favorite: boolean
   addedAt?: number
 }
@@ -71,11 +74,29 @@ export interface AlbumPage {
   tracks: TrackRow[]
 }
 
+export interface AlbumDetails {
+  summary?: string
+  label?: string
+  released?: string
+  genres: string[]
+  styles: string[]
+  moreBy: AlbumRow[]
+  related: AlbumRow[]
+}
+
+export interface ArtistDetails {
+  biography?: string
+  country?: string
+  genres: string[]
+  styles: string[]
+  related: ArtistRow[]
+}
+
 export interface ArtistPage {
   artist: ArtistRow
-  biography?: string
   albums: AlbumRow[]
   popular: TrackRow[]
+  favorites: TrackRow[]
 }
 
 export interface PlaylistPage {
@@ -176,6 +197,8 @@ export interface Library extends Observable<LibraryState> {
 
   album(id: string): Promise<AlbumPage | undefined>
   artist(id: string): Promise<ArtistPage | undefined>
+  albumDetails(id: string): Promise<AlbumDetails | undefined>
+  artistDetails(id: string): Promise<ArtistDetails | undefined>
   playlist(id: string): Promise<PlaylistPage | undefined>
   lyrics(trackID: string): Promise<LyricLine[]>
 

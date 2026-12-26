@@ -23,11 +23,17 @@ export interface PlexItem {
   grandparentThumb?: string
   art?: string
   summary?: string
+  studio?: string
+  originallyAvailableAt?: string
   composite?: string
   smart?: boolean
   playlistType?: string
   playlistItemID?: string | number
   Genre?: { tag: string }[]
+  Style?: { tag: string }[]
+  Similar?: { tag: string }[]
+  Country?: { tag: string }[]
+  Format?: { tag: string }[]
   Media?: { container?: string; Part?: { key?: string; file?: string; Stream?: PlexStream[] }[] }[]
 }
 

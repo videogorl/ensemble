@@ -208,6 +208,8 @@ export function createLibrary(ownerKey?: string): BrowserLibrary {
     search: text => request('search', text),
     album: id => request('album', id),
     artist: id => request('artist', id),
+    albumDetails: id => request('albumDetails', id),
+    artistDetails: id => request('artistDetails', id),
     playlist: id => request('playlist', id),
     lyrics: id => request('lyrics', id),
     setFavorite: (id, favorite) => request('setFavorite', id, favorite),

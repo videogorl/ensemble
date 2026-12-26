@@ -6,6 +6,7 @@ import type { PlaylistData, SavedLists, Section } from './cache'
 import { serverPath, validScope } from './plex'
 import type { PlexItem } from './plex'
 import type { LibraryPreferences } from './preferences'
+import { releaseFormat } from './releases'
 import { sourceServerKey } from './source'
 import type { Rules } from './wasm'
 import { sharedPage } from './shared'
@@ -13,6 +14,7 @@ import type { SharedPlaylist, SharedResolution, SharedSong } from './shared'
 
 export interface Media {
   item: PlexItem
+  releaseFormat?: AlbumRow['releaseFormat']
   source: string
   serverID: string
   serverKey: string
@@ -134,7 +136,12 @@ export class Catalog {
       const serverKey = sourceServerKey(section.key)!
       const media = (item: PlexItem): Media => ({ item, serverID: section.serverID, serverKey, source: section.key })
       for (const item of section.artists) artists.push(media(item))
-      for (const item of section.albums) albums.push(media(item))
+      for (const item of section.albums) {
+        const formats = section.releaseFormats
+        const key = item.ratingKey!
+        const format = formats && Object.hasOwn(formats, key) ? formats[key] : undefined
+        albums.push({ ...media(item), releaseFormat: format ?? releaseFormat(item.Format?.[0]?.tag) })
+      }
       for (const item of section.tracks) tracks.push(media(item))
       for (const item of section.genres) allGenres.push(media({ ...item, ratingKey: item.ratingKey ?? item.key }))
     }
@@ -201,6 +208,7 @@ export class Catalog {
         genres: genres(media.item), artwork: artwork(art, art.item.thumb ?? art.item.art),
         trackCount: number(media.item.leafCount), favorite: (group?.copies ?? [id]).some(copy => favorites.has(copy)),
         addedAt: group?.addedAt ?? media.item.addedAt,
+        releaseFormat: media.releaseFormat ?? group?.copies.map(copy => this.media.get(copy)?.releaseFormat).find(Boolean),
       }
     }
     const playableCopies = projection.playbackCopies ?? projection.tracks
@@ -251,6 +259,13 @@ export class Catalog {
       rows.push(track)
       popularByArtist.set(track.artistID, rows)
     }
+    const favoritesByArtist = new Map<string, TrackRow[]>()
+    for (const track of this.favoriteTrackRows) {
+      if (!track.artistID) continue
+      const rows = favoritesByArtist.get(track.artistID) ?? []
+      rows.push(track)
+      favoritesByArtist.set(track.artistID, rows)
+    }
     const artistRow = (id: string, media: Media, name: string): ArtistRow => ({
       id, name, artwork: artwork(media, media.item.thumb ?? media.item.art), albumCount: albumsByArtist.get(id)?.length ?? 0,
     })
@@ -258,7 +273,10 @@ export class Catalog {
       const artist = artistRow(group.id, this.media.get(group.art)!, group.name)
       this.artistCopies.set(group.id, group.copies)
       this.artistPages.set(group.id, {
-        artist, albums: albumsByArtist.get(group.id) ?? [],
+        artist,
+        albums: (albumsByArtist.get(group.id) ?? []).sort((a, b) => (b.year ?? 0) - (a.year ?? 0)
+          || this.compareTitles(a.title, b.title)),
+        favorites: favoritesByArtist.get(group.id) ?? [],
         popular: (popularByArtist.get(group.id) ?? []).sort((a, b) => b.playCount - a.playCount).slice(0, 10),
       })
       return artist

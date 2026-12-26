@@ -35,8 +35,8 @@ const pairedAlbums: [string, number, number][] = [
 const albumCount = 400
 const boxSetEvery = 20
 const trackTotal = 19_900
-const day = 86_400_000
-const newestAddition = Date.UTC(2026, 11, 20)
+const day = 86_400
+const newestAddition = Date.UTC(2026, 11, 20) / 1000
 
 export interface Catalog {
   artists: ArtistRow[]
@@ -82,6 +82,7 @@ export function buildCatalog(): Catalog {
       genres: [genreNames[(artist * 3) % genreNames.length]],
       artwork: index % 37 === 36 ? undefined : `cover:${index}`,
       trackCount: 0,
+      releaseFormat: index === 10 || index % 17 === 2 ? 'single' : index % 11 === 3 ? 'ep' : 'album',
       favorite: index % 11 === 2,
       addedAt: newestAddition - ((index * 53) % 1_500) * day,
     }
@@ -93,7 +94,8 @@ export function buildCatalog(): Catalog {
   const tracks = albums.flatMap((album, albumIndex) => {
     const boxSet = albumIndex % boxSetEvery === boxSetEvery - 1
     const share = Math.floor(regularTracks / regularAlbums)
-    const count = boxSet ? boxSetSize : share + (regularIndex++ < regularTracks % regularAlbums ? 1 : 0)
+    const standard = boxSet ? boxSetSize : share + (regularIndex++ < regularTracks % regularAlbums ? 1 : 0)
+    const count = album.releaseFormat === 'single' ? 1 : album.releaseFormat === 'ep' ? 4 : standard
     album.trackCount = count
     return Array.from({ length: count }, (_, index): TrackRow => {
       const guest = index % 9 === 5 ? pick(artistNames.length) : undefined
