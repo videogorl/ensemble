@@ -57,3 +57,14 @@ test('an update reads one item and an unconfirmed removal cannot replace a cache
   await assert.rejects(updateLiveSection(reader, saved, '1', changes, commit), /incomplete/)
   assert.equal(saved.tracks[0].title, 'New')
 })
+
+test('playlist notifications require proof of completeness before dropping cached playlists', async () => {
+  const { updateLivePlaylists } = await import('./liveRefresh.ts')
+  const known = { key: 'plex:a:host', serverID: 'host', lists: [
+    { item: { key: '/playlists/7', ratingKey: '7', title: 'Keep' }, entries: [] },
+  ] }
+  const reader = { container: async () => ({ size: 0 }) }
+  assert.deepEqual(await updateLivePlaylists(reader, known, new Set(['7'])), known)
+  reader.container = async () => ({ size: 0, totalSize: 0 })
+  assert.deepEqual((await updateLivePlaylists(reader, known, new Set(['7']))).lists, [])
+})

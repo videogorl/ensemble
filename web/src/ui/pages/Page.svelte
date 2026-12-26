@@ -40,6 +40,7 @@
 
   const app = useApp()
   const section = $derived(app.router.segments[0] ?? 'home')
+  const cloudStats = $derived(section === 'stats' && (app.cloud.phase === 'signedIn' || app.cloud.phase === 'paused'))
   const id = $derived(app.router.segments.length === 2 ? app.router.segments[1] : undefined)
   const List = $derived(app.router.segments.length < 2 ? lists[section as keyof typeof lists] : undefined)
   const Detail = $derived(id ? details[section as keyof typeof details] : undefined)
@@ -55,7 +56,7 @@
   {/key}
 {:else}
   {#key app.router.pageKey}
-    {#if app.signedOut && (Detail || (List && !signedOutPages.includes(List)))}<SignedOutPage {section} />
+    {#if app.signedOut && !cloudStats && (Detail || (List && !signedOutPages.includes(List)))}<SignedOutPage {section} />
     {:else if Detail && id}<Detail {id} />{:else if List}<List />{:else}<NotFoundPage />{/if}
   {/key}
 {/if}

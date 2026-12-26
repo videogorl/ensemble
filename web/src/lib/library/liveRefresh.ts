@@ -28,13 +28,22 @@ export async function updateLiveSection(reader: Reader, known: Section, sectionI
 }
 
 export async function updateLivePlaylists(reader: Reader, known: PlaylistData, touched: ReadonlySet<string>) {
-  const headers = await loadPlaylistHeaders(reader)
+  let complete = false
+  const headers = await loadPlaylistHeaders({
+    container: async (path, query) => {
+      const page = await reader.container(path, query)
+      complete = page.totalSize === page.size && (page.size === 0 || Array.isArray(page.Metadata))
+      return page
+    },
+  })
   const prior = new Map(known.lists.map(list => [list.item.ratingKey, list]))
   const lists: PlaylistData['lists'] = []
   for (const item of headers) {
     const before = prior.get(item.ratingKey)
+    prior.delete(item.ratingKey)
     if (before && !touched.has('*') && !touched.has(item.ratingKey!) && sameCatalogData(before.item, item)) lists.push(before)
     else lists.push({ item, entries: await loadPlaylistEntries(reader, item) })
   }
+  if (!complete) lists.push(...prior.values())
   return { ...known, lists }
 }

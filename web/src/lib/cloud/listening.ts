@@ -47,8 +47,9 @@ async function rowsFrom(payload: unknown) {
   return value.rows
 }
 
-export async function listeningStats(confirm: () => Promise<void>, database: Database, period: StatsPeriod) {
-  const cleared = await listeningClearedAt(confirm, database)
+export async function listeningStats(confirm: () => Promise<void>, database: Database, period: StatsPeriod,
+  readCutoff: () => Promise<number | undefined>) {
+  const cleared = await readCutoff()
   const totals = new StatsTotals(period, true, navigator.language)
   const [start, end] = statsInterval(period)
   const seenDays = new Set<string>()
@@ -93,6 +94,6 @@ export async function listeningStats(confirm: () => Promise<void>, database: Dat
     if (code(error) !== 'ZONE_NOT_FOUND' || pages) throw error
     return totals.snapshot(true)
   }
-  if (cleared !== await listeningClearedAt(confirm, database)) throw new Error('Listening history changed. Try again.')
+  if (cleared !== await readCutoff()) throw new Error('Listening history changed. Try again.')
   return totals.snapshot(true, partial)
 }

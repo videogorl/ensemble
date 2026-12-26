@@ -24,10 +24,11 @@
   const period: StatsPeriod = $derived({ range, offset: range === 'allTime' ? 0 : offset })
   const kind = $derived(kinds.find(value => value === app.router.query.get('ranking')))
   const cloudReady = $derived(app.cloud.phase === 'signedIn' || app.cloud.phase === 'paused')
+  const cloudOnly = $derived(app.library.phase === 'signedOut' && cloudReady)
   const sources = $derived(app.library.sources.filter(source => source.enabled && source.key.split(':').length === 4))
   const keys = $derived(sources.map(({ key }) => key).join('|'))
   const selectedSource = $derived(app.router.query.get('source'))
-  const mode = $derived(selectedSource === 'icloud' && cloudReady ? 'icloud'
+  const mode = $derived(cloudOnly || (selectedSource === 'icloud' && cloudReady) ? 'icloud'
     : sources.find(({ key }) => key === selectedSource)?.key ?? '')
   let metric = $state<'time' | 'plays'>('time')
   const loadedSources = $derived(app.library.phase === 'ready' && app.library.progress === undefined)
@@ -72,7 +73,7 @@
   </label>
   <label>History
     <select value={mode} onchange={event => app.router.setQuery({ source: event.currentTarget.value })}>
-      <option value="">All Plex libraries</option>
+      {#if !cloudOnly}<option value="">All Plex libraries</option>{/if}
       {#each sources as source (source.key)}
         {const account = $derived(app.library.accounts.find(row => row.id === sourceAccount(source.key)))}
         <option value={source.key}>{source.library} · {source.server}{app.library.accounts.length > 1 && account ? ` · ${account.name}` : ''}</option>

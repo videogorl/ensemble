@@ -22,6 +22,7 @@ interface Account {
   refreshing?: Promise<void>
   editVersion: number
   accentVersion: number
+  listeningCutoff?: number
   settings: SettingsSync
   playlists: PlaylistSync
   adoptPending(): Promise<void>
@@ -82,6 +83,13 @@ export function createCloud(library: BrowserLibrary): Cloud {
       else sessionExpired()
       throw new AccountCheckError('The iCloud account changed.')
     }
+  }
+
+  async function clearBefore(active: Account) {
+    const cutoff = await listeningClearedAt(() => confirm(active), container!.privateCloudDatabase)
+    current(active)
+    if (cutoff !== undefined) active.listeningCutoff = Math.max(cutoff, active.listeningCutoff ?? cutoff)
+    return active.listeningCutoff
   }
 
   function enqueue<T>(active: Account, operation: () => Promise<T>): Promise<T> {
@@ -357,11 +365,11 @@ export function createCloud(library: BrowserLibrary): Cloud {
     listeningClearedAt() {
       const active = account
       if (!active) return Promise.resolve(undefined)
-      return listeningClearedAt(() => confirm(active), container!.privateCloudDatabase)
+      return clearBefore(active)
     },
     async listeningStats(period) {
       const active = requireAccount()
-      const snapshot = await listeningStats(() => confirm(active), container!.privateCloudDatabase, period)
+      const snapshot = await listeningStats(() => confirm(active), container!.privateCloudDatabase, period, () => clearBefore(active))
       const resolved = await library.resolveStats(snapshot)
       current(active)
       return resolved

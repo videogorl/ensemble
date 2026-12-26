@@ -39,6 +39,7 @@ interface Connection {
   cached?: Promise<void>
   refresh?: Promise<void>
   rating?: Promise<void>
+  ratingRevision?: number
   progress?: { loaded: number; total: number }
 }
 
@@ -518,6 +519,7 @@ export class LibraryWorker {
     const server = this.servers.get(key)
     if (!connection || !server) return
     await Promise.allSettled([connection.refresh, connection.rating])
+    const ratingRevision = connection.ratingRevision
     const current = () => !signal.aborted && !connection.refresh && this.servers.get(key) === server
     if (!current()) return
     const reader: Pick<PlexServer, 'container'> = {
@@ -529,7 +531,8 @@ export class LibraryWorker {
       const known = this.sections.get(source)
       if (!known || !this.sources.get(source)?.enabled) continue
       await updateLiveSection(reader, known, id, items, async section => {
-        if (!current() || this.sections.get(source) !== known || !this.sources.get(source)?.enabled
+        if (!current() || connection.rating || connection.ratingRevision !== ratingRevision
+          || this.sections.get(source) !== known || !this.sources.get(source)?.enabled
           || sameCatalogData(known, section)) return
         this.rebuild(new Map(this.sections).set(source, section))
         await this.cacheWrite(account, () => cache.write(account, { section }))
@@ -927,6 +930,7 @@ export class LibraryWorker {
       checkAccount()
       this.rebuild()
     })().finally(() => { if (connection.rating === task) connection.rating = undefined })
+    connection.ratingRevision = (connection.ratingRevision ?? 0) + 1
     connection.rating = task
     return task
   }

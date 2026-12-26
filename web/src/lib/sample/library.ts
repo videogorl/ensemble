@@ -40,10 +40,9 @@ const albumOrder: Record<AlbumSort, (a: AlbumRow, b: AlbumRow) => number> = {
   added: (a, b) => (a.addedAt ?? 0) - (b.addedAt ?? 0),
 }
 
-const trackOrder: Record<TrackSort, (a: TrackRow, b: TrackRow) => number> = {
+const trackOrder: Record<Exclude<TrackSort, 'album'>, (a: TrackRow, b: TrackRow) => number> = {
   title: (a, b) => byText(a.title, b.title),
   artist: (a, b) => byText(a.artist ?? '', b.artist ?? ''),
-  album: (a, b) => tracksByAlbum(a, b, byText),
   favorited: (a, b) => (a.lastRatedAt ?? a.addedAt ?? 0) - (b.lastRatedAt ?? b.addedAt ?? 0),
   added: (a, b) => (a.addedAt ?? 0) - (b.addedAt ?? 0),
   plays: (a, b) => a.playCount - b.playCount,
