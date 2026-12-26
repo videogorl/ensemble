@@ -1,5 +1,6 @@
 <script lang="ts">
   import ListMusic from 'lucide-svelte/icons/list-music'
+  import Plus from 'lucide-svelte/icons/plus'
   import Loadable from '../components/Loadable.svelte'
   import Message from '../components/Message.svelte'
   import OpenSharedLink from '../components/OpenSharedLink.svelte'
@@ -17,7 +18,9 @@
 <PageHeader title="Playlists">
   {#snippet actions()}
     {#if app.canCreatePlaylist}
-      <button class="pill" onclick={() => app.newPlaylist()}>New Playlist…</button>
+      <button class="icon-button" aria-label="New Playlist" title="New Playlist" onclick={() => app.newPlaylist()}>
+        <Plus size={18} />
+      </button>
     {/if}
     <SortButton {view} grouping={playlistGrouping} />
     <OpenSharedLink />

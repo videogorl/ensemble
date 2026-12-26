@@ -181,16 +181,25 @@
   {#if continuation.length}
     <section aria-label="Autoplay">
       <h3><InfinityIcon size={16} /> Autoplay</h3>
-      {#each continuation as entry (entry.entryID)}
-        <TrackItem
-          track={entry.track}
-          tabindex={0}
-          lead="artwork"
-          layout="stacked"
-          onplay={() => player.jump(entry.entryID)}
-          menu={() => menu(entry, false)}
-        />
-      {/each}
+      <Collection
+        items={continuation}
+        key={(entry) => entry.entryID}
+        label="Autoplay songs"
+        cellHeight={() => rowHeight}
+      >
+        {#snippet cell(entry, _, tabindex)}
+          <TrackItem
+            track={entry.track}
+            {tabindex}
+            lead="artwork"
+            layout="stacked"
+            onplay={() => player.jump(entry.entryID)}
+            menu={() => menu(entry, false)}
+          >
+            {#snippet accessory()}<span class="handle-space"></span>{/snippet}
+          </TrackItem>
+        {/snippet}
+      </Collection>
     </section>
   {/if}
   {#if !showsHistory && app.player.autoplayNotice}
@@ -254,8 +263,19 @@
   }
 
   @media (max-width: 767px) {
+    header {
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+
+    header .chip {
+      padding-inline: 10px;
+    }
+
     header .dim {
       visibility: hidden;
+      min-width: 0;
+      margin-left: -4px;
     }
 
     .handle,

@@ -130,7 +130,8 @@
 <style>
   form, label { display: grid; gap: 10px; }
   label { gap: 4px; font-weight: 600; }
-  input, select {
+  select { width: 100%; }
+  input {
     width: 100%;
     padding: 8px 10px;
     border: 1px solid var(--line);

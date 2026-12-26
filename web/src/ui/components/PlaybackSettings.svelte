@@ -13,7 +13,6 @@
   <div class="row">
     <label class="text" for="streaming-quality"><b>Streaming Quality</b></label>
     <select
-      class="pill"
       id="streaming-quality"
       value={app.player.streamingQuality}
       onchange={event => {
@@ -34,9 +33,6 @@
 
 <style>
   select {
-    display: block;
     max-width: 60%;
-    color: var(--ink);
-    background: var(--fill);
   }
 </style>

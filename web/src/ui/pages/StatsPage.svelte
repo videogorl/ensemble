@@ -138,7 +138,6 @@
 <style>
   .controls { display: flex; flex-wrap: wrap; gap: 8px 16px; padding-block: 8px; }
   label { display: grid; gap: 3px; font-size: var(--text-caption); min-width: 0; max-width: 100%; }
-  select { min-width: 0; max-width: 100%; min-height: 40px; padding-inline: 10px; color: var(--ink); background: var(--fill); border: 1px solid var(--line); border-radius: 8px; }
   .period { display: flex; align-items: center; gap: 8px; min-height: 44px; font-weight: 600; }
   .period span { min-width: 11rem; text-align: center; }
   .period button:disabled { opacity: 0.35; }

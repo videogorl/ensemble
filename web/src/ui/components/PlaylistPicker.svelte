@@ -98,7 +98,6 @@
 
 <style>
   label { display: grid; gap: 4px; margin-bottom: 8px; }
-  select { padding: 7px 9px; background: var(--fill); color: var(--ink); border-radius: 8px; }
   .new { width: fit-content; margin-bottom: 8px; }
   h3 { padding: 6px 8px; color: var(--dim); font-size: var(--text-caption); }
   ul {
@@ -124,6 +123,7 @@
   }
 
   .cover {
+    flex: none;
     --artwork-radius: 6px;
     width: 44px;
   }

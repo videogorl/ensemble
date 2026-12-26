@@ -1620,3 +1620,11 @@ Evidence: Stats fixture seeding arrives asynchronously; StatsViewModel does not 
   then A finishes the old one, A's save deletes B's newer row.
 - Impact: retrying in B could add those songs twice. It needs two tabs, the same selection twice and a lost reply.
 - Next step: give each add its own ID and delete a stored row only when that ID matches.
+
+## Requested: Apple Music as a source on the web app (2026-12-26)
+
+- Evidence: Felicity asked for it. The web app connects Plex only; the native app also has Apple Music.
+- Impact: Apple Music libraries, playlists and songs are missing on the web, including in merged albums.
+- Next step: read the MusicKit JS paragraph in `docs/reference/web-client-design.md`, then prototype sign-in and one
+  library read. It needs a developer token signed with a MusicKit private key, so a server or a scheduled job must mint
+  it. The key itself never reaches the browser or the repository.
