@@ -682,11 +682,13 @@ it('discards an old station reply and puts fresh recommendations after songs add
   const [old, seed, manual, next, extra] = tracks
   const first = deferred()
   const second = deferred()
+  const third = deferred()
+  const stations = new Map([[old.id, first], [seed.id, second], [next.id, third]])
   const engine = createFakeEngine()
   const player = createPlayer({
     artworkURL: () => undefined,
     playable: async id => ({ track: tracks.find(track => track.id === id), copiesBestFirst: [makeCopy(id)] }),
-    trackRadio: id => id === old.id ? first.promise : second.promise,
+    trackRadio: id => stations.get(id)?.promise ?? Promise.resolve([]),
   }, { engine, storage: memoryStorage() })
 
   try {
@@ -697,7 +699,8 @@ it('discards an old station reply and puts fresh recommendations after songs add
     player.playNext([manual])
     player.playLast([next])
     first.resolve([next])
-    second.resolve([next, extra])
+    second.resolve([old])
+    third.resolve([next, extra])
     await flushMicrotasks()
 
     assert.deepEqual(player.state.queue.map(entry => [entry.track.id, entry.source]), [

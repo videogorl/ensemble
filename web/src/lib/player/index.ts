@@ -280,8 +280,9 @@ export function createPlayer(
     const seed = autoplaySeed(queueState)
     if (!autoplay || queueState.repeat !== 'off' || !seed || !current || !autoplaySlots(queueState, library.state?.autoplayLookahead) || !library.trackRadio) return
     if (stationRequest?.seedID === seed.entryID) return stationRequest.promise
-    if (stationAttempt === current.entryID) return
-    stationAttempt = current.entryID
+    const attempt = current.entryID + ':' + seed.entryID
+    if (stationAttempt === attempt) return
+    stationAttempt = attempt
 
     const valid = () => stationRequest === request && autoplay && queueState.repeat === 'off'
       && autoplaySeed(queueState)?.entryID === seed.entryID
@@ -882,6 +883,7 @@ export function createPlayer(
       emitState({})
       refreshPreloadValidity()
       persistSessionNow()
+      if (stateStore.state.status === 'playing') void refreshAutoplay()
     },
     toggle() {
       if (stateStore.state.status === 'playing' || stateStore.state.status === 'loading') {
@@ -910,6 +912,7 @@ export function createPlayer(
       emitState({})
       refreshPreloadValidity()
       persistSessionNow()
+      if (stateStore.state.status === 'playing') void refreshAutoplay()
     },
     remove(entryID) {
       const removed = removeEntry(queueState, entryID)
