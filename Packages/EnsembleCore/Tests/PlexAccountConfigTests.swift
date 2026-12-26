@@ -25,6 +25,27 @@ final class PlexAccountConfigTests: XCTestCase {
         XCTAssertEqual(withoutPublicName.sourceInventoryEntry().displayName, "Plex Account")
     }
 
+    func testSourceInventoryFiltersEmailAndServerAddressesFromLabels() throws {
+        let unsafeNames = [
+            "robin@example.com", "Studio (192.0.2.4)", "[2001:db8::1]", "http://server.local", "studio:32400",
+        ]
+        let account = PlexAccountConfig(
+            id: "account", authToken: "token",
+            servers: unsafeNames.enumerated().map {
+                index, name in
+                .init(
+                    id: String(index), name: name, url: "https://server", token: "token",
+                    libraries: [
+                        .init(id: "music", key: "music", title: "Robin <robin@example.com>")
+                    ])
+            })
+        let entry = account.sourceInventoryEntry()
+        XCTAssertEqual(entry.servers.map(\.name), unsafeNames.map { _ in "Plex Server" })
+        XCTAssertEqual(entry.servers.flatMap(\.libraries).map(\.title), unsafeNames.map { _ in "Music Library" })
+        let payload = try XCTUnwrap(EnsembleSourceInventory(accounts: [entry]).payload())
+        XCTAssertFalse(unsafeNames.contains { payload.contains($0) })
+    }
+
     func testEndpointDescriptorTreatsHTTPSURIAsSecureWhenProtocolMetadataIsMissing() {
         let connection = PlexConnectionConfig(
             uri: "https://server.example.com",

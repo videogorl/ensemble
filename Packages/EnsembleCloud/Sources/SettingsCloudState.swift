@@ -1,3 +1,4 @@
+import EnsembleDomain
 import EnsembleRules
 import EnsembleSupport
 import Foundation
@@ -25,6 +26,55 @@ struct SettingsCloudState: Codable, Equatable {
     var pending: Set<String> = []
     var engineState: Data?
     var personalOwner: String?
+    var sourceInventoryOwner: String?
+    var sourceInventoryEdits: [String: EnsembleSourceInventory.Account]?
+
+    mutating func discardUnownedSourceInventory() {
+        guard sourceInventoryOwner == nil || sourceInventoryOwner != personalOwner else { return }
+        if sourceInventoryOwner != nil { sourceInventoryEdits = nil }
+        clearSourceInventoryRecord()
+    }
+
+    private mutating func clearSourceInventoryRecord() {
+        entries.removeValue(forKey: EnsembleSourceInventory.recordName)
+        pending.remove(EnsembleSourceInventory.recordName)
+        sourceInventoryOwner = nil
+    }
+
+    mutating func queueSourceInventoryEdit(_ edit: EnsembleSourceInventory.Account) {
+        let key = edit.inventoryKey
+        var edits = sourceInventoryEdits ?? [:]
+        var staged = edit
+        if let previous = edits[key] { staged.updatedAt = max(previous.updatedAt.nextUp, edit.updatedAt) }
+        edits[key] = staged
+        sourceInventoryEdits = edits
+    }
+
+    func sourceInventoryToSend() -> SettingsCloudValue? {
+        let name = EnsembleSourceInventory.recordName
+        guard sourceInventoryOwner != nil, sourceInventoryOwner == personalOwner,
+            entries[name]?.isNewerSchema != true, entries[name]?.isServerUnreadable != true
+        else { return nil }
+        let edits = Array((sourceInventoryEdits ?? [:]).values)
+        guard !edits.isEmpty else { return valueToSend(name) }
+        let base: EnsembleSourceInventory
+        if case let .setting(payload, _)? = value(for: name),
+            let inventory = EnsembleSourceInventory.decoded(from: payload)
+        {
+            base = inventory
+        } else {
+            base = EnsembleSourceInventory()
+        }
+        guard let payload = base.applying(edits).payload() else { return nil }
+        return .setting(payload: payload, modifiedAt: Date())
+    }
+
+    mutating func confirmSourceInventoryEdits(_ sent: [String: EnsembleSourceInventory.Account]) {
+        for (key, edit) in sent where sourceInventoryEdits?[key] == edit {
+            sourceInventoryEdits?.removeValue(forKey: key)
+        }
+        if sourceInventoryEdits?.isEmpty == true { sourceInventoryEdits = nil }
+    }
 
     func value(for name: String) -> SettingsCloudValue? {
         entries[name]?.value
@@ -117,13 +167,21 @@ struct SettingsCloudState: Codable, Equatable {
         pending.subtract(SettingsCloudRecord.accountSettingNames)
         let previousCount = entries.count
         for name in SettingsCloudRecord.accountSettingNames { entries.removeValue(forKey: name) }
+        sourceInventoryOwner = nil
+        sourceInventoryEdits = nil
         return entries.count != previousCount
     }
 
     mutating func adoptPersonalOwner(_ user: String?) -> Bool {
-        defer { personalOwner = user }
-        guard personalOwner != user else { return false }
-        return forgetAccountValues()
+        let changed = personalOwner != user
+        let unboundEdits = personalOwner == nil && user != nil ? sourceInventoryEdits : nil
+        let forgot = changed ? forgetAccountValues() : false
+        if let unboundEdits { sourceInventoryEdits = unboundEdits }
+        if sourceInventoryOwner != user || user == nil { clearSourceInventoryRecord() }
+        if user == nil { sourceInventoryEdits = nil }
+        personalOwner = user
+        sourceInventoryOwner = user
+        return forgot
     }
 }
 

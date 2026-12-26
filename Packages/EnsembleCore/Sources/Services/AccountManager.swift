@@ -657,7 +657,7 @@ public final class AccountManager {
         let resolvedAccount = applyingSyncedLibraryFlags(to: preservingExistingConfiguration(in: account))
         guard !plexAccounts.contains(resolvedAccount) else {
             if !fromCloudSync {
-                onSourceInventoryEdit?(resolvedAccount.sourceInventoryEntry(signedInAt: Date().timeIntervalSince1970))
+                onSourceInventoryEdit?(account.sourceInventoryEntry(signedInAt: Date().timeIntervalSince1970))
             }
             return true
         }
@@ -668,7 +668,7 @@ public final class AccountManager {
         else { return false }
         if !fromCloudSync {
             try? setRemovedAccountToken(nil, for: resolvedAccount.id)
-            onSourceInventoryEdit?(resolvedAccount.sourceInventoryEntry(signedInAt: Date().timeIntervalSince1970))
+            onSourceInventoryEdit?(account.sourceInventoryEntry(signedInAt: Date().timeIntervalSince1970))
         }
         publishAccountChange(syncCredentials: !fromCloudSync, replacingUnreadableRemote: true)
         return true

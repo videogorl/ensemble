@@ -38,7 +38,7 @@ interface Resolved extends Partial<LibraryPreferences> {
   write: boolean
   personal?: Record<string, PersonalEntry>
   sourceInventory?: {
-    accounts: { provider: 'plex' | 'appleMusic'; accountID: string; displayName: string; removedAt?: number }[]
+    accounts: { provider: 'plex' | 'appleMusic'; accountID: string; displayName: string; addedAt: number; removedAt?: number }[]
   }
 }
 
@@ -185,7 +185,7 @@ export class SettingsSync {
     }
     const sourceInventory = results[settingNames.indexOf(names.sourceInventory)]?.sourceInventory
     const knownPlexAccounts = sourceInventory?.accounts
-      .filter(account => account.provider === 'plex' && account.removedAt === undefined)
+      .filter(account => account.provider === 'plex' && (account.removedAt === undefined || account.addedAt > account.removedAt))
       .map(account => ({ id: account.accountID, name: account.displayName })) ?? []
     return { accent: accentColor(accent?.value.payload), preferences, personal: personal?.personal, knownPlexAccounts }
   }

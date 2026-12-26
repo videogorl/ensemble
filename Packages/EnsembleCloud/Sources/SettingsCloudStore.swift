@@ -28,6 +28,7 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
     private var zoneHandlers: [CKRecordZone.ID: any CloudZoneHandler] = [:]
     private var accountEpoch = 0
     private var confirmedOwner: String?
+    private var sourceInventoryInFlight: (epoch: Int, edits: [String: EnsembleSourceInventory.Account])?
     private var playlistAccount: (@Sendable () -> String?)?
     private var accountObserver: NSObjectProtocol?
 
@@ -44,7 +45,9 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         profileImageURL = directory.appendingPathComponent("settings-cloud-profile.jpg")
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         if let data = try? Data(contentsOf: snapshotURL),
-           let saved = try? JSONDecoder().decode(SettingsCloudState.self, from: data) {
+            var saved = try? JSONDecoder().decode(SettingsCloudState.self, from: data)
+        {
+            saved.discardUnownedSourceInventory()
             state = saved
         }
     }
@@ -119,26 +122,31 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         save(value, for: name)
     }
 
-    public func updateSourceInventory(
+    public func queueSourceInventoryEdit(_ edit: EnsembleSourceInventory.Account) {
+        guard isEnabled else { return }
+        state.queueSourceInventoryEdit(edit)
+        persist()
+        if confirmedOwner == nil {
+            Task { await verifyAccount() }
+        } else {
+            resendPending()
+        }
+    }
+
+    public func observeSourceInventory(
         _ accounts: [EnsembleSourceInventory.Account],
-        previouslyObserved: [EnsembleSourceInventory.Account]? = nil
+        previouslyObserved: [EnsembleSourceInventory.Account]
     ) async {
         let name = EnsembleSourceInventory.recordName
         let epoch = accountEpoch
         guard isEnabled, await syncFilter?(name) == true, accountEpoch == epoch else { return }
         if state.personalOwner == nil { await verifyAccount() }
-        guard state.personalOwner != nil, accountEpoch == epoch else { return }
+        guard let confirmedOwner, state.sourceInventoryOwner == confirmedOwner, accountEpoch == epoch else { return }
         let current = settingPayload(for: name).flatMap(EnsembleSourceInventory.decoded) ?? EnsembleSourceInventory()
-        let updated: EnsembleSourceInventory
-        if let previouslyObserved {
-            guard confirmedOwner != nil else { return }
-            updated = current.observing(accounts, previous: previouslyObserved, at: Date().timeIntervalSince1970)
-        } else {
-            updated = EnsembleSourceInventory(accounts: accounts).merged(with: current)
-        }
+        let updated = current.observing(accounts, previous: previouslyObserved, at: Date().timeIntervalSince1970)
         if (updated != current || !state.hasRecord(name)), !updated.accounts.isEmpty, let payload = updated.payload() {
             saveSetting(payload, for: name)
-        } else if state.pending.contains(name) {
+        } else {
             resendPending()
         }
     }
@@ -465,9 +473,22 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
             guard epoch == accountEpoch else { return discardDelivery("a send result") }
             for record in sent.savedRecords where record.recordID.zoneID == Self.zoneID {
                 let name = record.recordID.recordName
+                if name == EnsembleSourceInventory.recordName {
+                    guard let flight = sourceInventoryInFlight, flight.epoch == epoch else { continue }
+                    if receive(record, allowedAccountSettings: allowedAccountSettings) {
+                        changed.insert(name)
+                    }
+                    state.confirmSourceInventoryEdits(flight.edits)
+                    sourceInventoryInFlight = nil
+                    continue
+                }
                 state.confirmSaved(decode(record).value, systemFields: CloudKitSupport.systemFields(of: record), for: name)
             }
             for failure in sent.failedRecordSaves where failure.record.recordID.zoneID == Self.zoneID {
+                if failure.record.recordID.recordName == EnsembleSourceInventory.recordName {
+                    guard sourceInventoryInFlight?.epoch == epoch else { continue }
+                    sourceInventoryInFlight = nil
+                }
                 if handleFailedSave(
                     failure.record, error: failure.error, allowedAccountSettings: allowedAccountSettings,
                     engine: syncEngine)
@@ -541,28 +562,33 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         _ context: CKSyncEngine.SendChangesContext,
         syncEngine: CKSyncEngine
     ) async -> CKSyncEngine.RecordZoneChangeBatch? {
+        let epoch = accountEpoch
         let scoped = syncEngine.state.pendingRecordZoneChanges.filter { context.options.scope.contains($0) }
         // Changes in a zone nobody hosts are left alone.
         var changes: [CKSyncEngine.PendingRecordZoneChange] = []
         var records: [CKRecord.ID: CKRecord] = [:]
+        var inventoryEdits: [String: EnsembleSourceInventory.Account]?
         for change in scoped where change.recordID.zoneID == Self.zoneID {
             guard case .saveRecord(let id) = change else {
                 changes.append(change)
                 continue
             }
             let name = id.recordName
+            let allowed = await syncFilter?(name)
+            guard epoch == accountEpoch else { return nil }
             if name == EnsembleSourceInventory.recordName {
-                guard await syncFilter?(name) == true, confirmedOwner != nil else {
+                guard allowed == true, let confirmedOwner, state.sourceInventoryOwner == confirmedOwner else {
                     syncEngine.state.remove(pendingRecordZoneChanges: [change])
                     continue
                 }
-            } else if let syncFilter, !(await syncFilter(name)) {
+            } else if allowed == false {
                 EnsembleCloudLogger.info("Settings cloud: dropped the unsent \(name) edit because its sync switch is off")
                 state.pending.remove(name)
                 persist()
             }
             // Only a current app-side edit goes out, never one a newer schema or a merge replaced.
             if let record = makeRecord(name) {
+                if name == EnsembleSourceInventory.recordName { inventoryEdits = state.sourceInventoryEdits ?? [:] }
                 records[id] = record
                 changes.append(change)
             } else {
@@ -575,13 +601,17 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         if changes.isEmpty {
             for (zoneID, handler) in zoneHandlers {
                 let part = await handler.nextBatch(pending: scoped.filter { $0.recordID.zoneID == zoneID }, engine: syncEngine)
+                guard epoch == accountEpoch else { return nil }
                 changes += part.changes
                 records.merge(part.records) { current, _ in current }
             }
         }
         let built = records
         guard !changes.isEmpty else { return nil }
-        return await CKSyncEngine.RecordZoneChangeBatch(pendingChanges: changes) { built[$0] }
+        let batch = await CKSyncEngine.RecordZoneChangeBatch(pendingChanges: changes) { built[$0] }
+        guard epoch == accountEpoch else { return nil }
+        if let inventoryEdits { sourceInventoryInFlight = (epoch, inventoryEdits) }
+        return batch
     }
 
     // MARK: - Records
@@ -625,7 +655,9 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
             systemFields: CloudKitSupport.systemFields(of: record),
             for: name
         )
-        if wasUnreadable, state.valueToSend(name) != nil { resendPending() }
+        if wasUnreadable, state.valueToSend(name) != nil || name == EnsembleSourceInventory.recordName {
+            resendPending()
+        }
         if name == SettingsCloudRecord.profileName, let server = decoded.value, state.value(for: name) == server {
             adoptProfileImage(from: record)
         }
@@ -668,10 +700,12 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
     }
 
     private func makeRecord(_ name: String) -> CKRecord? {
+        let value = name == EnsembleSourceInventory.recordName ? state.sourceInventoryToSend() : state.valueToSend(name)
         guard name != SettingsCloudRecord.sharedPlaylistPersonalName || isPersonalAccount(state.personalOwner),
-            let value = state.valueToSend(name), let entry = state.entries[name],
+            let value,
               let recordType = SettingsCloudRecord.recordType(for: name) else { return nil }
-        let record = entry.systemFields.flatMap(CloudKitSupport.record(fromSystemFields:))
+        let record =
+            state.entries[name]?.systemFields.flatMap(CloudKitSupport.record(fromSystemFields:))
             ?? CKRecord(recordType: recordType, recordID: Self.recordID(name))
         switch value {
         case let .setting(payload, modifiedAt):
@@ -745,6 +779,10 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
     }
 
     func adoptAccount(_ user: String?) {
+        if state.personalOwner != user {
+            accountEpoch += 1
+            sourceInventoryInFlight = nil
+        }
         if state.adoptPersonalOwner(user) {
             EnsembleCloudLogger.info("Settings cloud: forgot account-scoped settings for the previous owner")
         }
@@ -760,7 +798,14 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
 
     private func requeuePending(on engine: CKSyncEngine) {
         let queued = Set(engine.state.pendingRecordZoneChanges)
-        let missing = state.pending
+        var pending = state.pending
+        if let confirmedOwner, confirmedOwner == state.sourceInventoryOwner,
+            state.sourceInventoryEdits?.isEmpty == false
+        {
+            pending.insert(EnsembleSourceInventory.recordName)
+        }
+        let missing =
+            pending
             .map { CKSyncEngine.PendingRecordZoneChange.saveRecord(Self.recordID($0)) }
             .filter { !queued.contains($0) }
         if !missing.isEmpty {

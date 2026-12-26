@@ -283,13 +283,18 @@ public actor CloudSyncService {
         await settingsStore.saveSetting(payload, for: key)
     }
 
-    func updateSourceInventory(
+    func queueSourceInventoryEdit(_ edit: EnsembleSourceInventory.Account) async {
+        guard isCloudKitEnabled, !Self.simulatesUnreachableCloudKit else { return }
+        await settingsStore.queueSourceInventoryEdit(edit)
+    }
+
+    func observeSourceInventory(
         _ accounts: [EnsembleSourceInventory.Account],
-        previouslyObserved: [EnsembleSourceInventory.Account]? = nil
+        previouslyObserved: [EnsembleSourceInventory.Account]
     ) async {
         guard isCloudKitEnabled, !Self.simulatesUnreachableCloudKit else { return }
         await waitForStart()
-        await settingsStore.updateSourceInventory(accounts, previouslyObserved: previouslyObserved)
+        await settingsStore.observeSourceInventory(accounts, previouslyObserved: previouslyObserved)
     }
 
     /// Copies a value into a record the zone does not have yet. It is dated in

@@ -77,7 +77,7 @@ final class AddPlexAccountViewModelTests: XCTestCase {
         XCTAssertTrue(accountManager.plexAccounts.isEmpty)
     }
 
-    func testConfirmLibrariesRejectsExistingPlexAccount() {
+    func testConfirmLibrariesSignsInAgainForExistingPlexAccount() {
         let accountManager = AccountManager(keychain: TestKeychain())
         accountManager.addPlexAccount(
             PlexAccountConfig(
@@ -87,6 +87,8 @@ final class AddPlexAccountViewModelTests: XCTestCase {
             )
         )
         let viewModel = makeViewModel(accountManager: accountManager)
+        var inventoryAccount: String?
+        accountManager.onSourceInventoryEdit = { inventoryAccount = $0.accountID }
         viewModel.applyDiscoveryForTesting(
             authToken: "new-token",
             identity: PlexAccountIdentity(id: "user-1", email: nil, plexUsername: "felicity", displayTitle: "Felicity"),
@@ -95,10 +97,11 @@ final class AddPlexAccountViewModelTests: XCTestCase {
 
         viewModel.confirmLibraries()
 
-        XCTAssertEqual(viewModel.error, "This Plex account has already been added.")
+        XCTAssertNil(viewModel.error)
         XCTAssertEqual(accountManager.plexAccounts.count, 1)
-        XCTAssertEqual(accountManager.plexAccounts.first?.authToken, "existing-token")
-        XCTAssertEqual(viewModel.state, .ready)
+        XCTAssertEqual(accountManager.plexAccounts.first?.authToken, "new-token")
+        XCTAssertEqual(viewModel.state, .complete)
+        XCTAssertEqual(inventoryAccount, "user-1")
     }
 
     func testConfirmLibrariesPersistsAllServersWithEnabledSelection() {

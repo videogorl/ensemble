@@ -70,26 +70,33 @@ integer `version` (currently 1) and an `accounts` array.
 | Level | Fields |
 |---|---|
 | Account | `provider` (`plex` or `appleMusic`), `accountID`, `displayName`, `addedAt`, `updatedAt`, optional `removedAt`, `servers` |
-| Server (Plex) | `serverID`, `name`, `updatedAt`, optional `removedAt`, `libraries` |
-| Library | `libraryID`, `title`, `kind` (`music`) |
+| Server (Plex) | `serverID`, `name`, `updatedAt`, optional `afterRemoval`, `libraries` |
+| Library | `libraryID`, `title`, `kind` (`music`), `updatedAt` |
 
 All payload timestamps are Unix seconds, with fractional seconds allowed. `updatedAt` tracks
-changes to each account or server. `addedAt` records explicit Plex sign-in. Zero means the
+the selected label for each account, server or library. `addedAt` records explicit Plex sign-in. Zero means the
 account was observed with no known sign-in time. A Plex name uses the Plex username, then
-the account title, then “Plex Account”. Email-like labels are skipped. Apple Music uses the
+the account title, then “Plex Account”. Email-like labels are skipped at every level. Server labels also exclude connection addresses. The neutral server and library labels are “Plex Server” and “Music Library”. Apple Music uses the
 account ID `device`, the name “Apple Music”, and an empty server list.
 
 - Account identity is `provider` plus `accountID`. Servers merge by ID within their account.
-  Newest metadata wins, with the server value winning ties. Libraries merge by section ID
+  A real label wins over its fallback. Newer labels then win, with a lexical tie-break. Libraries merge by section ID
   within a server and keep entries missing from partial observations. Library switches remain
   in the existing `libraryFlags` record, keyed by source key.
 - Only successful explicit Plex removal creates an account tombstone. A later explicit
-  sign-in can supersede it. A launch or refresh preserves `addedAt` and cannot restore a
-  removed account. Absence, failed discovery, token expiry and local Apple Music disablement
+  sign-in can supersede it. The account retains the latest `removedAt` after sign-in and
+  is active when `addedAt` is greater. Servers marked with the latest removal time in
+  `afterRemoval` belong to the restored account. Older servers are discarded. A launch
+  or refresh preserves `addedAt` and cannot restore a removed account. Absence, failed discovery, token expiry and local Apple Music disablement
   do not create tombstones.
-- Existing entries and pending edits are scoped to the current iCloud account. The Sources
-  switch gates inventory reads and writes. Version 1 readers keep their last good value if
-  they receive a malformed or newer inventory.
+- The inventory cache requires a matching persisted iCloud owner. Explicit edits wait locally
+  for owner confirmation and for Sources to be enabled. Before the first owner is known,
+  edits attach to the first confirmed owner. A switch clears the previous owner's edits.
+  An outgoing explicit edit is timestamped after the latest sign-in or removal this device
+  knows, and restamped on a write conflict. Native Keychain publishes credential changes on
+  local edits and resumes credential import or seeding when Sources is enabled. Inventory
+  sync then publishes the matching explicit edits. Version 1 readers keep their last good
+  value if they receive a malformed or newer inventory.
 - The inventory contains no Plex tokens, passwords, account emails or server connection
   addresses. Native accounts and credentials continue through iCloud Keychain as before.
 - The web reads the inventory and offers **Sign in** for active Plex accounts that are

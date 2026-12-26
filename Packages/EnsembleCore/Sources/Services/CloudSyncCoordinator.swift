@@ -80,12 +80,12 @@ final class CloudSyncCoordinator {
 
     private func wireSourceInventory() {
         guard cloudSyncService.isCloudKitEnabled else { return }
-        accountManager.onSourceInventoryEdit = { [weak self] edit in
-            guard let self, syncSettingsManager.isFeatureEnabled(.sources) else { return }
-            Task {
-                await self.cloudSyncService.updateSourceInventory([edit])
-            }
-        }
+        let (edits, editContinuation) = AsyncStream.makeStream(of: EnsembleSourceInventory.Account.self)
+        accountManager.onSourceInventoryEdit = { editContinuation.yield($0) }
+        kvsSyncSubscriptions.append(
+            edits.observe(self) { coordinator, edit in
+                await coordinator.cloudSyncService.queueSourceInventoryEdit(edit)
+            })
         let observations = accountManager.snapshots()
             .map { $0.credentialLoadState == .loaded ? $0.sourceInventoryAccounts : [] }
             .removeDuplicates()
@@ -93,7 +93,7 @@ final class CloudSyncCoordinator {
         kvsSyncSubscriptions.append(
             observations.observe(self) { coordinator, pair in
                 guard coordinator.syncSettingsManager.isFeatureEnabled(.sources) else { return }
-                await coordinator.cloudSyncService.updateSourceInventory(pair.1, previouslyObserved: pair.0)
+                await coordinator.cloudSyncService.observeSourceInventory(pair.1, previouslyObserved: pair.0)
             })
     }
 
@@ -864,10 +864,11 @@ final class CloudSyncCoordinator {
         case .sources:
             let settled = bootstrapSources(reason: reason)
             if syncSettingsManager.isFeatureEnabled(.sources), cloudSyncService.isCloudKitEnabled,
-                await cloudSyncService.refresh(), accountManager.credentialLoadState == .loaded
+                await cloudSyncService.refresh()
             {
-                await cloudSyncService.updateSourceInventory(
-                    accountManager.snapshot.sourceInventoryAccounts, previouslyObserved: [])
+                let accounts =
+                    accountManager.credentialLoadState == .loaded ? accountManager.snapshot.sourceInventoryAccounts : []
+                await cloudSyncService.observeSourceInventory(accounts, previouslyObserved: [])
             }
             return settled
         case .libraries:
