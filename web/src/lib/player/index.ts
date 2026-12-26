@@ -144,6 +144,7 @@ export function createPlayer(
   let positionTimer: ReturnType<typeof setInterval> | undefined
   let lastPositionPersistAt = 0
   let refinement = 0
+  let shouldRefine = false
   let stationRequest: { seedID: string; promise: Promise<void> } | undefined
   let stationAttempt: string | undefined
   let preloaded: { trackID: string; promise: Promise<PlexPlayable> } | undefined
@@ -241,13 +242,15 @@ export function createPlayer(
   }
 
   function cancelRefinement() {
+    shouldRefine = false
     refinement += 1
     if (stateStore.state.refiningShuffle) emitState({ refiningShuffle: false })
   }
 
   function refineShuffle() {
+    if (!shouldRefine || !smartShuffle || !queueState.shuffled || !library.nearestTracks) return
+    shouldRefine = false
     const revision = ++refinement
-    if (!smartShuffle || !queueState.shuffled || !library.nearestTracks) return
     const entries = queueState.entries
     const start = entries.findIndex((entry, index) => index > queueState.index + 1 && entry.source === undefined)
     if (start < 0) return
@@ -280,7 +283,8 @@ export function createPlayer(
     if (stationAttempt === current.entryID) return
     stationAttempt = current.entryID
 
-    const valid = () => stationRequest === request && autoplay && autoplaySeed(queueState)?.entryID === seed.entryID
+    const valid = () => stationRequest === request && autoplay && queueState.repeat === 'off'
+      && autoplaySeed(queueState)?.entryID === seed.entryID
     const played = current === seed ? stateStore.state.streamTrack : undefined
     const promise = library.trackRadio(played?.id ?? seed.track.id).then(tracks => {
       if (!valid()) return
@@ -455,7 +459,7 @@ export function createPlayer(
       mediaSession.syncPlayback('paused', 0, stateStore.state.durationSeconds)
       persistSessionNow()
       void refreshAutoplay()?.then(() => {
-        if (generation !== loadGeneration || stateStore.state.status !== 'paused') return
+        if (generation !== loadGeneration || stateStore.state.status !== 'paused' || !autoplay || queueState.repeat !== 'off') return
         const continuation = advanceIndex(queueState, 'ended')
         if (continuation.action === 'stop') return
         queueState = continuation.state
@@ -632,6 +636,7 @@ export function createPlayer(
     startPositionTicker()
     preloadNext()
     void refreshAutoplay()
+    refineShuffle()
     persistSessionNow()
   }
 
@@ -661,6 +666,7 @@ export function createPlayer(
           startPositionTicker()
           preloadNext()
           void refreshAutoplay()
+          refineShuffle()
           return
         }
         if (outcome === 'autoplayBlocked') {
@@ -786,8 +792,8 @@ export function createPlayer(
     engine.primeForAutoplay()
     if (playOptions?.autoplay) saveAutoplay(true)
     queueState = replaceQueue(queueState, tracks, playOptions, nextEntryID, random, smartShuffle ? smartOrder() : undefined)
+    shouldRefine = queueState.shuffled && smartShuffle
     void loadCurrentTrack(0, undefined)
-    refineShuffle()
   }
 
   if (typeof globalThis.addEventListener === 'function') {
@@ -994,7 +1000,8 @@ export function createPlayer(
       emitState({})
       refreshPreloadValidity()
       persistSessionNow()
-      refineShuffle()
+      shouldRefine = shuffled && smartShuffle
+      if (stateStore.state.status === 'playing') refineShuffle()
     },
     setVolume(volume: number) {
       const clamped = clampVolume(volume)

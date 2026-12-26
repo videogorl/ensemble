@@ -675,3 +675,38 @@ it('persists queue protection and resets it on clear, play, and shuffle play', a
   assert.equal(player.state.hasUserQueueEdits, true)
   assert.equal(create().state.hasUserQueueEdits, true)
 })
+
+
+it('discards an old station reply and puts fresh recommendations after songs added while loading', async () => {
+  const tracks = ['old', 'seed', 'manual', 'next', 'extra'].map(id => makeTrack(id))
+  const [old, seed, manual, next, extra] = tracks
+  const first = deferred()
+  const second = deferred()
+  const engine = createFakeEngine()
+  const player = createPlayer({
+    artworkURL: () => undefined,
+    playable: async id => ({ track: tracks.find(track => track.id === id), copiesBestFirst: [makeCopy(id)] }),
+    trackRadio: id => id === old.id ? first.promise : second.promise,
+  }, { engine, storage: memoryStorage() })
+
+  try {
+    player.play([old], { autoplay: true })
+    await flushMicrotasks()
+    player.play([seed])
+    await flushMicrotasks()
+    player.playNext([manual])
+    player.playLast([next])
+    first.resolve([next])
+    second.resolve([next, extra])
+    await flushMicrotasks()
+
+    assert.deepEqual(player.state.queue.map(entry => [entry.track.id, entry.source]), [
+      [seed.id, undefined], [manual.id, 'upNext'], [next.id, undefined], [extra.id, 'autoplay'],
+    ])
+    engine.emit({ type: 'ended' })
+    await flushMicrotasks()
+    assert.equal(player.state.queue[player.state.index].track.id, manual.id)
+  } finally {
+    if (player.state.status === 'playing') player.toggle()
+  }
+})
