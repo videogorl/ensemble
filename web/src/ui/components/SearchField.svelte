@@ -5,10 +5,11 @@
   interface Props {
     label: string
     value: string
+    autofocus?: boolean
     onsearch: (text: string) => void
   }
 
-  let { label, value, onsearch }: Props = $props()
+  let { label, value, autofocus = false, onsearch }: Props = $props()
   const typingPause = 160
   let input = $state<HTMLInputElement>()
   let text = $derived(value)
@@ -20,7 +21,9 @@
     return () => clearTimeout(timer)
   })
 
-  $effect(() => input?.focus())
+  $effect(() => {
+    if (autofocus) input?.focus()
+  })
 
   function clear() {
     text = ''
@@ -41,7 +44,7 @@
     spellcheck="false"
     aria-label={label}
     placeholder={label}
-    data-search
+    data-search={autofocus || undefined}
   />
   {#if text}<button class="icon-button" aria-label="Clear search" onclick={clear}><X size={16} /></button>{/if}
 </div>

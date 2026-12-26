@@ -20,6 +20,7 @@
 
 <PageHeader title="Search" />
 <SearchField
+  autofocus
   label="Search your library"
   value={text}
   onsearch={(value) => app.router.setQuery({ q: value })}

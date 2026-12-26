@@ -19,6 +19,7 @@ import type {
   AlbumRow, ArtistRow, ArtworkRef, CloudState, HideableKind, LibraryState, PlayerState, PlaylistRow, Services, TrackRow,
 } from '../../lib/contract'
 import { count } from './format'
+import { forgetListChoices } from './listView.svelte'
 import { Overlays, type IconComponent, type MenuGroup, type MenuItem } from './overlays.svelte'
 import { paths } from './paths'
 import { Resource } from './resource.svelte'
@@ -119,7 +120,10 @@ class AppModel {
 
   async disconnectPlex() {
     const disconnected = await this.attempt(this.services.library.signOut(), 'Couldn’t disconnect Plex. Try again.')
-    if (disconnected && this.library.phase === 'signedOut' && this.player.queue.length) this.services.player.play([])
+    if (disconnected && this.library.phase === 'signedOut') {
+      if (this.player.queue.length) this.services.player.play([])
+      forgetListChoices()
+    }
     return disconnected
   }
 

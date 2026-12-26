@@ -3,35 +3,38 @@
   import type { AlbumSort } from '../../lib/contract'
   import AlbumGrid from '../components/AlbumGrid.svelte'
   import FavoritesFilter from '../components/FavoritesFilter.svelte'
-  import GenreChips from '../components/GenreChips.svelte'
+  import ListFilters from '../components/ListFilters.svelte'
   import Loadable from '../components/Loadable.svelte'
   import NoMatches from '../components/NoMatches.svelte'
   import PageHeader from '../components/PageHeader.svelte'
   import SortButton from '../components/SortButton.svelte'
   import { useApp } from '../state/app.svelte'
-  import { readListQuery, type SortOption } from '../state/listQuery'
+  import { ListView } from '../state/listView.svelte'
 
-  const sorts: SortOption<AlbumSort>[] = [
+  const app = useApp()
+  const view = new ListView<AlbumSort>(app.router, [
     { id: 'title', label: 'Title' },
     { id: 'artist', label: 'Artist' },
-    { id: 'year', label: 'Year', newestFirst: true },
-    { id: 'added', label: 'Recently Added', newestFirst: true },
-  ]
-  const app = useApp()
-  const view = $derived(readListQuery(app.router.query, sorts))
+    { id: 'year', label: 'Year', descends: true },
+    { id: 'added', label: 'Date Added', descends: true },
+  ])
   const albums = app.load((library) => library.albums(view.query))
 </script>
 
+{#snippet noMatches()}
+  <NoMatches {view} icon={Disc} title="No albums yet" detail="Albums you add to your library show up here." />
+{/snippet}
+
 <PageHeader title="Albums">
   {#snippet actions()}
-    <SortButton options={sorts} selected={view.query.sort} reversed={view.reversed} />
-    <FavoritesFilter />
+    <SortButton {view} />
+    <FavoritesFilter {view} />
   {/snippet}
 </PageHeader>
-<GenreChips />
-<Loadable resource={albums} shape="grid" isEmpty={(rows) => rows.length === 0}>
-  {#snippet children(rows)}<AlbumGrid albums={rows} />{/snippet}
-  {#snippet empty()}
-    <NoMatches filtered={view.filtered} icon={Disc} title="No albums yet" detail="Albums you add to your library show up here." />
+<ListFilters label="Filter albums" {view} />
+<Loadable resource={albums} shape="grid" isEmpty={(rows) => rows.length === 0} empty={noMatches}>
+  {#snippet children(all)}
+    {const rows = $derived(view.matching(all, ({ title, artist }) => [title, artist]))}
+    {#if rows.length}<AlbumGrid albums={rows} />{:else}{@render noMatches()}{/if}
   {/snippet}
 </Loadable>

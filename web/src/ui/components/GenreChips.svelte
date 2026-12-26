@@ -1,25 +1,26 @@
 <script lang="ts">
   import { useApp } from '../state/app.svelte'
+  import type { ListView } from '../state/listView.svelte'
 
+  let { view }: { view: ListView } = $props()
   const shown = 12
   const app = useApp()
   const genres = app.load((library) => library.genres())
-  const selected = $derived(app.router.query.get('genre'))
   const chips = $derived.by(() => {
     const all = genres.value ?? []
     const popular = [...all].sort((a, b) => b.albumCount - a.albumCount).slice(0, shown)
-    return all.filter((genre) => popular.includes(genre) || genre.id === selected)
+    return all.filter((genre) => popular.includes(genre) || genre.id === view.genre)
   })
 </script>
 
-{#if chips.length}
+{#if chips.length || !genres.loaded}
   <div class="chips" role="group" aria-label="Genre">
-    <button class="chip" aria-pressed={!selected} onclick={() => app.router.setQuery({ genre: undefined })}>All</button>
+    <button class="chip" aria-pressed={!view.genre} onclick={() => view.choose({ genre: undefined })}>All</button>
     {#each chips as genre (genre.id)}
       <button
         class="chip"
-        aria-pressed={genre.id === selected}
-        onclick={() => app.router.setQuery({ genre: genre.id })}>{genre.name}</button
+        aria-pressed={genre.id === view.genre}
+        onclick={() => view.choose({ genre: genre.id })}>{genre.name}</button
       >
     {/each}
   </div>
