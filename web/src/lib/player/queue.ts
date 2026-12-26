@@ -399,15 +399,9 @@ export function retreatIndex(
   return { state, action: 'restart' }
 }
 
-export function peekNextEntry(state: QueueState): QueueEntry | undefined {
-  if (state.entries.length === 0 || state.repeat === 'one') return undefined
-  if (state.index + 1 < state.entries.length) {
-    return state.entries[state.index + 1]
-  }
-  if (state.repeat === 'all' && state.entries.length > 1) {
-    return state.entries[0]
-  }
-  return undefined
+export function peekNextEntry(state: QueueState, reason: 'ended' | 'manual' = 'ended'): QueueEntry | undefined {
+  const next = advanceIndex(state, reason)
+  return next.action === 'play' && next.state.index !== state.index ? currentEntry(next.state) : undefined
 }
 
 export function restoreQueueState(snapshot: {

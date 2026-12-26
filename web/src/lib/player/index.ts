@@ -181,7 +181,7 @@ export function createPlayer(
   }
 
   function preloadNext(): void {
-    const upcoming = peekNextEntry(queueState)
+    const upcoming = peekNextEntry(queueState, 'manual')
     if (!upcoming) {
       preloaded = undefined
       return
@@ -199,7 +199,7 @@ export function createPlayer(
   }
 
   function refreshPreloadValidity(): void {
-    const upcoming = peekNextEntry(queueState)
+    const upcoming = peekNextEntry(queueState, 'manual')
     if (!upcoming || preloaded?.trackID !== upcoming.track.id) {
       preloaded = undefined
     }
@@ -983,6 +983,7 @@ export function createPlayer(
       const nextQueue = setRepeatMode(queueState, mode)
       if (nextQueue === queueState) return
       queueState = nextQueue
+      if (mode === 'off') stationAttempt = undefined
       emitState({})
       refreshPreloadValidity()
       persistSessionNow()

@@ -134,6 +134,7 @@ describe('queue rules', () => {
     const repeatOne = setRepeatMode(base, 'one')
     assert.equal(advanceIndex(repeatOne, 'ended').action, 'restart')
     assert.equal(peekNextEntry(repeatOne), undefined)
+    assert.equal(peekNextEntry(repeatOne, 'manual')?.track.id, 'a')
 
     assert.equal(retreatIndex(base, PREVIOUS_RESTART_SECONDS + 0.1).action, 'restart')
     assert.equal(advanceIndex(repeatOne, 'manual').state.index, 0)
