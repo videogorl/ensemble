@@ -1,31 +1,19 @@
+import { forgetLegacyQueue } from '../player/storage'
 import type { LibraryState, PlexSignIn } from '../contract'
 import { serverPath } from './plex'
 import type { BrowserLibrary, LibraryPreferences } from './preferences'
-import type { Bootstrap, LibraryWorker, Session, WorkerEvent } from './worker'
+import { bindCloudOwner, legacySessionKey, parse, readSessions, readStoredSessions, removeSession, restoreCloudOwner, sessionsKey, setSession, writeSessions } from './session'
+import { sourceAccount } from './source'
+import type { Bootstrap, LibraryWorker, WorkerEvent } from './worker'
 
-const storage = {
-  client: 'ensemble.plex.client',
-  session: 'ensemble.plex.session',
-  preferences: 'ensemble.library.preferences',
-}
+const preferencesKey = 'ensemble.library.preferences'
 
 function stored(key: string) {
   try { return localStorage.getItem(key) } catch { return null }
 }
 
-function parse<T>(value: string | null): T | undefined {
-  try {
-    return value === null ? undefined : JSON.parse(value)
-  } catch {
-    return undefined
-  }
-}
-
-function save(key: string, value: unknown) {
-  try {
-    if (value === null) localStorage.removeItem(key)
-    else localStorage.setItem(key, JSON.stringify(value))
-  } catch {}
+function savePreferences(value: LibraryPreferences) {
+  try { localStorage.setItem(preferencesKey, JSON.stringify(value)) } catch {}
 }
 
 function canLoad(origin: string) {
@@ -46,16 +34,19 @@ function canLoad(origin: string) {
   })
 }
 
-export function createLibrary(): BrowserLibrary {
+export function createLibrary(ownerKey?: string): BrowserLibrary {
+  let sessions = readSessions({ getItem: stored })
+  if (ownerKey) {
+    try { sessions = restoreCloudOwner(sessions, localStorage, ownerKey) } catch {}
+  }
   const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name: 'ensemble-library' })
   const subscribers = new Set<(state: LibraryState) => void>()
   const cloudEdits = new Set<(scope: string, delta: LibraryPreferences, version: number) => void>()
   const replies = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>()
-  const pins = new Map<number, { resolve(): void; reject(error: Error): void }>()
   const art = new Map<string, string>()
   const sessionSubscribers = new Set<() => void>()
-  let persistedSession = stored(storage.session)
-  let session = parse<Session>(persistedSession)
+  const ids = (value: ReturnType<typeof readSessions>) => new Set(value.accounts.map(session => session.account.id))
+  let accountIDs = ids(sessions)
   let sessionVersion = 0
   let state: LibraryState = { phase: 'opening', accounts: [], sources: [], revision: 0 }
   let sequence = 0
@@ -73,29 +64,36 @@ export function createLibrary(): BrowserLibrary {
     })
   }
 
-  function updateSession(value: string | null, next?: Session) {
-    if (value === persistedSession && next?.token === session?.token && next?.account.id === session?.account.id) return
-    persistedSession = value
-    session = next
-    for (const listener of sessionSubscribers) listener()
-  }
-
-  function followStoredSession() {
-    const value = stored(storage.session)
-    if (value === persistedSession) return
-    const next = parse<Session>(value)
-    void request('followSession', ++sessionVersion, next).catch(() => {})
-    showSession(value, next, 'The Plex session changed in another tab.')
-  }
-
-  function showSession(value: string | null, next: Session | undefined, reason: string) {
-    updateSession(value, next)
-    const error = new Error(reason)
-    for (const pin of pins.values()) pin.reject(error)
-    pins.clear()
-    art.clear()
-    state = { phase: session ? 'opening' : 'signedOut', accounts: session ? [session.account] : [], sources: [], revision: state.revision + 1 }
-    for (const listener of subscribers) listener(state)
+  async function mutateSessions(edit = (current: typeof sessions) => current) {
+    const change = await navigator.locks.request(sessionsKey, async () => {
+      const persisted = readStoredSessions(localStorage)
+      const current = readSessions(localStorage, persisted)
+      const next = edit(current)
+      writeSessions(localStorage, next)
+      const previous = sessions
+      sessions = next
+      if (next.epoch !== previous.epoch) void request('cancelSignIn').catch(() => {})
+      accountIDs = ids(next)
+      const forgotten = [...new Set([...ids(previous), ...ids(persisted), ...ids(current)])]
+        .filter(id => !accountIDs.has(id))
+      for (const id of forgotten) forgetLegacyQueue(localStorage, id)
+      if (!forgotten.length && JSON.stringify(next.accounts) === JSON.stringify(previous.accounts)) return
+      for (const key of art.keys()) {
+        if (!accountIDs.has(sourceAccount(key)!)) art.delete(key)
+      }
+      const applied = request('followSessions', ++sessionVersion, next.accounts, forgotten)
+      const accounts = next.accounts.map(session => session.account)
+      const sources = state.sources.filter(source => accountIDs.has(sourceAccount(source.key)!))
+      state = {
+        ...state, accounts, sources, revision: state.revision + 1,
+        phase: accounts.length ? (previous.accounts.length ? state.phase : 'opening') : 'signedOut',
+      }
+      for (const listener of sessionSubscribers) listener()
+      for (const subscriber of subscribers) subscriber(state)
+      if (forgotten.length) await applied
+      return { applied }
+    })
+    await change?.applied
   }
 
   worker.onmessage = ({ data }: MessageEvent<WorkerEvent | { id: number; result?: unknown; error?: string }>) => {
@@ -110,25 +108,12 @@ export function createLibrary(): BrowserLibrary {
       for (const [server, url] of data.artwork) art.set(server, url)
       state = data.state
       for (const subscriber of subscribers) subscriber(state)
-    } else if ('session' in data) {
-      if (data.sessionVersion !== sessionVersion) return
-      if (stored(storage.session) !== persistedSession) {
-        followStoredSession()
-        return
-      }
-      save(storage.session, data.session)
-      updateSession(stored(storage.session), data.session ?? undefined)
     } else if ('preferences' in data) {
-      save(storage.preferences, data.preferences)
+      savePreferences(data.preferences)
     } else if ('cloudEdit' in data) {
       for (const subscriber of cloudEdits) subscriber(data.scope, data.cloudEdit, data.editVersion)
     } else if ('pageLoad' in data) {
       void canLoad(data.origin).then(loaded => request('pageLoaded', data.pageLoad, loaded)).catch(() => {})
-    } else {
-      const pin = pins.get(data.signIn)
-      pins.delete(data.signIn)
-      if (data.error) pin?.reject(new Error(data.error))
-      else pin?.resolve()
     }
   }
 
@@ -137,25 +122,25 @@ export function createLibrary(): BrowserLibrary {
     failed = true
     const error = new Error('The library worker stopped. Reload the page to try again.')
     for (const reply of replies.values()) reply.reject(error)
-    for (const pin of pins.values()) pin.reject(error)
     replies.clear()
-    pins.clear()
     art.clear()
     state = { ...state, phase: 'ready' }
     for (const subscriber of subscribers) subscriber(state)
   }
 
-  const clientID = parse<string>(stored(storage.client)) || crypto.randomUUID()
-  save(storage.client, clientID)
   const input: Bootstrap = {
-    clientID, locale: navigator.language, session,
-    preferences: parse<LibraryPreferences>(stored(storage.preferences)),
+    locale: navigator.language, sessions: sessions.accounts,
+    preferences: parse<LibraryPreferences>(stored(preferencesKey)),
   }
   void request('initialize', input).catch(() => {})
+  void mutateSessions(current => ownerKey ? restoreCloudOwner(current, localStorage, ownerKey) : current).catch(() => {})
   const networkChanged = () => { void request('networkChanged').catch(() => {}) }
   window.addEventListener('online', networkChanged)
   window.addEventListener('storage', event => {
-    if (event.storageArea === localStorage && (event.key === storage.session || event.key === null)) followStoredSession()
+    if (event.storageArea === localStorage && (event.key === legacySessionKey || event.key === sessionsKey || event.key === null)) {
+      if (event.key === null) void request('cancelSignIn').catch(() => {})
+      void mutateSessions().catch(() => {})
+    }
   })
   const connection = (navigator as Navigator & { connection?: EventTarget }).connection
   connection?.addEventListener('change', networkChanged)
@@ -163,8 +148,11 @@ export function createLibrary(): BrowserLibrary {
   return {
     get state() { return state },
     plexSession: {
-      get account() { return session?.account.id },
-      get current() { return stored(storage.session) === persistedSession },
+      get accounts() { return accountIDs },
+      get legacyAccount() { return sessions.legacyID },
+      get current() {
+        return JSON.stringify(readSessions({ getItem: stored }).accounts) === JSON.stringify(sessions.accounts)
+      },
       subscribe(listener) {
         sessionSubscribers.add(listener)
         return () => { sessionSubscribers.delete(listener) }
@@ -176,7 +164,10 @@ export function createLibrary(): BrowserLibrary {
       return () => { subscribers.delete(listener) }
     },
     cloud: {
-      activate: scope => request('activateCloud', scope),
+      async activate(scope, owner) {
+        if (owner !== undefined) await mutateSessions(current => bindCloudOwner(current, owner))
+        await request('activateCloud', scope)
+      },
       apply: (scope, settings, playlists, editedThrough) => request('applyCloud', scope, settings, playlists, editedThrough),
       settings: <T>(scope: string, changes: object[]) => request('cloudSettings', scope, changes) as Promise<T>,
       songs: ids => request('sharedSongs', ids),
@@ -186,20 +177,24 @@ export function createLibrary(): BrowserLibrary {
       },
     },
     async signIn(): Promise<PlexSignIn> {
-      const { id, link } = await request('signIn')
-      const finished = new Promise<void>((resolve, reject) => pins.set(id, { resolve, reject }))
+      await mutateSessions()
+      const epoch = sessions.epoch
+      const { id, link } = await request('signIn', crypto.randomUUID())
+      let canceled = false
+      const finished = request('finishSignIn', id).then(session => mutateSessions(current => {
+        if (canceled || current.epoch !== epoch) throw new Error('Plex sign-in was canceled.')
+        return setSession(current, session)
+      }))
       void finished.catch(() => {})
-      return { link, finished, cancel: () => { void request('cancelSignIn', id).catch(() => {}) } }
+      return { link, finished, cancel() {
+        canceled = true
+        void request('cancelSignIn', id).catch(() => {})
+      } }
     },
-    async signOut() {
-      try {
-        await request('signOut')
-        return
-      } catch (error) {
-        if (!failed) throw error
-      }
-      save(storage.session, null)
-      showSession(null, undefined, 'Plex was disconnected.')
+    async signOut(accountID) {
+      await mutateSessions(current => removeSession(current, accountID)).catch(error => {
+        if (!failed || (accountID === undefined ? accountIDs.size > 0 : accountIDs.has(accountID))) throw error
+      })
     },
     refresh: () => request('refresh'),
     setSourceEnabled: (key, enabled) => request('setSourceEnabled', key, enabled),
@@ -218,8 +213,8 @@ export function createLibrary(): BrowserLibrary {
     setHidden: (kind, id, hidden) => request('setHidden', kind, id, hidden),
     artworkURL(ref, pixels) {
       try {
-        const [server, path] = JSON.parse(ref) as [string, string]
-        const template = art.get(server)
+        const [serverKey, path] = JSON.parse(ref) as [string, string]
+        const template = art.get(serverKey)
         if (!template || !serverPath(path)) return
         const size = [64, 128, 256, 384, 512, 768, 1024, 1536, 2048].find(size => size >= pixels) ?? 2048
         const url = new URL(template)
@@ -235,10 +230,10 @@ export function createLibrary(): BrowserLibrary {
       const value = await request('playable', id)
       return {
         track: value.track,
-        copiesBestFirst: value.copiesBestFirst.map(({ generation, serverID, ratingKey, duration, direct, hls }) => ({
-          direct, hls,
-          report: (event, seconds) => request('report', generation, serverID, ratingKey, duration, event, seconds),
-          scrobble: () => request('scrobble', generation, serverID, ratingKey),
+        copiesBestFirst: value.copiesBestFirst.map(({ accountID, generation, serverKey, ratingKey, duration, direct, hls }) => ({
+          accountID, direct, hls,
+          report: (event, seconds) => request('report', generation, serverKey, ratingKey, duration, event, seconds),
+          scrobble: () => request('scrobble', generation, serverKey, ratingKey),
         })),
       }
     },

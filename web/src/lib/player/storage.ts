@@ -1,4 +1,5 @@
 import type { QueueEntry, RepeatMode, TrackRow } from '../contract'
+import { plexServerKey } from '../library/source'
 
 const VOLUME_STORAGE_KEY = 'ensemble.player.volume'
 const SESSION_STORAGE_KEY = 'ensemble.player.session'
@@ -14,6 +15,7 @@ export interface StorageBackend {
 
 export interface PersistedSession {
   queue: QueueEntry[]
+  hasUserQueueEdits: boolean
   index: number
   repeat: RepeatMode
   shuffled: boolean
@@ -108,6 +110,7 @@ export function loadPersistedSession(
     const shuffled = typeof candidate.shuffled === 'boolean' ? candidate.shuffled : false
     return {
       queue,
+      hasUserQueueEdits: candidate.hasUserQueueEdits === true,
       index,
       repeat,
       shuffled,
@@ -116,6 +119,33 @@ export function loadPersistedSession(
   } catch {
     return undefined
   }
+}
+
+export function forgetLegacyQueue(storage: StorageBackend, accountID: string) {
+  storage.removeItem(SESSION_STORAGE_KEY + '.' + accountID)
+  storage.removeItem(POSITION_STORAGE_KEY + '.' + accountID)
+}
+
+export function migrateLegacyQueue(storage: StorageBackend | undefined, account: string | undefined) {
+  if (!storage || !account) return
+  try {
+    if (storage.getItem(SESSION_STORAGE_KEY) !== null) return
+    const scope = '.' + account
+    const session = loadPersistedSession(storage, scope)
+    if (!session) return
+    const current = session.queue[session.index]
+    const position = current ? loadPersistedPosition(storage, current.entryID, scope) : 0
+    const queue = session.queue.map(entry => {
+      try {
+        const [serverID, path] = JSON.parse(entry.track.artwork ?? 'null') as [string, string]
+        const artwork = JSON.stringify([plexServerKey(account, serverID), path])
+        return { ...entry, track: { ...entry.track, artwork } }
+      } catch {
+        return entry
+      }
+    })
+    savePersistedSession(storage, { ...session, queue, position })
+  } catch {}
 }
 
 export function loadPersistedPosition(storage: StorageBackend | undefined, entryID: string, scope = ''): number {
@@ -154,7 +184,9 @@ export function savePersistedSession(
   if (!storage) return
   try {
     if (session.queue.length === 0) {
-      storage.removeItem(SESSION_STORAGE_KEY + scope)
+      storage.setItem(SESSION_STORAGE_KEY + scope, JSON.stringify({
+        queue: [], hasUserQueueEdits: false, index: -1, repeat: session.repeat, shuffled: session.shuffled,
+      }))
       storage.removeItem(POSITION_STORAGE_KEY + scope)
       return
     }
@@ -163,6 +195,7 @@ export function savePersistedSession(
     const keptIDs = new Set(queue.map(entry => entry.entryID))
     storage.setItem(SESSION_STORAGE_KEY + scope, JSON.stringify({
       queue,
+      hasUserQueueEdits: session.hasUserQueueEdits,
       index: session.index - start,
       repeat: session.repeat,
       shuffled: session.shuffled,

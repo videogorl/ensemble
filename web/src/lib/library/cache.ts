@@ -65,13 +65,21 @@ export class CatalogCache {
     })
   }
 
-  async read(account: string): Promise<Stored[]> {
+  async read(account: string, receive: (value: Stored) => void) {
     try {
       const db = await this.open()
-      return await success(db.transaction(catalog).objectStore(catalog).index('account').getAll(account))
-    } catch {
-      return []
-    }
+      const prefix = `plex:${account}:`
+      const store = db.transaction(catalog).objectStore(catalog)
+      const cursor = store.openCursor(IDBKeyRange.bound(prefix, prefix + '\uffff'))
+      await new Promise<void>((resolve, reject) => {
+        cursor.onerror = () => reject(cursor.error)
+        cursor.onsuccess = () => {
+          if (!cursor.result) return resolve()
+          receive(cursor.result.value)
+          cursor.result.continue()
+        }
+      })
+    } catch {}
   }
 
   async readLists(account: string): Promise<SavedLists | undefined> {

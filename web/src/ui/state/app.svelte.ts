@@ -42,6 +42,7 @@ interface TrackMenuOptions {
 class AppModel {
   readonly router = new Router()
   readonly overlays = new Overlays()
+  pendingQueueReplacement = $state.raw<() => void>()
   readonly recentSearches = new RecentSearches()
   readonly #fitsColumns = new MediaQuery('(min-width: 1024px)')
   readonly #library: { readonly current: LibraryState }
@@ -140,13 +141,26 @@ class AppModel {
     if (chosen?.unplayableReason) return this.overlays.show(`“${chosen.title}” can’t play here. ${chosen.unplayableReason}.`)
     const playable = tracks.filter((track) => !track.unplayableReason)
     if (!playable.length) return this.overlays.show('There’s nothing here that can play in the browser.')
-    this.services.player.play(playable, { ...options, startAt: Math.max(0, playable.indexOf(chosen)) })
+    this.#replaceQueue(playable, { ...options, startAt: Math.max(0, playable.indexOf(chosen)) })
   }
 
   shuffle(tracks: TrackRow[]) {
     const playable = tracks.filter((track) => !track.unplayableReason)
-    if (playable.length) this.services.player.play(playable, { shuffle: true })
+    if (playable.length) this.#replaceQueue(playable, { shuffle: true })
     else this.play(tracks)
+  }
+
+  #replaceQueue(tracks: TrackRow[], options: { startAt?: number; shuffle?: boolean }) {
+    const { status, queue, hasUserQueueEdits } = this.player
+    const play = () => this.services.player.play(tracks, options)
+    if (status === 'playing' && queue.length && hasUserQueueEdits) this.pendingQueueReplacement = play
+    else play()
+  }
+
+  finishQueueReplacement(confirmed = false) {
+    const pending = this.pendingQueueReplacement
+    this.pendingQueueReplacement = undefined
+    if (confirmed) pending?.()
   }
 
   async #withTracks(read: () => Promise<TrackRow[]>, use: (tracks: TrackRow[]) => void) {

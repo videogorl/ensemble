@@ -6,6 +6,7 @@ import type { PlaylistData, SavedLists, Section } from './cache'
 import { serverPath, validScope } from './plex'
 import type { PlexItem } from './plex'
 import type { LibraryPreferences } from './preferences'
+import { sourceServerKey } from './source'
 import type { Rules } from './wasm'
 import { sharedPage } from './shared'
 import type { SharedPlaylist, SharedResolution, SharedSong } from './shared'
@@ -14,6 +15,7 @@ export interface Media {
   item: PlexItem
   source: string
   serverID: string
+  serverKey: string
 }
 
 interface AlbumGroup {
@@ -38,7 +40,6 @@ interface Projection {
   artists: ArtistGroup[]
   tracks: string[][]
   playbackCopies?: string[][]
-  mutationCopies?: string[][]
   genres: { id: string; name: string; key: string }[]
   sharedPlaylists?: Record<string, SharedResolution[]>
   playlistTracks: string[]
@@ -55,7 +56,7 @@ interface Projection {
 const scope = (source: string, id: string) => source + '||' + id
 const mediaID = (media: Media) => scope(media.source, media.item.ratingKey!)
 const number = (value?: number, fallback = 0) => Number.isFinite(value) ? Math.trunc(value!) : fallback
-const artwork = (media: Media, path?: string) => serverPath(path) ? JSON.stringify([media.serverID, path]) : undefined
+const artwork = (media: Media, path?: string) => serverPath(path) ? JSON.stringify([media.serverKey, path]) : undefined
 const file = (item: PlexItem) => item.Media?.[0]?.Part?.[0]?.file
 const genres = (item: PlexItem) => item.Genre?.map(genre => genre.tag) ?? []
 const albumArtist = (item: PlexItem) => item.parentTitle
@@ -82,6 +83,8 @@ function swiftTrack(media: Media, title: string, albumName: string) {
 export const serverUnreachable = 'Connect to this track’s Plex server to play it.'
 
 export class Catalog {
+  private readonly rules: Rules
+  readonly sourceKeys: string[]
   private readonly titles: Intl.Collator
   private readonly names: Intl.Collator
   private readonly albumPages = new Map<string, AlbumPage>()
@@ -91,7 +94,8 @@ export class Catalog {
   private readonly genresByAlbum = new Map<string, string[]>()
   private readonly exactTracks = new Map<string, TrackRow>()
   private readonly playableTrackIDs = new Map<string, string[]>()
-  private readonly ratingTrackIDs = new Map<string, string[]>()
+  private readonly sharedRatingIDs = new Map<string, string>()
+  private readonly favoriteTrackRows: TrackRow[]
   private readonly albumCopies = new Map<string, string[]>()
   private readonly artistCopies = new Map<string, string[]>()
   private readonly media = new Map<string, Media>()
@@ -108,14 +112,16 @@ export class Catalog {
     sections: Iterable<Section>,
     playlists: Iterable<PlaylistData>,
     settings: LibraryPreferences,
-    private readonly rules: Rules,
+    rules: Rules,
     locale: string,
-    readonly sourceKeys: string[],
+    sourceKeys: string[],
     unreachable: ReadonlySet<string>,
     shared: SharedPlaylist[],
   ) {
+    this.rules = rules
+    this.sourceKeys = sourceKeys
     const unplayableReason = (copies: string[]) =>
-      copies.every(copy => unreachable.has(this.media.get(copy)!.serverID)) ? serverUnreachable : undefined
+      copies.every(copy => unreachable.has(this.media.get(copy)!.serverKey)) ? serverUnreachable : undefined
     this.titles = new Intl.Collator(locale, { numeric: true })
     this.names = new Intl.Collator(locale, { sensitivity: 'accent' })
     const artists: Media[] = [], albums: Media[] = [], tracks: Media[] = [], allGenres: Media[] = []
@@ -123,22 +129,23 @@ export class Catalog {
     const playlistEntries = new Map<string, { id: string; track: string }[]>()
     const extra = new Map<string, Media>()
     for (const section of sections) {
-      const media = (item: PlexItem): Media => ({ item, serverID: section.serverID, source: section.key })
+      const serverKey = sourceServerKey(section.key)!
+      const media = (item: PlexItem): Media => ({ item, serverID: section.serverID, serverKey, source: section.key })
       for (const item of section.artists) artists.push(media(item))
       for (const item of section.albums) albums.push(media(item))
       for (const item of section.tracks) tracks.push(media(item))
       for (const item of section.genres) allGenres.push(media({ ...item, ratingKey: item.ratingKey ?? item.key }))
     }
     for (const media of [...artists, ...albums, ...tracks]) this.media.set(mediaID(media), media)
-    const tracksByServer = new Map(tracks.map(track => [scope(track.serverID, track.item.ratingKey!), track]))
+    const tracksByServer = new Map(tracks.map(track => [scope(track.serverKey, track.item.ratingKey!), track]))
     for (const data of playlists) {
       for (const { item, entries } of data.lists) {
         const id = scope(data.key, item.ratingKey!)
-        playlistMedia.set(id, { item, serverID: data.serverID, source: data.key })
+        playlistMedia.set(id, { item, serverID: data.serverID, serverKey: data.key, source: data.key })
         playlistEntries.set(id, entries.map((entry, index) => {
           const section = String(entry.librarySectionID ?? '')
-          const media = tracksByServer.get(scope(data.serverID, entry.ratingKey!))
-            ?? { item: entry, serverID: data.serverID, source: validScope(section) ? data.key + ':' + section : data.key }
+          const media = tracksByServer.get(scope(data.key, entry.ratingKey!))
+            ?? { item: entry, serverID: data.serverID, serverKey: data.key, source: validScope(section) ? data.key + ':' + section : data.key }
           const track = mediaID(media)
           if (!this.media.has(track)) {
             extra.set(track, media)
@@ -164,7 +171,7 @@ export class Catalog {
     artists.sort((a, b) => this.names.compare(a.item.title ?? '', b.item.title ?? '')
       || lexical(a.item.ratingKey!, b.item.ratingKey!))
     const trackInput = (media: Media) => swiftTrack(media, names.get(mediaID(media))!, albumNames.get(mediaID(media))!)
-    const servers = new Set([...this.media.values()].map(media => media.serverID))
+    const servers = new Set([...this.media.values()].map(media => media.serverKey))
     const projection = this.rules<Projection>({ project: {
       sourceKeys, settings, sharedPlaylists: shared, reachableServers: [...servers].filter(server => !unreachable.has(server)),
       albums: albums.map(media => ({
@@ -198,9 +205,6 @@ export class Catalog {
     for (const group of playableCopies) {
       for (const id of group) this.playableTrackIDs.set(id, group)
     }
-    for (const group of projection.mutationCopies ?? playableCopies) {
-      for (const id of group) this.ratingTrackIDs.set(id, group)
-    }
     for (const media of [...tracks, ...extra.values()]) {
       const id = mediaID(media)
       const { item } = media
@@ -210,7 +214,7 @@ export class Catalog {
         album: albumNames.get(id), albumID: item.parentRatingKey ? albumIDs.get(scope(media.source, item.parentRatingKey)) : undefined,
         artwork: artwork(media, item.thumb ?? item.parentThumb ?? item.grandparentThumb),
         discNumber: number(item.parentIndex, 1), trackNumber: number(item.index), durationSeconds: number(item.duration) / 1000,
-        favorite: copies.some(copy => favorites.has(copy)), playCount: number(item.viewCount), addedAt: item.addedAt,
+        favorite: favorites.has(id), playCount: number(item.viewCount), addedAt: item.addedAt,
         unplayableReason: unplayableReason(copies),
       })
     }
@@ -234,6 +238,10 @@ export class Catalog {
     }).sort((a, b) => this.compareTitles(a.title, b.title))
     this.trackRows = projection.tracks.map(copies => this.exactTracks.get(copies[0])!)
       .sort((a, b) => this.compareTitles(a.title, b.title))
+    this.favoriteTrackRows = projection.tracks.flatMap(copies => {
+      const ratingID = copies.find(id => favorites.has(id))
+      return ratingID ? [this.exactTracks.get(ratingID)!] : []
+    }).sort((a, b) => this.compareTitles(a.title, b.title))
     const popularByArtist = new Map<string, TrackRow[]>()
     for (const track of this.trackRows) {
       if (!track.artistID || track.playCount <= 0) continue
@@ -281,11 +289,8 @@ export class Catalog {
         const chosen = resolution.chosen!
         const copies = [chosen, ...resolution.copies.filter(copy => copy !== chosen)]
         this.playableTrackIDs.set(id, copies)
-        this.ratingTrackIDs.set(id, copies)
-        const track = {
-          ...row, id, favorite: copies.some(copy => favorites.has(copy)),
-          unplayableReason: unplayableReason(copies),
-        }
+        this.sharedRatingIDs.set(id, chosen)
+        const track = { ...row, id, unplayableReason: unplayableReason(copies) }
         this.exactTracks.set(id, track)
         return track
       })
@@ -320,8 +325,8 @@ export class Catalog {
 
   tracks(query: ListQuery<TrackSort>) {
     const genre = query.genre ? this.genreKeys.get(query.genre) ?? this.rules<string>({ fold: query.genre }) : undefined
-    const rows = this.trackRows.filter(track => (!query.favoritesOnly || track.favorite)
-      && (!genre || (track.albumID && this.genresByAlbum.get(track.albumID)?.includes(genre))))
+    const source = query.favoritesOnly ? this.favoriteTrackRows : this.trackRows
+    const rows = source.filter(track => !genre || (track.albumID && this.genresByAlbum.get(track.albumID)?.includes(genre)))
     const sort = query.sort
     if (sort === 'artist' || sort === 'album') rows.sort((a, b) => this.compareTitles(a[sort] ?? '', b[sort] ?? ''))
     if (sort === 'plays') rows.sort((a, b) => a.playCount - b.playCount)
@@ -342,8 +347,14 @@ export class Catalog {
   playlist(id: string) { return this.playlistPages.get(id) }
   track(id: string) { return this.exactTracks.get(id) }
   canPlay(id: string) { return this.playableTrackIDs.has(id) }
-  copies(id: string, mode: 'play' | 'rate' | 'artist' | 'album') {
-    const ids = { play: this.playableTrackIDs, rate: this.ratingTrackIDs, artist: this.artistCopies, album: this.albumCopies }
+  ratingCopy(id: string) {
+    const exactID = this.sharedRatingIDs.get(id) ?? id
+    const media = this.media.get(exactID)
+    if (media) return { id: exactID, media }
+  }
+
+  copies(id: string, mode: 'play' | 'artist' | 'album') {
+    const ids = { play: this.playableTrackIDs, artist: this.artistCopies, album: this.albumCopies }
     return (ids[mode].get(id) ?? [id]).flatMap(copy => {
       const media = this.media.get(copy)
       return media ? [media] : []

@@ -1,6 +1,6 @@
 import type { AccentColor, Cloud, CloudState } from '../contract'
 import type { BrowserLibrary, LibraryPreferences } from '../library/preferences'
-import { authControls, configuration, loadCloudKit } from './auth'
+import { authControls, cloudOwnerStorageKey, configuration, loadCloudKit } from './auth'
 import { accountCache, readLocal, saveLocal } from './cache'
 import { PlaylistSync, personalKey } from './playlists'
 import { SettingsSync, accentColor, names } from './settings'
@@ -29,7 +29,7 @@ interface Account {
 export function createCloud(library: BrowserLibrary): Cloud {
   const config = configuration(import.meta.env)
   const restoreKey = config && `ensemble.icloud.restore.${config.containerIdentifier}.${config.environment}`
-  const ownerKey = config && `ensemble.icloud.owner.${config.containerIdentifier}.${config.environment}`
+  const ownerKey = config && cloudOwnerStorageKey(config)
   let browserOwner = ownerKey && readLocal(ownerKey)
   const restoring = canRestore()
   let browserAccent = accentColor(readLocal(browserAccentKey)) ?? 'blue'
@@ -180,10 +180,12 @@ export function createCloud(library: BrowserLibrary): Cloud {
       }
       account = active
       await confirm(active)
-      if (browserOwner && browserOwner !== key) await library.signOut()
+      const previousOwner = readLocal(ownerKey!) ?? browserOwner
+      if (previousOwner && previousOwner !== key) await library.signOut()
       current(active)
       rememberOwner(key)
-      await library.cloud.activate(scope)
+      await library.cloud.activate(scope, key)
+      current(active)
       await enqueue(active, () => showAccount(active, 0, 0))
       current(active)
       saveLocal(restoreKey!, 'yes')
@@ -304,6 +306,7 @@ export function createCloud(library: BrowserLibrary): Cloud {
       initialization = undefined
       finishAuth(new Error(signedOut))
       leaveAccount()
+      void library.cloud.activate(undefined, null).catch(() => {})
     }
   }
 

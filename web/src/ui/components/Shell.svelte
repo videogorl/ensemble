@@ -2,6 +2,7 @@
   import type { Snippet } from 'svelte'
   import MiniPlayer from '../player/MiniPlayer.svelte'
   import { useApp } from '../state/app.svelte'
+  import ReplaceQueueDialog from './ReplaceQueueDialog.svelte'
   import Sidebar from './Sidebar.svelte'
   import StatusBanner from './StatusBanner.svelte'
   import TabBar from './TabBar.svelte'
@@ -20,6 +21,7 @@
   <MiniPlayer />
   <TabBar />
 </div>
+{#if app.pendingQueueReplacement}<ReplaceQueueDialog />{/if}
 
 <style>
   main {

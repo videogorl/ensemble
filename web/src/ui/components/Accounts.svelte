@@ -5,7 +5,7 @@
 
   const app = useApp()
   const { library, cloud } = app.services
-  let confirming = $state<'signOut' | 'disconnect'>()
+  let confirming = $state<'signOut' | PlexAccountRow>()
   let signIn = $state.raw<PlexSignIn>()
   let starting = $state(false)
   let problem = $state('')
@@ -15,7 +15,7 @@
   const iCloudDetail = $derived(
     app.cloud.signInRequired
       ? 'Start here. It brings in your settings and Shared Playlists.'
-      : 'Keeps your settings the same everywhere and brings in Shared Playlists',
+      : 'Syncs settings and Shared Playlists.',
   )
 
   async function connect() {
@@ -38,13 +38,17 @@
   }
 
   function confirm() {
-    void (confirming === 'signOut' ? app.signOut() : app.disconnectPlex())
+    const selection = confirming
     confirming = undefined
+    if (selection === 'signOut') void app.signOut()
+    else if (selection) {
+      void app.attempt(library.signOut(selection.id), 'Couldn’t disconnect Plex. Try again.')
+    }
   }
 </script>
 
 {#snippet connectButton(label: string)}
-  <button class="pill primary" disabled={starting || app.cloud.signInRequired} onclick={connect}>
+  <button class="pill primary connect" disabled={starting || app.cloud.signInRequired} onclick={connect}>
     {starting ? 'Opening…' : label}
   </button>
 {/snippet}
@@ -81,7 +85,7 @@
   {#each accounts as account (account.id)}
     <div class="row">
       <div class="text"><b>{account.name}</b><span class="dim">Plex</span></div>
-      <button class="pill" onclick={() => (confirming = 'disconnect')}>Disconnect</button>
+      <button class="pill" onclick={() => (confirming = account)}>Disconnect</button>
     </div>
   {/each}
   {#if signIn}
@@ -89,16 +93,21 @@
       <div class="text" role="status">
         <b>Finish on the Plex page</b>
         <span class="dim">Didn’t open? <a href={signIn.link} target="_blank" rel="noopener">Open it again</a></span>
+        {#if accounts.length}
+          <span class="dim">If Plex opens the account you already use, copy the link and open it in a private window.</span>
+        {/if}
       </div>
       <button class="pill" onclick={signIn.cancel}>Cancel</button>
     </div>
   {:else}
     {#each waiting as account (account.id)}{@render waitingRow(account)}{/each}
-    {#if !accounts.length && !waiting.length}
+    {#if accounts.length || !waiting.length}
       <div class="row">
         <div class="text">
-          <b class={{ dim: app.cloud.signInRequired }}>Plex</b>
-          <span class="dim">{app.cloud.signInRequired ? 'Next, connect the music you play' : 'Where your music plays from'}</span>
+          <b>{accounts.length ? 'Add another Plex account' : 'Plex'}</b>
+          {#if !accounts.length}
+            <span class="dim">{app.cloud.signInRequired ? 'Connect your music after signing in.' : 'Connect your music library.'}</span>
+          {/if}
         </div>
         {@render connectButton('Connect')}
       </div>
@@ -108,11 +117,11 @@
 </section>
 
 {#if confirming}
-  <Dialog title={confirming === 'signOut' ? 'Sign out of Ensemble?' : 'Disconnect Plex?'} onclose={() => (confirming = undefined)}>
+  <Dialog title={confirming === 'signOut' ? 'Sign out of Ensemble?' : `Disconnect ${confirming.name}?`} onclose={() => (confirming = undefined)}>
     <p>
       {confirming === 'signOut'
         ? 'Your music and settings go away from this browser. Nothing is deleted from iCloud or Plex.'
-        : 'Your music goes away from this browser. Nothing is deleted from Plex.'}
+        : `Music from ${confirming.name} goes away from this browser. Nothing is deleted from Plex.`}
     </p>
     <div class="buttons">
       <button class="pill" onclick={() => (confirming = undefined)}>Cancel</button>
@@ -122,6 +131,12 @@
 {/if}
 
 <style>
+  .pill.connect:disabled {
+    opacity: 1;
+    color: var(--dim);
+    background: var(--fill);
+  }
+
   a {
     color: var(--accent-text);
     text-decoration: underline;

@@ -39,6 +39,10 @@ export function configuration(env: Record<string, string | undefined>): Configur
   return { apiToken, containerIdentifier, environment }
 }
 
+export function cloudOwnerStorageKey(config: Configuration) {
+  return `ensemble.icloud.owner.${config.containerIdentifier}.${config.environment}`
+}
+
 export function authControls() {
   const dialog = document.createElement('dialog')
   dialog.setAttribute('aria-label', 'Sign in to iCloud')
