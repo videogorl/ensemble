@@ -1,6 +1,6 @@
 import type {
   AlbumSort, ArtistSort, HideableKind, LibraryState, ListQuery, LyricLine, MediaRating,
-  PinnedItem, PlaylistCreate, PlexPlaylistEdit, SourceRow, StreamingQuality, TrackSort,
+  PinnedItem, PlaylistCreate, PlexPlaylistEdit, SourceRow, StatsPeriod, StatsSnapshot, StreamingQuality, TrackSort,
 } from '../contract'
 import { CatalogCache, completeMusicSections, loadPlaylists, replaceSection, sameCatalogData, validPlaylists, validSection } from './cache'
 import type { PlaylistData, SavedLists, Section } from './cache'
@@ -14,8 +14,12 @@ import { copyInfo } from './info'
 import { nearestTracks } from './similarity'
 import { loadWaveform } from './waveform'
 import { loadTrackRadio } from './stations'
+import { LiveUpdates, liveTargets, type Changes } from './live'
+import { updateLivePlaylists, updateLiveSection } from './liveRefresh'
 import { loadLyrics } from './lyrics'
 import { identifier, LibraryError, PlexAccount, PlexError, PlexServer, safeLabel } from './plex'
+import { readPlexHistory } from './plexHistory'
+import { StatsTotals, statsInterval, type Listen } from './stats'
 import { createPlexPlaylist, editPlexPlaylist, playlistOwner, PlaylistTasks } from './playlistEdits'
 import { PreferenceProjection } from './preferences'
 import type { CloudPreferences, HiddenMediaMutation, LibraryPreferences } from './preferences'
@@ -39,6 +43,7 @@ interface Connection {
   cached?: Promise<void>
   refresh?: Promise<void>
   rating?: Promise<void>
+  ratingRevision?: number
   progress?: { loaded: number; total: number }
 }
 
@@ -85,6 +90,8 @@ export class LibraryWorker {
   private readonly moodBrowser = new Moods()
   private readonly waveforms = new Map<string, Promise<number[]>>()
   private readonly lyricsByTrack = new Map<string, Promise<LyricLine[]>>()
+  private visible = false
+  private readonly live = new LiveUpdates((key, changes, signal) => this.applyLive(key, changes, signal))
   private state = initial
   private ready: Promise<void> = Promise.resolve()
   private saved: Promise<SavedLists | undefined> = Promise.resolve(undefined)
@@ -172,6 +179,7 @@ export class LibraryWorker {
       ...this.state, ...patch, accounts: connections.map(({ session }) => session.account),
       sources: [...this.sources.values()], progress,
     }
+    this.syncLive()
     this.emit({ state: this.state, artwork: [...this.art], sessionVersion: this.sessionVersion })
   }
 
@@ -504,21 +512,69 @@ export class LibraryWorker {
       this.cacheWrite(account.id, () => cache.write(account.id, { section }))))
   }
 
+  setLiveVisible(visible: boolean) {
+    this.visible = visible
+    this.syncLive()
+  }
+
+  private syncLive() {
+    this.live.follow(this.visible
+      ? liveTargets(this.sources.values(), key => this.servers.get(key)?.notificationURL())
+      : new Map())
+  }
+
+  private async applyLive(key: string, changes: Changes, signal: AbortSignal) {
+    const account = sourceAccount(key)!
+    const connection = this.connections.get(account)
+    const server = this.servers.get(key)
+    if (!connection || !server) return
+    await Promise.allSettled([connection.refresh, connection.rating])
+    const ratingRevision = connection.ratingRevision
+    const current = () => !signal.aborted && !connection.refresh && this.servers.get(key) === server
+    if (!current()) return
+    const reader: Pick<PlexServer, 'container'> = {
+      container: (path, query) => server.container(path, query, { signal, retry: false, keepAddress: true }),
+    }
+    for (const [id, items] of changes.sections) {
+      if (!current()) return
+      const source = key + ':' + id
+      const known = this.sections.get(source)
+      if (!known || !this.sources.get(source)?.enabled) continue
+      await updateLiveSection(reader, known, id, items, async section => {
+        if (!current() || connection.rating || connection.ratingRevision !== ratingRevision
+          || this.sections.get(source) !== known || !this.sources.get(source)?.enabled
+          || sameCatalogData(known, section)) return
+        this.rebuild(new Map(this.sections).set(source, section))
+        await this.cacheWrite(account, () => cache.write(account, { section }))
+        if (current()) await this.refreshHubs(source, reader)
+      }).catch(() => {})
+    }
+    if (changes.playlists.size && current()) {
+      await this.playlistTasks.refresh(key, async active => {
+        const known = this.playlists.get(key) ?? { key, serverID: server.id, lists: [] }
+        const data = await updateLivePlaylists(reader, known, changes.playlists)
+        if (!active() || !current() || sameCatalogData(known, data)) return
+        this.rebuild(this.sections, new Map(this.playlists).set(key, data))
+        await this.cacheWrite(account, () => cache.write(account, { playlists: data }))
+      }).catch(() => {})
+    }
+  }
+
   private markUnreachable(serverIDs: string[]) {
     const known = this.unreachable.size
     for (const serverID of serverIDs) this.unreachable.add(serverID)
     if (this.unreachable.size > known) this.rebuild()
   }
 
-  private refreshHubs(key: string) {
+  private refreshHubs(key: string, reader?: Pick<PlexServer, 'container'>) {
     const serverKey = sourceServerKey(key)
     const section = key.split(':')[3]
     const server = serverKey && this.servers.get(serverKey)
     if (!server || !section || !this.sources.get(key)?.enabled) return
     const pending = this.hubLoads.get(key)
     if (pending?.server === server) return pending.task
-    const task = loadHubs(server, section).then(async shelves => {
-      if (this.servers.get(serverKey) !== server || !this.sources.has(key)) return
+    const task = loadHubs(reader ?? server, section).then(async shelves => {
+      if (this.servers.get(serverKey) !== server || !this.sources.has(key) || sameCatalogData(this.hubs.get(key), shelves)) return
       this.hubs.set(key, shelves)
       this.publish({ homeRevision: (this.state.homeRevision ?? 0) + 1 })
       await this.cacheWrite(sourceAccount(key)!, () => cache.write(sourceAccount(key)!, { home: { key, shelves } }))
@@ -532,6 +588,73 @@ export class LibraryWorker {
   async home() {
     await this.ready
     return homeShelves(this.sources.values(), this.hubs, (kind, id) => this.catalog?.homeItem(kind, id))
+  }
+
+  async plexStats(periods: StatsPeriod[], selected?: string, clearedAt = -1) {
+    await this.ready
+    const connections = [...this.connections.values()]
+    await Promise.all(connections.map(connection => connection.discovered.promise))
+    const sources = [...this.sources.values()].filter(source =>
+      source.enabled && source.key.split(':').length === 4 && (!selected || selected === source.key))
+    const now = new Date()
+    const totals = periods.map(period => new StatsTotals(period, false, this.locale, now))
+    const intervals = periods.map(period => statsInterval(period, now))
+    const start = Math.max(Math.min(...intervals.map(([from]) => from)), Math.floor(clearedAt) + 1)
+    const end = Math.max(...intervals.map(([, until]) => until))
+    const accounts = new Map<string, number>()
+    let completed = 0
+    for (const source of sources) {
+      const serverKey = sourceServerKey(source.key)!
+      const server = this.servers.get(serverKey)
+      if (!server) continue
+      const rows: Listen[] = []
+      try {
+        if (start < end) {
+          const account = await readPlexHistory(server, source.key, source.key.split(':')[3], start, end,
+            row => rows.push(row), accounts.get(serverKey))
+          if (account !== undefined) accounts.set(serverKey, account)
+        }
+      } catch {
+        continue
+      }
+      if (server !== this.servers.get(serverKey) || !this.sources.get(source.key)?.enabled) continue
+      for (const row of rows) for (const total of totals) total.add(row)
+      completed++
+    }
+    if (connections.some(connection => connection.controller.signal.aborted)) throw new Error('The Plex accounts changed.')
+    const unresolved = !selected && [...this.sources.values()].some(source =>
+      source.enabled && source.status === 'failed' && source.key.split(':').length < 4)
+    const incomplete = completed < sources.length || unresolved
+    return totals.map(total => this.resolvedStats(total.snapshot(completed > 0, incomplete)))
+  }
+
+  async resolveStats(snapshot: StatsSnapshot) {
+    await this.ready
+    return this.resolvedStats(snapshot)
+  }
+
+  private resolvedStats(snapshot: StatsSnapshot): StatsSnapshot {
+    const catalog = this.catalog
+    if (!catalog) return snapshot
+    const hidden = new Set(catalog.hidden.tracks.map(track => track.id))
+    for (const lists of [snapshot.rankings, snapshot.byTime]) {
+      if (!lists) continue
+      for (const kind of ['songs', 'albums', 'artists'] as const) {
+        lists[kind] = lists[kind].flatMap(entry => {
+          if (!entry.copy) return [entry]
+          const id = entry.copy.source + '||' + entry.copy.track
+          if (hidden.has(id)) return []
+          const track = catalog.track(id)
+          if (kind === 'songs') return [{ ...entry, item: catalog.homeItem('track', id) }]
+          const album = track?.albumID && catalog.album(track.albumID)?.album
+          if (kind === 'albums' && album) return [{ ...entry, item: { kind: 'album' as const, row: album } }]
+          const artist = track?.artistID && catalog.artist(track.artistID)?.artist
+          if (kind === 'artists' && artist) return [{ ...entry, item: { kind: 'artist' as const, row: artist } }]
+          return [entry]
+        })
+      }
+    }
+    return snapshot
   }
 
   private get preferences() { return this.preferenceProjection.value }
@@ -881,10 +1004,14 @@ export class LibraryWorker {
         await server.request('/:/rate', { key: item.ratingKey!, identifier, rating: String(rating) }, { method: 'PUT' })
         checkAccount()
         item.userRating = rating
+        item.lastRatedAt = Math.floor(Date.now() / 1000)
         const section = this.sections.get(source)
         const playlists = this.playlists.get(serverKey)
         const entries = playlists?.lists.flatMap(list => list.entries.filter(entry => entry.ratingKey === item.ratingKey))
-        for (const entry of entries ?? []) entry.userRating = rating
+        for (const entry of entries ?? []) {
+          entry.userRating = rating
+          entry.lastRatedAt = item.lastRatedAt
+        }
         await Promise.all([
           section && this.cacheWrite(accountID, () => cache.write(accountID, { section })),
           playlists && entries?.length && this.cacheWrite(accountID, () => cache.write(accountID, { playlists })),
@@ -893,6 +1020,7 @@ export class LibraryWorker {
         this.rebuild()
       })
     })().finally(() => { if (connection.rating === task) connection.rating = undefined })
+    connection.ratingRevision = (connection.ratingRevision ?? 0) + 1
     connection.rating = task
     return task
   }
@@ -934,7 +1062,9 @@ export class LibraryWorker {
 
   async scrobble(generation: number, serverKey: string, ratingKey: string) {
     const server = await this.reportingServer(generation, serverKey)
-    await server?.request('/:/scrobble', { key: ratingKey, identifier }, { retry: false })
+    if (!server) return
+    await server.request('/:/scrobble', { key: ratingKey, identifier }, { retry: false })
+    if (this.servers.get(serverKey) === server) this.publish({ historyRevision: (this.state.historyRevision ?? 0) + 1 })
   }
 
   private async reportingServer(generation: number, serverKey: string) {

@@ -15,6 +15,9 @@
   import Collection from './Collection.svelte'
   import { artists, genres, playlists } from './destinations'
   import FavoritesFilter from './FavoritesFilter.svelte'
+  import SearchField from './SearchField.svelte'
+  import { genreList } from '../state/genreList'
+  import { playlistGrouping, playlistList, playlistSections } from '../state/playlistList'
   import SortButton from './SortButton.svelte'
   import Loadable from './Loadable.svelte'
   import Message from './Message.svelte'
@@ -22,6 +25,8 @@
   import PageHeader from './PageHeader.svelte'
 
   interface Row {
+    groupID?: string
+    groupTitle?: string
     id: string
     href: string
     title: string
@@ -34,39 +39,51 @@
   let { section, selectedID, detail }: { section: BrowseSection; selectedID?: string; detail: Snippet } = $props()
   const app = useApp()
   const artistView = artistList(app.router)
+  const genreView = genreList(app.router)
+  const playlistView = playlistList(app.router)
+  const view = $derived(section === 'artists' ? artistView : section === 'genres' ? genreView : playlistView)
 
   const lists = {
     artists: {
       ...artists,
       prompt: 'Select an Artist',
       absent: 'Artists appear once your library has music.',
-      read: async (library: Library): Promise<Row[]> =>
-        (await library.artists(artistView.query)).map((artist) => ({
-          ...artist,
-          href: paths.artist(artist.id),
-          title: artist.name,
-          menu: () => app.artistMenu(artist),
-        })),
+      read: async (library: Library): Promise<Row[]> => {
+        void artistView.text
+        return artistView.matching(await library.artists(artistView.query), artist => [artist.name]).map(artist => ({
+          ...artist, href: paths.artist(artist.id), title: artist.name, menu: () => app.artistMenu(artist),
+        }))
+      },
     },
     genres: {
       ...genres,
       prompt: 'Select a Genre',
       absent: 'Genres come from the albums in your library.',
-      read: async (library: Library): Promise<Row[]> =>
-        (await library.genres()).map(({ id, name }) => ({ id, href: paths.genre(id), title: name })),
+      read: async (library: Library): Promise<Row[]> => {
+        const descending = genreView.reversed
+        const text = genreView.text
+        const rows = await library.genres()
+        const visible = text ? genreView.matching(rows, genre => [genre.name]) : rows
+        return (descending ? visible.toReversed() : visible)
+          .map(({ id, name }) => ({ id, href: paths.genre(id), title: name }))
+      },
     },
     playlists: {
       ...playlists,
       prompt: 'Select a Playlist',
       absent: 'Playlists you make in Plex or share with someone show up here.',
-      read: async (library: Library): Promise<Row[]> =>
-        (await library.playlists()).map((playlist) => ({
+      read: async (library: Library): Promise<Row[]> => {
+        void [playlistView.text, playlistView.query, playlistView.group]
+        const groups = playlistSections(await library.playlists(), playlistView)
+        return groups.flatMap(({ id, title, rows }) => rows.map(playlist => ({
           ...playlist,
+          groupID: id, groupTitle: title,
           href: paths.playlist(playlist.id),
           subtitle: count(playlist.trackCount, 'song'),
           shared: playlist.kind === 'shared',
           menu: () => app.playlistMenu(playlist),
-        })),
+        })))
+      },
     },
   }
 
@@ -74,12 +91,18 @@
   const rows = app.load((library) => list.read(library))
   const rowHeight = $derived(section === 'genres' ? 40 : 54)
   let scroller = $state<HTMLElement>()
-  let collection = $state<ReturnType<typeof Collection<Row>>>()
+  let collections = $state<Record<string, ReturnType<typeof Collection<Row>> | undefined>>({})
+  const groups = $derived(Map.groupBy(rows.value ?? [], row => row.groupID ?? 'all'))
 
   function showSelection(id?: string) {
-    const index = rows.value?.findIndex((row) => row.id === id) ?? -1
-    if (index < 0 || !scroller || !collection) return
-    const top = collection.offsetOf(index)
+    const group = [...groups].find(([, rows]) => rows.some(row => row.id === id))
+    if (!group || !scroller) return
+    const [key, rows] = group
+    const collection = collections[key]
+    const root = scroller.querySelector(`[data-group="${CSS.escape(key)}"] .collection`)
+    if (!collection || !root) return
+    const top = root.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop
+      + collection.offsetOf(rows.findIndex(row => row.id === id))
     const { scrollTop, clientHeight } = scroller
     if (top < scrollTop || top > scrollTop + clientHeight * 0.75) scroller.scrollTop = top - clientHeight / 3
   }
@@ -89,7 +112,7 @@
   }
 
   $effect(() => {
-    if (!scroller || !collection) return
+    if (!scroller || !Object.values(collections).some(Boolean)) return
     const place = places.get(section)
     if (place) scroller.scrollTop = place.scrollTop
     if (!place || place.selectedID !== selectedID) untrack(() => showSelection(selectedID))
@@ -107,37 +130,45 @@
   >
     <header>
       <svelte:element this={selectedID ? 'h2' : 'h1'} class="title truncate" tabindex="-1">{list.title}</svelte:element>
-      {#if section === 'playlists'}<OpenSharedLink />{/if}
+      {#if section === 'playlists'}<SortButton view={playlistView} grouping={playlistGrouping} /><OpenSharedLink />{/if}
+      {#if section === 'genres'}<SortButton view={genreView} />{/if}
       {#if section === 'artists'}<SortButton view={artistView} /><FavoritesFilter view={artistView} />{/if}
     </header>
+    <div class="filter"><SearchField label={`Filter ${section}`} value={view.text} onsearch={filter => view.choose({ filter })} /></div>
     <Loadable resource={rows} shape="rows" isEmpty={(value) => value.length === 0} settlesPage={!selectedID}>
-      {#snippet children(value)}
-        <Collection bind:this={collection} items={value} label={list.title} key={(row) => row.id} cellHeight={() => rowHeight}>
-          {#snippet cell(row, _index, tabindex)}
-            <a
-              class={['row', { selected: row.id === selectedID }]}
-              href={row.href}
-              data-primary
-              {tabindex}
-              aria-current={row.id === selectedID ? 'page' : undefined}
-              oncontextmenu={(event) => row.menu && app.overlays.openMenu(event, row.title, row.menu())}
-            >
-              {#if section !== 'genres'}
-                <span class="cover"><Artwork artwork={row.artwork} size={40} round={section === 'artists'} /></span>
-              {/if}
-              <span class="text">
-                <span class="truncate">{row.title}</span>
-                {#if row.subtitle}<span class="subtitle truncate">{row.subtitle}</span>{/if}
-              </span>
-              {#if row.shared}<Users class="shared" size={14} aria-label="Shared" />{/if}
-            </a>
-          {/snippet}
-        </Collection>
+      {#snippet children(_value)}
+        {#each groups as [key, rows] (key)}
+          {const title = $derived(rows[0]?.groupTitle)}
+          <div data-group={key}>
+            {#if title}<h2 class="group-title">{title}</h2>{/if}
+            <Collection bind:this={collections[key]} items={rows} label={title ?? list.title} key={(row) => row.id} cellHeight={() => rowHeight}>
+              {#snippet cell(row, _index, tabindex)}
+                <a
+                  class={['row', { selected: row.id === selectedID }]}
+                  href={row.href}
+                  data-primary
+                  {tabindex}
+                  aria-current={row.id === selectedID ? 'page' : undefined}
+                  oncontextmenu={(event) => row.menu && app.overlays.openMenu(event, row.title, row.menu())}
+                >
+                  {#if section !== 'genres'}
+                    <span class="cover"><Artwork artwork={row.artwork} size={40} round={section === 'artists'} /></span>
+                  {/if}
+                  <span class="text">
+                    <span class="truncate">{row.title}</span>
+                    {#if row.subtitle}<span class="subtitle truncate">{row.subtitle}</span>{/if}
+                  </span>
+                  {#if row.shared}<Users class="shared" size={14} aria-label="Shared" />{/if}
+                </a>
+              {/snippet}
+            </Collection>
+          </div>
+        {/each}
       {/snippet}
       {#snippet empty()}
-        {#if section === 'artists' && artistView.filtered}
-          <Message icon={list.icon} title="No matching artists">
-            <button class="pill" onclick={() => artistView.clearFilters()}>Clear Filters</button>
+        {#if view.filtered}
+          <Message icon={list.icon} title={`No matching ${section}`}>
+            <button class="pill" onclick={() => view.clearFilters()}>Clear Filters</button>
           </Message>
         {:else}
           <Message icon={list.icon} title="No {list.title}" detail={list.absent} />
@@ -185,6 +216,10 @@
     padding-inline: 18px 10px;
     background: var(--background);
   }
+
+  .group-title { margin: 12px 8px 4px; font-size: var(--text-body); }
+  .filter { margin-block: 0 8px; }
+  .filter > :global(.field) { height: 36px; }
 
   .title {
     flex: 1;

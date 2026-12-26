@@ -5,6 +5,9 @@ export interface PlexItem {
   key: string
   ratingKey?: string
   distance?: number
+  historyKey?: string
+  viewedAt?: number
+  accountID?: number
   title?: string
   type?: string
   parentTitle?: string
@@ -23,6 +26,7 @@ export interface PlexItem {
   viewCount?: number
   addedAt?: number
   lastViewedAt?: number
+  lastRatedAt?: number
   updatedAt?: number
   thumb?: string
   parentThumb?: string
@@ -97,6 +101,7 @@ export interface Resource {
   clientIdentifier: string
   provides: string
   accessToken?: string
+  owned?: boolean
   connections: Connection[]
 }
 
@@ -337,20 +342,21 @@ export class PlexServer {
     return pending
   }
 
-  async request(path: string, query: Record<string, string> = {}, options: { method?: string; retry?: boolean } = {}) {
+  async request(path: string, query: Record<string, string> = {}, options: { method?: string; retry?: boolean; keepAddress?: boolean; signal?: AbortSignal } = {}) {
     if (!serverPath(path)) throw new Error('Plex returned an invalid media path.')
     const send = (origin: string) => {
       const url = new URL(path, origin)
       for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value)
-      return this.client.send(url, this.token, { signal: this.signal, method: options.method })
+      const signal = options.signal ? AbortSignal.any([options.signal, this.signal]) : this.signal
+      return this.client.send(url, this.token, { signal, method: options.method })
     }
     const origin = await this.connect()
     try {
       return await send(origin)
     } catch (error) {
-      if (this.signal.aborted || !(error instanceof PlexError)
+      if (this.signal.aborted || options.signal?.aborted || !(error instanceof PlexError)
         || (error.status > 0 && error.status < 500 && error.status !== 401 && error.status !== 403)) throw error
-      if (this.origin === origin) this.disconnect()
+      if (this.origin === origin && !options.keepAddress) this.disconnect()
       if (options.retry === false) throw error
       const replacement = await this.connect(origin).catch(() => {
         if (this.signal.aborted) throw error
@@ -360,7 +366,7 @@ export class PlexServer {
     }
   }
 
-  async container(path: string, query?: Record<string, string>, options?: { method?: string; retry?: boolean }) {
+  async container(path: string, query?: Record<string, string>, options?: { method?: string; retry?: boolean; keepAddress?: boolean; signal?: AbortSignal }) {
     return unpack(await (await this.request(path, query, options)).json())
   }
 
@@ -373,6 +379,15 @@ export class PlexServer {
     url.searchParams.set('X-Plex-Token', this.token)
     url.searchParams.set('X-Plex-Client-Identifier', this.client.clientID)
     return url.toString()
+  }
+
+  notificationURL() {
+    if (!this.origin) return
+    const url = new URL(this.url(this.origin, '/:/websockets/notifications', {
+      'X-Plex-Product': product, 'X-Plex-Version': '1.0',
+    }))
+    url.protocol = 'wss:'
+    return url.href
   }
 
   async stream(item: PlexItem, quality: StreamingQuality = 'high') {

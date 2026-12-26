@@ -151,6 +151,16 @@ export async function lookup(confirm: () => Promise<void>, database: Database, z
 
 export async function zoneRecords(confirm: () => Promise<void>, database: Database, zoneID: ZoneID, start?: string, desiredRecordTypes?: string[]) {
   const records = new Map<string, CloudRecord>()
+  let syncToken = start
+  for await (const page of zonePages(confirm, database, zoneID, start, desiredRecordTypes)) {
+    for (const record of page.records) records.set(record.recordName, record)
+    syncToken = page.syncToken
+  }
+  return { records, syncToken: syncToken! }
+}
+
+export async function* zonePages(confirm: () => Promise<void>, database: Database, zoneID: ZoneID,
+  start?: string, desiredRecordTypes?: string[]) {
   const cursors = new Set([start])
   let syncToken = start
   for (;;) {
@@ -160,16 +170,13 @@ export async function zoneRecords(confirm: () => Promise<void>, database: Databa
       || (zoneID.ownerRecordName && page.zoneID.ownerRecordName !== zoneID.ownerRecordName)) throw incomplete()
     if (page.errors?.length) throw page.errors[0]
     if (page.serverErrorCode) throw page
-    if (!Array.isArray(page.records)) throw incomplete()
+    if (!Array.isArray(page.records) || typeof page.syncToken !== 'string' || !page.syncToken) throw incomplete()
     for (const record of page.records) {
-      if (!record.recordName || record.serverErrorCode || (!record.deleted && !record.recordType)) {
-        throw incomplete()
-      }
-      records.set(record.recordName, record)
+      if (!record.recordName || record.serverErrorCode || (!record.deleted && !record.recordType)) throw incomplete()
     }
-    if (typeof page.syncToken !== 'string' || !page.syncToken) throw incomplete()
-    if (page.moreComing === false) return { records, syncToken: page.syncToken }
-    if (page.moreComing !== true || cursors.has(page.syncToken)) throw incomplete()
+    if (page.moreComing !== false && (page.moreComing !== true || cursors.has(page.syncToken))) throw incomplete()
+    yield { records: page.records, syncToken: page.syncToken }
+    if (!page.moreComing) return
     cursors.add(page.syncToken)
     syncToken = page.syncToken
   }

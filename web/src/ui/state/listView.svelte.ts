@@ -3,7 +3,7 @@ import type { Router } from './router.svelte'
 import { readStored, store } from './stored'
 
 const storageKey = 'ensemble.lists'
-const choiceNames = ['sort', 'reverse', 'genre', 'favorites', 'singles', 'filter'] as const
+const choiceNames = ['sort', 'reverse', 'genre', 'favorites', 'singles', 'filter', 'group'] as const
 
 type Choices = Partial<Record<(typeof choiceNames)[number], string>>
 
@@ -31,6 +31,7 @@ export class ListView<Sort extends string = string> {
   readonly rated = $derived.by(() => this.#choices.favorites === 'disliked' ? 'disliked'
     : this.#choices.favorites ? 'favorite' : undefined)
   readonly hideSingles = $derived.by(() => Boolean(this.#choices.singles))
+  readonly group = $derived.by(() => this.#choices.group)
   readonly text = $derived.by(() => this.#choices.filter ?? '')
   readonly filtered = $derived.by(() => Boolean(this.genre || this.rated || this.hideSingles || this.text))
   readonly query = $derived.by((): ListQuery<Sort> => ({

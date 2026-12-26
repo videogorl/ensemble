@@ -71,9 +71,9 @@
     {/if}
   </button>
 
-  {#if layout !== 'stacked' && artist}
+  {#if layout === 'artist-album' || (layout === 'artist' && artist)}
     <span class="column truncate">
-      {#if track.artistID}
+      {#if artist && track.artistID}
         <a href={paths.artist(track.artistID)} {tabindex}>{artist}</a>
       {:else}{artist}{/if}
     </span>

@@ -2,6 +2,7 @@ import type { AccentColor, Cloud, CloudState } from '../contract'
 import type { BrowserLibrary, LibraryPreferences } from '../library/preferences'
 import { authControls, cloudOwnerStorageKey, configuration, loadCloudKit } from './auth'
 import { accountCache, readLocal, saveLocal } from './cache'
+import { listeningClearedAt, listeningStats } from './listening'
 import { PlaylistSync, personalKey } from './playlists'
 import { SettingsSync, accentColor, names } from './settings'
 import type { Resolve } from './settings'
@@ -21,6 +22,7 @@ interface Account {
   refreshing?: Promise<void>
   editVersion: number
   accentVersion: number
+  listeningCutoff?: number
   settings: SettingsSync
   playlists: PlaylistSync
   adoptPending(): Promise<void>
@@ -81,6 +83,13 @@ export function createCloud(library: BrowserLibrary): Cloud {
       else sessionExpired()
       throw new AccountCheckError('The iCloud account changed.')
     }
+  }
+
+  async function clearBefore(active: Account) {
+    const cutoff = await listeningClearedAt(() => confirm(active), container!.privateCloudDatabase)
+    current(active)
+    if (cutoff !== undefined) active.listeningCutoff = Math.max(cutoff, active.listeningCutoff ?? cutoff)
+    return active.listeningCutoff
   }
 
   function enqueue<T>(active: Account, operation: () => Promise<T>): Promise<T> {
@@ -352,6 +361,18 @@ export function createCloud(library: BrowserLibrary): Cloud {
       subscribers.add(listener)
       listener(state)
       return () => { subscribers.delete(listener) }
+    },
+    listeningClearedAt() {
+      const active = account
+      if (!active) return Promise.resolve(undefined)
+      return clearBefore(active)
+    },
+    async listeningStats(period) {
+      const active = requireAccount()
+      const snapshot = await listeningStats(() => confirm(active), container!.privateCloudDatabase, period, () => clearBefore(active))
+      const resolved = await library.resolveStats(snapshot)
+      current(active)
+      return resolved
     },
     signIn() {
       if (!config) return Promise.reject(new Error('iCloud is unavailable here.'))

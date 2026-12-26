@@ -1,8 +1,10 @@
 import type {
   AlbumDetails, AlbumRow, AlbumSort, ArtistDetails, ArtistSort, CopyInfo, HomeShelf, HideableKind, Library, LibraryState,
   ListQuery, MediaRating, PinnedItem, PlaylistCreate, PlaylistRow, PlexAccountRow, PlexPlaylistEdit, PlexSignIn,
-  SharedPlaylistEdit, SourceRow, TrackRow, TrackSort,
+  SharedPlaylistEdit, SourceRow, StatsPeriod, StatsSnapshot, TrackRow, TrackSort,
 } from '../contract'
+import { StatsTotals } from '../library/stats'
+import { tracksByAlbum } from '../library/trackOrder'
 import { groupPins, pinIdentity } from '../library/pins'
 import { mediaRating, ratingFilter } from '../library/ratings'
 import { genreID, sampleLyrics, type Catalog } from './catalog'
@@ -38,10 +40,10 @@ const albumOrder: Record<AlbumSort, (a: AlbumRow, b: AlbumRow) => number> = {
   added: (a, b) => (a.addedAt ?? 0) - (b.addedAt ?? 0),
 }
 
-const trackOrder: Record<TrackSort, (a: TrackRow, b: TrackRow) => number> = {
+const trackOrder: Record<Exclude<TrackSort, 'album'>, (a: TrackRow, b: TrackRow) => number> = {
   title: (a, b) => byText(a.title, b.title),
   artist: (a, b) => byText(a.artist ?? '', b.artist ?? ''),
-  album: (a, b) => byText(a.album ?? '', b.album ?? '') || a.discNumber - b.discNumber || a.trackNumber - b.trackNumber,
+  favorited: (a, b) => (a.lastRatedAt ?? a.addedAt ?? 0) - (b.lastRatedAt ?? b.addedAt ?? 0),
   added: (a, b) => (a.addedAt ?? 0) - (b.addedAt ?? 0),
   plays: (a, b) => a.playCount - b.playCount,
   modified: (a, b) => (a.modifiedAt ?? 0) - (b.modifiedAt ?? 0),
@@ -168,6 +170,45 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
     })
   }
 
+  plexStats(periods: StatsPeriod[], source?: string) {
+    return this.#answer(() => periods.map(period => this.sampleStats(period, false, source)))
+  }
+
+  resolveStats(snapshot: StatsSnapshot) { return Promise.resolve(snapshot) }
+
+  sampleStats(period: StatsPeriod, measured: boolean, source?: string) {
+    const totals = new StatsTotals(period, measured)
+    const tracks = this.#tracks.slice(0, 28)
+    const enabled = this.state.sources.filter(row => row.enabled && (!source || row.key === source))
+    const now = new Date()
+    if (enabled.length) for (let day = 0; day < 460; day++) {
+      const date = new Date(now)
+      date.setDate(now.getDate() - day)
+      const plays = 1 + day * 17 % 26
+      for (let play = 0; play < plays && tracks.length; play++) {
+        const track = tracks[(day * 7 + play * play) % tracks.length]
+        totals.add({
+          at: date.getTime() / 1000, source: enabled[day % enabled.length].key, track: track.id,
+          title: track.title, artist: track.artist, album: track.album, plays: 1, seconds: track.durationSeconds,
+        })
+      }
+    }
+    const snapshot = totals.snapshot(true)
+    for (const list of [snapshot.rankings, snapshot.byTime]) {
+      if (!list) continue
+      for (const kind of ['songs', 'artists', 'albums'] as const) for (const entry of list[kind]) {
+        const track = tracks.find(row => row.id === entry.copy?.track)
+        if (!track) continue
+        const artist = this.#artists.find(row => row.id === track.artistID)
+        const album = this.#albums.find(row => row.id === track.albumID)
+        if (kind === 'songs') entry.item = { kind: 'track', row: track }
+        else if (kind === 'artists' && artist) entry.item = { kind: 'artist', row: artist }
+        else if (kind === 'albums' && album) entry.item = { kind: 'album', row: album }
+      }
+    }
+    return snapshot
+  }
+
   home() {
     return this.#answer(() => {
       if (!this.state.sources.some(({ enabled }) => enabled)) return []
@@ -246,8 +287,8 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
       const rows = this.#tracks
         .filter((track) => !albumsInGenre || albumsInGenre.has(track.albumID ?? ''))
         .filter((track) => !rated || mediaRating(track) === rated)
-        .sort(trackOrder[sort])
-      return descending ? rows.reverse() : rows
+        .sort(sort === 'album' ? (a, b) => tracksByAlbum(a, b, byText, descending) : trackOrder[sort])
+      return descending && sort !== 'album' ? rows.reverse() : rows
     })
   }
 

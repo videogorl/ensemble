@@ -211,7 +211,7 @@ export async function completeMusicSections(server: Pick<PlexServer, 'container'
 }
 
 export async function replaceSection(
-  server: PlexServer,
+  server: Pick<PlexServer, 'container'>,
   source: Pick<Section, 'key' | 'serverID' | 'server' | 'library'>,
   sectionID: string,
   commit: (section: Section) => Promise<void>,
@@ -233,7 +233,8 @@ export async function replaceSection(
     const key = album.ratingKey!
     return Object.hasOwn(formats, key) ? [[key, formats[key]]] : []
   }))
-  await commit({ ...source, artists, albums, tracks, genres, releaseFormats: found })
+  const { key, serverID, server: serverName, library } = source
+  await commit({ key, serverID, server: serverName, library, artists, albums, tracks, genres, releaseFormats: found })
 }
 
 export async function loadPlaylistHeaders(server: Pick<PlexServer, 'container'>) {

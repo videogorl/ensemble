@@ -164,6 +164,8 @@ export function buildCatalog(): Catalog {
       title,
       kind: 'plex',
       trackCount: count,
+      addedAt: Math.floor(Date.now() / 1000) - index * 86_400,
+      modifiedAt: Math.floor(Date.now() / 1000) - index * 43_200,
       durationSeconds: entries.reduce((sum, entry) => sum + entry.track.durationSeconds, 0),
       artwork: entries[0]?.track.artwork,
       canEdit: false,

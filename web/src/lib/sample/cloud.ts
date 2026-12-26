@@ -1,4 +1,4 @@
-import type { AccentColor, Cloud, CloudState, PinCommand, SharedPlaylistEdit } from '../contract'
+import type { AccentColor, Cloud, CloudState, PinCommand, SharedPlaylistEdit, StatsPeriod } from '../contract'
 import { editPins, visiblePins } from '../cloud/pins'
 import { plexAccounts, type SampleLibrary } from './library'
 import type { Scenario } from './scenario'
@@ -20,6 +20,10 @@ export class SampleCloud extends Store<CloudState> implements Cloud {
     })
     this.#library = library
   }
+
+  async listeningClearedAt() { return undefined }
+
+  async listeningStats(period: StatsPeriod) { return this.#library.sampleStats(period, true) }
 
   async signIn() {
     this.set({ ...this.state, phase: 'opening' })

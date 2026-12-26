@@ -3,7 +3,7 @@
   import { useApp } from '../state/app.svelte'
   import type { ListView } from '../state/listView.svelte'
 
-  let { view }: { view: ListView } = $props()
+  let { view, grouping }: { view: ListView; grouping?: { id: string; label: string }[] } = $props()
   const app = useApp()
 
   function open(event: MouseEvent) {
@@ -20,6 +20,11 @@
           run: () => view.choose({ reverse: view.reversed ? undefined : '1' }),
         },
       ],
+      ...(grouping ? [grouping.map(({ id, label }) => ({
+        label: `Group by ${label}`,
+        checked: id === (view.group ?? grouping[0].id),
+        run: () => view.choose({ group: id }),
+      }))] : []),
     ])
   }
 </script>

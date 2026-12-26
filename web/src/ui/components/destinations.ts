@@ -1,3 +1,4 @@
+import ChartColumn from 'lucide-svelte/icons/chart-column'
 import Disc from 'lucide-svelte/icons/disc-3'
 import Ellipsis from 'lucide-svelte/icons/ellipsis'
 import EyeOff from 'lucide-svelte/icons/eye-off'
@@ -21,10 +22,11 @@ const albums = destination(paths.albums, 'Albums', Disc)
 export const genres = destination(paths.genres, 'Genres', Guitar)
 export const playlists = destination(paths.playlists, 'Playlists', ListMusic)
 const favorites = destination(paths.favorites, 'Favorites', Heart)
+const stats = destination(paths.stats, 'Stats', ChartColumn)
 const hidden = destination(paths.hidden, 'Hidden', EyeOff)
 
-export const libraryDestinations = [home, songs, artists, albums, genres, favorites, hidden]
-export const moreDestinations = [songs, albums, genres, favorites, hidden, destination(paths.settings, 'Settings', Settings)]
+export const libraryDestinations = [home, songs, artists, albums, genres, favorites, stats, hidden]
+export const moreDestinations = [songs, albums, genres, favorites, stats, hidden, destination(paths.settings, 'Settings', Settings)]
 export const tabDestinations = [
   { ...home, title: 'Feed' },
   artists,

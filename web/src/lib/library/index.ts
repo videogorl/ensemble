@@ -157,6 +157,14 @@ export function createLibrary(ownerKey?: string): BrowserLibrary {
   void mutateSessions().catch(() => {})
   const networkChanged = () => { void request('networkChanged').catch(() => {}) }
   window.addEventListener('online', networkChanged)
+  const setLive = (visible: boolean) => { void request('setLiveVisible', visible).catch(() => {}) }
+  const followVisibility = () => setLive(!document.hidden && navigator.onLine)
+  followVisibility()
+  document.addEventListener('visibilitychange', followVisibility)
+  window.addEventListener('online', followVisibility)
+  window.addEventListener('offline', followVisibility)
+  window.addEventListener('pageshow', followVisibility)
+  window.addEventListener('pagehide', () => setLive(false))
   window.addEventListener('storage', event => {
     if (event.storageArea === localStorage && (event.key === legacySessionKey || event.key === sessionsKey || event.key === ownerKey || event.key === null)) {
       if (event.key === null) void request('cancelSignIn').catch(() => {})
@@ -222,6 +230,8 @@ export function createLibrary(ownerKey?: string): BrowserLibrary {
     refresh: () => request('refresh'),
     setSourceEnabled: (key, enabled) => request('setSourceEnabled', key, enabled),
     home: () => request('home'),
+    plexStats: (periods, source, clearedAt) => request('plexStats', periods, source, clearedAt),
+    resolveStats: snapshot => request('resolveStats', snapshot),
     albums: query => request('albums', query),
     artists: query => request('artists', query),
     tracks: query => request('tracks', query),
