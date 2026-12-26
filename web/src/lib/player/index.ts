@@ -410,7 +410,9 @@ export function createPlayer(
     }
   }
 
-  function handleTrackFailure(generation: number, track: TrackRow, offline: boolean, paused = false): void {
+  function handleTrackFailure(
+    generation: number, track: TrackRow, offline: boolean, { paused = false, keepsPlace = false } = {},
+  ): void {
     if (generation !== loadGeneration) return
     startup = undefined
     stopPositionTicker()
@@ -420,7 +422,7 @@ export function createPlayer(
     reporter.clear()
 
     const problem = offline ? 'Connection lost. Check your network and try again.' : trackFailureMessage(track)
-    if (paused || offline) {
+    if (paused || offline || keepsPlace) {
       const status = paused ? 'paused' : 'failed'
       emitState({ status, problem })
       mediaSession.syncPlayback(status, positionStore.state, stateStore.state.durationSeconds)
@@ -485,7 +487,9 @@ export function createPlayer(
   async function loadCurrentTrack(
     startPositionSeconds: number,
     carryProblem: string | undefined,
-    { paused = false, qualityReload = false, playable: prepared }: { paused?: boolean; qualityReload?: boolean; playable?: PlexPlayable } = {},
+    { paused = false, qualityReload = false, playable: prepared, fallback }: {
+      paused?: boolean; qualityReload?: boolean; playable?: PlexPlayable; fallback?: StreamCopy
+    } = {},
   ): Promise<void> {
     queueState = pruneAutoplay(queueState, autoplay, autoplayLookahead())
     const entry = currentEntry(queueState)
@@ -496,6 +500,7 @@ export function createPlayer(
 
     const generation = ++loadGeneration
     const loading = { generation, paused, hasCandidates: false }
+    const failure = { paused, keepsPlace: qualityReload }
     startup = loading
     stopPositionTicker()
     if (!qualityReload) finishActiveTrack(false)
@@ -531,7 +536,7 @@ export function createPlayer(
       }
     } catch {
       const offline = typeof navigator !== 'undefined' && navigator.onLine === false
-      handleTrackFailure(generation, track, offline, paused)
+      handleTrackFailure(generation, track, offline, failure)
       return
     }
 
@@ -539,10 +544,10 @@ export function createPlayer(
 
     const effectiveTrack = playable.track ?? track
     const canStart = (copy: StreamCopy) => sourceEnabled(source) && canStartCopy(copy)
-    const copies = playable.copiesBestFirst.filter(canStart)
+    const copies = [...playable.copiesBestFirst, ...(fallback ? [fallback] : [])].filter(canStart)
     if (!copies.length) {
       const offline = typeof navigator !== 'undefined' && navigator.onLine === false
-      handleTrackFailure(generation, effectiveTrack, offline, paused)
+      handleTrackFailure(generation, effectiveTrack, offline, failure)
       return
     }
 
@@ -612,14 +617,14 @@ export function createPlayer(
     if (generation !== loadGeneration || result.status === 'cancelled') return
 
     if (result.status === 'failed') {
-      handleTrackFailure(generation, effectiveTrack, result.offline, paused)
+      handleTrackFailure(generation, effectiveTrack, result.offline, failure)
       return
     }
 
     startup = undefined
     const played: StreamCopy = result.copy
     if (!canStart(played)) {
-      handleTrackFailure(generation, effectiveTrack, false, paused)
+      handleTrackFailure(generation, effectiveTrack, false, failure)
       return
     }
     activeCopy = played
@@ -740,7 +745,7 @@ export function createPlayer(
     const reload = (playable?: PlexPlayable) => loadCurrentTrack(
       stateStore.state.status === 'playing' ? engine.currentTime : pendingSeekSeconds ?? positionStore.state,
       undefined,
-      { paused: stateStore.state.status === 'paused' || !!loading?.paused, qualityReload: true, playable },
+      { paused: stateStore.state.status === 'paused' || !!loading?.paused, qualityReload: true, playable, fallback: activeEntryID === entry.entryID ? activeCopy : undefined },
     )
     if (loading && (!loading.hasCandidates || !engine.directURL)) {
       engine.stop()

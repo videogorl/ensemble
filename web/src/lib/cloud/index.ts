@@ -14,6 +14,7 @@ const restoredAccentKey = 'ensemble.icloud.accent'
 const sessionEnded = 'Your iCloud session ended. Sign in again.'
 const signedOut = 'iCloud signed out.'
 const sessionRenewalMilliseconds = 10 * 60_000
+const sessionRenewalDeadline = 60_000
 
 interface Account {
   owner: string
@@ -21,6 +22,7 @@ interface Account {
   scope: string
   queue: Promise<unknown>
   refreshing?: Promise<void>
+  renewing?: boolean
   editVersion: number
   accentVersion: number
   settings: SettingsSync
@@ -342,7 +344,14 @@ export function createCloud(library: BrowserLibrary): Cloud {
 
   function renewSession() {
     const active = account
-    if (active && state.phase === 'signedIn') void enqueue(active, () => confirm(active)).catch(() => {})
+    if (!active || active.renewing || state.phase !== 'signedIn') return
+    active.renewing = true
+    const finish = () => { active.renewing = false }
+    const deadline = window.setTimeout(finish, sessionRenewalDeadline)
+    void confirm(active).catch(() => {}).finally(() => {
+      window.clearTimeout(deadline)
+      finish()
+    })
   }
 
   if (config) {

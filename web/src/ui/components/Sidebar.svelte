@@ -63,8 +63,8 @@
       >
         <ListMusic size={17} stroke-width={1.9} /><span>All Playlists</span>
       </a>
-      {#if app.cloud.phase === 'signedIn' || app.library.sources.some(source => source.enabled)}
-        <button class="item create" onclick={() => (app.overlays.playlistEditor = { kind: 'create', trackIDs: [] })}>
+      {#if app.canCreatePlaylist}
+        <button class="item create" onclick={() => app.newPlaylist()}>
           <Plus size={17} /><span>New Playlist…</span>
         </button>
       {/if}

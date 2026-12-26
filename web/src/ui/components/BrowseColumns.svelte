@@ -3,6 +3,7 @@
 </script>
 
 <script lang="ts">
+  import Plus from 'lucide-svelte/icons/plus'
   import Users from 'lucide-svelte/icons/users'
   import { untrack, type Snippet } from 'svelte'
   import type { ArtworkRef, Library } from '../../lib/contract'
@@ -130,7 +131,13 @@
   >
     <header>
       <svelte:element this={selectedID ? 'h2' : 'h1'} class="title truncate" tabindex="-1">{list.title}</svelte:element>
-      {#if section === 'playlists'}<SortButton view={playlistView} grouping={playlistGrouping} /><OpenSharedLink />{/if}
+      {#if section === 'playlists'}
+        <SortButton view={playlistView} grouping={playlistGrouping} />
+        <OpenSharedLink />
+        {#if app.canCreatePlaylist}
+          <button class="icon-button" aria-label="New Playlist" title="New Playlist" onclick={() => app.newPlaylist()}><Plus size={18} /></button>
+        {/if}
+      {/if}
       {#if section === 'genres'}<SortButton view={genreView} />{/if}
       {#if section === 'artists'}<SortButton view={artistView} /><FavoritesFilter view={artistView} />{/if}
     </header>

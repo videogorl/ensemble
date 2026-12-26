@@ -587,12 +587,43 @@ test('an unconfirmed Plex create never adopts another playlist, and a confirmed 
       return { size: 1, Metadata: [{ ratingKey: '901', key: '/playlists/901', title: 'Mix' }] }
     },
   }
-  const create = () => createPlexPlaylist(server, 'Mix', [], async id => { published.push(id) })
+  const create = () => createPlexPlaylist(server, 'Mix', ['1'], async id => { published.push(id) })
   await assert.rejects(create(), /didn’t confirm/)
   reply = () => ({ size: 1, Metadata: [{ ratingKey: '902', key: '/playlists/902', title: 'Mix' }] })
   online = false
   assert.deepEqual(await create(), { id: '902', listed: false })
   assert.deepEqual(published, [])
+})
+
+test('an empty playlist is made with one song that is removed only when it is the sole entry', async () => {
+  const { createPlexPlaylist } = await import('./playlistEdits.ts')
+  const header = { ratingKey: '901', key: '/playlists/901', title: 'Mix', type: 'playlist', playlistType: 'audio' }
+  let entries = []
+  const deleted = []
+  const server = {
+    id: 'server',
+    async container(path, query, options) {
+      if (options?.method === 'POST') {
+        assert.match(query.uri, /\/metadata\/7$/)
+        return { size: 1, Metadata: [{ ...header, leafCount: 1 }] }
+      }
+      return path.endsWith('/items') ? { size: entries.length, totalSize: entries.length, Metadata: entries }
+        : { size: 1, totalSize: 1, Metadata: [{ ...header, leafCount: entries.length }] }
+    },
+    async request(path) {
+      deleted.push(path)
+      entries = []
+    },
+  }
+  const published = []
+  const create = () => createPlexPlaylist(server, 'Mix', [], async (_id, value) => { published.push(value.entries.length) }, '7')
+  entries = [{ ratingKey: '7', key: '/library/metadata/7', title: 'Seed', type: 'track', playlistItemID: 41 }]
+  assert.deepEqual(await create(), { id: '901', listed: true })
+  assert.deepEqual(deleted, ['/playlists/901/items/41'])
+  assert.deepEqual(published, [0])
+  entries = [{ ratingKey: '8', key: '/library/metadata/8', title: 'Someone else’s', type: 'track', playlistItemID: 42 }]
+  await assert.rejects(create(), /left one song in it/)
+  assert.equal(deleted.length, 1)
 })
 
 test('a rating waits for a playlist edit on the same server', async t => {

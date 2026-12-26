@@ -815,7 +815,8 @@ export class LibraryWorker {
     return this.writePlaylist(serverKey, async (server, publish) => {
       const keys = this.playlistTracks(trackIDs).filter(track => track.serverKey === serverKey).map(track => track.ratingKey)
       if (trackIDs.length && !keys.length) throw new LibraryError('None of these songs are on that Plex server.')
-      const created = await createPlexPlaylist(server, title, [...new Set(keys)], publish)
+      const seed = [...this.sections].find(([key, section]) => sourceServerKey(key) === serverKey && section.tracks.length)?.[1]
+      const created = await createPlexPlaylist(server, title, [...new Set(keys)], publish, seed?.tracks[0].ratingKey)
       listed = created.listed
       return { id: serverKey + '||' + created.id, skipped: trackIDs.length - keys.length }
     }).finally(() => { if (!listed) void this.refresh().catch(() => {}) })
@@ -932,8 +933,11 @@ export class LibraryWorker {
     if (!media || !this.catalog?.canPlay(id)) return []
     const tracks = await loadTrackRadio(await this.serverFor(media), media.item.ratingKey!)
     if (version !== this.sessionVersion) return []
-    return tracks.flatMap(({ ratingKey, sectionID }) =>
-      this.catalog?.stationTrack(sectionID == null ? media.source : `${media.serverKey}:${sectionID}`, ratingKey) ?? [])
+    const others = [...this.sources.keys()].filter(key => key !== media.source && sourceServerKey(key) === media.serverKey)
+    return tracks.flatMap(({ ratingKey, sectionID }) => {
+      const sources = sectionID == null ? [media.source, ...others] : [`${media.serverKey}:${sectionID}`]
+      return sources.map(source => this.catalog?.stationTrack(source, ratingKey)).find(track => track) ?? []
+    })
   }
 
   async waveform(id: string) {

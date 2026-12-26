@@ -76,8 +76,17 @@ async function snapshot(server: Server, id: string) {
   return { item, entries: await loadPlaylistEntries(server, item) }
 }
 
-export async function createPlexPlaylist(server: Server, name: string, keys: string[], publish: Publish) {
-  const query = { title: title(name), type: 'audio', smart: '0', ...(keys.length ? { uri: metadata(server, keys) } : {}) }
+async function removeSeed(server: Server, item: PlexItem, seed: string) {
+  const entries = await loadPlaylistEntries(server, { ...item, leafCount: 1 })
+  const itemID = entries.length === 1 && entries[0].ratingKey === seed ? playlistItemID(entries[0]) : undefined
+  if (!itemID) throw changed()
+  await server.request(playlistPath(item.ratingKey!) + '/items/' + encodeURIComponent(itemID), {}, write('DELETE'))
+}
+
+export async function createPlexPlaylist(server: Server, name: string, keys: string[], publish: Publish, seed?: string) {
+  const songs = keys.length ? keys : seed ? [seed] : []
+  if (!songs.length) throw new LibraryError('Plex needs at least one song to make a playlist.')
+  const query = { title: title(name), type: 'audio', smart: '0', uri: metadata(server, songs) }
   const unanswered = () => new LibraryError('Plex didn’t confirm the new playlist. Check your playlists before trying again.')
   const response = whole(await server.container('/playlists', query, write('POST')).catch(error => {
     if (error instanceof PlexError && error.status >= 400 && error.status < 500 && error.status !== 408) throw error
@@ -85,6 +94,9 @@ export async function createPlexPlaylist(server: Server, name: string, keys: str
   }))
   const id = response[0]?.ratingKey
   if (response.length !== 1 || !id) throw unanswered()
+  if (!keys.length) await removeSeed(server, response[0], seed!).catch(() => {
+    throw new LibraryError(`Plex made “${query.title}” but left one song in it. Remove that song from the playlist.`)
+  })
   const current = await snapshot(server, id).catch(() => undefined)
   if (current) await publish(id, current)
   return { id, listed: !!current }

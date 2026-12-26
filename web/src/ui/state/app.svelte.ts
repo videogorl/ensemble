@@ -120,6 +120,14 @@ class AppModel {
     return browseSections.find((section) => section === this.router.segments[0])
   }
 
+  get canCreatePlaylist() {
+    return this.cloud.phase === 'signedIn' || this.library.sources.some(source => source.enabled)
+  }
+
+  newPlaylist() {
+    this.overlays.playlistEditor = { kind: 'create', trackIDs: [] }
+  }
+
   get editablePlaylists() {
     return (this.playlists.value ?? []).filter((playlist) => playlist.canEdit)
   }

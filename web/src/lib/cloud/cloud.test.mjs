@@ -266,6 +266,8 @@ function installBrowser(t, container) {
     window: Object.assign(new EventTarget(), {
       CloudKit: { configure() {}, getDefaultContainer: () => container },
       setInterval(run) { window.addEventListener('test:interval', run) },
+      setTimeout: () => 0,
+      clearTimeout() {},
     }),
     document: Object.assign(new EventTarget(), { createElement: node, body: node() }),
   })

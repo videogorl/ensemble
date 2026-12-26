@@ -125,6 +125,30 @@ async function readEvents(body: ReadableStream<Uint8Array>, visit: (event: strin
   }
 }
 
+const refreshRetries = 6
+
+function merge(into: Changes, from: Changes) {
+  for (const [section, items] of from.sections) {
+    if (!items) into.sections.set(section, null)
+    else for (const item of items.values()) markItem(into.sections, section, item)
+  }
+  for (const id of from.playlists) markPlaylist(into.playlists, id)
+}
+
+function waitForRetry(changes: Changes, failed: Changes) {
+  const waiting = pending()
+  for (const [section, items] of changes.sections) {
+    if (!failed.sections.has(section)) continue
+    waiting.sections.set(section, items)
+    changes.sections.delete(section)
+  }
+  if (failed.playlists.size) {
+    waiting.playlists = new Set(changes.playlists)
+    changes.playlists.clear()
+  }
+  merge(failed, waiting)
+}
+
 export function retryDelay(failures: number) {
   return Math.min(60_000, 1000 * 2 ** Math.min(failures, 6))
 }
@@ -142,6 +166,8 @@ interface Subscription {
   controller?: AbortController
   reconnect?: ReturnType<typeof setTimeout>
   drain?: ReturnType<typeof setTimeout>
+  retry?: ReturnType<typeof setTimeout>
+  failed: Changes
   working?: boolean
   opened?: boolean
   missed?: boolean
@@ -168,7 +194,7 @@ export class LiveUpdates {
     for (const [key, target] of targets) {
       let watch = this.subscriptions.get(key)
       if (!watch) {
-        watch = { target, dirty: pending(), failures: 0, refreshFailures: 0 }
+        watch = { target, dirty: pending(), failed: pending(), failures: 0, refreshFailures: 0 }
         this.subscriptions.set(key, watch)
       } else {
         if (target.server !== watch.target.server || target.origin !== watch.target.origin) {
@@ -177,15 +203,15 @@ export class LiveUpdates {
           watch.failures = 0
         }
         watch.target = target
-        for (const section of watch.dirty.sections.keys()) {
-          if (!target.sections.has(section)) watch.dirty.sections.delete(section)
+        for (const { sections } of [watch.dirty, watch.failed]) {
+          for (const section of sections.keys()) if (!target.sections.has(section)) sections.delete(section)
         }
       }
       if (!visible || !target.origin) this.stop(watch)
       else if (!watch.controller) {
         watch.controller = new AbortController()
         this.catchUp(watch)
-        this.schedule(key, watch)
+        this.requeue(key, watch)
         if (!watch.denied) void this.connect(key, watch, watch.controller.signal)
       }
     }
@@ -198,7 +224,9 @@ export class LiveUpdates {
     watch.controller = undefined
     clearTimeout(watch.reconnect)
     clearTimeout(watch.drain)
+    clearTimeout(watch.retry)
     watch.drain = undefined
+    watch.retry = undefined
   }
 
   private catchUp(watch: Subscription) {
@@ -232,7 +260,7 @@ export class LiveUpdates {
         this.schedule(key, watch)
       })
     } catch (error) {
-      if (!signal.aborted && error instanceof PlexError && [401, 403].includes(error.status)) watch.denied = true
+      if (!signal.aborted && error instanceof PlexError && [401, 403, 404, 405, 501].includes(error.status)) watch.denied = true
     } finally {
       clearTimeout(opening)
       attempt.abort()
@@ -251,23 +279,40 @@ export class LiveUpdates {
       watch.drain = undefined
       const changes = watch.dirty
       watch.dirty = pending()
+      waitForRetry(changes, watch.failed)
+      if (!hasChanges(changes)) return
       watch.working = true
       void this.apply(key, changes, signal).catch(() => {}).finally(() => {
         watch.working = false
         if (this.subscriptions.get(key) !== watch) return
-        watch.refreshFailures = hasChanges(changes) ? watch.refreshFailures + 1 : 0
-        for (const [section, items] of watch.dirty.sections) {
-          if (!items) changes.sections.set(section, null)
-          else for (const item of items.values()) markItem(changes.sections, section, item)
-        }
         for (const section of changes.sections.keys()) {
           if (!watch.target.sections.has(section)) changes.sections.delete(section)
         }
-        for (const id of watch.dirty.playlists) markPlaylist(changes.playlists, id)
-        watch.dirty = changes
+        merge(watch.failed, changes)
+        if (hasChanges(watch.failed)) this.retryLater(key, watch)
+        else watch.refreshFailures = 0
         this.schedule(key, watch)
       })
-    }, watch.refreshFailures ? retryDelay(watch.refreshFailures - 1) : 750)
+    }, 750)
+  }
+
+  private retryLater(key: string, watch: Subscription) {
+    if (!watch.controller || watch.retry) return
+    if (watch.refreshFailures === refreshRetries) {
+      watch.failed = pending()
+      watch.refreshFailures = 0
+      watch.missed = true
+      return
+    }
+    watch.retry = setTimeout(() => this.requeue(key, watch), retryDelay(watch.refreshFailures++))
+  }
+
+  private requeue(key: string, watch: Subscription) {
+    clearTimeout(watch.retry)
+    watch.retry = undefined
+    merge(watch.dirty, watch.failed)
+    watch.failed = pending()
+    this.schedule(key, watch)
   }
 }
 

@@ -79,14 +79,10 @@
         } else {
           await library.editPlaylist(destination!, request.kind === 'delete' ? { kind: 'delete' } : { kind: 'rename', title })
         }
+        const remaining = shared ? undefined : deleting ? copies.find(copy => copy.id !== destination)?.id : destination
+        const next = remaining ? paths.playlist(remaining) : deleting ? paths.playlists : undefined
+        if (next && app.router.path === paths.playlist(request.playlist.id)) app.router.go(next)
         close()
-        if (app.router.path === paths.playlist(request.playlist.id)) {
-          if (deleting && (shared || copies.length === 1)) app.router.go(paths.playlists)
-          else if (!shared) {
-            const remaining = deleting ? copies.find(copy => copy.id !== destination)?.id : destination
-            if (remaining) app.router.go(paths.playlist(remaining))
-          }
-        }
       }
     } catch (error) {
       problem = error instanceof Error ? error.message : 'Couldn’t save the playlist. Try again.'
