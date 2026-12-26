@@ -280,8 +280,15 @@ h1:focus {
 
 @media (max-width: 767px) {
   .chip {
+    position: relative;
     min-height: 36px;
     padding: 0 14px;
+  }
+
+  .chip::after {
+    content: '';
+    position: absolute;
+    inset: -4px 0;
   }
 }
 

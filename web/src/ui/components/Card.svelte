@@ -134,6 +134,12 @@
       opacity: 1;
     }
 
+    .more::after {
+      content: '';
+      position: absolute;
+      inset: -5px;
+    }
+
     .play {
       display: none;
     }
