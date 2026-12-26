@@ -103,6 +103,7 @@ export interface PlaylistRow {
   pinTargets?: PinTarget[]
   title: string
   kind: 'plex' | 'smart' | 'shared'
+  hidden?: boolean
   trackCount: number
   durationSeconds?: number
   addedAt?: number
@@ -266,7 +267,7 @@ export interface PlexSignIn {
   cancel(): void
 }
 
-export type HideableKind = 'track' | 'album' | 'artist'
+export type HideableKind = 'track' | 'album' | 'artist' | 'playlist'
 
 export interface InfoRequest {
   kind: HideableKind
@@ -350,7 +351,7 @@ export interface Library extends Observable<LibraryState> {
   createPlaylist(command: PlaylistCreate): Promise<{ id: string; skipped: number }>
   editPlaylist(id: string, command: PlexPlaylistEdit): Promise<number>
   resolvePins(pins: PinnedItem[]): Promise<ResolvedPin[]>
-  hidden(): Promise<{ artists: ArtistRow[]; albums: AlbumRow[]; tracks: TrackRow[] }>
+  hidden(): Promise<SearchResults>
   search(text: string, plexServerKeys?: string[]): Promise<SearchResults>
 
   album(id: string): Promise<AlbumPage | undefined>

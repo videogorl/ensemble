@@ -379,13 +379,13 @@ class AppModel {
     return [{ action, label: album ? 'Go to Album' : 'Go to Artist', icon: album ? DiscAlbum : MicVocal, run: () => this.router.go(path) }]
   }
 
-  #addGroup(title: string, trackIDs: () => Promise<string[]>, source?: TrackRow | AlbumRow | ArtistRow): MenuGroup {
+  #addGroup(title: string, trackIDs: () => Promise<string[]>, source: TrackRow | AlbumRow | ArtistRow | PlaylistRow): MenuGroup {
     if (!this.library.sources.some(source => source.enabled) && !this.editablePlaylists.length) return []
     const run = () => {
-      this.overlays.addingToPlaylist = { title, trackIDs }
+      this.overlays.addingToPlaylist = { title, trackIDs, exclude: 'kind' in source ? source.id : undefined }
     }
     const group: MenuGroup = [{ action: 'addToPlaylist', label: 'Add to Playlist…', icon: ListPlus, run }]
-    if (!source) return group
+    if ('kind' in source) return group
     const server = source.playlistServerKey
     const target = () => this.recentPlaylists.target(this.cloud.scope, this.editablePlaylists, server, this.cloud.phase === 'signedIn')
     const recent = target()
@@ -487,13 +487,16 @@ class AppModel {
     const read = () => this.playlistTracks(playlist.id)
     return [
       this.#playAllGroup(playlist.title, read),
-      this.#addGroup(playlist.title, async () => (await read()).map(({ id }) => id)),
+      this.#addGroup(playlist.title, async () => (await read()).map(({ id }) => id), playlist),
       sharing(this.overlays, playlist),
       this.#pinGroup(playlist.pinTargets),
       [
+        this.#info({ ...playlist, kind: 'playlist' }),
         ...(playlist.canEdit ? [
+          { label: 'Add Songs…', icon: ListPlus, run: () => { this.overlays.addingSongs = playlist } },
           { label: 'Rename Playlist…', icon: Pencil, run: () => { this.overlays.playlistEditor = { kind: 'rename', playlist } } },
         ] : []),
+        ...(playlist.kind === 'shared' ? [] : [this.#hideItem('playlist', playlist.id, playlist.title, !!playlist.hidden)]),
         ...((playlist.kind === 'plex' && playlist.canEdit) || playlist.sharedAccess === 'owner' ? [
           { label: 'Delete Playlist…', icon: Trash, run: () => { this.overlays.playlistEditor = { kind: 'delete', playlist } } },
         ] : []),

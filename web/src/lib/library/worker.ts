@@ -837,7 +837,7 @@ export class LibraryWorker {
 
   async resolvePins(pins: PinnedItem[]) { await this.ready; return this.catalog?.resolvePins(pins) ?? [] }
   listPlaylists() { return this.list(lists => lists.playlists, catalog => catalog.playlistRows) }
-  async hidden() { await this.ready; return this.catalog?.hidden ?? { artists: [], albums: [], tracks: [] } }
+  async hidden() { await this.ready; return this.catalog?.hidden ?? { artists: [], albums: [], tracks: [], playlists: [] } }
   async search(text: string, plexServerKeys?: string[]) {
     await this.ready
     return this.catalog?.search(text, plexServerKeys) ?? { artists: [], albums: [], tracks: [], playlists: [] }
@@ -866,6 +866,13 @@ export class LibraryWorker {
     const version = this.sessionVersion
     const catalog = this.catalog
     if (!catalog) return []
+    if (kind === 'playlist') {
+      const playlist = catalog.playlist(id)?.playlist
+      if (playlist?.kind === 'shared') return [{
+        id, library: 'Shared Playlist', trackCount: playlist.trackCount,
+        durationSeconds: playlist.durationSeconds, lastPlayedAt: playlist.lastPlayedAt,
+      }]
+    }
     const exact = kind === 'track' ? catalog.ratingCopy(id)?.media : undefined
     const group = catalog.copies(id, kind === 'track' ? 'play' : kind)
     const copies = exact ? [exact, ...group.filter(copy => copy !== exact)] : group

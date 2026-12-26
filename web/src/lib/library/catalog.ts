@@ -100,6 +100,7 @@ export class Catalog {
   private readonly albumPages = new Map<string, AlbumPage>()
   private readonly artistPages = new Map<string, ArtistPage>()
   private readonly pinRows = new Map<string, Omit<ResolvedPin, 'pins'>>()
+  private readonly playlistMedia = new Map<string, Media>()
   private readonly playlistPages = new Map<string, PlaylistPage>()
   private readonly playlistRoutes = new Map<string, string>()
 
@@ -117,7 +118,7 @@ export class Catalog {
   private readonly media = new Map<string, Media>()
   private readonly exactRatings = new Map<string, MediaRating>()
   private readonly folded: Record<string, string>
-  readonly hidden: Omit<SearchResults, 'playlists'>
+  readonly hidden: SearchResults
   readonly rating: Record<MediaRating, number>
   readonly genreRows: GenreRow[]
   readonly albumRows: AlbumRow[]
@@ -142,7 +143,7 @@ export class Catalog {
     this.titles = new Intl.Collator(locale, { numeric: true })
     this.names = new Intl.Collator(locale, { sensitivity: 'accent' })
     const artists: Media[] = [], albums: Media[] = [], tracks: Media[] = [], allGenres: Media[] = []
-    const playlistMedia = new Map<string, Media>()
+    const { playlistMedia } = this
     const playlistEntries = new Map<string, { id: string; track: string; itemID?: string }[]>()
     const extra = new Map<string, Media>()
     for (const section of sections) {
@@ -325,7 +326,7 @@ export class Catalog {
       return { id, name, albumCount: genreCounts.get(key) ?? 0 }
     }).sort((a, b) => this.compareTitles(a.name, b.name))
     const visiblePlaylistTracks = new Set([...projection.playlistTracks, ...this.playableTrackIDs.keys()])
-    const plexPages = projection.playlists.map(id => {
+    const plexPage = (id: string): PlaylistPage => {
       const media = playlistMedia.get(id)!
       const allEntries = playlistEntries.get(id)!
       const canEdit = canEditPlaylist(media.item)
@@ -344,6 +345,16 @@ export class Catalog {
         artwork: artwork(media, media.item.composite ?? media.item.thumb) ?? entries[0]?.track.artwork,
       }
       return { playlist, entries }
+    }
+    const plexPages = projection.playlists.map(plexPage)
+    const hiddenPlaylists = (settings.hiddenMutations ?? []).flatMap(({ identity, isHidden }) => {
+      if (!isHidden || identity.kind !== 'playlist') return []
+      const id = scope(identity.sourceCompositeKey, identity.itemID)
+      if (!playlistMedia.has(id)) return []
+      const page = plexPage(id)
+      page.playlist.hidden = true
+      this.playlistPages.set(id, page)
+      return [page.playlist]
     })
     const merging = settings.mergingPreferences
     const preferred = merging?.preferredSourceKeys.map(sourceServerKey) ?? []
@@ -395,6 +406,7 @@ export class Catalog {
       }
     }
     this.hidden = {
+      playlists: hiddenPlaylists.sort((a, b) => this.compareTitles(a.title, b.title)),
       albums: projection.hiddenAlbums.map(id => albumRow(id, this.media.get(id)!))
         .sort((a, b) => this.compareTitles(a.title, b.title)),
       artists: projection.hiddenArtists.map(id => artistRow(id, this.media.get(id)!, this.media.get(id)!.item.title ?? ''))
@@ -494,7 +506,7 @@ export class Catalog {
       }
       case 'playlist': {
         const row = this.playlist(id)?.playlist
-        if (row) return { kind, row }
+        if (row && !row.hidden) return { kind, row }
       }
     }
   }
@@ -582,7 +594,9 @@ export class Catalog {
     if (media) return { id: exactID, media }
   }
 
-  copies(id: string, mode: 'play' | 'artist' | 'album') {
+  copies(id: string, mode: 'play' | 'artist' | 'album' | 'playlist') {
+    if (mode === 'playlist') return this.playlist(id)?.playlist.plexCopies?.flatMap(copy =>
+      this.playlistMedia.get(copy.id) ?? []) ?? []
     const ids = { play: this.playableTrackIDs, artist: this.artistCopies, album: this.albumCopies }
     return (ids[mode].get(id) ?? [id]).flatMap(copy => {
       const media = this.media.get(copy)

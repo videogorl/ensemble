@@ -41,7 +41,8 @@ export class Overlays {
   customizingActions = $state(false)
   itemInfo = $state.raw<InfoRequest>()
   announcement = $state('')
-  addingToPlaylist = $state.raw<{ title: string; trackIDs: () => Promise<string[]>; queue?: boolean }>()
+  addingSongs = $state.raw<PlaylistRow>()
+  addingToPlaylist = $state.raw<{ title: string; trackIDs: () => Promise<string[]>; queue?: boolean; exclude?: string }>()
   playlistEditor = $state.raw<
     | { kind: 'create'; trackIDs: string[]; serverKey?: string; acrossSources?: boolean; title?: string }
     | { kind: 'rename' | 'delete' | 'leave'; playlist: PlaylistRow }
