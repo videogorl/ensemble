@@ -20,7 +20,8 @@ registerHooks({
 const { SettingsSync, names } = await import('./settings.ts')
 const { PlaylistSync } = await import('./playlists.ts')
 const { accountCache } = await import('./cache.ts')
-const { listeningStats } = await import('./listening.ts')
+const { listeningHistory } = await import('./listening.ts')
+const { StatsTotals } = await import('../library/stats.ts')
 const { opaqueKey } = await import('./transport.ts')
 
 const record = (name, payload, tag, additional = {}) => ({
@@ -51,11 +52,16 @@ test('listening totals decode native NSData payloads and skip a whole corrupt da
     },
   }
   const period = { range: 'allTime', offset: 0 }
-  const load = (readCutoff = async () => undefined, check = confirm) => listeningStats(check, database, period, readCutoff)
+  const load = async (readCutoff = async () => undefined, check = confirm) => {
+    const history = await listeningHistory(check, database, readCutoff)
+    const totals = new StatsTotals(period, true)
+    history.listens.forEach(listen => totals.add(listen))
+    return { ...totals.snapshot(true), unreadable: history.unreadable }
+  }
   const result = await load()
   assert.equal(result.seconds, 61.5)
   assert.equal(result.plays, 1)
-  assert.equal(result.incomplete, true)
+  assert.equal(result.unreadable.length, 1)
   const cutoff = native.rows[0].startedAt + 978307200
   assert.equal((await load(async () => cutoff)).plays, 0)
   let reads = 0

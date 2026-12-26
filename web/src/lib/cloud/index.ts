@@ -1,8 +1,8 @@
-import type { AccentColor, Cloud, CloudState } from '../contract'
+import type { AccentColor, Cloud, CloudState, ListeningHistory } from '../contract'
 import type { BrowserLibrary, LibraryPreferences } from '../library/preferences'
 import { authControls, cloudOwnerStorageKey, configuration, loadCloudKit } from './auth'
 import { accountCache, readLocal, saveLocal } from './cache'
-import { listeningClearedAt, listeningStats } from './listening'
+import { listeningClearedAt, listeningHistory } from './listening'
 import { PlaylistSync, personalKey } from './playlists'
 import { SettingsSync, accentColor, names } from './settings'
 import type { Resolve } from './settings'
@@ -85,6 +85,14 @@ export function createCloud(library: BrowserLibrary): Cloud {
       else sessionExpired()
       throw new AccountCheckError('The iCloud account changed.')
     }
+  }
+
+  async function fromListening<Value>(use: (history: ListeningHistory) => Promise<Value>) {
+    const active = requireAccount()
+    const history = await listeningHistory(() => confirm(active), container!.privateCloudDatabase, () => clearBefore(active))
+    const result = await use(history)
+    current(active)
+    return result
   }
 
   async function clearBefore(active: Account) {
@@ -383,13 +391,8 @@ export function createCloud(library: BrowserLibrary): Cloud {
       if (!active) return Promise.resolve(undefined)
       return clearBefore(active)
     },
-    async listeningStats(period) {
-      const active = requireAccount()
-      const snapshot = await listeningStats(() => confirm(active), container!.privateCloudDatabase, period, () => clearBefore(active))
-      const resolved = await library.resolveStats(snapshot)
-      current(active)
-      return resolved
-    },
+    listeningStats: period => fromListening(history => library.recordedStats(history, period)),
+    listeningInsights: period => fromListening(history => library.recordedInsights(history, period)),
     signIn() {
       if (!config) return Promise.reject(new Error('iCloud is unavailable here.'))
       if (account && state.phase === 'signedIn') return Promise.resolve()

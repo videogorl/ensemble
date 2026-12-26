@@ -1,9 +1,10 @@
 import type {
   AlbumDetails, AlbumRow, AlbumSort, ArtistDetails, ArtistSort, CopyInfo, HomeShelf, HideableKind, Library, LibraryState,
   ListQuery, MediaRating, PinnedItem, PlaylistCreate, PlaylistRow, PlexAccountRow, PlexPlaylistEdit, PlexSignIn,
-  SharedPlaylistEdit, SourceRow, StatsPeriod, StatsSnapshot, TrackRow, TrackSort,
+  HomeItem, Listen, ListeningHistory, SharedPlaylistEdit, SourceRow, StatsKind, StatsPeriod, TrackRow, TrackSort,
 } from '../contract'
-import { StatsTotals } from '../library/stats'
+import { StatsTotals, statsKinds } from '../library/stats'
+import { statsInsights } from '../library/statsInsights'
 import { tracksByAlbum } from '../library/trackOrder'
 import { groupPins, pinIdentity } from '../library/pins'
 import { mediaRating, ratingFilter } from '../library/ratings'
@@ -171,42 +172,96 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
   }
 
   plexStats(periods: StatsPeriod[], source?: string) {
-    return this.#answer(() => periods.map(period => this.sampleStats(period, false, source)))
+    return this.#answer(() => periods.map(period => {
+      const { listens } = this.#listens(source)
+      const missing = this.#missing(source)
+      return { ...this.#totals(listens, period, false, missing.length > 0), missing }
+    }))
   }
 
-  resolveStats(snapshot: StatsSnapshot) { return Promise.resolve(snapshot) }
+  recordedStats(history: ListeningHistory, period: StatsPeriod) {
+    return Promise.resolve(this.#totals(history.listens, period, true, false))
+  }
 
-  sampleStats(period: StatsPeriod, measured: boolean, source?: string) {
-    const totals = new StatsTotals(period, measured)
-    const tracks = this.#tracks.slice(0, 28)
-    const enabled = this.state.sources.filter(row => row.enabled && (!source || row.key === source))
-    const now = new Date()
-    if (enabled.length) for (let day = 0; day < 460; day++) {
-      const date = new Date(now)
-      date.setDate(now.getDate() - day)
+  plexInsights(period: StatsPeriod, source?: string) {
+    return this.#answer(() => {
+      const missing = this.#missing(source)
+      return missing.length ? { cards: [], missing } : this.#insights(this.#listens(source).listens, period, false)
+    })
+  }
+
+  recordedInsights(history: ListeningHistory, period: StatsPeriod) {
+    return this.#answer(() => this.#insights(history.listens, period, true))
+  }
+
+  sampleHistory(): ListeningHistory {
+    return { listens: this.#listens(undefined).listens, unreadable: [] }
+  }
+
+  #missing(source?: string) {
+    return this.state.sources.filter(row => row.enabled && row.status === 'failed' && (!source || row.key === source))
+      .map(row => row.key)
+  }
+
+  #listens(source?: string) {
+    const tracks = this.#tracks.slice(0, 40)
+    const enabled = this.state.sources.filter(row => row.enabled && row.status !== 'failed' && (!source || row.key === source))
+    const listens: Listen[] = []
+    const now = Date.now() / 1000
+    const playlist = this.#catalog.playlists[0]?.row.id
+    if (enabled.length && tracks.length) for (let day = 0; day < 800; day++) {
+      const known = Math.min(tracks.length, Math.max(12, tracks.length - Math.floor(day / 3)))
       const plays = 1 + day * 17 % 26
-      for (let play = 0; play < plays && tracks.length; play++) {
-        const track = tracks[(day * 7 + play * play) % tracks.length]
-        totals.add({
-          at: date.getTime() / 1000, source: enabled[day % enabled.length].key, track: track.id,
-          title: track.title, artist: track.artist, album: track.album, plays: 1, seconds: track.durationSeconds,
+      for (let play = 0; play < plays; play++) {
+        const track = tracks[(day * 7 + play * play) % known]
+        const skipped = play % 7 === 3
+        const device = ['Mac', 'iPhone', 'iPad'][(day + Math.floor(play / 6)) % 3]
+        listens.push({
+          at: now - day * 86_400 - play * 2_400 - 60, source: enabled[day % enabled.length].key, track: track.id,
+          title: track.title, artist: track.artist, album: track.album, genres: track.genres,
+          year: this.#catalog.albums.find(row => row.id === track.albumID)?.year,
+          plays: skipped ? 0 : 1, seconds: skipped ? 40 : track.durationSeconds, skipped,
+          device: `Robin’s ${device}`, platform: device === 'Mac' ? 'macOS' : 'iOS',
+          context: play % 5 === 0 ? { kind: 'playlist', id: playlist } : play % 11 === 0 ? { kind: 'station' } : undefined,
         })
       }
     }
-    const snapshot = totals.snapshot(true)
+    return { listens }
+  }
+
+  #totals(listens: Listen[], period: StatsPeriod, measured: boolean, incomplete: boolean) {
+    const totals = new StatsTotals(period, measured)
+    for (const listen of listens) totals.add(listen)
+    const snapshot = totals.snapshot(true, incomplete)
     for (const list of [snapshot.rankings, snapshot.byTime]) {
       if (!list) continue
-      for (const kind of ['songs', 'artists', 'albums'] as const) for (const entry of list[kind]) {
-        const track = tracks.find(row => row.id === entry.copy?.track)
-        if (!track) continue
-        const artist = this.#artists.find(row => row.id === track.artistID)
-        const album = this.#albums.find(row => row.id === track.albumID)
-        if (kind === 'songs') entry.item = { kind: 'track', row: track }
-        else if (kind === 'artists' && artist) entry.item = { kind: 'artist', row: artist }
-        else if (kind === 'albums' && album) entry.item = { kind: 'album', row: album }
-      }
+      for (const kind of statsKinds) list[kind] = list[kind].map(entry => ({ ...entry, item: this.#item(kind, entry.copy?.track) }))
     }
     return snapshot
+  }
+
+  #insights(listens: Listen[], period: StatsPeriod, measured: boolean) {
+    const result = statsInsights(listens, period, {
+      measured, locale: navigator.language,
+      sourceName: key => this.state.sources.find(row => row.key === key)?.library,
+      playlist: id => this.#catalog.playlists.find(({ row }) => row.id === id)?.row,
+    })
+    for (const card of result.cards) {
+      for (const row of card.rows) row.item = row.kind && this.#item(row.kind, row.copy?.track)
+    }
+    return result
+  }
+
+  #item(kind: StatsKind, trackID?: string): HomeItem | undefined {
+    const track = this.#tracks.find(row => row.id === trackID)
+    if (!track) return
+    if (kind === 'songs') return { kind: 'track', row: track }
+    if (kind === 'albums') {
+      const row = this.#albums.find(row => row.id === track.albumID)
+      return row && { kind: 'album', row }
+    }
+    const row = this.#artists.find(row => row.id === track.artistID)
+    return row && { kind: 'artist', row }
   }
 
   home() {

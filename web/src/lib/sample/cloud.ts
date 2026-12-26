@@ -23,7 +23,9 @@ export class SampleCloud extends Store<CloudState> implements Cloud {
 
   async listeningClearedAt() { return undefined }
 
-  async listeningStats(period: StatsPeriod) { return this.#library.sampleStats(period, true) }
+  listeningStats(period: StatsPeriod) { return this.#library.recordedStats(this.#library.sampleHistory(), period) }
+
+  listeningInsights(period: StatsPeriod) { return this.#library.recordedInsights(this.#library.sampleHistory(), period) }
 
   async signIn() {
     this.set({ ...this.state, phase: 'opening' })

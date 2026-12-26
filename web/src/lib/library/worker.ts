@@ -1,6 +1,7 @@
 import type {
   AlbumSort, ArtistSort, HideableKind, LibraryState, ListQuery, LyricLine, MediaRating,
-  PinnedItem, PlaylistCreate, PlexPlaylistEdit, SourceRow, StatsPeriod, StatsSnapshot, StreamingQuality, TrackSort,
+  ListeningHistory, PinnedItem, PlaylistCreate, PlexPlaylistEdit, SourceRow, StatsEntry, StatsKind, StatsPeriod, StatsSnapshot, StreamingQuality,
+  TrackSort,
 } from '../contract'
 import { CatalogCache, completeMusicSections, refreshPlaylists, replaceSection, sameCatalogData, validPlaylists, validSection } from './cache'
 import type { PlaylistData, SavedLists, Section } from './cache'
@@ -18,8 +19,9 @@ import { LiveUpdates, liveTargets, type Changes } from './live'
 import { updateLiveSection } from './liveRefresh'
 import { loadLyrics } from './lyrics'
 import { identifier, LibraryError, PlexAccount, PlexError, PlexServer, safeLabel } from './plex'
-import { readPlexHistory } from './plexHistory'
-import { StatsTotals, statsInterval, type Listen } from './stats'
+import { earliestPlexPlay, readPlexHistory } from './plexHistory'
+import { StatsTotals, shiftDays, statsInterval, statsKinds, type Listen } from './stats'
+import { statsInsights } from './statsInsights'
 import { createPlexPlaylist, editPlexPlaylist, playlistOwner, PlaylistTasks } from './playlistEdits'
 import { PreferenceProjection } from './preferences'
 import type { CloudPreferences, HiddenMediaMutation, LibraryPreferences } from './preferences'
@@ -72,6 +74,7 @@ export class LibraryWorker {
   private pageLoads = 0
   private readonly pageLoadReplies = new Map<number, (loaded: boolean) => void>()
   private locale = 'en'
+  private plexLog?: { key: string; at: number; read: ReturnType<LibraryWorker['plexListens']> }
   private rules?: Rules
   private preferenceProjection!: PreferenceProjection
   private sharedPlaylists: SharedPlaylist[] = []
@@ -595,73 +598,173 @@ export class LibraryWorker {
     return homeShelves(this.sources.values(), this.hubs, (kind, id) => this.catalog?.homeItem(kind, id))
   }
 
-  async plexStats(periods: StatsPeriod[], selected?: string, clearedAt = -1) {
-    await this.ready
+  private async plexListens(selected: string | undefined, start: number, end: number) {
     const connections = [...this.connections.values()]
-    await Promise.all(connections.map(connection => connection.discovered.promise))
     const sources = [...this.sources.values()].filter(source =>
       source.enabled && source.key.split(':').length === 4 && (!selected || selected === source.key))
-    const now = new Date()
-    const totals = periods.map(period => new StatsTotals(period, false, this.locale, now))
-    const intervals = periods.map(period => statsInterval(period, now))
-    const start = Math.max(Math.min(...intervals.map(([from]) => from)), Math.floor(clearedAt) + 1)
-    const end = Math.max(...intervals.map(([, until]) => until))
     const playsByServer = new Map<string, Set<string>>()
-    let completed = 0
+    const listens: Listen[] = []
+    const read: { server: PlexServer; section: string }[] = []
+    const missing: string[] = []
     for (const source of sources) {
       const serverKey = sourceServerKey(source.key)!
       const server = this.servers.get(serverKey)
-      if (server?.resource.owned !== true) continue
+      const section = source.key.split(':')[3]
       const rows = new Map<string, Listen>()
       try {
+        if (server?.resource.owned !== true) throw new Error('Plex history is unavailable.')
         if (start < end) {
-          await readPlexHistory(server, source.key, source.key.split(':')[3], start, end,
-            (row, historyKey) => rows.set(historyKey, row))
+          await readPlexHistory(server, source.key, section, start, end, (row, historyKey) => rows.set(historyKey, row))
         }
       } catch {
+        missing.push(source.key)
         continue
       }
-      if (server !== this.servers.get(serverKey) || !this.sources.get(source.key)?.enabled) continue
+      if (server !== this.servers.get(serverKey) || !this.sources.get(source.key)?.enabled) {
+        missing.push(source.key)
+        continue
+      }
       const seen = playsByServer.get(serverKey) ?? new Set<string>()
       for (const [historyKey, row] of rows) {
         if (seen.has(historyKey)) continue
         seen.add(historyKey)
-        for (const total of totals) total.add(row)
+        listens.push(row)
       }
       playsByServer.set(serverKey, seen)
-      completed++
+      read.push({ server, section })
     }
     if (connections.some(connection => connection.controller.signal.aborted)) throw new Error('The Plex accounts changed.')
-    const unresolved = !selected && [...this.sources.values()].some(source =>
-      source.enabled && source.status === 'failed' && source.key.split(':').length < 4)
-    const incomplete = completed < sources.length || unresolved
-    return totals.map(total => this.resolvedStats(total.snapshot(completed > 0, incomplete)))
+    for (const source of this.sources.values()) {
+      if (!selected && source.enabled && source.status === 'failed' && source.key.split(':').length < 4) missing.push(source.key)
+    }
+    return { listens, read, missing }
   }
 
-  async resolveStats(snapshot: StatsSnapshot) {
+  private async discovered() {
     await this.ready
-    return this.resolvedStats(snapshot)
+    await Promise.all([...this.connections.values()].map(connection => connection.discovered.promise))
+  }
+
+  async plexStats(periods: StatsPeriod[], selected?: string, clearedAt = -1) {
+    await this.discovered()
+    const now = new Date()
+    const totals = periods.map(period => new StatsTotals(period, false, this.locale, now))
+    const intervals = totals.flatMap(total => [total.interval, ...total.before ? [total.before.interval] : []])
+    const after = Math.floor(clearedAt) + 1
+    const { listens, read, missing } = await this.plexListens(selected,
+      Math.max(Math.min(...intervals.map(([from]) => from)), after), Math.max(...intervals.map(([, until]) => until)))
+    for (const listen of listens) for (const total of totals) total.add(listen)
+    let comparable = !missing.length
+    for (const total of totals) {
+      if (!comparable || !total.before || total.reachesBack) continue
+      const until = shiftDays(total.before.interval[0], 1)
+      try {
+        for (const { server, section } of read) {
+          const first = after < until ? await earliestPlexPlay(server, section, after, until) : undefined
+          if (first !== undefined) total.heard(first)
+        }
+      } catch {
+        comparable = false
+      }
+    }
+    const hidden = this.hiddenStats()
+    return totals.map(total => this.resolvedStats({
+      ...total.snapshot(read.length > 0, missing.length > 0, { hidden, comparable }),
+      missing: missing.length ? missing : comparable ? undefined : [],
+    }))
+  }
+
+  async recordedStats(history: ListeningHistory, period: StatsPeriod) {
+    await this.ready
+    const totals = new StatsTotals(period, true, this.locale)
+    for (const listen of history.listens) totals.add(listen)
+    const [start, end] = totals.interval
+    const since = totals.before?.interval[0] ?? start
+    const gap = (from: number) => history.unreadable.some(day => !(day + 86_400 <= from) && !(day >= end))
+    const comparable = !gap(since)
+    return this.resolvedStats({
+      ...totals.snapshot(true, gap(start), { hidden: this.hiddenStats(), comparable }), missing: comparable ? undefined : [],
+    })
+  }
+
+  async plexInsights(period: StatsPeriod, selected?: string, clearedAt = -1) {
+    await this.discovered()
+    const sources = [...this.sources.values()].filter(source => source.enabled).map(source => source.key)
+    const key = JSON.stringify([selected, clearedAt, this.state.historyRevision, sources, this.sessionVersion])
+    if (this.plexLog?.key !== key || Date.now() - this.plexLog.at > 300_000) {
+      const read = this.plexListens(selected, Math.max(0, Math.floor(clearedAt) + 1), statsInterval({ range: 'allTime', offset: 0 })[1])
+      this.plexLog = { key, at: Date.now(), read }
+    }
+    const log = this.plexLog
+    const { listens, missing } = await log.read.catch(error => {
+      if (this.plexLog === log) this.plexLog = undefined
+      throw error
+    })
+    if (missing.length) {
+      if (this.plexLog === log) this.plexLog = undefined
+      return { cards: [], missing }
+    }
+    return this.insights(listens.map(listen => this.described(listen)), period, false)
+  }
+
+  async recordedInsights(history: ListeningHistory, period: StatsPeriod) {
+    await this.ready
+    const [, end] = statsInterval(period)
+    if (history.unreadable.some(day => !(day >= end))) return { cards: [], missing: [] }
+    return this.insights(history.listens, period, true)
+  }
+
+  private described(listen: Listen): Listen {
+    const track = listen.track ? this.catalog?.track(`${listen.source}||${listen.track}`) : undefined
+    if (!track) return listen
+    return { ...listen, genres: track.genres, year: track.albumID ? this.catalog?.album(track.albumID)?.album.year : undefined }
+  }
+
+  private insights(listens: Listen[], period: StatsPeriod, measured: boolean) {
+    const catalog = this.catalog
+    const hidden = this.hiddenStats()
+    const result = statsInsights(listens, period, {
+      measured, locale: this.locale,
+      hidden: copy => hidden({ copy } as StatsEntry),
+      sourceName: key => this.sources.get(key)?.library,
+      playlist: (id, source) => {
+        const server = sourceServerKey(source)
+        const rows = catalog?.playlistRows ?? []
+        const found = rows.find(row => row.id === id)
+          ?? rows.find(row => row.plexCopies?.some(copy => copy.serverKey === server && copy.id.endsWith(`||${id}`)))
+        return found && { id: found.id, title: found.title }
+      },
+    })
+    for (const card of result.cards) {
+      for (const row of card.rows) row.item = row.kind && this.statsItem(row.kind, row.copy)
+    }
+    return result
+  }
+
+  private hiddenStats() {
+    const hidden = new Set(this.catalog?.hidden.tracks.map(track => track.id))
+    return ({ copy }: StatsEntry) => !!copy && hidden.has(`${copy.source}||${copy.track}`)
+  }
+
+  private statsItem(kind: StatsKind, copy: StatsEntry['copy']) {
+    const catalog = this.catalog
+    if (!catalog || !copy) return
+    const id = `${copy.source}||${copy.track}`
+    if (kind === 'songs') return catalog.homeItem('track', id)
+    const track = catalog.track(id)
+    if (kind === 'albums') {
+      const album = track?.albumID && catalog.album(track.albumID)?.album
+      return album ? { kind: 'album' as const, row: album } : undefined
+    }
+    const artist = track?.artistID && catalog.artist(track.artistID)?.artist
+    return artist ? { kind: 'artist' as const, row: artist } : undefined
   }
 
   private resolvedStats(snapshot: StatsSnapshot): StatsSnapshot {
-    const catalog = this.catalog
-    if (!catalog) return snapshot
-    const hidden = new Set(catalog.hidden.tracks.map(track => track.id))
     for (const lists of [snapshot.rankings, snapshot.byTime]) {
       if (!lists) continue
-      for (const kind of ['songs', 'albums', 'artists'] as const) {
-        lists[kind] = lists[kind].flatMap(entry => {
-          if (!entry.copy) return [entry]
-          const id = entry.copy.source + '||' + entry.copy.track
-          if (hidden.has(id)) return []
-          const track = catalog.track(id)
-          if (kind === 'songs') return [{ ...entry, item: catalog.homeItem('track', id) }]
-          const album = track?.albumID && catalog.album(track.albumID)?.album
-          if (kind === 'albums' && album) return [{ ...entry, item: { kind: 'album' as const, row: album } }]
-          const artist = track?.artistID && catalog.artist(track.artistID)?.artist
-          if (kind === 'artists' && artist) return [{ ...entry, item: { kind: 'artist' as const, row: artist } }]
-          return [entry]
-        })
+      for (const kind of statsKinds) {
+        lists[kind] = lists[kind].map(entry => ({ ...entry, item: this.statsItem(kind, entry.copy) }))
       }
     }
     return snapshot

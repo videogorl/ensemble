@@ -77,3 +77,20 @@ test('All Time includes empty years between the first play and the five-year min
   assert.deepEqual(totals.snapshot(true).buckets.map(({ at, value }) => [new Date(at * 1000).getFullYear(), value]),
     [[2017, 1], ...Array.from({ length: 9 }, (_, index) => [2018 + index, 0])])
 })
+
+test('a comparison needs complete history that reaches back over the same stretch of the previous period', () => {
+  const at = (day, hour) => new Date(2026, 11, day, hour).getTime() / 1000
+  const snapshot = (days, comparable) => {
+    const totals = new StatsTotals({ range: 'week', offset: 0 }, false, 'en', new Date(2026, 11, 25, 12))
+    for (const [day, hour, plays] of days) {
+      totals.add({ at: at(day, hour), source: 'plex:owner:host:1', title: 'Heroes', artist: 'Bowie', plays })
+    }
+    return totals.snapshot(true, false, { comparable })
+  }
+  const listens = [[12, 1, 10], [18, 13, 50], [20, 1, 20]]
+  assert.deepEqual(snapshot(listens).comparison, { change: 1, isPartial: true })
+  assert.equal(snapshot([[13, 1, 10], [20, 1, 20]]).comparison, undefined)
+  const withheld = snapshot(listens, false)
+  assert.equal(withheld.comparison, undefined)
+  assert.equal(withheld.movement, undefined)
+})
