@@ -42,7 +42,7 @@ function canLoad(origin: string) {
     }, 4000)
     image.onload = () => finish(true)
     image.onerror = () => finish(false)
-    image.src = `${origin}/web/favicon.ico?${crypto.randomUUID()}`
+    image.src = `${origin}/favicon.ico?check=${crypto.randomUUID()}`
   })
 }
 
