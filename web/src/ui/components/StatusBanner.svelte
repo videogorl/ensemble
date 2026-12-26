@@ -13,7 +13,7 @@
 
 {#if online.current === false}
   <div class="banner" role="status"><WifiOff size={16} /><span>You’re offline. Some songs may not play.</span></div>
-{:else if app.cloud.phase === 'signedOut' || app.cloud.phase === 'paused'}
+{:else if app.cloud.phase === 'paused'}
   <div class="banner" role="status">
     <CloudOff size={16} />
     <span>{app.cloud.problem ?? 'iCloud isn’t connected.'}</span>

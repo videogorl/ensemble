@@ -30,7 +30,7 @@ export type WorkerEvent =
 
 const cache = new CatalogCache()
 const savingPause = 1000
-const initial: LibraryState = { phase: 'opening', sources: [], revision: 0 }
+const initial: LibraryState = { phase: 'opening', accounts: [], sources: [], revision: 0 }
 
 const isWholeByTitle = (query: ListQuery<AlbumSort | TrackSort>) =>
   query.sort === 'title' && !query.descending && !query.genre && !query.favoritesOnly
@@ -90,7 +90,7 @@ export class LibraryWorker {
     }))
     this.locale = input.locale
     this.session = input.session
-    this.publish(this.session ? { accountName: this.session.account.name } : { phase: 'signedOut' })
+    this.publish(this.session ? { accounts: [this.session.account] } : { phase: 'signedOut' })
     const [rules, stored] = await Promise.all([
       loadRules(input.locale), this.session ? cache.read(this.session.account.id) : [],
     ])
@@ -188,7 +188,7 @@ export class LibraryWorker {
       this.pin = undefined
       this.session = { token, account }
       this.emit({ session: this.session, sessionVersion: this.sessionVersion })
-      this.publish({ phase: 'opening', accountName: account.name })
+      this.publish({ phase: 'opening', accounts: [account] })
       this.emit({ signIn: pin.id })
       void this.refresh().catch(() => {})
     } catch {
@@ -228,7 +228,7 @@ export class LibraryWorker {
     this.art.clear()
     this.biographies.clear()
     this.lyricsByTrack.clear()
-    this.publish({ phase: 'signedOut', accountName: undefined, progress: undefined, revision: this.state.revision + 1 })
+    this.publish({ phase: 'signedOut', accounts: [], progress: undefined, revision: this.state.revision + 1 })
     if (this.sharedPlaylists.length) this.rebuild()
     this.resetTask = this.resetTask.catch(() => {}).then(async () => {
       await Promise.allSettled([refresh, rating])
@@ -253,7 +253,7 @@ export class LibraryWorker {
     await reset
     if (generation !== this.generation || !session) return
     this.session = session
-    this.publish({ phase: 'opening', accountName: session.account.name })
+    this.publish({ phase: 'opening', accounts: [session.account] })
     void this.refresh().catch(() => {})
   }
 

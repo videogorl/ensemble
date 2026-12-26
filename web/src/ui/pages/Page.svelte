@@ -14,6 +14,7 @@
   import PlaylistsPage from './PlaylistsPage.svelte'
   import SearchPage from './SearchPage.svelte'
   import SettingsPage from './SettingsPage.svelte'
+  import SignedOutPage from './SignedOutPage.svelte'
   import SongsPage from './SongsPage.svelte'
 
   const lists = {
@@ -30,6 +31,8 @@
   }
   const details = { albums: AlbumPage, artists: ArtistPage, genres: GenrePage, playlists: PlaylistPage }
 
+  const signedOutPages: unknown[] = [SettingsPage, MorePage]
+
   const app = useApp()
   const section = $derived(app.router.segments[0] ?? 'albums')
   const id = $derived(app.router.segments.length === 2 ? app.router.segments[1] : undefined)
@@ -38,5 +41,6 @@
 </script>
 
 {#key app.router.pageKey}
-  {#if Detail && id}<Detail {id} />{:else if List}<List />{:else}<NotFoundPage />{/if}
+  {#if app.signedOut && (Detail || (List && !signedOutPages.includes(List)))}<SignedOutPage {section} />
+  {:else if Detail && id}<Detail {id} />{:else if List}<List />{:else}<NotFoundPage />{/if}
 {/key}

@@ -13,7 +13,8 @@
 
   let { title, backTo, titleInPage = false, actions }: Props = $props()
   const app = useApp()
-  const initial = $derived((app.library.accountName ?? '').trim().charAt(0).toUpperCase())
+  const onSettings = $derived(app.router.path === paths.settings)
+  const initial = $derived((app.library.accounts[0]?.name ?? '').trim().charAt(0).toUpperCase())
 </script>
 
 <svelte:head><title>{title ? `${title} · Ensemble` : 'Ensemble'}</title></svelte:head>
@@ -26,7 +27,11 @@
   {/if}
   {#if titleInPage}<span class="space"></span>{:else}<h1 class="truncate" tabindex="-1">{title}</h1>{/if}
   {@render actions?.()}
-  <a class="account" href={paths.settings} aria-label="Settings"><span class={{ initial }}>{initial}</span></a>
+  {#if !app.signedOut}
+    <a class="account" href={paths.settings} aria-label="Settings"><span class={{ initial }}>{initial}</span></a>
+  {:else if !onSettings}
+    <a class="pill primary" href={paths.settings}>Sign In</a>
+  {/if}
 </header>
 
 <style>

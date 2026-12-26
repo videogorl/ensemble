@@ -1,10 +1,16 @@
 import type {
-  AlbumRow, AlbumSort, HideableKind, Library, LibraryState, ListQuery, PlexSignIn, SourceRow, TrackRow, TrackSort,
+  AlbumRow, AlbumSort, HideableKind, Library, LibraryState, ListQuery, PlexAccountRow, PlexSignIn, SourceRow, TrackRow, TrackSort,
 } from '../contract'
 import { genreID, sampleLyrics, type Catalog } from './catalog'
 import { coverURL } from './covers'
 import type { Scenario } from './scenario'
 import { Store, wait } from './store'
+
+export const plexAccounts: PlexAccountRow[] = [
+  { id: 'robin', name: 'Robin' },
+  { id: 'sam', name: 'Sam’s House' },
+]
+const signedInAccounts = plexAccounts.slice(0, 1)
 
 const sources: SourceRow[] = [
   { key: 'home/music', server: 'Living Room', library: 'Music', enabled: true, status: 'ready' },
@@ -41,7 +47,7 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
   constructor(catalog: Catalog, scenario: Scenario) {
     super({
       phase: scenario === 'signedOut' ? 'signedOut' : scenario === 'loading' ? 'loading' : 'ready',
-      accountName: scenario === 'signedOut' ? undefined : 'Robin',
+      accounts: scenario === 'signedOut' ? [] : signedInAccounts,
       sources: sources.map((source, index) =>
         scenario === 'failed' && index === 1 ? { ...source, status: 'failed', problem: 'It didn’t answer.' } : source,
       ),
@@ -103,7 +109,7 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
     this.#scenario = 'loading'
     const total = this.#catalog.tracks.length
     let loaded = 0
-    this.#update({ phase: 'loading', accountName: 'Robin', sources, progress: { loaded, total } })
+    this.#update({ phase: 'loading', accounts: signedInAccounts, sources, progress: { loaded, total } })
     const timer = setInterval(() => {
       loaded = Math.min(total, loaded + 1_900)
       if (loaded < total) return this.set({ ...this.state, progress: { loaded, total } })
@@ -115,7 +121,7 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
 
   async signOut() {
     await wait(200)
-    this.#update({ phase: 'signedOut', accountName: undefined, sources: [] })
+    this.#update({ phase: 'signedOut', accounts: [], sources: [] })
   }
 
   async refresh() {

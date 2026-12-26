@@ -57,7 +57,7 @@ export function createLibrary(): BrowserLibrary {
   let persistedSession = stored(storage.session)
   let session = parse<Session>(persistedSession)
   let sessionVersion = 0
-  let state: LibraryState = { phase: 'opening', sources: [], revision: 0 }
+  let state: LibraryState = { phase: 'opening', accounts: [], sources: [], revision: 0 }
   let sequence = 0
   let failed = false
 
@@ -94,7 +94,7 @@ export function createLibrary(): BrowserLibrary {
     for (const pin of pins.values()) pin.reject(error)
     pins.clear()
     art.clear()
-    state = { phase: session ? 'opening' : 'signedOut', sources: [], revision: state.revision + 1 }
+    state = { phase: session ? 'opening' : 'signedOut', accounts: session ? [session.account] : [], sources: [], revision: state.revision + 1 }
     for (const listener of subscribers) listener(state)
   }
 

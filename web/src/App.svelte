@@ -4,7 +4,6 @@
   import PlaylistPicker from './ui/components/PlaylistPicker.svelte'
   import Shell from './ui/components/Shell.svelte'
   import ToastHost from './ui/components/ToastHost.svelte'
-  import FirstVisit from './ui/pages/FirstVisit.svelte'
   import Page from './ui/pages/Page.svelte'
   import NowPlaying from './ui/player/NowPlaying.svelte'
   import Shortcuts from './ui/Shortcuts.svelte'
@@ -33,12 +32,8 @@
 <svelte:document onclick={router.followLink} />
 
 <Shortcuts />
-{#if app.cloud.signInRequired || app.library.phase === 'signedOut'}
-  <FirstVisit />
-{:else}
-  <Shell><Page /></Shell>
-  {#if app.nowPlayingVisible && track}<NowPlaying {track} />{/if}
-{/if}
+<Shell><Page /></Shell>
+{#if app.nowPlayingVisible && track}<NowPlaying {track} />{/if}
 <PlaylistPicker />
 <MenuHost />
 <ToastHost />

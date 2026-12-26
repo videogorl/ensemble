@@ -1,5 +1,5 @@
 import type { AccentColor, Cloud, CloudState } from '../contract'
-import type { SampleLibrary } from './library'
+import { plexAccounts, type SampleLibrary } from './library'
 import type { Scenario } from './scenario'
 import { Store, wait } from './store'
 
@@ -12,6 +12,7 @@ export class SampleCloud extends Store<CloudState> implements Cloud {
     super({
       phase: scenario === 'signedOut' ? 'signedOut' : 'signedIn',
       signInRequired: scenario === 'signedOut',
+      knownPlexAccounts: scenario === 'signedOut' ? [] : plexAccounts,
       accent: (localStorage.getItem(accentKey) as AccentColor | null) ?? 'blue',
     })
     this.#library = library
@@ -20,11 +21,11 @@ export class SampleCloud extends Store<CloudState> implements Cloud {
   async signIn() {
     this.set({ ...this.state, phase: 'opening' })
     await wait(900)
-    this.set({ ...this.state, phase: 'signedIn', signInRequired: false })
+    this.set({ ...this.state, phase: 'signedIn', signInRequired: false, knownPlexAccounts: plexAccounts })
   }
 
   async signOut() {
-    this.set({ ...this.state, phase: 'signedOut', signInRequired: true })
+    this.set({ ...this.state, phase: 'signedOut', signInRequired: true, knownPlexAccounts: [] })
   }
 
   async setAccent(accent: AccentColor) {

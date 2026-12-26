@@ -109,9 +109,14 @@ export interface SourceRow {
   problem?: string
 }
 
+export interface PlexAccountRow {
+  id: string
+  name: string
+}
+
 export interface LibraryState {
   phase: 'signedOut' | 'opening' | 'loading' | 'ready'
-  accountName?: string
+  accounts: PlexAccountRow[]
   sources: SourceRow[]
   progress?: { loaded: number; total: number }
   revision: number
@@ -207,6 +212,7 @@ export type AccentColor = 'purple' | 'blue' | 'pink' | 'red' | 'orange' | 'yello
 export interface CloudState {
   phase: 'unavailable' | 'signedOut' | 'opening' | 'signedIn' | 'paused'
   signInRequired: boolean
+  knownPlexAccounts: PlexAccountRow[]
   accent: AccentColor
   problem?: string
 }

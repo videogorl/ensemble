@@ -36,6 +36,7 @@ export function createCloud(library: BrowserLibrary): Cloud {
   let state: CloudState = {
     phase: !config ? 'unavailable' : restoring ? 'opening' : 'signedOut',
     signInRequired: !!config && !restoring,
+    knownPlexAccounts: [],
     accent: restoring ? accentColor(readLocal(restoredAccentKey)) ?? browserAccent : browserAccent,
   }
   const subscribers = new Set<(value: CloudState) => void>()

@@ -64,6 +64,10 @@ class AppModel {
     return this.#cloud.current
   }
 
+  get signedOut() {
+    return this.cloud.signInRequired || this.library.phase === 'signedOut'
+  }
+
   get currentTrack(): TrackRow | undefined {
     return this.player.queue[this.player.index]?.track
   }
