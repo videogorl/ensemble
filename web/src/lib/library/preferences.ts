@@ -40,7 +40,7 @@ export interface PlexSessionScope {
 }
 
 export type PlexPlayable = Omit<Playable, 'copiesBestFirst'> & {
-  copiesBestFirst: (Playable['copiesBestFirst'][number] & { accountID?: string })[]
+  copiesBestFirst: (Playable['copiesBestFirst'][number] & { accountID?: string; track?: Playable['track'] })[]
 }
 
 export interface BrowserLibrary extends Library {

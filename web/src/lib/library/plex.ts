@@ -53,6 +53,7 @@ export interface PlexItem {
 }
 
 interface PlexStream {
+  id?: string | number
   key?: string
   streamType: number
   codec?: string

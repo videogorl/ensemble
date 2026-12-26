@@ -319,6 +319,7 @@ export interface Library extends Observable<LibraryState> {
   artistDetails(id: string): Promise<ArtistDetails | undefined>
   playlist(id: string): Promise<PlaylistPage | undefined>
   info(kind: HideableKind, id: string): Promise<CopyInfo[]>
+  waveform(copyID: string): Promise<number[]>
   trackRadio(trackID: string): Promise<TrackRow[]>
   lyrics(trackID: string): Promise<LyricLine[]>
 
@@ -340,6 +341,7 @@ export type RepeatMode = 'off' | 'all' | 'one'
 
 export interface PlayerState {
   streamingQuality: StreamingQuality
+  streamTrack?: TrackRow
   smartShuffle: boolean
   refiningShuffle?: boolean
   autoplay: boolean

@@ -364,6 +364,7 @@ export function createPlayer(
     positionStore.set(0)
     emitState({
       status: 'idle',
+      streamTrack: undefined,
       problem: undefined,
       durationSeconds: currentEntry(queueState)?.track.durationSeconds ?? 0,
     })
@@ -488,6 +489,7 @@ export function createPlayer(
     positionStore.set(startPositionSeconds)
     emitState({
       status: 'loading',
+      streamTrack: undefined,
       problem: carryProblem,
       durationSeconds: initialDurationSeconds,
       autoplayNotice: stationAttempt === undefined ? undefined : stateStore.state.autoplayNotice,
@@ -589,7 +591,8 @@ export function createPlayer(
       return
     }
 
-    activeAccountID = copies.find(copy => copy === result.copy)?.accountID
+    const played = copies.find(copy => copy === result.copy)
+    activeAccountID = played?.accountID
     if (!accountConnected(activeAccountID)) {
       stopPlaybackToIdle()
       mediaSession.clear()
@@ -603,6 +606,7 @@ export function createPlayer(
     if (result.status === 'autoplayBlocked') {
       emitState({
         status: 'paused',
+        streamTrack: played?.track,
         problem: undefined,
         durationSeconds: resolvedDuration,
       })
@@ -618,6 +622,7 @@ export function createPlayer(
     positionStore.set(startedAt)
     emitState({
       status: 'playing',
+      streamTrack: played?.track,
       problem: undefined,
       durationSeconds: resolvedDuration,
     })
@@ -921,7 +926,7 @@ export function createPlayer(
       const nextActive = currentEntry(queueState)
       if (!nextActive) {
         positionStore.set(0)
-        emitState({ status: 'idle', problem: undefined, durationSeconds: 0 })
+        emitState({ status: 'idle', streamTrack: undefined, problem: undefined, durationSeconds: 0 })
         mediaSession.clear()
         persistSessionNow()
         return
@@ -937,6 +942,7 @@ export function createPlayer(
         status: 'paused',
         problem: undefined,
         durationSeconds: nextActive.track.durationSeconds,
+        streamTrack: undefined,
       })
       mediaSession.syncTrack(nextActive.track)
       mediaSession.syncPlayback('paused', 0, nextActive.track.durationSeconds)

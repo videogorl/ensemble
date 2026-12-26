@@ -15,6 +15,7 @@
   import Artwork from '../components/Artwork.svelte'
   import { useApp } from '../state/app.svelte'
   import { morph } from '../state/morph'
+  import { Resource } from '../state/resource.svelte'
   import { paths } from '../state/paths'
   import { drawer, type Drawer } from './drawer.svelte'
   import Lyrics from './Lyrics.svelte'
@@ -30,6 +31,13 @@
   const app = useApp()
   const { player } = app.services
   const playback = $derived(app.player)
+  const waveform = new Resource(async () => {
+    const id = playback.streamTrack?.id
+    if (!id) return { id, samples: [] }
+    const samples = await app.services.library.waveform(id).catch(() => [])
+    return { id, samples }
+  })
+  const levels = $derived(waveform.value?.id === playback.streamTrack?.id ? waveform.value?.samples : undefined)
   const playing = $derived(playback.status === 'playing' || playback.status === 'loading')
   const rating = $derived(app.rating(track))
   const favorite = $derived(rating === 'favorite')
@@ -92,7 +100,7 @@
   </div>
 
   <div class="controls">
-    <Scrubber times />
+    <Scrubber times {levels} />
     <p class="problem" role="status">{playback.problem ?? ''}</p>
     <div class="transport">
       <button

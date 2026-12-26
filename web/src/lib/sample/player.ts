@@ -40,7 +40,7 @@ export class SamplePlayer extends Store<PlayerState> implements Player {
     if (!entry) return this.#update({ status: 'paused' })
     const { durationSeconds, unplayableReason } = entry.track
     if (unplayableReason) return this.#update({ index, durationSeconds, status: 'failed', problem: unplayableReason })
-    this.#update({ index, durationSeconds, status: 'loading', problem: undefined })
+    this.#update({ index, streamTrack: entry.track, durationSeconds, status: 'loading', problem: undefined })
     setTimeout(() => {
       if (this.state.status === 'loading' && this.state.queue[this.state.index] === entry) this.#resume()
     }, 250)

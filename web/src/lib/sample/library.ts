@@ -220,6 +220,12 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
     if (mood) return { mood, tracks: this.#tracks.slice(moods.indexOf(mood) * 9, moods.indexOf(mood) * 9 + 12) }
   }
 
+  waveform(id: string) {
+    return this.#answer(() => this.#tracks.some(track => track.id === id)
+      ? Array.from({ length: 128 }, (_, index) => 0.15 + 0.8 * Math.abs(Math.sin(index * 1.23) * Math.cos(index / 15)))
+      : [])
+  }
+
   trackRadio(id: string) {
     return this.#answer(() => {
       const tracks = this.#tracks
