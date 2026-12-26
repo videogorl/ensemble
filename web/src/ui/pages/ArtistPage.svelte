@@ -23,8 +23,11 @@
     album.releaseFormat === 'single' || album.releaseFormat === 'ep' ? 'single' : 'album'))
   const studio = $derived(releases.get('album') ?? [])
   const singles = $derived(releases.get('single') ?? [])
-  const counts = $derived([count(studio.length, 'album'), singles.length ? count(singles.length, 'single or EP') : '']
-    .filter(Boolean).join(' · '))
+  const counts = $derived.by(() => {
+    const eps = singles.filter(album => album.releaseFormat === 'ep').length
+    return ([[studio.length, 'album'], [singles.length - eps, 'single'], [eps, 'EP']] as const)
+      .filter(([total]) => total).map(([total, noun]) => count(total, noun)).join(' · ')
+  })
   const everything = () => app.artistTracks(id)
 </script>
 

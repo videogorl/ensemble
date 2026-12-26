@@ -32,14 +32,17 @@
   {#snippet actions()}
     <SortButton {view} />
     <FavoritesFilter {view} />
+  {/snippet}
+</PageHeader>
+<ListFilters label="Filter albums" {view}>
+  {#snippet extra()}
     <button
-      class="pill"
+      class="chip"
       aria-pressed={view.hideSingles}
       onclick={() => view.choose({ singles: view.hideSingles ? undefined : '1' })}
     >Hide Singles</button>
   {/snippet}
-</PageHeader>
-<ListFilters label="Filter albums" {view} />
+</ListFilters>
 <Loadable resource={albums} shape="grid" isEmpty={(rows) => rows.length === 0} empty={noMatches}>
   {#snippet children(all)}
     {const rows = $derived(view.matching(all, ({ title, artist }) => [title, artist]))}

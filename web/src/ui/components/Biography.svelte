@@ -3,7 +3,16 @@
   let expanded = $state(false)
   let paragraph = $state<HTMLElement>()
   let width = $state(0)
-  const overflows = $derived(Boolean(width && paragraph && paragraph.scrollHeight > paragraph.clientHeight + 1))
+  let overflows = $state(false)
+
+  $effect(() => {
+    void text
+    if (!width || !paragraph || expanded) return
+    const clamped = paragraph.clientHeight
+    paragraph.classList.add('expanded')
+    overflows = paragraph.clientHeight > clamped + 1
+    paragraph.classList.remove('expanded')
+  })
 </script>
 
 <div class="biography" bind:clientWidth={width}>
@@ -29,6 +38,8 @@
 
   p.expanded {
     display: block;
+    -webkit-line-clamp: none;
+    line-clamp: none;
   }
 
   button {

@@ -94,6 +94,7 @@
     overflow-x: auto;
     overscroll-behavior-inline: contain;
     scroll-snap-type: inline proximity;
+    scroll-padding-inline: 4px;
     scrollbar-width: none;
     padding: 4px;
     margin: 0 -4px;
