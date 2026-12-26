@@ -612,7 +612,10 @@ export class LibraryWorker {
       completed++
     }
     if (connections.some(connection => connection.controller.signal.aborted)) throw new Error('The Plex accounts changed.')
-    return totals.map(total => this.resolvedStats(total.snapshot(completed > 0, completed < sources.length)))
+    const unresolved = !selected && [...this.sources.values()].some(source =>
+      source.enabled && source.status === 'failed' && source.key.split(':').length < 4)
+    const incomplete = completed < sources.length || unresolved
+    return totals.map(total => this.resolvedStats(total.snapshot(completed > 0, incomplete)))
   }
 
   async resolveStats(snapshot: StatsSnapshot) {
