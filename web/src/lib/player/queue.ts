@@ -1,5 +1,15 @@
 import type { QueueEntry, RepeatMode, TrackRow } from '../contract'
 
+export function firstFutureAutoplay(entries: readonly QueueEntry[], current: number) {
+  const index = entries.findIndex((entry, index) => index > current && entry.source === 'autoplay')
+  return index < 0 ? entries.length : index
+}
+
+function insertBeforeAutoplay(entries: QueueEntry[], current: number, added: QueueEntry[]) {
+  const index = firstFutureAutoplay(entries, current)
+  return [...entries.slice(0, index), ...added, ...entries.slice(index)]
+}
+
 export const PREVIOUS_RESTART_SECONDS = 3
 
 export interface QueueState {
@@ -99,7 +109,7 @@ export function insertNext(
   nextID: IDGenerator,
 ): QueueState {
   if (tracks.length === 0) return state
-  const added = makeEntries(tracks, nextID)
+  const added = tracks.map(track => ({ entryID: nextID(), track, source: 'upNext' as const }))
 
   if (state.entries.length === 0) {
     return {
@@ -110,7 +120,9 @@ export function insertNext(
     }
   }
 
-  const insertAt = Math.min(Math.max(0, state.index + 1), state.entries.length)
+  const firstUpcoming = state.index + 1
+  const lastUpNext = state.entries.findLastIndex((entry, index) => index >= firstUpcoming && entry.source === 'upNext')
+  const insertAt = Math.max(firstUpcoming, lastUpNext + 1)
   const entries = [
     ...state.entries.slice(0, insertAt),
     ...added,
@@ -155,8 +167,9 @@ export function appendLast(
     }
   }
 
-  const entries = [...state.entries, ...added]
-  const originalOrder = state.shuffled ? [...state.originalOrder, ...added] : entries
+  const entries = insertBeforeAutoplay(state.entries, state.index, added)
+  const originalIndex = state.originalOrder.indexOf(currentEntry(state)!)
+  const originalOrder = state.shuffled ? insertBeforeAutoplay(state.originalOrder, originalIndex, added) : entries
   return {
     ...state,
     entries,
@@ -167,7 +180,9 @@ export function appendLast(
 export function moveEntry(state: QueueState, entryID: string, toIndex: number): QueueState {
   const fromIndex = state.entries.findIndex(entry => entry.entryID === entryID)
   if (fromIndex < 0) return state
-  const targetIndex = clampIndex(toIndex, state.entries.length)
+  const boundary = firstFutureAutoplay(state.entries, state.index)
+  if (state.entries[fromIndex].source === 'autoplay' && fromIndex > state.index) return state
+  const targetIndex = clampIndex(Math.min(toIndex, boundary - 1), state.entries.length)
   if (targetIndex === fromIndex) return state
 
   const entries = [...state.entries]
@@ -296,10 +311,11 @@ export function setShuffleMode(
         originalOrder,
       }
     }
-    const rest = originalOrder.filter((_, idx) => idx !== state.index)
+    const rest = originalOrder.filter((entry, idx) => idx !== state.index && entry.source !== 'autoplay')
+    const autoplay = originalOrder.filter((entry, idx) => idx !== state.index && entry.source === 'autoplay')
     return {
       ...state,
-      entries: [active, ...fisherYates(rest, random)],
+      entries: [active, ...fisherYates(rest, random), ...autoplay],
       index: 0,
       shuffled: true,
       originalOrder,

@@ -304,6 +304,7 @@ export interface Library extends Observable<LibraryState> {
   artistDetails(id: string): Promise<ArtistDetails | undefined>
   playlist(id: string): Promise<PlaylistPage | undefined>
   info(kind: HideableKind, id: string): Promise<CopyInfo[]>
+  trackRadio(trackID: string): Promise<TrackRow[]>
   lyrics(trackID: string): Promise<LyricLine[]>
 
   setFavorite(trackID: string, favorite: boolean): Promise<void>
@@ -316,12 +317,15 @@ export interface Library extends Observable<LibraryState> {
 
 export interface QueueEntry {
   entryID: string
+  source?: 'upNext' | 'autoplay'
   track: TrackRow
 }
 
 export type RepeatMode = 'off' | 'all' | 'one'
 
 export interface PlayerState {
+  autoplay: boolean
+  autoplayNotice?: string
   queue: QueueEntry[]
   hasUserQueueEdits: boolean
   index: number
@@ -346,6 +350,7 @@ export interface Player extends Observable<PlayerState> {
   move(entryID: string, toIndex: number): void
   remove(entryID: string): void
   clearUpcoming(): void
+  setAutoplay(enabled: boolean): void
   setRepeat(mode: RepeatMode): void
   setShuffled(shuffled: boolean): void
   setVolume(volume: number): void

@@ -560,6 +560,11 @@ export class Catalog {
   }
   playlist(id: string) { return this.playlistPages.get(this.playlistRoutes.get(id) ?? id) }
   track(id: string) { return this.exactTracks.get(id) }
+  stationTrack(source: string, ratingKey: string) {
+    const id = scope(source, ratingKey)
+    if (!this.canPlay(id)) return
+    return this.track(id)
+  }
   canPlay(id: string) { return this.playableTrackIDs.has(id) }
   ratingCopy(id: string) {
     const exactID = this.sharedRatingIDs.get(id) ?? (this.media.has(id) ? id : this.albumCopies.get(id)?.[0] ?? id)

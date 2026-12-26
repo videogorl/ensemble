@@ -2,6 +2,7 @@ import type { Cloud, CloudState, Library, Player, PlayerState, RepeatMode, Track
 import type { PlexPlayable, PlexSessionScope } from '../library/preferences'
 import { trackAccount } from '../library/source'
 import { isSharedPlaylistTrack } from '../library/shared'
+import { appendAutoplay, autoplaySeed, autoplaySlots, pruneAutoplay } from './autoplay'
 import { createAudioEngine, type AudioEngine, type AudioEngineOptions } from './engine'
 import { createMediaSessionBridge } from './mediaSession'
 import { createObservable } from './observable'
@@ -43,10 +44,9 @@ import {
 const MAX_CONSECUTIVE_FAILURES = 3
 const POSITION_TICK_MS = 250
 const POSITION_PERSIST_INTERVAL_MS = 2_000
-const PRELOAD_REMAINING_SECONDS = 15
-const PRELOAD_PROGRESS_RATIO = 0.75
+const AUTOPLAY_KEY = 'ensemble.player.autoplay'
 
-export type PlayerLibrary = Pick<Library, 'artworkURL'> & { playable(trackID: string): Promise<PlexPlayable> }
+export type PlayerLibrary = Pick<Library, 'artworkURL'> & Partial<Pick<Library, 'trackRadio'>> & { playable(trackID: string): Promise<PlexPlayable> }
 
 export interface CreatePlayerOptions extends AudioEngineOptions {
   engine?: AudioEngine
@@ -114,7 +114,10 @@ export function createPlayer(
   const initialPosition = initialDuration > 0 ? Math.min(restoredPosition, initialDuration) : restoredPosition
 
   let hasUserQueueEdits = !!queueState.entries.length && persistedSession?.hasUserQueueEdits === true
+  let autoplay = false
+  try { autoplay = storage?.getItem(AUTOPLAY_KEY) === 'true' } catch {}
   const stateStore = createObservable<PlayerState>({
+    autoplay,
     hasUserQueueEdits,
     queue: queueState.entries,
     index: queueState.index,
@@ -133,12 +136,15 @@ export function createPlayer(
   let pendingSeekSeconds: number | undefined = restoredTrack ? initialPosition : undefined
   let positionTimer: ReturnType<typeof setInterval> | undefined
   let lastPositionPersistAt = 0
+  let stationRequest: { seedID: string; promise: Promise<void> } | undefined
+  let stationAttempt: string | undefined
   let preloaded: { trackID: string; promise: Promise<PlexPlayable> } | undefined
 
   function persistSessionNow(): void {
     if (!canPersist()) return
     lastPositionPersistAt = now()
-    const saved = filterQueue(queueState, libraryEntry)
+    const generated = new Set(queueState.entries.slice(queueState.index + 1).filter(entry => entry.source === 'autoplay'))
+    const saved = filterQueue(queueState, entry => libraryEntry(entry) && !generated.has(entry))
     savePersistedSession(storage, {
       queue: saved.entries,
       hasUserQueueEdits,
@@ -165,7 +171,7 @@ export function createPlayer(
     }
   }
 
-  function maybePreloadNext(positionSeconds: number, durationSeconds: number): void {
+  function preloadNext(): void {
     const upcoming = peekNextEntry(queueState)
     if (!upcoming) {
       preloaded = undefined
@@ -174,11 +180,6 @@ export function createPlayer(
     const active = currentEntry(queueState)
     if (active && upcoming.track.id === active.track.id) return
     if (preloaded?.trackID === upcoming.track.id) return
-
-    const nearEnd = durationSeconds > 0
-      && (durationSeconds - positionSeconds <= PRELOAD_REMAINING_SECONDS
-        || positionSeconds / durationSeconds >= PRELOAD_PROGRESS_RATIO)
-    if (!nearEnd) return
 
     const trackID = upcoming.track.id
     const promise = library.playable(trackID)
@@ -194,7 +195,7 @@ export function createPlayer(
       preloaded = undefined
     }
     if (stateStore.state.status === 'playing') {
-      maybePreloadNext(positionStore.state, stateStore.state.durationSeconds)
+      preloadNext()
     }
   }
 
@@ -210,7 +211,6 @@ export function createPlayer(
       const clamped = duration > 0 ? Math.min(current, duration) : current
       positionStore.set(clamped)
       reporter.observePlaying(clamped, duration)
-      maybePreloadNext(clamped, duration)
       persistPositionThrottled()
     }, POSITION_TICK_MS)
   }
@@ -219,6 +219,7 @@ export function createPlayer(
     const next: PlayerState = {
       ...stateStore.state,
       queue: queueState.entries,
+      autoplay,
       hasUserQueueEdits,
       index: queueState.index,
       repeat: queueState.repeat,
@@ -229,6 +230,43 @@ export function createPlayer(
       delete next.problem
     }
     stateStore.set(next)
+  }
+
+  function refreshAutoplay() {
+    const current = currentEntry(queueState)
+    const seed = autoplaySeed(queueState)
+    if (!autoplay || queueState.repeat !== 'off' || !seed || !current || !autoplaySlots(queueState) || !library.trackRadio) return
+    if (stationRequest?.seedID === seed.entryID) return stationRequest.promise
+    if (stationAttempt === current.entryID) return
+    stationAttempt = current.entryID
+
+    const valid = () => stationRequest === request && autoplay && autoplaySeed(queueState)?.entryID === seed.entryID
+    const promise = library.trackRadio(seed.track.id).then(tracks => {
+      if (!valid()) return
+      queueState = appendAutoplay(queueState, allowedTracks(tracks), nextEntryID)
+      emitState({ autoplayNotice: tracks.length ? undefined : 'Plex has no sonic recommendations for this song. Check that sonic analysis is enabled on its server.' })
+      refreshPreloadValidity()
+    }).catch(() => {
+      if (valid()) emitState({ autoplayNotice: 'Couldn’t load Autoplay from Plex.' })
+    }).finally(() => {
+      if (stationRequest === request) stationRequest = undefined
+    })
+    const request = { seedID: seed.entryID, promise }
+    stationRequest = request
+    return promise
+  }
+
+  function updateAutoplay(enabled: boolean) {
+    if (autoplay === enabled) return
+    autoplay = enabled
+    try { storage?.setItem(AUTOPLAY_KEY, String(enabled)) } catch {}
+    stationRequest = undefined
+    stationAttempt = undefined
+    queueState = pruneAutoplay(queueState, enabled)
+    emitState({ autoplayNotice: undefined })
+    refreshPreloadValidity()
+    persistSessionNow()
+    void refreshAutoplay()
   }
 
   const mediaSession = createMediaSessionBridge(
@@ -370,6 +408,13 @@ export function createPlayer(
       emitState({ status: 'idle', problem: undefined })
       mediaSession.syncPlayback('idle', 0, stateStore.state.durationSeconds)
       persistSessionNow()
+      void refreshAutoplay()?.then(() => {
+        if (generation !== loadGeneration || stateStore.state.status !== 'idle') return
+        const continuation = advanceIndex(queueState, 'ended')
+        if (continuation.action === 'stop') return
+        queueState = continuation.state
+        void loadCurrentTrack(0, undefined)
+      })
       return
     }
 
@@ -381,6 +426,7 @@ export function createPlayer(
     startPositionSeconds: number,
     carryProblem: string | undefined,
   ): Promise<void> {
+    queueState = pruneAutoplay(queueState, autoplay)
     const entry = currentEntry(queueState)
     if (!entry) {
       stopPlaybackToIdle()
@@ -400,6 +446,7 @@ export function createPlayer(
       status: 'loading',
       problem: carryProblem,
       durationSeconds: initialDurationSeconds,
+      autoplayNotice: stationAttempt === undefined ? undefined : stateStore.state.autoplayNotice,
     })
     mediaSession.syncTrack(track)
     mediaSession.syncPlayback('loading', startPositionSeconds, initialDurationSeconds)
@@ -533,7 +580,8 @@ export function createPlayer(
     reporter.beginPlay(result.copy, startedAt)
     mediaSession.syncPlayback('playing', startedAt, resolvedDuration)
     startPositionTicker()
-    maybePreloadNext(startedAt, resolvedDuration)
+    preloadNext()
+    void refreshAutoplay()
     persistSessionNow()
   }
 
@@ -561,7 +609,8 @@ export function createPlayer(
           reporter.reportState('playing', pos)
           mediaSession.syncPlayback('playing', pos, stateStore.state.durationSeconds)
           startPositionTicker()
-          maybePreloadNext(pos, stateStore.state.durationSeconds)
+          preloadNext()
+          void refreshAutoplay()
           return
         }
         if (outcome === 'autoplayBlocked') {
@@ -660,6 +709,8 @@ export function createPlayer(
     hasUserQueueEdits = false
     consecutiveFailures = 0
     preloaded = undefined
+    stationRequest = undefined
+    stationAttempt = undefined
     if (tracks.length === 0) {
       queueState = replaceQueue(queueState, [], playOptions, nextEntryID, random)
       stopPlaybackToIdle()
@@ -700,6 +751,8 @@ export function createPlayer(
   }
 
   plexSession?.subscribe(() => {
+    stationRequest = undefined
+    stationAttempt = undefined
     preloaded = undefined
     pruneQueue(filterQueue(queueState, ({ track }) => belongsToConnectedAccount(track)), !accountConnected(activeAccountID))
   })
@@ -730,7 +783,7 @@ export function createPlayer(
         playTracks(tracks)
         return
       }
-      queueState = insertNext(queueState, tracks, nextEntryID)
+      queueState = pruneAutoplay(insertNext(queueState, tracks, nextEntryID), autoplay)
       hasUserQueueEdits = true
       emitState({})
       refreshPreloadValidity()
@@ -743,7 +796,7 @@ export function createPlayer(
         playTracks(tracks)
         return
       }
-      queueState = appendLast(queueState, tracks, nextEntryID)
+      queueState = pruneAutoplay(appendLast(queueState, tracks, nextEntryID), autoplay)
       hasUserQueueEdits = true
       emitState({})
       refreshPreloadValidity()
@@ -823,11 +876,13 @@ export function createPlayer(
       const nextQueue = clearUpcomingEntries(queueState)
       if (nextQueue === queueState && !hasUserQueueEdits) return
       queueState = nextQueue
+      stationRequest = undefined
       hasUserQueueEdits = false
       emitState({})
       refreshPreloadValidity()
       persistSessionNow()
     },
+    setAutoplay: updateAutoplay,
     setRepeat(mode: RepeatMode) {
       const nextQueue = setRepeatMode(queueState, mode)
       if (nextQueue === queueState) return
@@ -835,6 +890,7 @@ export function createPlayer(
       emitState({})
       refreshPreloadValidity()
       persistSessionNow()
+      void refreshAutoplay()
     },
     setShuffled(shuffled: boolean) {
       const nextQueue = setShuffleMode(queueState, shuffled, random)

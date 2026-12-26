@@ -20,6 +20,8 @@ const {
   setShuffleMode,
 } = await import('./queue.ts')
 
+const { appendAutoplay, autoplaySeed, pruneAutoplay } = await import('./autoplay.ts')
+
 function makeTrack(id) {
   return {
     id,
@@ -157,4 +159,20 @@ describe('queue rules', () => {
     })
     assert.equal(restored.index, 1)
   })
+})
+
+it('fills five continuation slots, keeps explicit additions first, and removes generated songs when turned off', () => {
+  const nextID = sequentialIDs()
+  const tracks = ['seed', 'album-end', 'manual', 'a', 'b', 'c', 'd', 'e'].map(makeTrack)
+  const base = replaceQueue(emptyQueueState(), tracks.slice(0, 2), undefined, nextID)
+  const next = insertNext(base, [tracks[2]], nextID)
+  const filled = appendAutoplay(next, [tracks[0], ...tracks.slice(3), tracks[3]], nextID)
+  assert.deepEqual(trackIDs(filled), ['seed', 'manual', 'album-end', 'a', 'b', 'c', 'd'])
+  assert.equal(autoplaySeed(filled).track.id, 'album-end')
+
+  const edited = pruneAutoplay(appendLast(filled, [tracks[4]], nextID), true)
+  assert.deepEqual(trackIDs(edited), ['seed', 'manual', 'album-end', 'b', 'a', 'c', 'd'])
+  const disabled = pruneAutoplay({ ...edited, index: 4 }, false)
+  assert.deepEqual(trackIDs(disabled), ['seed', 'manual', 'album-end', 'b', 'a'])
+  assert.equal(disabled.index, 4)
 })

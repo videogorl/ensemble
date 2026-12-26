@@ -208,6 +208,14 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
     })
   }
 
+  trackRadio(id: string) {
+    return this.#answer(() => {
+      const tracks = this.#tracks
+      const index = tracks.findIndex(track => track.id === id)
+      return [...tracks.slice(index + 1), ...tracks.slice(0, index)].slice(0, 50)
+    })
+  }
+
   tracks(query: ListQuery<TrackSort>) {
     const { sort, descending, genre } = query
     const rated = ratingFilter(query)

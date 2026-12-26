@@ -10,6 +10,7 @@ import { Details } from './details'
 import { homeShelves, loadHubs } from './hubs'
 import type { Hub } from './hubs'
 import { copyInfo } from './info'
+import { loadTrackRadio } from './stations'
 import { loadLyrics } from './lyrics'
 import { identifier, LibraryError, PlexAccount, PlexError, PlexServer, safeLabel } from './plex'
 import { createPlexPlaylist, editPlexPlaylist, playlistOwner, PlaylistTasks } from './playlistEdits'
@@ -735,6 +736,16 @@ export class LibraryWorker {
       }, () => this.serverFor(media))
     }))
     return version === this.sessionVersion ? info : []
+  }
+
+  async trackRadio(id: string) {
+    await this.ready
+    const version = this.sessionVersion
+    const media = this.catalog?.ratingCopy(id)?.media
+    if (!media || !this.catalog?.canPlay(id)) return []
+    const keys = await loadTrackRadio(await this.serverFor(media), media.item.ratingKey!)
+    if (version !== this.sessionVersion) return []
+    return keys.flatMap(key => this.catalog?.stationTrack(media.source, key) ?? [])
   }
 
   async lyrics(id: string) {

@@ -469,7 +469,7 @@ describe('player coordination', () => {
     assert.equal(restore().position.state, 0)
   })
 
-  it('preloads the next track near the end without duplicate playable lookups', async () => {
+  it('preloads the next track as soon as playback starts without duplicate playable lookups', async () => {
     const tracks = ['t1', 't2'].map(id => makeTrack(id, 100))
     const requested = []
     const engine = createFakeEngine()
@@ -488,10 +488,6 @@ describe('player coordination', () => {
 
     player.play(tracks)
     await flushMicrotasks()
-    assert.deepEqual(requested, ['t1'])
-
-    engine.currentTime = 88
-    await new Promise(resolve => setTimeout(resolve, 300))
     assert.deepEqual(requested, ['t1', 't2'])
 
     engine.emit({ type: 'ended' })
