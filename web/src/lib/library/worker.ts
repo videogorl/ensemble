@@ -668,12 +668,14 @@ export class LibraryWorker {
 
   async createPlaylist({ serverKey, title, trackIDs }: PlaylistCreate) {
     await this.ready
+    let listed = false
     return this.writePlaylist(serverKey, async (server, publish) => {
       const keys = this.playlistTracks(trackIDs).filter(track => track.serverKey === serverKey).map(track => track.ratingKey)
       if (trackIDs.length && !keys.length) throw new LibraryError('None of these songs are on that Plex server.')
-      const id = await createPlexPlaylist(server, title, [...new Set(keys)], publish)
-      return { id: serverKey + '||' + id, skipped: trackIDs.length - keys.length }
-    })
+      const created = await createPlexPlaylist(server, title, [...new Set(keys)], publish)
+      listed = created.listed
+      return { id: serverKey + '||' + created.id, skipped: trackIDs.length - keys.length }
+    }).finally(() => { if (!listed) void this.refresh().catch(() => {}) })
   }
 
   async editPlaylist(id: string, command: PlexPlaylistEdit) {
@@ -791,20 +793,22 @@ export class LibraryWorker {
       const rating = this.catalog.rating[choice]
       if (!Number.isFinite(rating)) throw new LibraryError('This rating isn’t available.')
       const server = await this.serverFor(media)
-      checkAccount()
-      await server.request('/:/rate', { key: item.ratingKey!, identifier, rating: String(rating) }, { method: 'PUT' })
-      checkAccount()
-      item.userRating = rating
-      const section = this.sections.get(source)
-      const playlists = this.playlists.get(serverKey)
-      const entries = playlists?.lists.flatMap(list => list.entries.filter(entry => entry.ratingKey === item.ratingKey))
-      for (const entry of entries ?? []) entry.userRating = rating
-      await Promise.all([
-        section && this.cacheWrite(accountID, () => cache.write(accountID, { section })),
-        playlists && entries?.length && this.cacheWrite(accountID, () => cache.write(accountID, { playlists })),
-      ])
-      checkAccount()
-      this.rebuild()
+      await this.playlistTasks.run(serverKey, async () => {
+        checkAccount()
+        await server.request('/:/rate', { key: item.ratingKey!, identifier, rating: String(rating) }, { method: 'PUT' })
+        checkAccount()
+        item.userRating = rating
+        const section = this.sections.get(source)
+        const playlists = this.playlists.get(serverKey)
+        const entries = playlists?.lists.flatMap(list => list.entries.filter(entry => entry.ratingKey === item.ratingKey))
+        for (const entry of entries ?? []) entry.userRating = rating
+        await Promise.all([
+          section && this.cacheWrite(accountID, () => cache.write(accountID, { section })),
+          playlists && entries?.length && this.cacheWrite(accountID, () => cache.write(accountID, { playlists })),
+        ])
+        checkAccount()
+        this.rebuild()
+      })
     })().finally(() => { if (connection.rating === task) connection.rating = undefined })
     connection.rating = task
     return task

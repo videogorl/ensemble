@@ -525,6 +525,42 @@ test('playlist writes run in order and preserve stable item IDs across a Plex co
   assert.equal(writes.length, 2)
 })
 
+test('an unconfirmed Plex create never adopts another playlist, and a confirmed one survives a failed readback', async () => {
+  const { createPlexPlaylist } = await import('./playlistEdits.ts')
+  let reply = () => { throw new PlexError(0) }
+  let online = true
+  const published = []
+  const server = {
+    id: 'server',
+    async container(_path, _query, options) {
+      if (options?.method === 'POST') return reply()
+      if (!online) throw new PlexError(0)
+      return { size: 1, Metadata: [{ ratingKey: '901', key: '/playlists/901', title: 'Mix' }] }
+    },
+  }
+  const create = () => createPlexPlaylist(server, 'Mix', [], async id => { published.push(id) })
+  await assert.rejects(create(), /didn’t confirm/)
+  reply = () => ({ size: 1, Metadata: [{ ratingKey: '902', key: '/playlists/902', title: 'Mix' }] })
+  online = false
+  assert.deepEqual(await create(), { id: '902', listed: false })
+  assert.deepEqual(published, [])
+})
+
+test('a rating waits for a playlist edit on the same server', async t => {
+  const { worker, rateCalls } = await workerFixture(t)
+  const library = worker()
+  await library.followSessions(1, [accountSession('alice')], [])
+  await library.refresh()
+  const editing = Promise.withResolvers()
+  const edit = library.playlistTasks.run('plex:alice:server', () => editing.promise)
+  const rating = library.setRating((await library.tracks({ sort: 'title' }))[0].id, 'favorite')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(rateCalls.length, 0)
+  editing.resolve()
+  await Promise.all([edit, rating])
+  assert.equal(rateCalls.length, 1)
+})
+
 test('Home publishes available shelves and retains only the failed account’s last good contribution', async t => {
   const bob = Promise.withResolvers()
   const showingAlice = Promise.withResolvers()

@@ -161,6 +161,24 @@ const root = { recordName: 'playlist', recordType: 'CloudPlaylist',
   fields: { title: { value: 'Playlist' }, schemaVersion: { value: 1 }, createdAt: { value: 1 } } }
 const noZones = { async fetchAllRecordZones() { return { zones: [] } } }
 
+test('an unfinished empty zone is ignored, but an emptied known playlist is kept', async () => {
+  const unfinished = { zoneName: 'CloudPlaylist-00000000-0000-0000-0000-000000000009' }
+  let records = [root]
+  const privateCloudDatabase = {
+    async fetchAllRecordZones() { return { zones: [{ zoneID }, { zoneID: unfinished }] } },
+    async fetchRecordZoneChanges({ zoneID: requested }) {
+      return page(requested, requested.zoneName === unfinished.zoneName ? [] : records, 'next')
+    },
+  }
+  const cached = {}
+  const client = new PlaylistSync({ privateCloudDatabase, sharedCloudDatabase: noZones }, 'owner', cached, confirm, noop)
+  assert.equal((await client.refresh()).complete, true)
+  assert.equal(Object.keys(cached).length, 1)
+  records = []
+  assert.equal((await client.refresh()).complete, false)
+  assert.equal(Object.keys(cached).length, 1)
+})
+
 test('an account switch during a CloudKit read leaves settings and playlists untouched', async () => {
   let owner = 'first'
   const confirmOwner = async () => {

@@ -173,7 +173,10 @@ export class PlaylistSync {
         let complete = true
         for (const zone of zones) {
           try {
-            entries.push(await this.load(zone, shared))
+            const { records } = await zoneRecords(this.confirm, this.database(shared), zone.zoneID)
+            const known = Object.values(this.cache).some(list => sameZone(list.zoneID, zone.zoneID))
+            if (!shared && !records.size && !known) continue
+            entries.push(await this.load(zone, shared, records))
           } catch (error) {
             if (error instanceof AccountCheckError) throw error
             complete = false
