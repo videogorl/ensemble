@@ -59,7 +59,7 @@ test('Plex history validates paging and keeps the owner and shared account histo
 
 test('a clear marker that advances during a Plex stats read invalidates the result', async () => {
   let cutoff = 100
-  const cloud = { state: { phase: 'signedIn', scope: 'current' }, listeningClearedAt: async () => cutoff }
+  const cloud = { state: { phase: 'opening' }, listeningClearedAt: async () => cutoff }
   const library = {
     async plexStats(_periods, _source, clearedAt) {
       assert.equal(clearedAt, 100)
@@ -68,6 +68,17 @@ test('a clear marker that advances during a Plex stats read invalidates the resu
     },
   }
   await assert.rejects(plexStatsWithCutoff(cloud, library, [{ range: 'allTime', offset: 0 }]), /history changed/)
+})
+
+test('hiding a song keeps its artist and album ranked', () => {
+  const now = new Date(2026, 11, 25, 12)
+  const totals = new StatsTotals({ range: 'week', offset: 0 }, false, 'en', now)
+  for (const track of ['hidden', 'visible']) {
+    totals.add({ at: now.getTime() / 1000 - 60, source: 'plex:a:server:1', track, title: track, artist: 'Bowie', album: 'Heroes', plays: 1 })
+  }
+  const { rankings } = totals.snapshot(true, false, { hidden: (kind, copy) => kind === 'songs' && copy.track === 'hidden' })
+  assert.deepEqual(rankings.songs.map(row => row.title), ['visible'])
+  assert.deepEqual([rankings.artists[0].plays, rankings.albums[0].plays], [2, 2])
 })
 
 test('All Time includes empty years between the first play and the five-year minimum', () => {

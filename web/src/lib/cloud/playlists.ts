@@ -32,10 +32,6 @@ function shareZoneID(result?: ShareResult) {
   if (zone && ownerRecordName) return { zoneName: zone.zoneName, ownerRecordName }
 }
 
-function addFailure(error: unknown) {
-  return error instanceof Error && !code(error) ? error : new Error('iCloud couldn’t add the selected songs. Try again.')
-}
-
 export function personalKey(playlist: CachedPlaylist) {
   const uuid = playlist.zoneID.zoneName.slice(zonePrefix.length)
   return playlist.shared ? uuid + '/' + playlist.zoneID.ownerRecordName : uuid
@@ -384,20 +380,18 @@ export class PlaylistSync {
     if (!this.cache[id]?.canEdit) throw new Error('You don’t have permission to edit this Shared Playlist.')
     const key = JSON.stringify([id, tracks])
     let pending = this.additions[key]
+    const isRetry = !!pending
+    let sent: number | undefined
     if (!pending) {
       const songs = await resolve()
-      const { list } = await this.currentPlaylist(this.cache[id]).catch(error => { throw addFailure(error) })
       const added: SharedSong[] = []
-      for (const song of songs) {
-        if (![...list.items, ...added].some(existing => sameCopy(song, existing))) added.push(song)
-      }
-      if (songs.length && !added.length) throw new Error('These songs are already in this playlist.')
+      for (const song of songs) if (!added.some(earlier => sameCopy(song, earlier))) added.push(song)
       const date = Date.now()
       pending = { records: added.map((song, index) => encodeItem(song, date + index)), saved: [], uncertain: [] }
       this.additions[key] = pending
     }
     try {
-      await this.modify(id, 'create', pending.records, pending)
+      sent = await this.modify(id, 'create', pending.records, pending)
       delete this.additions[key]
       await this.changed()
     } catch (error) {
@@ -407,7 +401,7 @@ export class PlaylistSync {
       if (!saved && !uncertain) {
         delete this.additions[key]
         await this.changed()
-        throw addFailure(error)
+        throw error instanceof Error && !code(error) ? error : new Error('iCloud couldn’t add the selected songs. Try again.')
       }
       const remaining = pending.records.length - saved - uncertain
       const progress = [
@@ -417,6 +411,7 @@ export class PlaylistSync {
       ].filter(Boolean).join(' ')
       throw new Error(`${progress} Retry the same selection to finish adding it.`)
     }
+    if (!isRetry && sent === 0) throw new Error('These songs are already in this playlist.')
   }
 
   async remove(id: string, ids: string[]) {
@@ -440,7 +435,7 @@ export class PlaylistSync {
       pending.uncertain = pending.uncertain.filter(id => !saved.has(id))
       this.changed()
     }
-    let failure: { error: unknown } | undefined
+    let failure: { error: unknown }
     try {
       await this.confirm()
       const { list } = await this.currentPlaylist(cached)
@@ -449,7 +444,11 @@ export class PlaylistSync {
       this.cache[id] = list
       this.changed()
       const present = new Set(list.items.map(item => item.id))
-      markSaved(requestedIDs.filter(name => present.has(name)))
+      markSaved(requested.flatMap(request => {
+        if (typeof request === 'string') return []
+        const song = decodeItem(request)
+        return present.has(song.id) || list.items.some(existing => sameCopy(song, existing)) ? [song.id] : []
+      }))
       const saved = new Set(pending?.saved)
       const records: CloudRecord[] = []
       for (const request of requested) {
@@ -486,11 +485,11 @@ export class PlaylistSync {
         }
         this.changed()
       }
+      return records.length
     } catch (error) {
       if (error instanceof AccountCheckError) throw error
       failure = { error }
     }
-    if (!failure) return
     const { loaded } = await this.refresh()
     const readback = loaded.find(list => list.id === id)
     const present = new Set(readback?.items.map(item => item.id))

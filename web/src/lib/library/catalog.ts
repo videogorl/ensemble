@@ -1,7 +1,7 @@
 import { tracksByAlbum } from './trackOrder'
 import type {
   AlbumPage, AlbumRow, AlbumSort, ArtistPage, ArtistRow, ArtistSort, GenreRow, HomeItem, ListQuery, MediaRating,
-  PinTarget, PinnedItem, PlaylistPage, ResolvedPin, SearchResults, TrackRow, TrackSort,
+  PinTarget, PinnedItem, PlaylistPage, ResolvedPin, SearchResults, StatsEntry, StatsKind, TrackRow, TrackSort,
 } from '../contract'
 import { groupPins, pinIdentity } from './pins'
 import { mediaRating, ratingFilter } from './ratings'
@@ -119,6 +119,7 @@ export class Catalog {
   private readonly exactRatings = new Map<string, MediaRating>()
   private readonly folded: Record<string, string>
   readonly hidden: SearchResults
+  private hiddenIDs?: Set<string>
   readonly rating: Record<MediaRating, number>
   readonly genreRows: GenreRow[]
   readonly albumRows: AlbumRow[]
@@ -419,6 +420,18 @@ export class Catalog {
       tracks: projection.hiddenTracks.map(id => this.exactTracks.get(id)!)
         .sort((a, b) => this.compareTitles(a.title, b.title)),
     }
+  }
+
+  hidesListening(kind: StatsKind, { source, track }: NonNullable<StatsEntry['copy']>) {
+    const song = this.media.get(scope(source, track))?.item
+    if (!song) return false
+    this.hiddenIDs ??= new Set([...this.hidden.tracks, ...this.hidden.albums, ...this.hidden.artists].map(row => row.id))
+    const { hiddenIDs } = this
+    const hides = (key?: string) => !!key && hiddenIDs.has(scope(source, key))
+    if (kind === 'artists') return hides(song.grandparentRatingKey)
+    const album = song.parentRatingKey && this.media.get(scope(source, song.parentRatingKey))?.item
+    if (kind === 'albums') return hides(song.parentRatingKey) || !!album && hides(album.parentRatingKey)
+    return hides(track) || hides(song.parentRatingKey) || hides(song.grandparentRatingKey)
   }
 
   private compareTitles(a: string, b: string) {

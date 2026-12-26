@@ -19,7 +19,7 @@ export async function readPlexHistory(
     }, { retry: false, keepAddress: true })
     const rows = page.Metadata ?? []
     if (page.Directory || page.size !== rows.length || rows.length > 200 || !Number.isSafeInteger(page.totalSize)
-      || (total !== undefined && page.totalSize !== total) || (page.offset ?? offset) !== offset
+      || (total !== undefined && page.totalSize! < total) || (page.offset ?? offset) !== offset
       || offset + rows.length > page.totalSize! || (!rows.length && offset !== page.totalSize)
       || page.totalSize! > 100_000) throw new Error('Plex returned incomplete play history.')
     total = page.totalSize

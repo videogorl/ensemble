@@ -21,6 +21,7 @@ import { loadLyrics } from './lyrics'
 import { identifier, LibraryError, PlexAccount, PlexError, PlexServer, safeLabel } from './plex'
 import { earliestPlexPlay, readPlexHistory } from './plexHistory'
 import { StatsTotals, shiftDays, statsInterval, statsKinds } from './stats'
+import type { HiddenEntry } from './stats'
 import { statsInsights } from './statsInsights'
 import { createPlexPlaylist, editPlexPlaylist, playlistOwner, PlaylistTasks } from './playlistEdits'
 import { PreferenceProjection } from './preferences'
@@ -65,6 +66,8 @@ const initial: LibraryState = { phase: 'opening', accounts: [], sources: [], rev
 const isWholeByTitle = (query: ListQuery<AlbumSort | ArtistSort | TrackSort>) =>
   query.sort === 'title' && !query.descending && !query.genre && !query.favoritesOnly && !query.rated && !query.hideSingles
 
+const plexHistoryLifetime = 30 * 60_000
+
 export class LibraryWorker {
   private readonly connections = new Map<string, Connection>()
   private generation = 0
@@ -75,7 +78,7 @@ export class LibraryWorker {
   private pageLoads = 0
   private readonly pageLoadReplies = new Map<number, (loaded: boolean) => void>()
   private locale = 'en'
-  private plexLog?: { key: string; at: number; read: ReturnType<LibraryWorker['plexListens']> }
+  private readonly plexHistory = new Map<string, { server: PlexServer; start: number; end: number; readAt: number; rows: Map<string, Listen> }>()
   private rules?: Rules
   private preferenceProjection!: PreferenceProjection
   private sharedPlaylists: SharedPlaylist[] = []
@@ -599,8 +602,21 @@ export class LibraryWorker {
     return homeShelves(this.sources.values(), this.hubs, (kind, id) => this.catalog?.homeItem(kind, id))
   }
 
+  private async history(server: PlexServer, source: string, section: string, start: number, end: number) {
+    const kept = this.plexHistory.get(source)
+    const known = kept?.server === server && kept.start <= start && kept.end >= end
+      && Date.now() - kept.readAt < plexHistoryLifetime ? kept : undefined
+    const rows = new Map(known?.rows)
+    const last = [...rows.values()].at(-1)
+    await readPlexHistory(server, source, section, last ? last.at - 1 : known?.start ?? start, end,
+      (row, historyKey) => rows.set(historyKey, row))
+    this.plexHistory.set(source, known ? { ...known, rows } : { server, start, end, readAt: Date.now(), rows })
+    return rows
+  }
+
   private async plexListens(selected: string | undefined, start: number, end: number) {
     const connections = [...this.connections.values()]
+    for (const key of this.plexHistory.keys()) if (!this.sources.has(key)) this.plexHistory.delete(key)
     const sources = [...this.sources.values()].filter(source =>
       source.enabled && source.key.split(':').length === 4 && (!selected || selected === source.key))
     const playsByServer = new Map<string, Set<string>>()
@@ -616,11 +632,11 @@ export class LibraryWorker {
         continue
       }
       const section = source.key.split(':')[3]
-      const rows = new Map<string, Listen>()
+      let rows = new Map<string, Listen>()
       try {
         if (server?.resource.owned !== true) throw new Error('Plex history is unavailable.')
         if (start < end) {
-          await readPlexHistory(server, source.key, section, start, end, (row, historyKey) => rows.set(historyKey, row))
+          rows = await this.history(server, source.key, section, start, end)
         }
       } catch {
         missing.push(source.key)
@@ -632,7 +648,7 @@ export class LibraryWorker {
       }
       const seen = playsByServer.get(serverKey) ?? new Set<string>()
       for (const [historyKey, row] of rows) {
-        if (seen.has(historyKey)) continue
+        if (seen.has(historyKey) || row.at < start || row.at >= end) continue
         seen.add(historyKey)
         listens.push(row)
       }
@@ -697,21 +713,9 @@ export class LibraryWorker {
 
   async plexInsights(period: StatsPeriod, selected?: string, clearedAt = -1) {
     await this.discovered()
-    const sources = [...this.sources.values()].filter(source => source.enabled).map(source => source.key)
-    const key = JSON.stringify([selected, clearedAt, this.state.historyRevision, sources, this.sessionVersion])
-    if (this.plexLog?.key !== key || Date.now() - this.plexLog.at > 300_000) {
-      const read = this.plexListens(selected, Math.max(0, Math.floor(clearedAt) + 1), statsInterval({ range: 'allTime', offset: 0 })[1])
-      this.plexLog = { key, at: Date.now(), read }
-    }
-    const log = this.plexLog
-    const { listens, missing } = await log.read.catch(error => {
-      if (this.plexLog === log) this.plexLog = undefined
-      throw error
-    })
-    if (missing.length) {
-      if (this.plexLog === log) this.plexLog = undefined
-      return { cards: [], missing }
-    }
+    const { listens, missing } = await this.plexListens(selected,
+      Math.max(0, Math.floor(clearedAt) + 1), statsInterval({ range: 'allTime', offset: 0 })[1])
+    if (missing.length) return { cards: [], missing }
     return this.insights(listens.map(listen => this.described(listen)), period, false)
   }
 
@@ -730,11 +734,14 @@ export class LibraryWorker {
 
   private insights(listens: Listen[], period: StatsPeriod, measured: boolean) {
     const catalog = this.catalog
-    const hidden = this.hiddenStats()
+    const libraries = Map.groupBy(this.sources.values(), source => source.library)
     const result = statsInsights(listens, period, {
       measured, locale: this.locale,
-      hidden: copy => hidden({ copy } as StatsEntry),
-      sourceName: key => this.sources.get(key)?.library,
+      hidden: this.hiddenStats(),
+      sourceName: key => {
+        const source = this.sources.get(key)
+        return source && (libraries.get(source.library)!.length > 1 ? `${source.library} (${source.server})` : source.library)
+      },
       playlist: (id, source) => {
         const server = sourceServerKey(source)
         const rows = catalog?.playlistRows ?? []
@@ -749,9 +756,9 @@ export class LibraryWorker {
     return result
   }
 
-  private hiddenStats() {
-    const hidden = new Set(this.catalog?.hidden.tracks.map(track => track.id))
-    return ({ copy }: StatsEntry) => !!copy && hidden.has(`${copy.source}||${copy.track}`)
+  private hiddenStats(): HiddenEntry {
+    const { catalog } = this
+    return (kind, copy) => !!copy && !!catalog?.hidesListening(kind, copy)
   }
 
   private statsItem(kind: StatsKind, copy: StatsEntry['copy']) {

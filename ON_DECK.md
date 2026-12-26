@@ -1654,3 +1654,12 @@ Evidence: Stats fixture seeding arrives asynchronously; StatsViewModel does not 
 - Impact: neither choice shows everything heard.
 - Next step: decide how to match the duplicates, since a song played in Ensemble can appear in both, with different
   timestamps. Check real data for how far apart the two records are before combining any totals.
+
+## Web stats stop at 100,000 Plex plays per library (confirmed, 2026-12-26)
+
+- Evidence: `readPlexHistory` in `web/src/lib/library/plexHistory.ts` refuses a history above 100,000 plays. Insights read
+  the whole history for every period, so such a library never shows them, and its All Time stats fail too. Shorter periods
+  still load their totals.
+- Impact: only very large Plex histories. No library of that size has been seen.
+- Next step: count plays while reading instead of keeping every row, then raise the limit. Measure memory in Safari on the
+  iPhone SE first.

@@ -3,8 +3,9 @@ import type {
   StatsPeriod, StatsRange,
 } from '../contract'
 import {
-  StatsTotals, bucketFor, calendarDays, entryKeys, nextBucket, notableChange, shiftDays, startOfDay,
+  StatsTotals, bucketFor, calendarDays, entryKeys, firstWeekday, nextBucket, notableChange, shiftDays, startOfDay,
 } from './stats'
+import type { HiddenEntry } from './stats'
 
 export const insightLabels: Record<InsightKind, string> = {
   listeningTime: 'Listening Time', listeningClock: 'Listening Clock', discovery: 'Discovery', devices: 'Devices',
@@ -27,7 +28,7 @@ export interface InsightOptions {
   measured: boolean
   locale: string
   now?: Date
-  hidden?: (copy: NonNullable<StatsEntry['copy']>) => boolean
+  hidden?: HiddenEntry
   sourceName?: (key: string) => string | undefined
   playlist?: (id: string, source: string) => { id: string; title: string } | undefined
 }
@@ -42,11 +43,6 @@ interface Tally {
 type Unit = 'day' | 'week' | 'month' | 'year'
 
 const barUnits: Record<StatsRange, Unit> = { week: 'day', month: 'day', sixMonths: 'week', year: 'month', allTime: 'year' }
-
-function firstWeekday(locale: string) {
-  const info = new Intl.Locale(locale) as Intl.Locale & { getWeekInfo?(): { firstDay: number }; weekInfo?: { firstDay: number } }
-  return ((info.getWeekInfo?.() ?? info.weekInfo)?.firstDay ?? 7) % 7
-}
 
 function deviceKind(platform?: string, name = '') {
   if (!platform?.trim()) return name.trim() ? 'Other' : undefined
@@ -116,7 +112,7 @@ export function statsInsights(listens: Listen[], period: StatsPeriod, options: I
   const weekdayName = (day: number) => format({ weekday: 'long' }).format(new Date(2023, 0, 1 + day))
   const weekStart = firstWeekday(locale)
   const value = (entry: StatsEntry) => measured ? entry.seconds ?? 0 : entry.plays
-  const visible = (entry: StatsEntry) => !entry.copy || !hidden?.(entry.copy)
+  const visible = (kind: StatsKind, entry: StatsEntry) => !hidden?.(kind, entry.copy)
   const artists = totals.ranked('artists', metric)
   const songs = totals.ranked('songs', 'plays')
   const artistByID = new Map(artists.map(entry => [entry.id, entry]))
@@ -187,7 +183,7 @@ export function statsInsights(listens: Listen[], period: StatsPeriod, options: I
     }
     facts.push(`Busiest day: ${dayName(busiestDay)}, ${amount(busiestValue)}.`)
     const months = new Map<number, number>()
-    for (const [day, value] of days) add(months, bucketFor(day, 'year'), value)
+    for (const [day, value] of days) add(months, bucketFor(day, 'year', weekStart), value)
     if (months.size > 1) {
       const [month, value] = largest(months)[0]
       facts.push(`Busiest month: ${format({ month: 'long', year: 'numeric' }).format(date(month))}, ${amount(value)}.`)
@@ -276,9 +272,9 @@ export function statsInsights(listens: Listen[], period: StatsPeriod, options: I
         { label: 'New artists', fraction }, { label: 'Familiar artists', fraction: 1 - fraction },
       ] },
       rows: [
-        ...entryRows('artists', fresh.filter(visible).slice(0, 100), 'New Artists',
+        ...entryRows('artists', fresh.filter(entry => visible('artists', entry)).slice(0, 100), 'New Artists',
           entry => amount(value(entry)), entry => `First heard ${dayName(first.get(entry.id)!)}`),
-        ...entryRows('artists', artists.filter(entry => first.get(entry.id)! < start && visible(entry)).slice(0, 20),
+        ...entryRows('artists', artists.filter(entry => first.get(entry.id)! < start && visible('artists', entry)).slice(0, 20),
           'Familiar Artists', entry => amount(value(entry)), entry => `Since ${since.format(date(first.get(entry.id)!))}`),
       ],
     })
@@ -309,7 +305,7 @@ export function statsInsights(listens: Listen[], period: StatsPeriod, options: I
       const top = largest(tally.artists).slice(0, 8)
         .flatMap(([id, value]) => {
           const entry = artistByID.get(id)
-          return entry && visible(entry) ? [{ entry, value }] : []
+          return entry && visible('artists', entry) ? [{ entry, value }] : []
         }).slice(0, 5)
       const members = largest(tally.members)
       const listsMembers = members.length > 1 || (members.length === 1 && members[0][0] !== title)
@@ -411,12 +407,12 @@ export function statsInsights(listens: Listen[], period: StatsPeriod, options: I
       const song = songByID.get(key)
       return plays >= 2 && song ? [{ day, plays, song }] : []
     }).sort((a, b) => b.plays - a.plays || a.day - b.day)
-    const repeats = pairs.slice(0, 100).filter(({ song }) => visible(song))
+    const repeats = pairs.slice(0, 100).filter(({ song }) => visible('songs', song))
     const winner = repeats[0]
     if (!winner) return
     const perBucket = new Map<number, number>()
     for (const listen of current) {
-      if (entryKeys(listen, locale).songs === winner.song.id) add(perBucket, bucketFor(listen.at, period.range), listen.plays)
+      if (entryKeys(listen, locale).songs === winner.song.id) add(perBucket, bucketFor(listen.at, period.range, weekStart), listen.plays)
     }
     return card('onRepeat', {
       headline: `You played ${winner.song.title} ${counted(winner.plays, 'time')} on ${dayName(winner.day)}.`,
@@ -438,7 +434,7 @@ export function statsInsights(listens: Listen[], period: StatsPeriod, options: I
     ? `${counted(entry.plays, 'play')} · ${amount(entry.seconds ?? 0)}` : counted(entry.plays, 'play')
 
   function topAlbum() {
-    const albums = totals.ranked('albums', metric).slice(0, 20).filter(visible)
+    const albums = totals.ranked('albums', metric).slice(0, 20).filter(entry => visible('albums', entry))
     if (albums.length < 2) return
     const top = albums[0]
     const onAlbum = new StatsTotals(period, measured, locale, now, false)
@@ -449,7 +445,7 @@ export function statsInsights(listens: Listen[], period: StatsPeriod, options: I
       caption: units,
       facts: [`${percent(value(top) / total)} of ${yours}.`, `${counted(top.plays, 'completed play')} across its songs.`],
       chart: { type: 'shares', shares: albums.slice(0, 5).map(entry => ({ label: entry.title, fraction: value(entry) / total })) },
-      rows: entryRows('songs', onAlbum.ranked('songs', metric).slice(0, 50).filter(visible), `Songs on ${top.title}`, songDetail),
+      rows: entryRows('songs', onAlbum.ranked('songs', metric).slice(0, 50).filter(entry => visible('songs', entry)), `Songs on ${top.title}`, songDetail),
     })
   }
 
@@ -467,7 +463,7 @@ export function statsInsights(listens: Listen[], period: StatsPeriod, options: I
     }
     const list = [...skipped.values()]
       .sort((a, b) => b.skips - a.skips || a.entry.title.localeCompare(b.entry.title, locale))
-      .slice(0, 40).filter(({ entry }) => visible(entry))
+      .slice(0, 40).filter(({ entry }) => visible('songs', entry))
     if (!list.length) return
     const [top] = list
     const five = list.slice(0, 5)

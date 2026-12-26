@@ -6,6 +6,8 @@ export const statsRanges: Record<StatsRange, string> = {
   week: 'Week', month: 'Month', sixMonths: '6 Months', year: 'Year', allTime: 'All Time',
 }
 
+export type HiddenEntry = (kind: StatsKind, copy: StatsEntry['copy']) => boolean
+
 export const statsKinds = ['artists', 'songs', 'albums'] as const
 
 const unix = (date: Date) => date.getTime() / 1000
@@ -18,11 +20,10 @@ const newMarkerQuietDays = 3
 async function withCutoff<Value>(cloud: Pick<Cloud, 'state' | 'listeningClearedAt'>,
   read: (cleared?: number) => Promise<Value>) {
   const scope = cloud.state.scope
-  const cloudReady = cloud.state.phase === 'signedIn' || cloud.state.phase === 'paused'
-  const cleared = cloudReady ? await cloud.listeningClearedAt() : undefined
+  const cleared = await cloud.listeningClearedAt()
   const result = await read(cleared)
   if (scope !== cloud.state.scope) throw new Error('The iCloud account changed.')
-  const latest = cloudReady ? await cloud.listeningClearedAt() : undefined
+  const latest = await cloud.listeningClearedAt()
   if (scope !== cloud.state.scope || cleared !== latest) throw new Error('Listening history changed. Try again.')
   return result
 }
@@ -73,14 +74,19 @@ export function notableChange(value: number, previous: number, days: number) {
   return Math.round(Math.abs(change) * 100) >= 10 ? change : undefined
 }
 
-export function bucketFor(at: number, range: StatsRange) {
+export function firstWeekday(locale: string) {
+  const info = new Intl.Locale(locale) as Intl.Locale & { getWeekInfo?(): { firstDay: number }; weekInfo?: { firstDay: number } }
+  return ((info.getWeekInfo?.() ?? info.weekInfo)?.firstDay ?? 7) % 7
+}
+
+export function bucketFor(at: number, range: StatsRange, weekStart: number) {
   const date = new Date(at * 1000)
   const year = date.getFullYear()
   const month = date.getMonth()
   const day = date.getDate()
   if (range === 'allTime') return unix(new Date(year, 0, 1))
   if (range === 'year') return unix(new Date(year, month, 1))
-  if (range === 'sixMonths') return unix(new Date(year, month, day - (date.getDay() + 6) % 7))
+  if (range === 'sixMonths') return unix(new Date(year, month, day - (date.getDay() - weekStart + 7) % 7))
   return unix(new Date(year, month, day))
 }
 
@@ -123,6 +129,7 @@ export class StatsTotals {
   private readonly period: StatsPeriod
   private readonly measured: boolean
   private readonly locale: string
+  private readonly weekStart: number
   private readonly now: Date
   private readonly isPartial: boolean
   private readonly stretchEnd: number = 0
@@ -135,6 +142,7 @@ export class StatsTotals {
     this.period = period
     this.measured = measured
     this.locale = locale
+    this.weekStart = firstWeekday(locale)
     this.now = now
     this.interval = statsInterval(period, now)
     const [start, end] = this.interval
@@ -147,7 +155,7 @@ export class StatsTotals {
     }
     const first = period.range === 'allTime' ? unix(new Date(now.getFullYear() - 4, 0, 1)) : start
     for (let at = first; at < end;) {
-      const bucket = bucketFor(at, period.range)
+      const bucket = bucketFor(at, period.range, this.weekStart)
       this.buckets.set(bucket, 0)
       at = nextBucket(bucket, period.range)
     }
@@ -169,7 +177,7 @@ export class StatsTotals {
     if (listen.at < start || listen.at >= end) return
     this.plays += listen.plays
     this.seconds += listen.seconds ?? 0
-    const bucket = bucketFor(listen.at, this.period.range)
+    const bucket = bucketFor(listen.at, this.period.range, this.weekStart)
     this.buckets.set(bucket, (this.buckets.get(bucket) ?? 0) + this.weight(listen))
     const keys = entryKeys(listen, this.locale)
     const artist = listen.artist?.trim()
@@ -196,11 +204,11 @@ export class StatsTotals {
     })
   }
 
-  ranked(kind: StatsKind, metric: StatsMetric, hidden?: (entry: StatsEntry) => boolean) {
+  ranked(kind: StatsKind, metric: StatsMetric, hidden?: HiddenEntry) {
     const collator = new Intl.Collator(this.locale, { numeric: true, sensitivity: 'base' })
     const [first, second] = metric === 'time' ? ['seconds', 'plays'] as const : ['plays', 'seconds'] as const
     return [...this.entries[kind].values()]
-      .filter(row => (row[first] ?? 0) > 0 && !hidden?.(row))
+      .filter(row => (row[first] ?? 0) > 0 && !hidden?.(kind, row.copy))
       .sort((a, b) => b[first]! - a[first]! || (b[second] ?? 0) - (a[second] ?? 0)
         || collator.compare(a.title, b.title) || a.id.localeCompare(b.id))
   }
@@ -214,7 +222,7 @@ export class StatsTotals {
     return change === undefined ? undefined : { change, isPartial: this.isPartial }
   }
 
-  private movement(hidden?: (entry: StatsEntry) => boolean) {
+  private movement(hidden?: HiddenEntry) {
     const before = this.before
     if (!before?.entries.songs.size) return
     const early = this.isPartial && calendarDays(this.interval[0], unix(this.now)) + 1 <= newMarkerQuietDays
@@ -238,7 +246,7 @@ export class StatsTotals {
   }
 
   snapshot(available: boolean, incomplete = false,
-    { hidden, comparable = !incomplete }: { hidden?: (entry: StatsEntry) => boolean; comparable?: boolean } = {}): StatsSnapshot {
+    { hidden, comparable = !incomplete }: { hidden?: HiddenEntry; comparable?: boolean } = {}): StatsSnapshot {
     const rank = (metric: StatsMetric) => ({
       artists: this.ranked('artists', metric, hidden).slice(0, 100),
       songs: this.ranked('songs', metric, hidden).slice(0, 100),

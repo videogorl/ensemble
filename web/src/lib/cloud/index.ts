@@ -410,9 +410,8 @@ export function createCloud(library: BrowserLibrary): Cloud {
       return () => { subscribers.delete(listener) }
     },
     listeningClearedAt() {
-      const active = account
-      if (!active) return Promise.resolve(undefined)
-      return clearBefore(active)
+      if (account && state.phase === 'signedIn') return clearBefore(account)
+      return browserOwner ? cache.listeningCutoff(browserOwner) : Promise.resolve(undefined)
     },
     listeningStats: period => fromListening(history => library.recordedStats(history, period)),
     listeningInsights: period => fromListening(history => library.recordedInsights(history, period)),

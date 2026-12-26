@@ -777,8 +777,9 @@ test('Now Playing edits swap visible buttons and preserve native-only, hidden an
   assert.equal(saved.length, 3)
 })
 
-test('adding skips copies already in the Shared Playlist or repeated in the same add', async () => {
+test('adding skips copies already in the Shared Playlist, repeated in the same add or added before a retry', async () => {
   const stored = []
+  let lost = false
   const database = {
     async fetchAllRecordZones() { return { zones: [{ zoneID }] } },
     async fetchRecordZoneChanges() { return page(zoneID, [root, ...stored], 'cursor') },
@@ -786,7 +787,11 @@ test('adding skips copies already in the Shared Playlist or repeated in the same
       const records = []
       return {
         create(record) { records.push(record) },
-        async commit() { stored.push(...records); return { records } },
+        async commit() {
+          if (lost) throw new Error('Reply lost')
+          stored.push(...records)
+          return { records }
+        },
       }
     },
   }
@@ -801,5 +806,12 @@ test('adding skips copies already in the Shared Playlist or repeated in the same
   assert.deepEqual(stored.map(record => record.fields.plexRatingKey.value), ['1', '2'])
   await assert.rejects(add('2', '1'), /already in this playlist/)
   assert.equal(stored.length, 2)
+  assert.deepEqual(additions, {})
+  lost = true
+  await assert.rejects(add('3', '4'), /hasn’t confirmed 2/)
+  lost = false
+  await add('3')
+  await add('3', '4')
+  assert.deepEqual(stored.map(record => record.fields.plexRatingKey.value), ['1', '2', '3', '4'])
   assert.deepEqual(additions, {})
 })
