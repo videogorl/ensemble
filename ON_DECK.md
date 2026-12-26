@@ -14,6 +14,18 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Next step: inspect the tab during a failure and read the replies from `validateToken` and `requestPCS`. Don't switch the
   CloudKit token to a URL redirect first: Apple's page fails before it hands anything back.
 
+## Web lock screen shows 10-second skips instead of previous and next song (confirmed, 2026-12-25)
+
+- Evidence: Safari on the iPhone SE (iOS 27.2.1), live site. Playing, pausing, advancing to the next song while locked and the
+  10-second skips all work. In a bare test page, previous and next appear once `seekbackward` and `seekforward` are not
+  registered and `nexttrack`/`previoustrack` are registered in the `playing` event. Registered before the first playback,
+  they are ignored in a freshly started Safari.
+- The app keeps the 10-second buttons even with both changes. Also ruled out there: cover art, position state, a
+  same-origin AAC file, and registering again every 2 seconds.
+- Impact: skipping a song means opening the page.
+- Next step: grow the bare page toward the app's page (CloudKit script, worker, resumed position) until the buttons
+  change. Restart Safari between runs, because other tabs affect the result. `web/src/lib/player/mediaSession.ts`.
+
 ## Audit, 2026-12-24: bugs found and left open
 
 Read from the code by two readers each; none was reproduced. All are low impact unless marked.
