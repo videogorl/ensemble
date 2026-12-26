@@ -281,7 +281,8 @@ export function createPlayer(
     stationAttempt = current.entryID
 
     const valid = () => stationRequest === request && autoplay && autoplaySeed(queueState)?.entryID === seed.entryID
-    const promise = library.trackRadio(seed.track.id).then(tracks => {
+    const played = current === seed ? stateStore.state.streamTrack : undefined
+    const promise = library.trackRadio(played?.id ?? seed.track.id).then(tracks => {
       if (!valid()) return
       queueState = appendAutoplay(queueState, allowedTracks(tracks), nextEntryID)
       emitState({ autoplayNotice: tracks.length ? undefined : 'Plex has no sonic recommendations for this song. Check that sonic analysis is enabled on its server.' })
@@ -843,6 +844,7 @@ export function createPlayer(
         return positionStore.subscribe(listener)
       },
     },
+    showPlaybackTargets: engine.showPlaybackTargets,
     prepare() {
       if (stateStore.state.status !== 'playing' && stateStore.state.status !== 'loading') engine.primeForAutoplay()
     },

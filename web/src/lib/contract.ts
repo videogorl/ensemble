@@ -365,6 +365,7 @@ export interface PlayOptions {
 
 export interface Player extends Observable<PlayerState> {
   readonly position: Observable<number>
+  showPlaybackTargets?: () => void
   prepare(): void
   play(tracks: TrackRow[], options?: PlayOptions): void
   playNext(tracks: TrackRow[]): void

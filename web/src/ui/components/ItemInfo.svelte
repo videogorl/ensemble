@@ -16,6 +16,8 @@
     target?.focus({ preventScroll: true })
   }
 
+  const lyrics = app.load(library => request.kind === 'track' ? library.lyrics(request.id) : Promise.resolve([]))
+  const lyricText = $derived(lyrics.value?.map(line => line.text).join('\n'))
   const copies = app.load(library => library.info(request.kind, request.id))
   const kindName = { track: 'Song', album: 'Album', artist: 'Artist' }
   const dates = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
@@ -55,6 +57,17 @@
       <div class="cover"><Artwork artwork={request.artwork} size={64} round={request.kind === 'artist'} /></div>
       <div><h3>{request.title}</h3><p class="dim">{kindName[request.kind]}</p></div>
     </div>
+    {#if request.kind === 'track'}
+      <details>
+        <summary>Lyrics</summary>
+        {#if lyricText}
+          <p class="lyrics">{lyricText}</p>
+        {:else}
+          <p class="dim" role="status">{lyrics.failed ? 'Lyrics didn’t load.' : lyrics.loaded ? 'No lyrics for this song.' : 'Loading lyrics…'}</p>
+          {#if lyrics.failed}<button class="text-button" onclick={lyrics.retry}>Retry</button>{/if}
+        {/if}
+      </details>
+    {/if}
     {#if copies.value?.length}
       {#each copies.value as copy (copy.id)}
         <section>
@@ -104,6 +117,22 @@
   section {
     border-block-start: 1px solid var(--line);
     padding-block: 12px;
+  }
+
+  details {
+    border-block-start: 1px solid var(--line);
+    padding-block: 12px;
+  }
+
+  summary {
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .lyrics {
+    margin-block-start: 8px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 
   h4 { margin-block-end: 8px; }

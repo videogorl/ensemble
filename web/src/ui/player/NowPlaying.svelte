@@ -20,6 +20,7 @@
   import { drawer, type Drawer } from './drawer.svelte'
   import Lyrics from './Lyrics.svelte'
   import PlayGlyph from './PlayGlyph.svelte'
+  import { nowPlayingMenu } from './nowPlayingMenu'
   import Queue from './Queue.svelte'
   import Scrubber from './Scrubber.svelte'
   import VolumeControl from './VolumeControl.svelte'
@@ -39,7 +40,8 @@
   })
   const levels = $derived(waveform.value?.id === playback.streamTrack?.id ? waveform.value?.samples : undefined)
   const playing = $derived(playback.status === 'playing' || playback.status === 'loading')
-  const rating = $derived(app.rating(track))
+  const exact = $derived(playback.streamTrack ?? track)
+  const rating = $derived(app.rating(exact))
   const favorite = $derived(rating === 'favorite')
   const backdrop = $derived(track.artwork && app.artworkURL(track.artwork, 120))
   let dialog = $state<HTMLElement>()
@@ -57,7 +59,7 @@
 
   const toggleDrawer = (name: Drawer) => morph(() => (drawer.open = drawer.open === name ? undefined : name))
   const openMenu = (event: MouseEvent) =>
-    app.overlays.openMenu(event, track.title, app.trackMenu(track, { play: false }))
+    app.overlays.openMenu(event, track.title, nowPlayingMenu(app, track))
 </script>
 
 <div
@@ -139,7 +141,7 @@
           class="icon-button"
           aria-label="Favorite"
           aria-pressed={favorite}
-          onclick={() => app.toggleFavorite(track)}
+          onclick={() => app.toggleFavorite(exact)}
         >
           {#if rating === 'disliked'}<HeartOff size={19} />{:else}<Heart size={19} fill={favorite ? 'currentColor' : 'none'} />{/if}
         </button>
@@ -161,7 +163,7 @@
       {#if drawer.open === 'queue'}
         <Queue />
       {:else}
-        {#key track.id}<Lyrics trackID={track.id} />{/key}
+        {#key exact.id}<Lyrics trackID={exact.id} />{/key}
       {/if}
     </section>
   {/if}

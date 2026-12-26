@@ -48,6 +48,7 @@ interface TrackMenuOptions {
   play?: (() => void) | false
   shuffleFromHere?: () => void
   transport?: boolean
+  nowPlaying?: boolean
   onremove?: { label: string; run(): void }
 }
 
@@ -398,21 +399,22 @@ class AppModel {
 
   trackMenu(
     track: TrackRow,
-    { hidden = false, play, shuffleFromHere, transport = false, onremove }: TrackMenuOptions = {},
+    { hidden = false, play, shuffleFromHere, transport = false, nowPlaying = false, onremove }: TrackMenuOptions = {},
   ): MenuGroup[] {
+    const exact = nowPlaying ? this.player.streamTrack ?? track : track
     const shuffle = shuffleFromHere && { label: 'Shuffle from Here', icon: Shuffle, run: shuffleFromHere }
-    const radio = { label: 'Start Track Radio', icon: Radio, run: () => this.play([track], 0, { shuffle: false, autoplay: true }) }
+    const radio = { label: 'Start Track Radio', icon: Radio, run: () => this.play([exact], 0, { shuffle: false, autoplay: true }) }
     return [
       track.unplayableReason ? [] : this.#playGroup(track.title, async () => [track], { play, shuffle, radio }),
       this.#addGroup(track.title, async () => [track.id]),
-      this.#ratingGroup(track),
+      this.#ratingGroup(exact),
       [
         ...this.#goTo('Go to Album', DiscAlbum, track.albumID && paths.album(track.albumID)),
         ...this.#goTo('Go to Artist', MicVocal, track.artistID && paths.artist(track.artistID)),
       ],
       transport ? this.#transportGroup() : [],
       [
-        this.#info({ ...track, kind: 'track' }),
+        this.#info({ ...exact, kind: 'track' }),
         this.#hideItem('track', track.id, track.title, hidden),
         ...(onremove ? [{ label: onremove.label, icon: CircleX, run: onremove.run }] : []),
       ],

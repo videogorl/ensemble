@@ -56,6 +56,7 @@ export interface AudioEngineOptions {
 }
 
 export interface AudioEngine {
+  showPlaybackTargets?: () => void
   readonly currentTime: number
   readonly duration: number
   setVolume(volume: number): void
@@ -96,6 +97,7 @@ export function preloadHls(): void {
 function createBrowserAudioElement(): AudioElementLike {
   const element = document.createElement('audio')
   element.preload = 'auto'
+  element.setAttribute('x-webkit-airplay', 'allow')
   return element
 }
 
@@ -375,7 +377,9 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
     return result
   }
 
+  const targetPicker = (audio as AudioElementLike & { webkitShowPlaybackTargetPicker?: () => void }).webkitShowPlaybackTargetPicker
   return {
+    showPlaybackTargets: typeof targetPicker === 'function' ? () => targetPicker.call(audio) : undefined,
     get currentTime() {
       return Number.isFinite(audio.currentTime) ? Math.max(0, audio.currentTime) : 0
     },
