@@ -4,8 +4,8 @@
   import { counted } from './format'
 
   let { calendar, noun }: { calendar: NonNullable<InsightCard['calendar']>; noun: 'minute' | 'play' } = $props()
-  const minutes = $derived(new Map(calendar.days))
-  const peak = $derived(Math.max(1, ...minutes.values()))
+  const days = $derived(new Map(calendar.days))
+  const peak = $derived(Math.max(1, ...days.values()))
   const date = (at: number) => new Date(at * 1000)
   const weekday = (day: number) => new Intl.DateTimeFormat(undefined, { weekday: 'narrow' }).format(new Date(2023, 0, 1 + day))
   const dayName = (at: number) => new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' }).format(date(at))
@@ -28,7 +28,7 @@
   const scrollToEnd = (node: HTMLElement) => { node.scrollLeft = node.scrollWidth }
 </script>
 
-<section aria-label={`Listening calendar. ${streak}. Listened on ${counted(minutes.size, 'day')}.`}>
+<section aria-label={`Listening calendar. ${streak}. Listened on ${counted(days.size, 'day')}.`}>
   <h3>{streak}</h3>
   <div class="grid" aria-hidden="true">
     <div class="week dim">
@@ -40,7 +40,7 @@
         <div class="week">
           <span class="month dim">{week.month}</span>
           {#each week.days as day (day)}
-            {const value = $derived(minutes.get(day) ?? 0)}
+            {const value = $derived(days.get(day) ?? 0)}
             <span class={{ cell: day >= calendar.start && day < calendar.end, listened: value > 0 }}
               style:--depth={`${20 + 80 * Math.min(value / peak, 1)}%`}
               title={day >= calendar.start && day < calendar.end

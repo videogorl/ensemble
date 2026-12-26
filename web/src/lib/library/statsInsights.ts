@@ -143,7 +143,6 @@ export function statsInsights(listens: Listen[], period: StatsPeriod, options: I
   const [busiestDay, busiestValue] = largest(days)[0]
   const buckets = totals.snapshot(true).buckets
   const unit = barUnits[period.range]
-  const cards: (InsightCard | undefined)[] = []
 
   function card(kind: InsightKind, parts: Omit<InsightCard, 'kind' | 'label' | 'rows'> & { rows?: InsightRow[] }): InsightCard {
     const label = kind === 'listeningTime' && !measured ? 'Plays' : insightLabels[kind]
@@ -569,8 +568,10 @@ export function statsInsights(listens: Listen[], period: StatsPeriod, options: I
     })
   }
 
-  cards.push(listeningTime(), listeningClock(), discovery(), devices(), genres(), decades(), sources(), onRepeat(),
-    topAlbum(), mostSkipped(), milestones(), playlists())
+  const cards = [
+    listeningTime(), listeningClock(), discovery(), devices(), genres(), decades(), sources(), onRepeat(),
+    topAlbum(), mostSkipped(), milestones(), playlists(),
+  ]
   const plays = current.reduce((sum, listen) => sum + listen.plays, 0)
   const thin = plays < patternMinimumPlays || (measured && total < patternMinimumSeconds)
   return {

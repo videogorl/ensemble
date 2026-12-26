@@ -267,7 +267,7 @@
   .period button:disabled { opacity: 0.35; }
   .hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 22px; background: var(--fill); border: 1px solid var(--line); border-radius: 18px; padding: clamp(16px, 3vw, 32px); }
   .summary { display: grid; align-content: center; gap: 8px; }
-  .comparison :global(svg) { vertical-align: -2px; }
+  .comparison :global(svg) { display: inline; vertical-align: -2px; }
   strong { color: var(--accent-text); font-size: clamp(2rem, 4.5vw, 3.5rem); line-height: 1.04; letter-spacing: -0.04em; }
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding-block: 8px; }
   .insights { padding-block: 14px; }

@@ -173,9 +173,8 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
 
   plexStats(periods: StatsPeriod[], source?: string) {
     return this.#answer(() => periods.map(period => {
-      const { listens } = this.#listens(source)
       const missing = this.#missing(source)
-      return { ...this.#totals(listens, period, false, missing.length > 0), missing }
+      return { ...this.#totals(this.#plexListens(source), period, false, missing.length > 0), missing: missing.length ? missing : undefined }
     }))
   }
 
@@ -186,7 +185,7 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
   plexInsights(period: StatsPeriod, source?: string) {
     return this.#answer(() => {
       const missing = this.#missing(source)
-      return missing.length ? { cards: [], missing } : this.#insights(this.#listens(source).listens, period, false)
+      return missing.length ? { cards: [], missing } : this.#insights(this.#plexListens(source), period, false)
     })
   }
 
@@ -196,6 +195,12 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
 
   sampleHistory(): ListeningHistory {
     return { listens: this.#listens(undefined).listens, unreadable: [] }
+  }
+
+  #plexListens(source?: string) {
+    return this.#listens(source).listens.filter(listen => !listen.skipped)
+      .map(({ at, source, track, title, artist, album, genres, year, plays }) =>
+        ({ at, source, track, title, artist, album, genres, year, plays }))
   }
 
   #missing(source?: string) {
@@ -214,12 +219,12 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
       const plays = 1 + day * 17 % 26
       for (let play = 0; play < plays; play++) {
         const track = tracks[(day * 7 + play * play) % known]
+        const album = this.#catalog.albums.find(row => row.id === track.albumID)
         const skipped = play % 7 === 3
         const device = ['Mac', 'iPhone', 'iPad'][(day + Math.floor(play / 6)) % 3]
         listens.push({
           at: now - day * 86_400 - play * 2_400 - 60, source: enabled[day % enabled.length].key, track: track.id,
-          title: track.title, artist: track.artist, album: track.album, genres: track.genres,
-          year: this.#catalog.albums.find(row => row.id === track.albumID)?.year,
+          title: track.title, artist: track.artist, album: track.album, genres: album?.genres, year: album?.year,
           plays: skipped ? 0 : 1, seconds: skipped ? 40 : track.durationSeconds, skipped,
           device: `Robin’s ${device}`, platform: device === 'Mac' ? 'macOS' : 'iOS',
           context: play % 5 === 0 ? { kind: 'playlist', id: playlist } : play % 11 === 0 ? { kind: 'station' } : undefined,

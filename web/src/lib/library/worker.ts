@@ -1,6 +1,6 @@
 import type {
   AlbumSort, ArtistSort, HideableKind, LibraryState, ListQuery, LyricLine, MediaRating,
-  ListeningHistory, PinnedItem, PlaylistCreate, PlexPlaylistEdit, SourceRow, StatsEntry, StatsKind, StatsPeriod, StatsSnapshot, StreamingQuality,
+  Listen, ListeningHistory, PinnedItem, PlaylistCreate, PlexPlaylistEdit, SourceRow, StatsEntry, StatsKind, StatsPeriod, StatsSnapshot, StreamingQuality,
   TrackSort,
 } from '../contract'
 import { CatalogCache, completeMusicSections, refreshPlaylists, replaceSection, sameCatalogData, validPlaylists, validSection } from './cache'
@@ -20,7 +20,7 @@ import { updateLiveSection } from './liveRefresh'
 import { loadLyrics } from './lyrics'
 import { identifier, LibraryError, PlexAccount, PlexError, PlexServer, safeLabel } from './plex'
 import { earliestPlexPlay, readPlexHistory } from './plexHistory'
-import { StatsTotals, shiftDays, statsInterval, statsKinds, type Listen } from './stats'
+import { StatsTotals, shiftDays, statsInterval, statsKinds } from './stats'
 import { statsInsights } from './statsInsights'
 import { createPlexPlaylist, editPlexPlaylist, playlistOwner, PlaylistTasks } from './playlistEdits'
 import { PreferenceProjection } from './preferences'

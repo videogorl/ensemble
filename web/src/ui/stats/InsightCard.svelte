@@ -25,5 +25,5 @@
   a { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 10px; padding: 16px; border-radius: 14px; background: var(--fill); border: 1px solid var(--line); min-width: 0; }
   .label { color: var(--accent-text); font-weight: 600; }
   .headline { font-weight: 600; font-size: var(--text-large); }
-  .headline :global(svg) { vertical-align: -2px; color: var(--dim); }
+  .headline :global(svg) { display: inline; vertical-align: -2px; color: var(--dim); }
 </style>

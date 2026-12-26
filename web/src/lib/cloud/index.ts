@@ -64,6 +64,8 @@ export function createCloud(library: BrowserLibrary): Cloud {
     return !!restoreKey && readLocal(restoreKey) === 'yes'
   }
 
+  let listening: { active: Account; read: Promise<ListeningHistory> } | undefined
+
   function requireAccount() {
     if (!account) throw new Error('Sign in to iCloud first.')
     return account
@@ -87,10 +89,17 @@ export function createCloud(library: BrowserLibrary): Cloud {
     }
   }
 
+  function readListening(active: Account) {
+    if (listening?.active === active) return listening.read
+    const read = listeningHistory(() => confirm(active), container!.privateCloudDatabase, () => clearBefore(active))
+      .finally(() => { if (listening?.read === read) listening = undefined })
+    listening = { active, read }
+    return read
+  }
+
   async function fromListening<Value>(use: (history: ListeningHistory) => Promise<Value>) {
     const active = requireAccount()
-    const history = await listeningHistory(() => confirm(active), container!.privateCloudDatabase, () => clearBefore(active))
-    const result = await use(history)
+    const result = await use(await readListening(active))
     current(active)
     return result
   }

@@ -36,7 +36,7 @@
 
 {#if chart.type === 'shares'}
   <ul role="list">
-    {#each shares as share (share.label)}
+    {#each shares as share, index (index)}
       <li>
         {#if onselect}
           <button aria-pressed={selected === share.label} onclick={() => onselect(share.label)}>

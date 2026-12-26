@@ -61,7 +61,7 @@
   .cards { display: grid; grid-template-columns: repeat(3, minmax(130px, 1fr)); overflow: auto; gap: 12px; padding: 4px; margin-inline: -4px; }
   .summary { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 7px; min-height: 124px; padding: 14px; border-radius: 14px; background: var(--fill); border: 1px solid var(--line); }
   .summary > :global(svg), strong { color: var(--accent-text); }
-  .dim :global(svg) { vertical-align: -2px; }
+  .dim :global(svg) { display: inline; vertical-align: -2px; }
   .bars { display: flex; align-items: end; gap: 2px; height: 36px; }
   .bars i { flex: 1; min-height: 1px; border-radius: 2px 2px 0 0; background: var(--accent); }
 </style>

@@ -2,8 +2,6 @@ import type {
   Cloud, Library, Listen, StatsEntry, StatsKind, StatsMetric, StatsMovement, StatsPeriod, StatsRange, StatsSnapshot,
 } from '../contract'
 
-export type { Listen }
-
 export const statsRanges: Record<StatsRange, string> = {
   week: 'Week', month: 'Month', sixMonths: '6 Months', year: 'Year', allTime: 'All Time',
 }
@@ -99,7 +97,7 @@ const normalize = (value: string, locale: string) =>
 
 const words = (value: string) => value.split(/\s+/).filter(Boolean).join(' ')
 
-export function artistKey(name: string | undefined, locale: string) {
+function artistKey(name: string | undefined, locale: string) {
   const normalized = words(normalize(name ?? '', locale))
   return words(normalized.replace(/(?!\uFFFD)[\p{P}\p{S}]/gu, '')) || normalized
 }
