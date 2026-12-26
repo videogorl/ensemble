@@ -232,7 +232,9 @@ fallback if section 7's browser test fails on size or speed; both versions would
 
 The browser calls Plex servers directly over their `*.plex.direct` HTTPS addresses. Chrome asks before a public site
 reaches a home-network address, so onboarding explains that prompt and prefers the remote address when local access is
-refused. The cache is rebuilt from Plex with paged requests. Safari may delete a site's data after 7 days unused
+refused. Covers and audio load from the page, not the worker, so an address counts as playable only once the page has
+loaded an image from it. On an iPhone, Safari let the worker reach a home address but refused the page (2026-12-25).
+The cache is rebuilt from Plex with paged requests. Safari may delete a site's data after 7 days unused
 unless it is installed, so nothing in the cache is authoritative.
 
 ### 5.4 Playback
