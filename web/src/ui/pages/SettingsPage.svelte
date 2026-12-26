@@ -3,6 +3,7 @@
   import type { SourceRow } from '../../lib/contract'
   import About from '../components/About.svelte'
   import Accounts from '../components/Accounts.svelte'
+  import PlaybackSettings from '../components/PlaybackSettings.svelte'
   import PageHeader from '../components/PageHeader.svelte'
   import Switch from '../components/Switch.svelte'
   import { accents } from '../state/accent'
@@ -25,6 +26,7 @@
 <PageHeader title="Settings" />
 <div class="settings">
   <Accounts />
+  <PlaybackSettings />
 
   {#if servers.length}
     <section aria-labelledby="libraries">

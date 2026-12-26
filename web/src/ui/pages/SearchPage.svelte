@@ -6,6 +6,7 @@
   import AlbumGrid from '../components/AlbumGrid.svelte'
   import ArtistGrid from '../components/ArtistGrid.svelte'
   import Loadable from '../components/Loadable.svelte'
+  import Moods from '../components/Moods.svelte'
   import Message from '../components/Message.svelte'
   import PageHeader from '../components/PageHeader.svelte'
   import PlaylistGrid from '../components/PlaylistGrid.svelte'
@@ -107,6 +108,8 @@
 {:else}
   <Message icon={Search} title="Find something to play" detail="Search by artist, album, song or playlist." />
 {/if}
+
+{#if !text}<Moods />{/if}
 
 <style>
   .heading {

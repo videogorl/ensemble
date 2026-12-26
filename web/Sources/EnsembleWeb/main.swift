@@ -276,12 +276,16 @@ private struct Request: Decodable {
     let settings: SettingsChange?
     let fold: String?
     let cloudSettings: [CloudSettingChange]?
+    let playbackPolicy: Bool?
 }
 
 private func run(_ input: Data) throws -> Data {
     let request = try JSONDecoder().decode(Request.self, from: input)
     return try EnsembleText.$localeIdentifier.withValue(request.locale) {
         let encoder = JSONEncoder()
+        if request.playbackPolicy == true {
+            return try encoder.encode(["autoplayLookahead": EnsembleQueuePolicy.autoplayLookaheadLimit])
+        }
         if let changes = request.cloudSettings { return try encoder.encode(changes.map { try? $0.resolve() }) }
         if let names = request.names { return try encoder.encode(names.resolve()) }
         if let project = request.project { return try encoder.encode(project.run()) }

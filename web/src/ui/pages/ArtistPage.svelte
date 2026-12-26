@@ -44,6 +44,7 @@
             menu={() => app.artistMenu(artist)}
             onplay={() => app.playFrom(everything)}
             onshuffle={() => app.shuffleFrom(everything)}
+            onradio={() => app.radioFrom(everything)}
           />
         {/snippet}
       </Hero>

@@ -19,13 +19,14 @@ import Pencil from 'lucide-svelte/icons/pencil'
 import LogOut from 'lucide-svelte/icons/log-out'
 import UserPlus from 'lucide-svelte/icons/user-plus'
 import Trash from 'lucide-svelte/icons/trash-2'
+import Radio from 'lucide-svelte/icons/radio'
 import Play from 'lucide-svelte/icons/play'
 import Repeat from 'lucide-svelte/icons/repeat'
 import Repeat1 from 'lucide-svelte/icons/repeat-1'
 import Shuffle from 'lucide-svelte/icons/shuffle'
 import type {
   AlbumRow, ArtistRow, ArtworkRef, CloudState, HideableKind, InfoRequest, LibraryState, MediaRating,
-  PinTarget, PlayerState, PlaylistRow, ResolvedPin, Services, TrackRow,
+  PinTarget, PlayOptions, PlayerState, PlaylistRow, ResolvedPin, Services, TrackRow,
 } from '../../lib/contract'
 import { pinIdentity } from '../../lib/library/pins'
 import { mediaRating } from '../../lib/library/ratings'
@@ -47,6 +48,7 @@ interface TrackMenuOptions {
   play?: (() => void) | false
   shuffleFromHere?: () => void
   transport?: boolean
+  nowPlaying?: boolean
   onremove?: { label: string; run(): void }
 }
 
@@ -73,6 +75,11 @@ class AppModel {
     this.#cloud = fromStore(services.cloud)
     this.playlists = this.load((library) => library.playlists())
     this.pins = this.load(library => library.resolvePins(this.cloud.pins))
+    let previousAutoplayNotice: string | undefined
+    services.player.subscribe(({ autoplayNotice }) => {
+      if (autoplayNotice && autoplayNotice !== previousAutoplayNotice) this.overlays.show(autoplayNotice)
+      previousAutoplayNotice = autoplayNotice
+    })
     services.library.subscribe(({ phase }) => {
       if (phase !== 'signedOut') return
       this.recentSearches.clear()
@@ -150,7 +157,7 @@ class AppModel {
     if (await this.disconnectPlex()) await this.attempt(this.services.cloud.signOut(), 'Couldn’t sign out of iCloud. Try again.')
   }
 
-  play(tracks: TrackRow[], startAt = 0, options: { shuffle?: boolean } = {}) {
+  play(tracks: TrackRow[], startAt = 0, options: PlayOptions = {}) {
     const chosen = tracks[startAt]
     if (chosen?.unplayableReason) return this.overlays.show(`“${chosen.title}” can’t play here. ${chosen.unplayableReason}.`)
     const playable = tracks.filter((track) => !track.unplayableReason)
@@ -158,13 +165,13 @@ class AppModel {
     this.#replaceQueue(playable, { ...options, startAt: Math.max(0, playable.indexOf(chosen)) })
   }
 
-  shuffle(tracks: TrackRow[]) {
+  shuffle(tracks: TrackRow[], options: PlayOptions = {}) {
     const playable = tracks.filter((track) => !track.unplayableReason)
-    if (playable.length) this.#replaceQueue(playable, { shuffle: true })
+    if (playable.length) this.#replaceQueue(playable, { ...options, shuffle: true })
     else this.play(tracks)
   }
 
-  #replaceQueue(tracks: TrackRow[], options: { startAt?: number; shuffle?: boolean }) {
+  #replaceQueue(tracks: TrackRow[], options: PlayOptions) {
     const { status, queue, hasUserQueueEdits } = this.player
     const play = () => this.services.player.play(tracks, options)
     if (status === 'playing' && queue.length && hasUserQueueEdits) this.pendingQueueReplacement = play
@@ -211,6 +218,11 @@ class AppModel {
 
   shuffleFrom(read: () => Promise<TrackRow[]>) {
     return this.#withTracks(read, (tracks) => this.shuffle(tracks))
+  }
+
+  radioFrom(read: () => Promise<TrackRow[]>) {
+    this.services.player.prepare()
+    return this.#withTracks(read, tracks => this.shuffle(tracks, { autoplay: true }))
   }
 
   rating(row: TrackRow | AlbumRow) {
@@ -303,7 +315,7 @@ class AppModel {
   #playGroup(
     title: string,
     read: () => Promise<TrackRow[]>,
-    { play = () => void this.playFrom(read), shuffle }: { play?: (() => void) | false; shuffle?: MenuItem } = {},
+    { play = () => void this.playFrom(read), shuffle, radio }: { play?: (() => void) | false; shuffle?: MenuItem; radio?: MenuItem } = {},
   ): MenuGroup {
     const queue = (method: 'playNext' | 'playLast', message: string) =>
       void this.#withTracks(read, (tracks) => {
@@ -314,15 +326,18 @@ class AppModel {
       })
     return [
       ...(play ? [{ label: 'Play', icon: Play, run: play }] : []),
+      ...(radio?.label === 'Start Track Radio' ? [radio] : []),
       ...(shuffle ? [shuffle] : []),
+      ...(radio?.label === 'Radio' ? [radio] : []),
       { label: 'Play Next', icon: ListStart, run: () => queue('playNext', `“${title}” plays next`) },
       { label: 'Play Last', icon: ListEnd, run: () => queue('playLast', `“${title}” plays last`) },
     ]
   }
 
-  #playAllGroup(title: string, read: () => Promise<TrackRow[]>): MenuGroup {
+  #playAllGroup(title: string, read: () => Promise<TrackRow[]>, radio = false): MenuGroup {
     return this.#playGroup(title, read, {
       shuffle: { label: 'Shuffle', icon: Shuffle, run: () => void this.shuffleFrom(read) },
+      radio: radio ? { label: 'Radio', icon: Radio, run: () => void this.radioFrom(read) } : undefined,
     })
   }
 
@@ -384,20 +399,22 @@ class AppModel {
 
   trackMenu(
     track: TrackRow,
-    { hidden = false, play, shuffleFromHere, transport = false, onremove }: TrackMenuOptions = {},
+    { hidden = false, play, shuffleFromHere, transport = false, nowPlaying = false, onremove }: TrackMenuOptions = {},
   ): MenuGroup[] {
+    const exact = nowPlaying ? this.player.streamTrack ?? track : track
     const shuffle = shuffleFromHere && { label: 'Shuffle from Here', icon: Shuffle, run: shuffleFromHere }
+    const radio = { label: 'Start Track Radio', icon: Radio, run: () => this.play([exact], 0, { shuffle: false, autoplay: true }) }
     return [
-      track.unplayableReason ? [] : this.#playGroup(track.title, async () => [track], { play, shuffle }),
+      track.unplayableReason ? [] : this.#playGroup(track.title, async () => [track], { play, shuffle, radio }),
       this.#addGroup(track.title, async () => [track.id]),
-      this.#ratingGroup(track),
+      this.#ratingGroup(exact),
       [
         ...this.#goTo('Go to Album', DiscAlbum, track.albumID && paths.album(track.albumID)),
         ...this.#goTo('Go to Artist', MicVocal, track.artistID && paths.artist(track.artistID)),
       ],
       transport ? this.#transportGroup() : [],
       [
-        this.#info({ ...track, kind: 'track' }),
+        this.#info({ ...exact, kind: 'track' }),
         this.#hideItem('track', track.id, track.title, hidden),
         ...(onremove ? [{ label: onremove.label, icon: CircleX, run: onremove.run }] : []),
       ],
@@ -407,7 +424,7 @@ class AppModel {
   albumMenu(album: AlbumRow, { hidden = false } = {}): MenuGroup[] {
     const read = () => this.albumTracks(album.id)
     return [
-      this.#playAllGroup(album.title, read),
+      this.#playAllGroup(album.title, read, true),
       this.#addGroup(album.title, async () => (await read()).map(({ id }) => id)),
       this.#ratingGroup(album),
       [
@@ -422,7 +439,7 @@ class AppModel {
   artistMenu(artist: ArtistRow, { hidden = false } = {}): MenuGroup[] {
     const read = () => this.artistTracks(artist.id)
     return [
-      this.#playAllGroup(artist.name, read),
+      this.#playAllGroup(artist.name, read, true),
       this.#addGroup(artist.name, async () => (await read()).map(({ id }) => id)),
       this.#goTo('Go to Artist', MicVocal, paths.artist(artist.id)),
       this.#pinGroup(artist.pinTargets),

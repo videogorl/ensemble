@@ -1,4 +1,6 @@
 <script lang="ts">
+  import InfinityIcon from 'lucide-svelte/icons/infinity'
+  import { firstFutureAutoplay } from '../../lib/player/queue'
   import ListPlus from 'lucide-svelte/icons/list-plus'
   import GripVertical from 'lucide-svelte/icons/grip-vertical'
   import { tick } from 'svelte'
@@ -22,6 +24,10 @@
   const entries = $derived(
     showsHistory ? app.player.queue.slice(0, app.player.index).reverse() : app.player.queue.slice(app.player.index),
   )
+  const boundary = $derived(showsHistory ? entries.length : firstFutureAutoplay(entries, 0))
+  const queued = $derived(entries.slice(0, boundary))
+  const continuation = $derived(entries.slice(boundary))
+
   function saveQueue() {
     const ids = [...new Set(app.player.queue.map(({ track }) => track.id))]
     app.overlays.addingToPlaylist = { title: 'Save Queue as Playlist', queue: true, trackIDs: async () => ids }
@@ -30,7 +36,7 @@
   const upcoming = $derived(app.player.queue.length - app.player.index - 1)
   const travel = $derived(drag ? drag.pointerY - drag.startY + drag.scrolled : 0)
   const target = $derived(
-    drag ? Math.max(1, Math.min(entries.length - 1, drag.from + Math.round(travel / rowHeight))) : undefined,
+    drag ? Math.max(1, Math.min(queued.length - 1, drag.from + Math.round(travel / rowHeight))) : undefined,
   )
 
   function shift(index: number) {
@@ -80,7 +86,7 @@
     event.preventDefault()
     event.stopPropagation()
     const destination = index + step
-    if (destination < 1 || destination >= entries.length) return
+    if (destination < 1 || destination >= queued.length) return
     player.move(entry.entryID, offset + destination)
     await tick()
     await list?.focusItem(destination)
@@ -99,7 +105,19 @@
 <header>
   <button class="chip" aria-pressed={!showsHistory} onclick={() => (showsHistory = false)}>Queue</button>
   <button class="chip" aria-pressed={showsHistory} onclick={() => (showsHistory = true)}>History</button>
-  <span class="dim">{showsHistory ? '' : `${count(upcoming, 'song')} next`}</span>
+  <span class="dim" title={app.player.refiningShuffle ? 'Finding similar songs…' : undefined}>
+    {showsHistory ? '' : app.player.refiningShuffle ? 'Finding similar songs…' : `${count(upcoming, 'song')} next`}
+  </span>
+  {#if app.player.refiningShuffle}<span class="visually-hidden" role="status">Finding similar songs…</span>{/if}
+  {#if !showsHistory}
+    <button
+      class={['icon-button', { enabled: app.player.autoplay }]}
+      aria-label="Autoplay"
+      aria-pressed={app.player.autoplay}
+      title="Autoplay"
+      onclick={() => player.setAutoplay(!app.player.autoplay)}
+    ><InfinityIcon size={20} /></button>
+  {/if}
   {#if !showsHistory && app.player.queue.length}
     <button class="icon-button" aria-label="Save Queue as Playlist" title="Save Queue as Playlist" onclick={saveQueue}>
       <ListPlus size={18} />
@@ -111,10 +129,10 @@
 </header>
 
 <div class="rows" bind:this={scroller}>
-  {#if entries.length}
+  {#if queued.length}
     <Collection
       bind:this={list}
-      items={entries}
+      items={queued}
       key={(entry) => entry.entryID}
       label={showsHistory ? 'History' : 'Queue'}
       cellHeight={() => rowHeight}
@@ -157,10 +175,27 @@
         </div>
       {/snippet}
     </Collection>
-  {:else}
+  {:else if showsHistory}
     <p class="empty dim">Songs you’ve played show up here.</p>
   {/if}
-  {#if !showsHistory && upcoming === 0}
+  {#if continuation.length}
+    <section aria-label="Autoplay">
+      <h3><InfinityIcon size={16} /> Autoplay</h3>
+      {#each continuation as entry (entry.entryID)}
+        <TrackItem
+          track={entry.track}
+          tabindex={0}
+          lead="artwork"
+          layout="stacked"
+          onplay={() => player.jump(entry.entryID)}
+          menu={() => menu(entry, false)}
+        />
+      {/each}
+    </section>
+  {/if}
+  {#if !showsHistory && app.player.autoplayNotice}
+    <p class="empty dim" role="status">{app.player.autoplayNotice}</p>
+  {:else if !showsHistory && upcoming === 0}
     <p class="empty dim">Nothing plays next. Use ⋯ on a song or album to add it.</p>
   {/if}
 </div>
@@ -227,6 +262,25 @@
     .handle-space {
       width: 32px;
     }
+  }
+
+  .enabled {
+    color: var(--accent-text);
+    background: var(--fill-strong);
+  }
+
+  section {
+    border-top: 1px solid var(--line);
+    margin-top: 8px;
+    padding-top: 10px;
+  }
+
+  h3 {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 0 6px 10px;
+    font-size: var(--text-caption);
   }
 
   .empty {

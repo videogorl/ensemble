@@ -1,5 +1,15 @@
 import type { QueueEntry, RepeatMode, TrackRow } from '../contract'
 
+export function firstFutureAutoplay(entries: readonly QueueEntry[], current: number) {
+  const index = entries.findIndex((entry, index) => index > current && entry.source === 'autoplay')
+  return index < 0 ? entries.length : index
+}
+
+function insertBeforeAutoplay(entries: QueueEntry[], current: number, added: QueueEntry[]) {
+  const index = firstFutureAutoplay(entries, current)
+  return [...entries.slice(0, index), ...added, ...entries.slice(index)]
+}
+
 export const PREVIOUS_RESTART_SECONDS = 3
 
 export interface QueueState {
@@ -12,6 +22,7 @@ export interface QueueState {
 
 export type IDGenerator = () => string
 export type RandomSource = () => number
+export type OrderTracks = (entries: QueueEntry[], random: RandomSource, lead?: QueueEntry) => QueueEntry[]
 
 export function emptyQueueState(repeat: RepeatMode = 'off', shuffled = false): QueueState {
   return {
@@ -54,6 +65,7 @@ export function replaceQueue(
   options: { startAt?: number; shuffle?: boolean } | undefined,
   nextID: IDGenerator,
   random: RandomSource = Math.random,
+  order: OrderTracks = fisherYates,
 ): QueueState {
   const shuffled = options?.shuffle ?? state.shuffled
   if (tracks.length === 0) {
@@ -76,7 +88,7 @@ export function replaceQueue(
     const chosen = originalOrder[chosenIndex]
     const remaining = originalOrder.filter((_, idx) => idx !== chosenIndex)
     return {
-      entries: [chosen, ...fisherYates(remaining, random)],
+      entries: [chosen, ...order(remaining, random, chosen)],
       index: 0,
       repeat: state.repeat,
       shuffled: true,
@@ -85,7 +97,7 @@ export function replaceQueue(
   }
 
   return {
-    entries: fisherYates(originalOrder, random),
+    entries: order(originalOrder, random),
     index: 0,
     repeat: state.repeat,
     shuffled: true,
@@ -99,7 +111,7 @@ export function insertNext(
   nextID: IDGenerator,
 ): QueueState {
   if (tracks.length === 0) return state
-  const added = makeEntries(tracks, nextID)
+  const added = tracks.map(track => ({ entryID: nextID(), track, source: 'upNext' as const }))
 
   if (state.entries.length === 0) {
     return {
@@ -110,7 +122,9 @@ export function insertNext(
     }
   }
 
-  const insertAt = Math.min(Math.max(0, state.index + 1), state.entries.length)
+  const firstUpcoming = state.index + 1
+  const lastUpNext = state.entries.findLastIndex((entry, index) => index >= firstUpcoming && entry.source === 'upNext')
+  const insertAt = Math.max(firstUpcoming, lastUpNext + 1)
   const entries = [
     ...state.entries.slice(0, insertAt),
     ...added,
@@ -155,8 +169,9 @@ export function appendLast(
     }
   }
 
-  const entries = [...state.entries, ...added]
-  const originalOrder = state.shuffled ? [...state.originalOrder, ...added] : entries
+  const entries = insertBeforeAutoplay(state.entries, state.index, added)
+  const originalIndex = state.originalOrder.indexOf(currentEntry(state)!)
+  const originalOrder = state.shuffled ? insertBeforeAutoplay(state.originalOrder, originalIndex, added) : entries
   return {
     ...state,
     entries,
@@ -167,7 +182,9 @@ export function appendLast(
 export function moveEntry(state: QueueState, entryID: string, toIndex: number): QueueState {
   const fromIndex = state.entries.findIndex(entry => entry.entryID === entryID)
   if (fromIndex < 0) return state
-  const targetIndex = clampIndex(toIndex, state.entries.length)
+  const boundary = firstFutureAutoplay(state.entries, state.index)
+  if (state.entries[fromIndex].source === 'autoplay' && fromIndex > state.index) return state
+  const targetIndex = clampIndex(Math.min(toIndex, boundary - 1), state.entries.length)
   if (targetIndex === fromIndex) return state
 
   const entries = [...state.entries]
@@ -187,8 +204,18 @@ export function moveEntry(state: QueueState, entryID: string, toIndex: number): 
     ...state,
     entries,
     index,
-    originalOrder: state.shuffled ? state.originalOrder : entries,
+    originalOrder: state.shuffled ? carryMove(state.originalOrder, entries, targetIndex) : entries,
   }
+}
+
+function carryMove(original: QueueEntry[], entries: QueueEntry[], index: number) {
+  const moved = entries[index]
+  const reordered = original.filter(entry => entry !== moved)
+  const before = reordered.indexOf(entries[index - 1])
+  const after = reordered.indexOf(entries[index + 1])
+  const target = before >= 0 ? before + 1 : after >= 0 ? after : original.indexOf(moved)
+  reordered.splice(Math.max(0, target), 0, moved)
+  return reordered
 }
 
 export function removeEntry(
@@ -278,6 +305,7 @@ export function setShuffleMode(
   state: QueueState,
   shuffled: boolean,
   random: RandomSource = Math.random,
+  order: OrderTracks = fisherYates,
 ): QueueState {
   if (state.shuffled === shuffled) return state
   if (state.entries.length === 0) {
@@ -290,17 +318,20 @@ export function setShuffleMode(
     if (!active) {
       return {
         ...state,
-        entries: fisherYates(originalOrder, random),
+        entries: order(originalOrder, random),
         index: 0,
         shuffled: true,
         originalOrder,
       }
     }
-    const rest = originalOrder.filter((_, idx) => idx !== state.index)
+    const past = originalOrder.slice(0, state.index + 1)
+    const future = originalOrder.slice(state.index + 1)
+    const next = future.filter(entry => entry.source === 'upNext')
+    const rest = future.filter(entry => entry.source === undefined)
+    const autoplay = future.filter(entry => entry.source === 'autoplay')
     return {
       ...state,
-      entries: [active, ...fisherYates(rest, random)],
-      index: 0,
+      entries: [...past, ...next, ...order(rest, random, next.at(-1) ?? active), ...autoplay],
       shuffled: true,
       originalOrder,
     }
@@ -337,7 +368,7 @@ export function advanceIndex(
       action: 'play',
     }
   }
-  if (state.repeat === 'all') {
+  if (state.repeat === 'all' || (state.repeat === 'one' && reason === 'manual')) {
     if (reason === 'skip' && state.entries.length === 1) {
       return { state, action: 'stop' }
     }
@@ -345,9 +376,6 @@ export function advanceIndex(
       state: { ...state, index: 0 },
       action: 'play',
     }
-  }
-  if (reason === 'manual' && state.repeat === 'one') {
-    return { state, action: 'restart' }
   }
   return { state, action: 'stop' }
 }
@@ -359,7 +387,7 @@ export function retreatIndex(
   if (state.entries.length === 0) {
     return { state, action: 'none' }
   }
-  if (positionSeconds >= PREVIOUS_RESTART_SECONDS) {
+  if (positionSeconds > PREVIOUS_RESTART_SECONDS) {
     return { state, action: 'restart' }
   }
   if (state.index > 0) {
@@ -368,24 +396,12 @@ export function retreatIndex(
       action: 'play',
     }
   }
-  if (state.repeat === 'all' && state.entries.length > 1) {
-    return {
-      state: { ...state, index: state.entries.length - 1 },
-      action: 'play',
-    }
-  }
   return { state, action: 'restart' }
 }
 
-export function peekNextEntry(state: QueueState): QueueEntry | undefined {
-  if (state.entries.length === 0 || state.repeat === 'one') return undefined
-  if (state.index + 1 < state.entries.length) {
-    return state.entries[state.index + 1]
-  }
-  if (state.repeat === 'all' && state.entries.length > 1) {
-    return state.entries[0]
-  }
-  return undefined
+export function peekNextEntry(state: QueueState, reason: 'ended' | 'manual' = 'ended'): QueueEntry | undefined {
+  const next = advanceIndex(state, reason)
+  return next.action === 'play' && next.state.index !== state.index ? currentEntry(next.state) : undefined
 }
 
 export function restoreQueueState(snapshot: {

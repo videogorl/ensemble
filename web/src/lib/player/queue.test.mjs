@@ -20,6 +20,8 @@ const {
   setShuffleMode,
 } = await import('./queue.ts')
 
+const { appendAutoplay, autoplaySeed, pruneAutoplay } = await import('./autoplay.ts')
+
 function makeTrack(id) {
   return {
     id,
@@ -53,8 +55,8 @@ describe('queue rules', () => {
 
     const shuffled = setShuffleMode(initial, true, () => 0)
     assert.equal(shuffled.shuffled, true)
-    assert.equal(shuffled.index, 0)
-    assert.equal(shuffled.entries[0].track.id, 'c')
+    assert.equal(shuffled.index, 2)
+    assert.equal(shuffled.entries[shuffled.index].track.id, 'c')
     assert.deepEqual([...trackIDs(shuffled)].sort(), ['a', 'b', 'c', 'd'])
 
     const movedToSecond = { ...shuffled, index: 2 }
@@ -132,15 +134,16 @@ describe('queue rules', () => {
     const repeatOne = setRepeatMode(base, 'one')
     assert.equal(advanceIndex(repeatOne, 'ended').action, 'restart')
     assert.equal(peekNextEntry(repeatOne), undefined)
+    assert.equal(peekNextEntry(repeatOne, 'manual')?.track.id, 'a')
 
-    assert.equal(retreatIndex(base, PREVIOUS_RESTART_SECONDS).action, 'restart')
+    assert.equal(retreatIndex(base, PREVIOUS_RESTART_SECONDS + 0.1).action, 'restart')
+    assert.equal(advanceIndex(repeatOne, 'manual').state.index, 0)
     const back = retreatIndex(base, PREVIOUS_RESTART_SECONDS - 0.1)
     assert.equal(back.action, 'play')
     assert.equal(back.state.index, 0)
 
     const atStartRepeatAll = retreatIndex(setRepeatMode({ ...base, index: 0 }, 'all'), 1)
-    assert.equal(atStartRepeatAll.action, 'play')
-    assert.equal(atStartRepeatAll.state.index, 1)
+    assert.equal(atStartRepeatAll.action, 'restart')
 
     const atStartRepeatOff = retreatIndex({ ...base, index: 0 }, 1)
     assert.equal(atStartRepeatOff.action, 'restart')
@@ -157,4 +160,33 @@ describe('queue rules', () => {
     })
     assert.equal(restored.index, 1)
   })
+})
+
+it('fills five continuation slots, keeps explicit additions first, and removes generated songs when turned off', () => {
+  const nextID = sequentialIDs()
+  const tracks = ['seed', 'album-end', 'manual', 'a', 'b', 'c', 'd', 'e'].map(makeTrack)
+  const base = replaceQueue(emptyQueueState(), tracks.slice(0, 2), undefined, nextID)
+  const next = insertNext(base, [tracks[2]], nextID)
+  const filled = appendAutoplay(next, [tracks[0], ...tracks.slice(3), tracks[3]], nextID)
+  assert.deepEqual(trackIDs(filled), ['seed', 'manual', 'album-end', 'a', 'b', 'c', 'd'])
+  assert.equal(autoplaySeed(filled).track.id, 'album-end')
+
+  const edited = pruneAutoplay(appendLast(filled, [tracks[4]], nextID), true)
+  assert.deepEqual(trackIDs(edited), ['seed', 'manual', 'album-end', 'b', 'a', 'c', 'd'])
+  const disabled = pruneAutoplay({ ...edited, index: 4 }, false)
+  assert.deepEqual(trackIDs(disabled), ['seed', 'manual', 'album-end', 'b', 'a'])
+  assert.equal(disabled.index, 4)
+})
+
+it('smart shuffle leaves out disliked songs and favours a sonic neighbour without repeating an album', async () => {
+  const { smartOrder } = await import('./smartShuffle.ts')
+  const makeEntry = (id, album, rating) => ({ entryID: id, track: { ...makeTrack(id), album, rating } })
+  const lead = makeEntry('lead', 'album')
+  const sameAlbum = makeEntry('same', 'album')
+  const neighbour = makeEntry('near', 'another')
+  const other = makeEntry('other', 'third')
+  const disliked = makeEntry('disliked', 'fourth', 'disliked')
+  const order = smartOrder({ lead: { near: 0, same: 0 } })
+  assert.equal(order([sameAlbum, neighbour, other, disliked], () => 0, lead)[0], neighbour)
+  assert.deepEqual(order([disliked], () => 0, lead), [disliked])
 })

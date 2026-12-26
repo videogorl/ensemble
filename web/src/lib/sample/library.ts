@@ -208,6 +208,32 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
     })
   }
 
+  moods() {
+    return this.#answer(() => this.#isEmpty ? [] : ['Chill', 'Dreamy', 'Energetic', 'Focused', 'Reflective'].map(name => ({
+      id: name.toLowerCase(), name,
+    })))
+  }
+
+  async mood(id: string) {
+    const moods = await this.moods()
+    const mood = moods.find(item => item.id === id)
+    if (mood) return { mood, tracks: this.#tracks.slice(moods.indexOf(mood) * 9, moods.indexOf(mood) * 9 + 12) }
+  }
+
+  waveform(id: string) {
+    return this.#answer(() => this.#tracks.some(track => track.id === id)
+      ? Array.from({ length: 128 }, (_, index) => 0.15 + 0.8 * Math.abs(Math.sin(index * 1.23) * Math.cos(index / 15)))
+      : [])
+  }
+
+  trackRadio(id: string) {
+    return this.#answer(() => {
+      const tracks = this.#tracks
+      const index = tracks.findIndex(track => track.id === id)
+      return [...tracks.slice(index + 1), ...tracks.slice(0, index)].slice(0, 50)
+    })
+  }
+
   tracks(query: ListQuery<TrackSort>) {
     const { sort, descending, genre } = query
     const rated = ratingFilter(query)

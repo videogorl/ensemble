@@ -226,6 +226,8 @@ export function createLibrary(ownerKey?: string): BrowserLibrary {
     artists: query => request('artists', query),
     tracks: query => request('tracks', query),
     genres: () => request('genres'),
+    moods: () => request('moods'),
+    mood: id => request('mood', id),
     playlists: () => request('listPlaylists'),
     playlistDestinations: ids => request('playlistDestinations', ids),
     createPlaylist: command => request('createPlaylist', command),
@@ -239,6 +241,9 @@ export function createLibrary(ownerKey?: string): BrowserLibrary {
     artistDetails: id => request('artistDetails', id),
     playlist: id => request('playlist', id),
     info: (kind, id) => request('info', kind, id),
+    nearestTracks: ids => request('nearestTracks', ids),
+    waveform: id => request('waveform', id),
+    trackRadio: id => request('trackRadio', id),
     lyrics: id => request('lyrics', id),
     setFavorite: (id, favorite) => request('setFavorite', id, favorite),
     setRating: (id, rating) => request('setRating', id, rating),
@@ -258,12 +263,12 @@ export function createLibrary(ownerKey?: string): BrowserLibrary {
         return undefined
       }
     },
-    async playable(id) {
-      const value = await request('playable', id)
+    async playable(id, quality) {
+      const value = await request('playable', id, quality)
       return {
         track: value.track,
-        copiesBestFirst: value.copiesBestFirst.map(({ accountID, generation, serverKey, ratingKey, duration, direct, hls }) => ({
-          accountID, direct, hls,
+        copiesBestFirst: value.copiesBestFirst.map(({ accountID, generation, serverKey, ratingKey, duration, direct, hls, track }) => ({
+          accountID, direct, hls, track,
           report: (event, seconds) => request('report', generation, serverKey, ratingKey, duration, event, seconds),
           scrobble: () => request('scrobble', generation, serverKey, ratingKey),
         })),

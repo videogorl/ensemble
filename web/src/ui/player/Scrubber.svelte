@@ -3,7 +3,7 @@
   import { clock } from '../state/format'
   import Range from './Range.svelte'
 
-  let { times = false }: { times?: boolean } = $props()
+  let { times = false, levels = [] }: { times?: boolean; levels?: number[] } = $props()
   const app = useApp()
   let dragged = $state<number>()
   const duration = $derived(app.player.durationSeconds)
@@ -16,15 +16,25 @@
 </script>
 
 <div class="scrubber">
-  <Range
-    label="Position"
-    value={shown}
-    max={duration}
-    valueText="{clock(shown)} of {clock(duration)}"
-    disabled={!duration}
-    oninput={(seconds) => (dragged = seconds)}
-    onchange={commit}
-  />
+  <div class="position">
+    {#if levels.length}
+      <div class="waveform" aria-hidden="true">
+        {#each levels as level, index (index)}
+          <span class={{ played: shown >= (index / levels.length) * duration }} style:block-size={`${level * 100}%`}></span>
+        {/each}
+      </div>
+    {/if}
+    <Range
+      label="Position"
+      value={shown}
+      max={duration}
+      valueText="{clock(shown)} of {clock(duration)}"
+      disabled={!duration}
+      decorated={levels.length > 0}
+      oninput={(seconds) => (dragged = seconds)}
+      onchange={commit}
+    />
+  </div>
   {#if times}
     <div class="times" aria-hidden="true"><span>{clock(shown)}</span><span>-{clock(duration - shown)}</span></div>
   {/if}
@@ -34,6 +44,34 @@
   .scrubber {
     flex: 1;
     min-width: 0;
+  }
+
+  .position {
+    position: relative;
+  }
+
+  .waveform {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    gap: 1px;
+    inset: 3px 6px;
+    pointer-events: none;
+  }
+
+  .waveform span {
+    flex: 1;
+    min-width: 0;
+    border-radius: 1px;
+    background: var(--range-rest, var(--fill-strong));
+  }
+
+  .waveform span.played {
+    background: var(--range-fill, var(--accent-text));
+  }
+
+  .position :global(input) {
+    position: relative;
   }
 
   .times {

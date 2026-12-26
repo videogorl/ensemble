@@ -469,7 +469,7 @@ describe('player coordination', () => {
     assert.equal(restore().position.state, 0)
   })
 
-  it('preloads the next track near the end without duplicate playable lookups', async () => {
+  it('preloads the next track as soon as playback starts without duplicate playable lookups', async () => {
     const tracks = ['t1', 't2'].map(id => makeTrack(id, 100))
     const requested = []
     const engine = createFakeEngine()
@@ -488,10 +488,6 @@ describe('player coordination', () => {
 
     player.play(tracks)
     await flushMicrotasks()
-    assert.deepEqual(requested, ['t1'])
-
-    engine.currentTime = 88
-    await new Promise(resolve => setTimeout(resolve, 300))
     assert.deepEqual(requested, ['t1', 't2'])
 
     engine.emit({ type: 'ended' })
@@ -678,4 +674,42 @@ it('persists queue protection and resets it on clear, play, and shuffle play', a
   player.remove(player.state.queue.at(-1).entryID)
   assert.equal(player.state.hasUserQueueEdits, true)
   assert.equal(create().state.hasUserQueueEdits, true)
+})
+
+
+it('discards an old station reply and puts fresh recommendations after songs added while loading', async () => {
+  const tracks = ['old', 'seed', 'manual', 'next', 'extra'].map(id => makeTrack(id))
+  const [old, seed, manual, next, extra] = tracks
+  const first = deferred()
+  const second = deferred()
+  const third = deferred()
+  const stations = new Map([[old.id, first], [seed.id, second], [next.id, third]])
+  const engine = createFakeEngine()
+  const player = createPlayer({
+    artworkURL: () => undefined,
+    playable: async id => ({ track: tracks.find(track => track.id === id), copiesBestFirst: [makeCopy(id)] }),
+    trackRadio: id => stations.get(id)?.promise ?? Promise.resolve([]),
+  }, { engine, storage: memoryStorage() })
+
+  try {
+    player.play([old], { autoplay: true })
+    await flushMicrotasks()
+    player.play([seed])
+    await flushMicrotasks()
+    player.playNext([manual])
+    player.playLast([next])
+    first.resolve([next])
+    second.resolve([old])
+    third.resolve([next, extra])
+    await flushMicrotasks()
+
+    assert.deepEqual(player.state.queue.map(entry => [entry.track.id, entry.source]), [
+      [seed.id, undefined], [manual.id, 'upNext'], [next.id, undefined], [extra.id, 'autoplay'],
+    ])
+    engine.emit({ type: 'ended' })
+    await flushMicrotasks()
+    assert.equal(player.state.queue[player.state.index].track.id, manual.id)
+  } finally {
+    if (player.state.status === 'playing') player.toggle()
+  }
 })

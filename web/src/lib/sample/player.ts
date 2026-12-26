@@ -1,9 +1,12 @@
-import type { Player, PlayerState, QueueEntry, RepeatMode, TrackRow } from '../contract'
+import type { PlayOptions, Player, PlayerState, QueueEntry, RepeatMode, TrackRow } from '../contract'
+import { appendAutoplay, autoplaySeed, pruneAutoplay } from '../player/autoplay'
+import { firstFutureAutoplay, type QueueState } from '../player/queue'
+import { smartOrder } from '../player/smartShuffle'
 import { Store } from './store'
 
 const tickMilliseconds = 250
 const idle: PlayerState = {
-  queue: [], hasUserQueueEdits: false, index: -1, status: 'idle', durationSeconds: 0, repeat: 'off', shuffled: false, volume: 0.8,
+  autoplay: false, streamingQuality: 'high', smartShuffle: false, queue: [], hasUserQueueEdits: false, index: -1, status: 'idle', durationSeconds: 0, repeat: 'off', shuffled: false, volume: 0.8,
 }
 
 const enqueue = (tracks: TrackRow[]): QueueEntry[] => tracks.map((track) => ({ entryID: crypto.randomUUID(), track }))
@@ -22,7 +25,7 @@ export class SamplePlayer extends Store<PlayerState> implements Player {
   #timer?: ReturnType<typeof setInterval>
   #unshuffled?: QueueEntry[]
 
-  constructor() {
+  constructor(private readonly station: (id: string) => Promise<TrackRow[]>) {
     super(idle)
   }
 
@@ -37,7 +40,7 @@ export class SamplePlayer extends Store<PlayerState> implements Player {
     if (!entry) return this.#update({ status: 'paused' })
     const { durationSeconds, unplayableReason } = entry.track
     if (unplayableReason) return this.#update({ index, durationSeconds, status: 'failed', problem: unplayableReason })
-    this.#update({ index, durationSeconds, status: 'loading', problem: undefined })
+    this.#update({ index, streamTrack: entry.track, durationSeconds, status: 'loading', problem: undefined })
     setTimeout(() => {
       if (this.state.status === 'loading' && this.state.queue[this.state.index] === entry) this.#resume()
     }, 250)
@@ -46,6 +49,7 @@ export class SamplePlayer extends Store<PlayerState> implements Player {
   #resume() {
     clearInterval(this.#timer)
     this.#update({ status: 'playing' })
+    void this.#refreshAutoplay()
     this.#timer = setInterval(() => {
       const position = this.position.state + tickMilliseconds / 1000
       if (position < this.state.durationSeconds) return this.position.set(position)
@@ -59,16 +63,23 @@ export class SamplePlayer extends Store<PlayerState> implements Player {
     this.#update({ status: 'paused' })
   }
 
-  play(tracks: TrackRow[], options: { startAt?: number; shuffle?: boolean } = {}) {
+  prepare() {}
+
+  play(tracks: TrackRow[], options: PlayOptions = {}) {
     if (!tracks.length) {
       clearInterval(this.#timer)
       this.position.set(0)
-      return this.set({ ...idle, volume: this.state.volume })
+      return this.set({ ...idle, autoplay: this.state.autoplay, streamingQuality: this.state.streamingQuality, smartShuffle: this.state.smartShuffle, volume: this.state.volume })
     }
     const ordered = enqueue(tracks)
     this.#unshuffled = options.shuffle ? ordered : undefined
-    this.#update({ hasUserQueueEdits: false, queue: options.shuffle ? shuffle(ordered) : ordered, shuffled: options.shuffle ?? false })
-    this.#start(options.startAt ?? 0)
+    const chosen = options.startAt === undefined ? undefined : ordered[options.startAt]
+    const queue = !options.shuffle ? ordered : chosen
+      ? [chosen, ...this.#order(ordered.filter(entry => entry !== chosen), chosen)]
+      : this.#order(ordered)
+    this.#update({ autoplay: options.autoplay ?? this.state.autoplay, autoplayNotice: undefined, hasUserQueueEdits: false,
+      queue, shuffled: options.shuffle ?? false })
+    this.#start(options.shuffle ? 0 : options.startAt ?? 0)
   }
 
   playNext(tracks: TrackRow[]) {
@@ -80,7 +91,8 @@ export class SamplePlayer extends Store<PlayerState> implements Player {
   playLast(tracks: TrackRow[]) {
     if (!tracks.length) return
     if (!this.state.queue[this.state.index]) return this.play(tracks)
-    this.#update({ hasUserQueueEdits: true, queue: [...this.state.queue, ...enqueue(tracks)] })
+    const { queue, index } = this.state
+    this.#update({ hasUserQueueEdits: true, queue: queue.toSpliced(firstFutureAutoplay(queue, index), 0, ...enqueue(tracks)) })
   }
 
   toggle() {
@@ -91,7 +103,7 @@ export class SamplePlayer extends Store<PlayerState> implements Player {
 
   next() {
     const following = this.state.index + 1
-    this.#start(following < this.state.queue.length ? following : this.state.repeat === 'all' ? 0 : -1)
+    this.#start(following < this.state.queue.length ? following : this.state.repeat !== 'off' ? 0 : -1)
   }
 
   previous() {
@@ -114,7 +126,7 @@ export class SamplePlayer extends Store<PlayerState> implements Player {
 
   move(entryID: string, toIndex: number) {
     const from = this.state.queue.findIndex((entry) => entry.entryID === entryID)
-    if (from < 0 || from === toIndex) return
+    if (from < 0 || from === toIndex || toIndex >= firstFutureAutoplay(this.state.queue, this.state.index)) return
     this.#rearrange(this.state.queue.toSpliced(from, 1).toSpliced(toIndex, 0, this.state.queue[from]), true)
   }
 
@@ -127,17 +139,54 @@ export class SamplePlayer extends Store<PlayerState> implements Player {
     this.#update({ hasUserQueueEdits: false, queue: this.state.queue.slice(0, this.state.index + 1) })
   }
 
+  #queue(): QueueState {
+    const { queue, index, repeat, shuffled } = this.state
+    return { entries: queue, index, repeat, shuffled, originalOrder: queue }
+  }
+
+  async #refreshAutoplay() {
+    const seed = autoplaySeed(this.#queue())
+    if (!seed || !this.state.autoplay || this.state.repeat !== 'off') return
+    try {
+      const tracks = await this.station(seed.track.id)
+      if (!this.state.autoplay || seed !== autoplaySeed(this.#queue())) return
+      this.#update({ queue: appendAutoplay(this.#queue(), tracks, () => crypto.randomUUID()).entries })
+    } catch {
+      if (this.state.autoplay && seed === autoplaySeed(this.#queue())) this.#update({ autoplayNotice: 'Couldn’t load Autoplay from Plex.' })
+    }
+  }
+
+  setStreamingQuality(streamingQuality: PlayerState['streamingQuality']) {
+    this.#update({ streamingQuality })
+  }
+
+  setAutoplay(autoplay: boolean) {
+    const queue = pruneAutoplay(this.#queue(), autoplay)
+    this.#update({ autoplay, queue: queue.entries, index: queue.index, autoplayNotice: undefined })
+    if (autoplay) void this.#refreshAutoplay()
+  }
+
   setRepeat(repeat: RepeatMode) {
     this.#update({ repeat })
+    if (repeat === 'off') void this.#refreshAutoplay()
+  }
+
+  #order(entries: QueueEntry[], lead?: QueueEntry) {
+    return this.state.smartShuffle ? smartOrder()(entries, Math.random, lead) : shuffle(entries)
+  }
+
+  setSmartShuffle(smartShuffle: boolean) {
+    this.#update({ smartShuffle })
   }
 
   setShuffled(shuffled: boolean) {
     const { queue, index } = this.state
     if (shuffled) {
       this.#unshuffled = queue
-      this.#update({ shuffled, queue: [...queue.slice(0, index + 1), ...shuffle(queue.slice(index + 1))] })
+      this.#update({ shuffled, queue: [...queue.slice(0, index + 1), ...this.#order(queue.slice(index + 1).filter(entry => entry.source !== 'autoplay'), queue[index]), ...queue.slice(index + 1).filter(entry => entry.source === 'autoplay')] })
     } else {
-      this.#rearrange(this.#unshuffled ?? queue)
+      const originals = this.#unshuffled?.filter(entry => queue.includes(entry))
+      this.#rearrange(originals ? [...originals, ...queue.filter(entry => !originals.includes(entry))] : queue)
       this.#update({ shuffled })
     }
   }

@@ -1,4 +1,4 @@
-import type { Playable, HideableKind, Library, Unsubscribe } from '../contract'
+import type { Playable, HideableKind, Library, StreamingQuality, Unsubscribe } from '../contract'
 import type { SharedPlaylist, SharedSong } from './shared'
 import type { Rules } from './wasm'
 
@@ -40,12 +40,13 @@ export interface PlexSessionScope {
 }
 
 export type PlexPlayable = Omit<Playable, 'copiesBestFirst'> & {
-  copiesBestFirst: (Playable['copiesBestFirst'][number] & { accountID?: string })[]
+  copiesBestFirst: (Playable['copiesBestFirst'][number] & { accountID?: string; track?: Playable['track'] })[]
 }
 
 export interface BrowserLibrary extends Library {
+  nearestTracks(ids: string[]): Promise<Record<string, Record<string, number>>>
   plexSession: PlexSessionScope
-  playable(trackID: string): Promise<PlexPlayable>
+  playable(trackID: string, quality?: StreamingQuality): Promise<PlexPlayable>
   readonly cloud: {
     activate(scope?: string, owner?: string | null): Promise<void>
     apply(scope: string, preferences: CloudPreferences, playlists: SharedPlaylist[], editedThrough: number): Promise<void>

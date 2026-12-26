@@ -8,5 +8,5 @@ import { currentScenario } from './scenario'
 export function createSampleServices(): Services {
   const scenario = currentScenario()
   const library = new SampleLibrary(buildCatalog(), scenario)
-  return { library, player: new SamplePlayer(), cloud: new SampleCloud(library, scenario) }
+  return { library, player: new SamplePlayer(id => library.trackRadio(id)), cloud: new SampleCloud(library, scenario) }
 }

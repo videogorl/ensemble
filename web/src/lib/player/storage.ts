@@ -30,6 +30,14 @@ export function defaultStorage(): StorageBackend | undefined {
   }
 }
 
+export function readPlayerPreference(storage: StorageBackend | undefined, name: string) {
+  try { return storage?.getItem('ensemble.player.' + name) } catch {}
+}
+
+export function savePlayerPreference(storage: StorageBackend | undefined, name: string, value: string) {
+  try { storage?.setItem('ensemble.player.' + name, value) } catch {}
+}
+
 export function clampVolume(volume: number): number {
   if (!Number.isFinite(volume)) return 1
   return Math.min(1, Math.max(0, volume))

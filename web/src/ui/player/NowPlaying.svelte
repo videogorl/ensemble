@@ -15,11 +15,14 @@
   import Artwork from '../components/Artwork.svelte'
   import { useApp } from '../state/app.svelte'
   import { morph } from '../state/morph'
+  import { Resource } from '../state/resource.svelte'
   import { paths } from '../state/paths'
   import { drawer, type Drawer } from './drawer.svelte'
   import Lyrics from './Lyrics.svelte'
   import PlayGlyph from './PlayGlyph.svelte'
+  import { nowPlayingMenu } from './nowPlayingMenu'
   import Queue from './Queue.svelte'
+  import { scanOnHold } from './scan'
   import Scrubber from './Scrubber.svelte'
   import VolumeControl from './VolumeControl.svelte'
 
@@ -30,8 +33,16 @@
   const app = useApp()
   const { player } = app.services
   const playback = $derived(app.player)
+  const waveform = new Resource(async () => {
+    const id = playback.streamTrack?.id
+    if (!id) return { id, samples: [] }
+    const samples = await app.services.library.waveform(id).catch(() => [])
+    return { id, samples }
+  })
+  const levels = $derived(waveform.value?.id === playback.streamTrack?.id ? waveform.value?.samples : undefined)
   const playing = $derived(playback.status === 'playing' || playback.status === 'loading')
-  const rating = $derived(app.rating(track))
+  const exact = $derived(playback.streamTrack ?? track)
+  const rating = $derived(app.rating(exact))
   const favorite = $derived(rating === 'favorite')
   const backdrop = $derived(track.artwork && app.artworkURL(track.artwork, 120))
   let dialog = $state<HTMLElement>()
@@ -47,9 +58,16 @@
     }
   })
 
+  function scan(direction: number) {
+    if (!playback.durationSeconds || playback.status !== 'playing') return false
+    const target = Math.min(playback.durationSeconds - 0.25, Math.max(0, app.position + direction * 3))
+    player.seek(Math.max(0, target))
+    return true
+  }
+
   const toggleDrawer = (name: Drawer) => morph(() => (drawer.open = drawer.open === name ? undefined : name))
   const openMenu = (event: MouseEvent) =>
-    app.overlays.openMenu(event, track.title, app.trackMenu(track, { play: false }))
+    app.overlays.openMenu(event, track.title, nowPlayingMenu(app, track))
 </script>
 
 <div
@@ -92,7 +110,7 @@
   </div>
 
   <div class="controls">
-    <Scrubber times />
+    <Scrubber times {levels} />
     <p class="problem" role="status">{playback.problem ?? ''}</p>
     <div class="transport">
       <button
@@ -103,13 +121,13 @@
       >
         {#if playback.repeat === 'one'}<Repeat1 size={20} />{:else}<Repeat size={20} />{/if}
       </button>
-      <button class="skip" aria-label="Previous" onclick={() => player.previous()}>
+      <button class="skip" {@attach scanOnHold(() => scan(-1))} aria-label="Previous" onclick={() => player.previous()}>
         <SkipBack size={28} fill="currentColor" />
       </button>
       <button class="play" aria-label={playing ? 'Pause' : 'Play'} onclick={() => player.toggle()}>
         <PlayGlyph size={44} />
       </button>
-      <button class="skip" aria-label="Next" onclick={() => player.next()}>
+      <button class="skip" {@attach scanOnHold(() => scan(1))} aria-label="Next" onclick={() => player.next()}>
         <SkipForward size={28} fill="currentColor" />
       </button>
       <button
@@ -131,7 +149,7 @@
           class="icon-button"
           aria-label="Favorite"
           aria-pressed={favorite}
-          onclick={() => app.toggleFavorite(track)}
+          onclick={() => app.toggleFavorite(exact)}
         >
           {#if rating === 'disliked'}<HeartOff size={19} />{:else}<Heart size={19} fill={favorite ? 'currentColor' : 'none'} />{/if}
         </button>
@@ -153,7 +171,7 @@
       {#if drawer.open === 'queue'}
         <Queue />
       {:else}
-        {#key track.id}<Lyrics trackID={track.id} />{/key}
+        {#key exact.id}<Lyrics trackID={exact.id} />{/key}
       {/if}
     </section>
   {/if}

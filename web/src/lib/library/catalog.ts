@@ -236,7 +236,7 @@ export class Catalog {
       const { item } = media
       const copies = this.playableTrackIDs.get(id) ?? [id]
       this.exactTracks.set(id, {
-        id, title: names.get(id)!, artist: trackArtist(item), artistID: artistID(media, item.grandparentRatingKey),
+        id, title: names.get(id)!, genres: genres(item), artist: trackArtist(item), artistID: artistID(media, item.grandparentRatingKey),
         album: albumNames.get(id), albumID: item.parentRatingKey ? albumIDs.get(scope(media.source, item.parentRatingKey)) : undefined,
         artwork: artwork(media, item.thumb ?? item.parentThumb ?? item.grandparentThumb),
         discNumber: number(item.parentIndex, 1), trackNumber: number(item.index), durationSeconds: number(item.duration) / 1000,
@@ -560,6 +560,11 @@ export class Catalog {
   }
   playlist(id: string) { return this.playlistPages.get(this.playlistRoutes.get(id) ?? id) }
   track(id: string) { return this.exactTracks.get(id) }
+  stationTrack(source: string, ratingKey: string) {
+    const id = scope(source, ratingKey)
+    if (!this.canPlay(id)) return
+    return this.track(id)
+  }
   canPlay(id: string) { return this.playableTrackIDs.has(id) }
   ratingCopy(id: string) {
     const exactID = this.sharedRatingIDs.get(id) ?? (this.media.has(id) ? id : this.albumCopies.get(id)?.[0] ?? id)

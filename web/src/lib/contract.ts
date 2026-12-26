@@ -66,6 +66,7 @@ export interface ArtistRow {
 
 export interface TrackRow {
   id: string
+  genres?: string[]
   title: string
   artist?: string
   artistID?: string
@@ -213,6 +214,7 @@ export interface PlexAccountRow {
 }
 
 export interface LibraryState {
+  autoplayLookahead?: number
   phase: 'signedOut' | 'opening' | 'loading' | 'ready'
   accounts: PlexAccountRow[]
   sources: SourceRow[]
@@ -264,6 +266,8 @@ export interface CopyInfo {
   }
 }
 
+export type StreamingQuality = 'original' | 'high' | 'medium' | 'low'
+
 export interface Playable {
   track: TrackRow
   copiesBestFirst: {
@@ -279,6 +283,16 @@ export interface LyricLine {
   startSeconds?: number
 }
 
+export interface MoodRow {
+  id: string
+  name: string
+}
+
+export interface MoodPage {
+  mood: MoodRow
+  tracks: TrackRow[]
+}
+
 export interface Library extends Observable<LibraryState> {
   signIn(): Promise<PlexSignIn>
   signOut(accountID?: string): Promise<void>
@@ -290,6 +304,8 @@ export interface Library extends Observable<LibraryState> {
   artists(query?: ListQuery<ArtistSort>): Promise<ArtistRow[]>
   tracks(query: ListQuery<TrackSort>): Promise<TrackRow[]>
   genres(): Promise<GenreRow[]>
+  moods(): Promise<MoodRow[]>
+  mood(id: string): Promise<MoodPage | undefined>
   playlists(): Promise<PlaylistRow[]>
   playlistDestinations(trackIDs: string[]): Promise<PlaylistDestination[]>
   createPlaylist(command: PlaylistCreate): Promise<{ id: string; skipped: number }>
@@ -304,6 +320,8 @@ export interface Library extends Observable<LibraryState> {
   artistDetails(id: string): Promise<ArtistDetails | undefined>
   playlist(id: string): Promise<PlaylistPage | undefined>
   info(kind: HideableKind, id: string): Promise<CopyInfo[]>
+  waveform(copyID: string): Promise<number[]>
+  trackRadio(trackID: string): Promise<TrackRow[]>
   lyrics(trackID: string): Promise<LyricLine[]>
 
   setFavorite(trackID: string, favorite: boolean): Promise<void>
@@ -316,12 +334,19 @@ export interface Library extends Observable<LibraryState> {
 
 export interface QueueEntry {
   entryID: string
+  source?: 'upNext' | 'autoplay'
   track: TrackRow
 }
 
 export type RepeatMode = 'off' | 'all' | 'one'
 
 export interface PlayerState {
+  streamingQuality: StreamingQuality
+  streamTrack?: TrackRow
+  smartShuffle: boolean
+  refiningShuffle?: boolean
+  autoplay: boolean
+  autoplayNotice?: string
   queue: QueueEntry[]
   hasUserQueueEdits: boolean
   index: number
@@ -333,9 +358,17 @@ export interface PlayerState {
   volume: number
 }
 
+export interface PlayOptions {
+  startAt?: number
+  shuffle?: boolean
+  autoplay?: boolean
+}
+
 export interface Player extends Observable<PlayerState> {
   readonly position: Observable<number>
-  play(tracks: TrackRow[], options?: { startAt?: number; shuffle?: boolean }): void
+  showPlaybackTargets?: () => void
+  prepare(): void
+  play(tracks: TrackRow[], options?: PlayOptions): void
   playNext(tracks: TrackRow[]): void
   playLast(tracks: TrackRow[]): void
   toggle(): void
@@ -346,6 +379,9 @@ export interface Player extends Observable<PlayerState> {
   move(entryID: string, toIndex: number): void
   remove(entryID: string): void
   clearUpcoming(): void
+  setStreamingQuality(quality: StreamingQuality): void
+  setSmartShuffle(enabled: boolean): void
+  setAutoplay(enabled: boolean): void
   setRepeat(mode: RepeatMode): void
   setShuffled(shuffled: boolean): void
   setVolume(volume: number): void

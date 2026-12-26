@@ -1,15 +1,19 @@
 import type {
   AlbumSort, ArtistSort, HideableKind, LibraryState, ListQuery, LyricLine, MediaRating,
-  PinnedItem, PlaylistCreate, PlexPlaylistEdit, SourceRow, TrackSort,
+  PinnedItem, PlaylistCreate, PlexPlaylistEdit, SourceRow, StreamingQuality, TrackSort,
 } from '../contract'
 import { CatalogCache, completeMusicSections, loadPlaylists, replaceSection, sameCatalogData, validPlaylists, validSection } from './cache'
 import type { PlaylistData, SavedLists, Section } from './cache'
 import { Catalog, serverUnreachable } from './catalog'
 import type { Media } from './catalog'
+import { Moods, moodTrackKeys } from './moods'
 import { Details } from './details'
 import { homeShelves, loadHubs } from './hubs'
 import type { Hub } from './hubs'
 import { copyInfo } from './info'
+import { nearestTracks } from './similarity'
+import { loadWaveform } from './waveform'
+import { loadTrackRadio } from './stations'
 import { loadLyrics } from './lyrics'
 import { identifier, LibraryError, PlexAccount, PlexError, PlexServer, safeLabel } from './plex'
 import { createPlexPlaylist, editPlexPlaylist, playlistOwner, PlaylistTasks } from './playlistEdits'
@@ -57,6 +61,7 @@ export class LibraryWorker {
   private readonly connections = new Map<string, Connection>()
   private generation = 0
   private sessionVersion = 0
+  private similarityRequest = 0
   private readonly pendingWrites = new Map<string, Set<Promise<void>>>()
   private pin?: { value?: Pin; controller: AbortController; client: PlexAccount }
   private pageLoads = 0
@@ -77,6 +82,8 @@ export class LibraryWorker {
   private readonly sources = new Map<string, SourceRow>()
   private readonly art = new Map<string, string>()
   private readonly detail = new Details()
+  private readonly moodBrowser = new Moods()
+  private readonly waveforms = new Map<string, Promise<number[]>>()
   private readonly lyricsByTrack = new Map<string, Promise<LyricLine[]>>()
   private state = initial
   private ready: Promise<void> = Promise.resolve()
@@ -111,6 +118,8 @@ export class LibraryWorker {
     for (const session of input.sessions) this.connect(session)
     this.publish({ phase: input.sessions.length ? 'opening' : 'signedOut' })
     this.rules = await loadRules(input.locale)
+    const playbackPolicy = this.rules<{ autoplayLookahead: number } | null>({ playbackPolicy: true })
+    if (playbackPolicy) this.publish(playbackPolicy)
     this.preferenceProjection = new PreferenceProjection(this.rules, input.preferences)
     await Promise.all([...this.connections.values()].map(connection => this.openCache(connection)))
     try {
@@ -293,6 +302,7 @@ export class LibraryWorker {
       for (const key of this.playlists.keys()) if (sourceAccount(key) === id) this.playlists.delete(key)
     }
     const changed = [...next.values()].map(session => this.connect(session, generations.get(session.account.id)))
+    this.waveforms.clear()
     this.lyricsByTrack.clear()
     const clearing = Promise.all([...removed].map(async id => {
       await Promise.allSettled(this.pendingWrites.get(id) ?? [])
@@ -739,11 +749,82 @@ export class LibraryWorker {
     return version === this.sessionVersion ? info : []
   }
 
+  async moods() {
+    await this.ready
+    const version = this.sessionVersion
+    const groups = await this.moodBrowser.groups(this.state.sources, this.servers, this.locale)
+    return version === this.sessionVersion ? groups.map(([{ id, name }]) => ({ id, name })) : []
+  }
+
+  async mood(id: string) {
+    await this.ready
+    const version = this.sessionVersion
+    const groups = await this.moodBrowser.groups(this.state.sources, this.servers, this.locale)
+    const copies = groups.find(([mood]) => mood.id === id)
+    if (!copies) return
+    const results = await Promise.allSettled(copies.map(async copy => ({ copy, keys: await moodTrackKeys(copy) })))
+    if (version !== this.sessionVersion) return
+    if (results.every(result => result.status === 'rejected')) throw new LibraryError('Couldn’t load songs for this mood.')
+    const seen = new Set<string>()
+    const tracks = results.flatMap(result => {
+      if (result.status !== 'fulfilled') return []
+      const { copy, keys } = result.value
+      return keys.flatMap(key => {
+        const id = this.catalog?.stationTrack(copy.source, key)?.id
+        if (!id) return []
+        const group = this.catalog?.copies(id, 'play')[0]
+        const identity = group ? group.source + '||' + group.item.ratingKey : id
+        if (seen.has(identity)) return []
+        seen.add(identity)
+        return this.catalog?.track(id) ?? []
+      })
+    })
+    return { mood: { id, name: copies[0].name }, tracks }
+  }
+
+  async nearestTracks(ids: string[]) {
+    await this.ready
+    const request = ++this.similarityRequest
+    const version = this.sessionVersion
+    const catalog = this.catalog
+    if (!catalog) return {}
+    return nearestTracks(ids.slice(0, 48), catalog, media => this.serverFor(media),
+      () => version === this.sessionVersion && request === this.similarityRequest)
+  }
+
+  async trackRadio(id: string) {
+    await this.ready
+    const version = this.sessionVersion
+    const media = this.catalog?.ratingCopy(id)?.media
+    if (!media || !this.catalog?.canPlay(id)) return []
+    const keys = await loadTrackRadio(await this.serverFor(media), media.item.ratingKey!)
+    if (version !== this.sessionVersion) return []
+    return keys.flatMap(key => this.catalog?.stationTrack(media.source, key) ?? [])
+  }
+
+  async waveform(id: string) {
+    await this.ready
+    const cached = this.waveforms.get(id)
+    if (cached) return cached
+    const version = this.sessionVersion
+    const media = this.catalog?.ratingCopy(id)?.media
+    if (!media) return []
+    const request = this.serverFor(media).then(server => loadWaveform(server, media.item))
+      .then(levels => version === this.sessionVersion ? levels : [])
+    if (this.waveforms.size >= 64) this.waveforms.delete(this.waveforms.keys().next().value!)
+    this.waveforms.set(id, request)
+    void request.catch(() => {
+      if (this.waveforms.get(id) === request) this.waveforms.delete(id)
+    })
+    return request
+  }
+
   async lyrics(id: string) {
     await this.ready
     const known = this.lyricsByTrack.get(id)
     if (known) return known
     const request = this.findLyrics(id)
+    if (this.lyricsByTrack.size >= 64) this.lyricsByTrack.delete(this.lyricsByTrack.keys().next().value!)
     this.lyricsByTrack.set(id, request)
     request.catch(() => {
       if (this.lyricsByTrack.get(id) === request) this.lyricsByTrack.delete(id)
@@ -753,7 +834,9 @@ export class LibraryWorker {
 
   private async findLyrics(id: string): Promise<LyricLine[]> {
     let unanswered = false
-    for (const media of this.catalog?.copies(id, 'play') ?? []) {
+    const exact = this.catalog?.ratingCopy(id)?.media
+    const copies = this.catalog?.copies(id, 'play') ?? []
+    for (const media of exact ? [exact, ...copies.filter(copy => copy !== exact)] : copies) {
       try {
         const server = this.servers.get(media.serverKey)
         if (!server) throw new Error('This Plex server isn’t connected.')
@@ -814,7 +897,7 @@ export class LibraryWorker {
     return task
   }
 
-  async playable(id: string) {
+  async playable(id: string, quality?: StreamingQuality) {
     await this.ready
     const track = this.catalog?.track(id)
     if (!track) throw new LibraryError('This track is no longer in your library.')
@@ -822,15 +905,15 @@ export class LibraryWorker {
     const all = this.catalog.copies(id, 'play')
     await Promise.any(all.map(async media => (await this.serverFor(media)).connect()))
       .catch(() => { throw new LibraryError(serverUnreachable) })
-    const copies = await Promise.allSettled(all.map(async ({ serverKey, item }) => {
+    const copies = await Promise.allSettled(all.map(async ({ serverKey, item, source }) => {
       const server = this.servers.get(serverKey)
       const accountID = sourceAccount(serverKey)!
       const connection = this.connections.get(accountID)
       if (!server?.origin || !connection) return
-      const stream = await server.stream(item)
+      const stream = await server.stream(item, quality)
       if (connection.controller.signal.aborted) return
       return {
-        ...stream, accountID, generation: connection.generation, serverKey, ratingKey: item.ratingKey!, duration: track.durationSeconds,
+        ...stream, track: this.catalog?.track(source + '||' + item.ratingKey), accountID, generation: connection.generation, serverKey, ratingKey: item.ratingKey!, duration: track.durationSeconds,
       }
     }))
     const copiesBestFirst = copies.flatMap(result => {

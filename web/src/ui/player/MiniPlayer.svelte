@@ -6,6 +6,7 @@
   import Artwork from '../components/Artwork.svelte'
   import { useApp } from '../state/app.svelte'
   import { drawer } from './drawer.svelte'
+  import { nowPlayingMenu } from './nowPlayingMenu'
   import PlayGlyph from './PlayGlyph.svelte'
   import Scrubber from './Scrubber.svelte'
   import VolumeControl from './VolumeControl.svelte'
@@ -16,7 +17,7 @@
   const playing = $derived(app.player.status === 'playing' || app.player.status === 'loading')
 
   function openMenu(event: MouseEvent) {
-    if (track) app.overlays.openMenu(event, track.title, app.trackMenu(track, { play: false, transport: true }))
+    if (track) app.overlays.openMenu(event, track.title, nowPlayingMenu(app, track, true))
   }
 
   function openQueue() {

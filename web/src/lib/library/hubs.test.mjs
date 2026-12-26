@@ -4,7 +4,7 @@ import test from 'node:test'
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    return nextResolve(specifier === './plex' || specifier === './source' ? specifier + '.ts' : specifier, context)
+    return nextResolve(['./plex', './source', './streamingQuality'].includes(specifier) ? specifier + '.ts' : specifier, context)
   },
 })
 const { homeShelves, readHubs } = await import('./hubs.ts')

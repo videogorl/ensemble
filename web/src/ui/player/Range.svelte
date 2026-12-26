@@ -6,11 +6,12 @@
     step?: number
     valueText?: string
     disabled?: boolean
+    decorated?: boolean
     oninput: (value: number) => void
     onchange?: (value: number) => void
   }
 
-  let { label, value, max, step = 1, valueText, disabled = false, oninput, onchange }: Props = $props()
+  let { label, value, max, step = 1, valueText, disabled = false, decorated = false, oninput, onchange }: Props = $props()
   const share = $derived(max > 0 ? Math.min(100, (value / max) * 100) : 0)
 </script>
 
@@ -21,6 +22,7 @@
   {step}
   {value}
   {disabled}
+  class={{ decorated }}
   aria-label={label}
   aria-valuetext={valueText}
   style:--share="{share}%"
@@ -42,6 +44,10 @@
     background: none;
     appearance: none;
     cursor: pointer;
+  }
+
+  input.decorated {
+    --track: transparent;
   }
 
   input::-webkit-slider-runnable-track {
