@@ -93,7 +93,9 @@
   const rowHeight = $derived(section === 'genres' ? 40 : 54)
   let scroller = $state<HTMLElement>()
   let collections = $state<Record<string, ReturnType<typeof Collection<Row>> | undefined>>({})
-  const groups = $derived(Map.groupBy(rows.value ?? [], row => row.groupID ?? 'all'))
+  const indexable = $derived(section === 'artists' && artistView.sort.id === 'title')
+  const visible = $derived(artistView.sectioned(rows.value ?? [], indexable, row => row.title))
+  const groups = $derived(Map.groupBy(visible.rows, row => row.groupID ?? 'all'))
 
   function showSelection(id?: string) {
     const group = [...groups].find(([, rows]) => rows.some(row => row.id === id))
@@ -139,7 +141,7 @@
         {/if}
       {/if}
       {#if section === 'genres'}<SortButton view={genreView} />{/if}
-      {#if section === 'artists'}<SortButton view={artistView} /><FavoritesFilter view={artistView} />{/if}
+      {#if section === 'artists'}<SortButton view={artistView} {indexable} /><FavoritesFilter view={artistView} />{/if}
     </header>
     <div class="filter"><SearchField label={`Filter ${section}`} value={view.text} onsearch={filter => view.choose({ filter })} /></div>
     <Loadable resource={rows} shape="rows" isEmpty={(value) => value.length === 0} settlesPage={!selectedID}>
@@ -148,7 +150,7 @@
           {const title = $derived(rows[0]?.groupTitle)}
           <div data-group={key}>
             {#if title}<h2 class="group-title">{title}</h2>{/if}
-            <Collection bind:this={collections[key]} items={rows} label={title ?? list.title} key={(row) => row.id} cellHeight={() => rowHeight}>
+            <Collection sections={visible.index} bind:this={collections[key]} items={rows} label={title ?? list.title} key={(row) => row.id} cellHeight={() => rowHeight}>
               {#snippet cell(row, _index, tabindex)}
                 <a
                   class={['row', { selected: row.id === selectedID }]}
@@ -202,6 +204,7 @@
   }
 
   .list {
+    --index-left: calc(var(--sidebar-width) + 248px);
     position: sticky;
     top: 0;
     height: 100dvh;
@@ -211,6 +214,8 @@
     border-right: 1px solid var(--line);
     scrollbar-width: thin;
   }
+
+  .list :global(.collection.indexed) { margin-right: 22px; }
 
   header {
     position: sticky;

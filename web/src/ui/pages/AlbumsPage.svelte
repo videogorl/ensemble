@@ -15,6 +15,7 @@
   const app = useApp()
   const view = new ListView<AlbumSort>(app.router, albumSorts)
   const albums = app.load((library) => library.albums(view.query))
+  const indexable = $derived(view.sort.id === 'title' || view.sort.id === 'artist')
 </script>
 
 {#snippet noMatches()}
@@ -23,7 +24,7 @@
 
 <PageHeader title="Albums">
   {#snippet actions()}
-    <SortButton {view} />
+    <SortButton {view} {indexable} />
     <FavoritesFilter {view} />
   {/snippet}
 </PageHeader>
@@ -38,7 +39,8 @@
 </ListFilters>
 <Loadable resource={albums} shape="grid" isEmpty={(rows) => rows.length === 0} empty={noMatches}>
   {#snippet children(all)}
-    {const rows = $derived(view.matching(all, ({ title, artist }) => [title, artist]))}
-    {#if rows.length}<AlbumGrid albums={rows} />{:else}{@render noMatches()}{/if}
+    {const visible = $derived(view.matching(all, ({ title, artist }) => [title, artist]))}
+    {const { rows, index } = $derived(view.sectioned(visible, indexable, row => view.sort.id === 'artist' ? row.artist : row.title))}
+    {#if rows.length}<AlbumGrid albums={rows} sections={index} />{:else}{@render noMatches()}{/if}
   {/snippet}
 </Loadable>

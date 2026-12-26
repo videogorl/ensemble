@@ -1,7 +1,10 @@
+import { MediaQuery } from 'svelte/reactivity'
 import type { ListQuery } from '../../lib/contract'
 import type { Router } from './router.svelte'
+import { sections } from './sections'
 import { readStored, store } from './stored'
 
+const compact = new MediaQuery('(width < 760px)')
 const storageKey = 'ensemble.lists'
 const choiceNames = ['sort', 'reverse', 'genre', 'favorites', 'singles', 'filter', 'group'] as const
 
@@ -18,6 +21,8 @@ const fold = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLo
 export const forgetListChoices = () => store(storageKey, undefined)
 
 export class ListView<Sort extends string = string> {
+  showIndex = $state<boolean>()
+  readonly indexed = $derived.by(() => this.showIndex ?? compact.current)
   readonly #router: Router
   readonly #choices = $derived.by((): Choices => {
     const { query, path } = this.#router
@@ -55,6 +60,10 @@ export class ListView<Sort extends string = string> {
 
   clearFilters() {
     this.choose({ genre: undefined, favorites: undefined, singles: undefined, filter: undefined })
+  }
+
+  sectioned<Row>(rows: Row[], enabled: boolean, field: (row: Row) => string | undefined) {
+    return enabled && this.indexed ? sections(rows, field, this.reversed) : { rows, index: undefined }
   }
 
   matching<Row>(rows: Row[], fields: (row: Row) => (string | undefined)[]) {

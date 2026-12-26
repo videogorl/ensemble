@@ -1,7 +1,10 @@
 <script lang="ts" generics="Item">
   import { tick, type Snippet } from 'svelte'
+  import type { Section } from '../state/sections'
+  import ScrollIndex from './ScrollIndex.svelte'
 
   interface Props {
+    sections?: Section[]
     items: Item[]
     key: (item: Item, index: number) => string
     label: string
@@ -12,7 +15,7 @@
     cell: Snippet<[item: Item, index: number, tabindex: 0 | -1]>
   }
 
-  let { items, key, label, cellHeight, minCellWidth, columnGap = 0, rowGap = 0, cell }: Props = $props()
+  let { items, key, label, sections, cellHeight, minCellWidth, columnGap = 0, rowGap = 0, cell }: Props = $props()
 
   const overscanRows = 6
   const textScale = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16
@@ -60,12 +63,12 @@
 
   export const offsetOf = (index: number) => Math.floor(index / columns) * stride
 
-  export async function focusItem(index: number) {
+  export async function focusItem(index: number, block: ScrollLogicalPosition = 'nearest') {
     lastFocused = Math.max(0, Math.min(items.length - 1, index))
     holdsFocus = true
     await tick()
     const target = root?.querySelector<HTMLElement>(`[data-index="${activeIndex}"]`)
-    target?.scrollIntoView({ block: 'nearest' })
+    target?.scrollIntoView({ block })
     target?.querySelector<HTMLElement>('[data-primary]')?.focus({ preventScroll: true })
   }
 
@@ -109,8 +112,11 @@
 
 <svelte:window onscrollcapture={measure} onresize={measure} />
 
+{#if sections?.length}
+  <ScrollIndex {label} {sections} jump={index => focusItem(index, 'start')} />
+{/if}
 <div
-  class="collection"
+  class={['collection', { indexed: sections?.length }]}
   role="list"
   aria-label={label}
   bind:this={root}
@@ -140,6 +146,8 @@
     position: relative;
     container-type: inline-size;
   }
+
+  .indexed { margin-right: max(0px, calc(24px - var(--gutter))); }
 
   .cell {
     position: absolute;

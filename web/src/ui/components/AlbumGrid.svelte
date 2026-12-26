@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Section } from '../state/sections'
   import type { AlbumRow } from '../../lib/contract'
   import { useApp } from '../state/app.svelte'
   import { paths } from '../state/paths'
@@ -6,16 +7,17 @@
   import CardGrid from './CardGrid.svelte'
 
   interface Props {
+    sections?: Section[]
     albums: AlbumRow[]
     hidden?: boolean
     subtitle?: 'artist' | 'year'
   }
 
-  let { albums, hidden = false, subtitle = 'artist' }: Props = $props()
+  let { sections, albums, hidden = false, subtitle = 'artist' }: Props = $props()
   const app = useApp()
 </script>
 
-<CardGrid items={albums} label="Albums">
+<CardGrid {sections} items={albums} label="Albums">
   {#snippet card(album, tabindex)}
     <Card
       {tabindex}
