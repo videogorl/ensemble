@@ -1,7 +1,7 @@
 import type { CopyInfo, HideableKind } from '../contract'
 import type { Section } from './cache'
 import { metadata } from './details'
-import type { PlexItem, PlexServer } from './plex'
+import { positiveBitrate, type PlexItem, type PlexServer } from './plex'
 
 const finite = (value?: number) => Number.isFinite(value) ? value : undefined
 const positive = (value?: number) => value && value > 0 ? finite(value) : undefined
@@ -13,7 +13,7 @@ function originalFile(item: PlexItem) {
   const stream = Array.isArray(part?.Stream) ? part.Stream.find(stream => stream?.streamType === 2) : undefined
   return {
     codec: text(stream?.codec) ?? text(media?.audioCodec) ?? text(media?.container),
-    bitrate: positive(stream?.bitrate) ?? positive(media?.bitrate),
+    bitrate: positiveBitrate(stream?.bitrate) ?? positiveBitrate(media?.bitrate),
     sampleRate: positive(stream?.samplingRate),
     bitDepth: positive(stream?.bitDepth),
     channels: positive(stream?.channels) ?? positive(media?.audioChannels),

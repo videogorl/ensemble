@@ -920,9 +920,10 @@ export class LibraryWorker {
     const version = this.sessionVersion
     const media = this.catalog?.ratingCopy(id)?.media
     if (!media || !this.catalog?.canPlay(id)) return []
-    const keys = await loadTrackRadio(await this.serverFor(media), media.item.ratingKey!)
+    const tracks = await loadTrackRadio(await this.serverFor(media), media.item.ratingKey!)
     if (version !== this.sessionVersion) return []
-    return keys.flatMap(key => this.catalog?.stationTrack(media.source, key) ?? [])
+    return tracks.flatMap(({ ratingKey, sectionID }) =>
+      this.catalog?.stationTrack(sectionID == null ? media.source : `${media.serverKey}:${sectionID}`, ratingKey) ?? [])
   }
 
   async waveform(id: string) {
@@ -1041,12 +1042,15 @@ export class LibraryWorker {
       const stream = await server.stream(item, quality)
       if (connection.controller.signal.aborted) return
       return {
-        ...stream, track: this.catalog?.track(source + '||' + item.ratingKey), accountID, generation: connection.generation, serverKey, ratingKey: item.ratingKey!, duration: track.durationSeconds,
+        ...stream, track: this.catalog?.track(source + '||' + item.ratingKey), source, accountID,
+        generation: connection.generation, serverKey, ratingKey: item.ratingKey!, duration: track.durationSeconds,
       }
     }))
+    if (!this.catalog?.canPlay(id)) throw new LibraryError('This track is hidden or its library is turned off.')
     const copiesBestFirst = copies.flatMap(result => {
       const copy = result.status === 'fulfilled' ? result.value : undefined
-      return copy && copy.generation === this.connections.get(copy.accountID)?.generation ? [copy] : []
+      return copy && copy.generation === this.connections.get(copy.accountID)?.generation
+        && this.catalog?.canPlay(copy.source + '||' + copy.ratingKey) ? [copy] : []
     })
     if (!copiesBestFirst.length) throw new LibraryError(serverUnreachable)
     return { track, copiesBestFirst }

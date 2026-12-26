@@ -1,7 +1,7 @@
 import type { Cloud, CloudState, Library, PlayOptions, Player, PlayerState, RepeatMode, StreamingQuality, TrackRow } from '../contract'
 import type { BrowserLibrary, PlexPlayable, PlexSessionScope } from '../library/preferences'
 import { isStreamingQuality } from '../library/streamingQuality'
-import { trackAccount } from '../library/source'
+import { sourceAccount, trackAccount, trackSource } from '../library/source'
 import { isSharedPlaylistTrack } from '../library/shared'
 import { appendAutoplay, autoplaySeed, autoplaySlots, pruneAutoplay } from './autoplay'
 import { createAudioEngine, type AudioEngine, type AudioEngineOptions } from './engine'
@@ -49,7 +49,9 @@ const MAX_CONSECUTIVE_FAILURES = 3
 const POSITION_TICK_MS = 250
 const POSITION_PERSIST_INTERVAL_MS = 2_000
 
-export type PlayerLibrary = Pick<Library, 'artworkURL'> & Partial<Pick<Library, 'state' | 'trackRadio'>> & Partial<Pick<BrowserLibrary, 'nearestTracks'>> & { playable(trackID: string, quality?: StreamingQuality): Promise<PlexPlayable> }
+export type PlayerLibrary = Pick<Library, 'artworkURL'> & Partial<Pick<Library, 'state' | 'subscribe' | 'trackRadio'>> & Partial<Pick<BrowserLibrary, 'nearestTracks'>> & { playable(trackID: string, quality?: StreamingQuality): Promise<PlexPlayable> }
+
+type StreamCopy = PlexPlayable['copiesBestFirst'][number]
 
 export interface CreatePlayerOptions extends AudioEngineOptions {
   engine?: AudioEngine
@@ -91,6 +93,10 @@ export function createPlayer(
   const canPersist = () => !plexSession || plexSession.current
   const accountConnected = (id?: string) => !id || !plexSession || plexSession.accounts.has(id)
   const belongsToConnectedAccount = (track: TrackRow) => accountConnected(trackAccount(track.id))
+  const sourceEnabled = (key?: string) => !key || !library.state?.sources?.some(source => source.key === key && !source.enabled)
+  const copySource = (copy: StreamCopy) => copy.source ?? (copy.track && trackSource(copy.track.id))
+  const copyAccount = (copy: StreamCopy) => copy.accountID ?? sourceAccount(copySource(copy) ?? '')
+  const canStartCopy = (copy: StreamCopy) => accountConnected(copyAccount(copy)) && sourceEnabled(copySource(copy))
   const libraryEntry = ({ track }: { track: TrackRow }) => !isSharedPlaylistTrack(track)
   const hasSharedPlaylists = ({ phase }: Pick<CloudState, 'phase'>) => phase === 'signedIn' || phase === 'paused'
   const allowedTracks = (tracks: TrackRow[]) => tracks.filter(track =>
@@ -137,17 +143,20 @@ export function createPlayer(
   const positionStore = createObservable<number>(initialPosition)
 
   let loadGeneration = 0
+  let startup: { generation: number; paused: boolean; hasCandidates: boolean } | undefined
   let consecutiveFailures = 0
   let activeEntryID: string | undefined
-  let activeAccountID: string | undefined
+  let activeCopy: StreamCopy | undefined
   let pendingSeekSeconds: number | undefined = restoredTrack ? initialPosition : undefined
   let positionTimer: ReturnType<typeof setInterval> | undefined
   let lastPositionPersistAt = 0
   let refinement = 0
   let shouldRefine = false
-  let stationRequest: { seedID: string; promise: Promise<void> } | undefined
+  let stationRequest: { seedID: string; trackID: string; promise: Promise<void> } | undefined
+  let resolvedStationSeed: { entryID: string; trackID: string } | undefined
   let stationAttempt: string | undefined
   let preloaded: { trackID: string; promise: Promise<PlexPlayable> } | undefined
+  const autoplayLookahead = () => library.state?.autoplayLookahead
 
   function persistSessionNow(): void {
     if (!canPersist()) return
@@ -182,12 +191,10 @@ export function createPlayer(
 
   function preloadNext(): void {
     const upcoming = peekNextEntry(queueState, 'manual')
-    if (!upcoming) {
+    if (!upcoming || upcoming.track.id === currentEntry(queueState)?.track.id || !sourceEnabled(trackSource(upcoming.track.id))) {
       preloaded = undefined
       return
     }
-    const active = currentEntry(queueState)
-    if (active && upcoming.track.id === active.track.id) return
     if (preloaded?.trackID === upcoming.track.id) return
 
     const trackID = upcoming.track.id
@@ -199,12 +206,10 @@ export function createPlayer(
   }
 
   function refreshPreloadValidity(): void {
-    const upcoming = peekNextEntry(queueState, 'manual')
-    if (!upcoming || preloaded?.trackID !== upcoming.track.id) {
-      preloaded = undefined
-    }
     if (stateStore.state.status === 'playing') {
       preloadNext()
+    } else if (preloaded?.trackID !== peekNextEntry(queueState, 'manual')?.track.id) {
+      preloaded = undefined
     }
   }
 
@@ -278,18 +283,18 @@ export function createPlayer(
   function refreshAutoplay() {
     const current = currentEntry(queueState)
     const seed = autoplaySeed(queueState)
-    if (!autoplay || queueState.repeat !== 'off' || !seed || !current || !autoplaySlots(queueState, library.state?.autoplayLookahead) || !library.trackRadio) return
-    if (stationRequest?.seedID === seed.entryID) return stationRequest.promise
-    const attempt = current.entryID + ':' + seed.entryID
+    if (!autoplay || queueState.repeat !== 'off' || !seed || !current || !autoplaySlots(queueState, autoplayLookahead()) || !library.trackRadio) return
+    const trackID = resolvedStationSeed?.entryID === seed.entryID ? resolvedStationSeed.trackID : seed.track.id
+    if (stationRequest?.seedID === seed.entryID && stationRequest.trackID === trackID) return stationRequest.promise
+    const attempt = current.entryID + ':' + seed.entryID + ':' + trackID
     if (stationAttempt === attempt) return
     stationAttempt = attempt
 
     const valid = () => stationRequest === request && autoplay && queueState.repeat === 'off'
       && autoplaySeed(queueState)?.entryID === seed.entryID
-    const played = current === seed ? stateStore.state.streamTrack : undefined
-    const promise = library.trackRadio(played?.id ?? seed.track.id).then(tracks => {
+    const promise = library.trackRadio(trackID).then(tracks => {
       if (!valid()) return
-      queueState = appendAutoplay(queueState, allowedTracks(tracks), nextEntryID, library.state?.autoplayLookahead)
+      queueState = appendAutoplay(queueState, allowedTracks(tracks), nextEntryID, autoplayLookahead())
       emitState({ autoplayNotice: tracks.length ? undefined : 'Plex has no sonic recommendations for this song. Check that sonic analysis is enabled on its server.' })
       refreshPreloadValidity()
     }).catch(() => {
@@ -297,7 +302,7 @@ export function createPlayer(
     }).finally(() => {
       if (stationRequest === request) stationRequest = undefined
     })
-    const request = { seedID: seed.entryID, promise }
+    const request = { seedID: seed.entryID, trackID, promise }
     stationRequest = request
     return promise
   }
@@ -312,7 +317,7 @@ export function createPlayer(
     saveAutoplay(enabled)
     stationRequest = undefined
     stationAttempt = undefined
-    queueState = pruneAutoplay(queueState, enabled)
+    queueState = pruneAutoplay(queueState, enabled, autoplayLookahead())
     emitState({ autoplayNotice: undefined })
     refreshPreloadValidity()
     persistSessionNow()
@@ -357,11 +362,12 @@ export function createPlayer(
     const duration = engine.duration || stateStore.state.durationSeconds
     const seconds = reachedEnd ? Math.max(positionStore.state, duration) : positionStore.state
     reporter.finishPlay(seconds, duration, reachedEnd)
-    activeAccountID = undefined
+    activeCopy = undefined
   }
 
   function stopPlaybackToIdle(persist = true): void {
     loadGeneration += 1
+    startup = undefined
     stopPositionTicker()
     finishActiveTrack(false)
     engine.stop()
@@ -393,34 +399,36 @@ export function createPlayer(
     }
     if (currentStatus === 'loading') {
       loadGeneration += 1
+      startup = undefined
       stopPositionTicker()
       engine.stop()
       activeEntryID = undefined
       emitState({ status: 'paused' })
+      reporter.reportState('paused', positionStore.state)
       mediaSession.syncPlayback('paused', positionStore.state, stateStore.state.durationSeconds)
       persistSessionNow()
     }
   }
 
-  function handleTrackFailure(generation: number, track: TrackRow, offline: boolean): void {
+  function handleTrackFailure(generation: number, track: TrackRow, offline: boolean, paused = false): void {
     if (generation !== loadGeneration) return
+    startup = undefined
     stopPositionTicker()
     engine.stop()
     activeEntryID = undefined
+    activeCopy = undefined
     reporter.clear()
 
-    if (offline) {
-      emitState({
-        status: 'failed',
-        problem: 'Connection lost. Check your network and try again.',
-      })
-      mediaSession.syncPlayback('failed', positionStore.state, stateStore.state.durationSeconds)
+    const problem = offline ? 'Connection lost. Check your network and try again.' : trackFailureMessage(track)
+    if (paused || offline) {
+      const status = paused ? 'paused' : 'failed'
+      emitState({ status, problem })
+      mediaSession.syncPlayback(status, positionStore.state, stateStore.state.durationSeconds)
       persistSessionNow()
       return
     }
 
     consecutiveFailures += 1
-    const problem = trackFailureMessage(track)
 
     if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
       emitState({
@@ -449,35 +457,37 @@ export function createPlayer(
     if (generation !== loadGeneration) return
     stopPositionTicker()
     finishActiveTrack(true)
+    advancePlayback('ended')
+  }
 
-    const advanced = advanceIndex(queueState, 'ended')
-    if (advanced.action === 'stop') {
-      engine.stop()
-      activeEntryID = undefined
-      pendingSeekSeconds = undefined
-      positionStore.set(0)
-      emitState({ status: 'paused', problem: undefined })
-      mediaSession.syncPlayback('paused', 0, stateStore.state.durationSeconds)
-      persistSessionNow()
-      void refreshAutoplay()?.then(() => {
-        if (generation !== loadGeneration || stateStore.state.status !== 'paused' || !autoplay || queueState.repeat !== 'off') return
-        const continuation = advanceIndex(queueState, 'ended')
-        if (continuation.action === 'stop') return
-        queueState = continuation.state
-        void loadCurrentTrack(0, undefined)
-      })
-      return
+  function advancePlayback(reason: 'ended' | 'manual'): void {
+    const paused = reason === 'manual' && stateStore.state.status === 'paused'
+    const advance = () => {
+      const next = advanceIndex(queueState, reason)
+      if (next.action === 'stop') return false
+      queueState = next.state
+      if (paused) selectPaused()
+      else void loadCurrentTrack(0, undefined)
+      return true
     }
 
-    queueState = advanced.state
-    void loadCurrentTrack(0, undefined)
+    if (advance()) return
+    const request = refreshAutoplay()
+    const waitingStatus = request && !paused ? 'loading' : 'paused'
+    selectPaused(waitingStatus)
+    const generation = loadGeneration
+    void request?.then(() => {
+      if (generation !== loadGeneration || stateStore.state.status !== waitingStatus) return
+      if (!autoplay || queueState.repeat !== 'off' || !advance()) selectPaused()
+    })
   }
 
   async function loadCurrentTrack(
     startPositionSeconds: number,
     carryProblem: string | undefined,
+    { paused = false, qualityReload = false, playable: prepared }: { paused?: boolean; qualityReload?: boolean; playable?: PlexPlayable } = {},
   ): Promise<void> {
-    queueState = pruneAutoplay(queueState, autoplay)
+    queueState = pruneAutoplay(queueState, autoplay, autoplayLookahead())
     const entry = currentEntry(queueState)
     if (!entry) {
       stopPlaybackToIdle()
@@ -485,8 +495,10 @@ export function createPlayer(
     }
 
     const generation = ++loadGeneration
+    const loading = { generation, paused, hasCandidates: false }
+    startup = loading
     stopPositionTicker()
-    finishActiveTrack(false)
+    if (!qualityReload) finishActiveTrack(false)
     activeEntryID = undefined
     pendingSeekSeconds = startPositionSeconds > 0 ? startPositionSeconds : undefined
 
@@ -504,9 +516,13 @@ export function createPlayer(
     mediaSession.syncPlayback('loading', startPositionSeconds, initialDurationSeconds)
     persistSessionNow()
 
+    const source = trackSource(track.id)
     let playable: PlexPlayable
     try {
-      if (preloaded?.trackID === track.id) {
+      if (!sourceEnabled(source)) throw new Error('This track’s library is turned off.')
+      if (prepared) {
+        playable = prepared
+      } else if (preloaded?.trackID === track.id) {
         const cachedPromise = preloaded.promise
         preloaded = undefined
         playable = await cachedPromise
@@ -515,21 +531,23 @@ export function createPlayer(
       }
     } catch {
       const offline = typeof navigator !== 'undefined' && navigator.onLine === false
-      handleTrackFailure(generation, track, offline)
+      handleTrackFailure(generation, track, offline, paused)
       return
     }
 
     if (generation !== loadGeneration) return
 
     const effectiveTrack = playable.track ?? track
-    const copies = playable.copiesBestFirst.filter(copy => accountConnected(copy.accountID))
+    const canStart = (copy: StreamCopy) => sourceEnabled(source) && canStartCopy(copy)
+    const copies = playable.copiesBestFirst.filter(canStart)
     if (!copies.length) {
       const offline = typeof navigator !== 'undefined' && navigator.onLine === false
-      handleTrackFailure(generation, effectiveTrack, offline)
+      handleTrackFailure(generation, effectiveTrack, offline, paused)
       return
     }
 
     const seekTarget = pendingSeekSeconds ?? startPositionSeconds
+    loading.hasCandidates = true
     const result = await engine.playCandidates(
       copies,
       seekTarget,
@@ -588,34 +606,42 @@ export function createPlayer(
           persistSessionNow()
         }
       },
+      { paused, canPlay: canStart },
     )
 
     if (generation !== loadGeneration || result.status === 'cancelled') return
 
     if (result.status === 'failed') {
-      handleTrackFailure(generation, effectiveTrack, result.offline)
+      handleTrackFailure(generation, effectiveTrack, result.offline, paused)
       return
     }
 
-    const played = copies.find(copy => copy === result.copy)
-    activeAccountID = played?.accountID
-    if (!accountConnected(activeAccountID)) {
-      stopPlaybackToIdle()
-      mediaSession.clear()
+    startup = undefined
+    const played: StreamCopy = result.copy
+    if (!canStart(played)) {
+      handleTrackFailure(generation, effectiveTrack, false, paused)
       return
+    }
+    activeCopy = played
+    if (autoplaySeed(queueState) === entry) {
+      const trackID = played.track?.id ?? track.id
+      resolvedStationSeed = { entryID: entry.entryID, trackID }
+      if (stationRequest?.seedID === entry.entryID && stationRequest.trackID !== trackID) stationRequest = undefined
     }
     activeEntryID = entry.entryID
     const resolvedDuration = engine.duration || effectiveTrack.durationSeconds || stateStore.state.durationSeconds
     const latestSeekTarget = pendingSeekSeconds ?? seekTarget
     if (latestSeekTarget !== seekTarget) engine.seek(latestSeekTarget)
 
-    if (result.status === 'autoplayBlocked') {
+    if (result.status !== 'playing') {
+      pendingSeekSeconds = latestSeekTarget
       emitState({
         status: 'paused',
-        streamTrack: played?.track,
+        streamTrack: played.track,
         problem: undefined,
         durationSeconds: resolvedDuration,
       })
+      if (qualityReload) reporter.continuePlay(played, 'paused', latestSeekTarget)
       mediaSession.syncPlayback('paused', positionStore.state, resolvedDuration)
       persistSessionNow()
       return
@@ -628,11 +654,12 @@ export function createPlayer(
     positionStore.set(startedAt)
     emitState({
       status: 'playing',
-      streamTrack: played?.track,
+      streamTrack: played.track,
       problem: undefined,
       durationSeconds: resolvedDuration,
     })
-    reporter.beginPlay(result.copy, startedAt)
+    if (qualityReload) reporter.continuePlay(played, 'playing', startedAt)
+    else reporter.beginPlay(played, startedAt)
     mediaSession.syncPlayback('playing', startedAt, resolvedDuration)
     startPositionTicker()
     preloadNext()
@@ -649,7 +676,11 @@ export function createPlayer(
       stateStore.state.status === 'paused'
       && engine.hasActiveSource()
       && activeEntryID === entry.entryID
+      && activeCopy
+      && sourceEnabled(trackSource(entry.track.id))
+      && canStartCopy(activeCopy)
     ) {
+      const copy = activeCopy
       if (pendingSeekSeconds !== undefined) {
         engine.seek(pendingSeekSeconds)
         pendingSeekSeconds = undefined
@@ -662,7 +693,7 @@ export function createPlayer(
           const pos = engine.currentTime
           positionStore.set(pos)
           emitState({ status: 'playing', problem: undefined })
-          reporter.reportState('playing', pos)
+          reporter.continuePlay(copy, 'playing', pos)
           mediaSession.syncPlayback('playing', pos, stateStore.state.durationSeconds)
           startPositionTicker()
           preloadNext()
@@ -688,28 +719,46 @@ export function createPlayer(
     void loadCurrentTrack(startAt, undefined)
   }
 
-  function selectPaused() {
+  function selectPaused(status: 'paused' | 'loading' = 'paused') {
+    queueState = pruneAutoplay(queueState, autoplay, autoplayLookahead())
     stopPlaybackToIdle(false)
     const track = currentEntry(queueState)?.track
     if (!track) return
-    emitState({ status: 'paused' })
+    emitState({ status })
     mediaSession.syncTrack(track)
-    mediaSession.syncPlayback('paused', 0, track.durationSeconds)
+    mediaSession.syncPlayback(status, 0, track.durationSeconds)
     persistSessionNow()
+  }
+
+  async function reloadStreamingQuality(quality: StreamingQuality): Promise<void> {
+    const entry = currentEntry(queueState)
+    const status = stateStore.state.status
+    const generation = loadGeneration
+    const loading = startup?.generation === generation ? startup : undefined
+    if (!entry || (!loading && activeEntryID !== entry.entryID) || status === 'idle' || status === 'failed') return
+
+    const reload = (playable?: PlexPlayable) => loadCurrentTrack(
+      stateStore.state.status === 'playing' ? engine.currentTime : pendingSeekSeconds ?? positionStore.state,
+      undefined,
+      { paused: stateStore.state.status === 'paused' || !!loading?.paused, qualityReload: true, playable },
+    )
+    if (loading && (!loading.hasCandidates || !engine.directURL)) {
+      engine.stop()
+      await reload()
+      return
+    }
+
+    const playable = await library.playable(entry.track.id, quality).catch(() => undefined)
+    if (!playable || generation !== loadGeneration || quality !== streamingQuality) return
+    if (engine.directURL && playable.copiesBestFirst.some(copy => canStartCopy(copy) && copy.direct?.url === engine.directURL)) return
+    await reload(playable)
   }
 
   function nextTrack(): void {
     if (queueState.entries.length === 0) return
     consecutiveFailures = 0
-    const advanced = advanceIndex(queueState, 'manual')
-    const paused = stateStore.state.status === 'paused'
-    queueState = advanced.state
-    if (advanced.action === 'stop' || paused) {
-      selectPaused()
-      return
-    }
-    engine.primeForAutoplay()
-    void loadCurrentTrack(0, undefined)
+    if (stateStore.state.status !== 'paused') engine.primeForAutoplay()
+    advancePlayback('manual')
   }
 
   function previousTrack(): void {
@@ -784,6 +833,7 @@ export function createPlayer(
     preloaded = undefined
     stationRequest = undefined
     stationAttempt = undefined
+    resolvedStationSeed = undefined
     if (tracks.length === 0) {
       queueState = replaceQueue(queueState, [], playOptions, nextEntryID, random)
       stopPlaybackToIdle()
@@ -829,8 +879,12 @@ export function createPlayer(
     cancelRefinement()
     stationRequest = undefined
     stationAttempt = undefined
+    if (resolvedStationSeed && !accountConnected(trackAccount(resolvedStationSeed.trackID))) resolvedStationSeed = undefined
     preloaded = undefined
-    pruneQueue(filterQueue(queueState, ({ track }) => belongsToConnectedAccount(track)), !accountConnected(activeAccountID))
+    pruneQueue(filterQueue(queueState, ({ track }) => belongsToConnectedAccount(track)), !!activeCopy && !accountConnected(copyAccount(activeCopy)))
+  })
+  library.subscribe?.(() => {
+    if (preloaded && !sourceEnabled(trackSource(preloaded.trackID))) preloaded = undefined
   })
   cloud?.subscribe(state => {
     if (!hasSharedPlaylists(state)) pruneQueue(filterQueue(queueState, libraryEntry))
@@ -864,7 +918,7 @@ export function createPlayer(
         return
       }
       cancelRefinement()
-      queueState = pruneAutoplay(insertNext(queueState, tracks, nextEntryID), autoplay)
+      queueState = pruneAutoplay(insertNext(queueState, tracks, nextEntryID), autoplay, autoplayLookahead())
       hasUserQueueEdits = true
       emitState({})
       refreshPreloadValidity()
@@ -878,7 +932,7 @@ export function createPlayer(
         return
       }
       cancelRefinement()
-      queueState = pruneAutoplay(appendLast(queueState, tracks, nextEntryID), autoplay)
+      queueState = pruneAutoplay(appendLast(queueState, tracks, nextEntryID), autoplay, autoplayLookahead())
       hasUserQueueEdits = true
       emitState({})
       refreshPreloadValidity()
@@ -907,7 +961,7 @@ export function createPlayer(
       const nextQueue = moveEntry(queueState, entryID, toIndex)
       if (nextQueue === queueState) return
       cancelRefinement()
-      queueState = nextQueue
+      queueState = pruneAutoplay(nextQueue, autoplay, autoplayLookahead())
       hasUserQueueEdits = true
       emitState({})
       refreshPreloadValidity()
@@ -928,6 +982,7 @@ export function createPlayer(
       }
       const wasActive = stateStore.state.status === 'playing' || stateStore.state.status === 'loading'
       loadGeneration += 1
+      startup = undefined
       stopPositionTicker()
       finishActiveTrack(false)
       engine.stop()
@@ -961,10 +1016,11 @@ export function createPlayer(
     },
     clearUpcoming() {
       const nextQueue = clearUpcomingEntries(queueState)
-      if (nextQueue === queueState && !hasUserQueueEdits) return
+      if (nextQueue === queueState && !hasUserQueueEdits && !stationAttempt) return
       cancelRefinement()
       queueState = nextQueue
       stationRequest = undefined
+      stationAttempt = undefined
       hasUserQueueEdits = false
       emitState({})
       refreshPreloadValidity()
@@ -977,6 +1033,7 @@ export function createPlayer(
       preloaded = undefined
       emitState({ streamingQuality })
       refreshPreloadValidity()
+      void reloadStreamingQuality(quality)
     },
     setAutoplay: updateAutoplay,
     setRepeat(mode: RepeatMode) {
@@ -1000,7 +1057,7 @@ export function createPlayer(
       const nextQueue = setShuffleMode(queueState, shuffled, random, smartShuffle ? smartOrder() : undefined)
       if (nextQueue === queueState) return
       cancelRefinement()
-      queueState = nextQueue
+      queueState = pruneAutoplay(nextQueue, autoplay, autoplayLookahead())
       emitState({})
       refreshPreloadValidity()
       persistSessionNow()
