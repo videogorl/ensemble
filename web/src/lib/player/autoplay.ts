@@ -1,22 +1,22 @@
 import type { TrackRow } from '../contract'
 import { currentEntry, filterQueue, type IDGenerator, type QueueState } from './queue'
 
-const lookahead = 5
+const defaultLookahead = 5
 const historyLimit = 50
 
 export function autoplaySeed(state: QueueState) {
   return state.entries.findLast(entry => entry.source === undefined) ?? currentEntry(state)
 }
 
-export function autoplaySlots(state: QueueState) {
+export function autoplaySlots(state: QueueState, limit = defaultLookahead) {
   const future = state.entries.slice(state.index + 1)
-  return Math.max(0, lookahead - future.filter(entry => entry.source !== 'upNext').length)
+  return Math.max(0, limit - future.filter(entry => entry.source !== 'upNext').length)
 }
 
-export function appendAutoplay(state: QueueState, tracks: TrackRow[], nextID: IDGenerator): QueueState {
+export function appendAutoplay(state: QueueState, tracks: TrackRow[], nextID: IDGenerator, limit?: number): QueueState {
   const seen = new Set(state.entries.map(entry => entry.track.id))
   const added = []
-  const slots = autoplaySlots(state)
+  const slots = autoplaySlots(state, limit)
   for (const track of tracks) {
     if (added.length === slots) break
     if (seen.has(track.id) || track.unplayableReason || track.rating === 'disliked') continue

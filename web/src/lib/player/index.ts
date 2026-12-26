@@ -49,7 +49,7 @@ const MAX_CONSECUTIVE_FAILURES = 3
 const POSITION_TICK_MS = 250
 const POSITION_PERSIST_INTERVAL_MS = 2_000
 
-export type PlayerLibrary = Pick<Library, 'artworkURL'> & Partial<Pick<Library, 'trackRadio'>> & Partial<Pick<BrowserLibrary, 'nearestTracks'>> & { playable(trackID: string, quality?: StreamingQuality): Promise<PlexPlayable> }
+export type PlayerLibrary = Pick<Library, 'artworkURL'> & Partial<Pick<Library, 'state' | 'trackRadio'>> & Partial<Pick<BrowserLibrary, 'nearestTracks'>> & { playable(trackID: string, quality?: StreamingQuality): Promise<PlexPlayable> }
 
 export interface CreatePlayerOptions extends AudioEngineOptions {
   engine?: AudioEngine
@@ -193,7 +193,7 @@ export function createPlayer(
     const promise = library.playable(trackID, streamingQuality)
     preloaded = { trackID, promise }
     void promise.catch(() => {
-      if (preloaded?.trackID === trackID) preloaded = undefined
+      if (preloaded?.promise === promise) preloaded = undefined
     })
   }
 
@@ -275,7 +275,7 @@ export function createPlayer(
   function refreshAutoplay() {
     const current = currentEntry(queueState)
     const seed = autoplaySeed(queueState)
-    if (!autoplay || queueState.repeat !== 'off' || !seed || !current || !autoplaySlots(queueState) || !library.trackRadio) return
+    if (!autoplay || queueState.repeat !== 'off' || !seed || !current || !autoplaySlots(queueState, library.state?.autoplayLookahead) || !library.trackRadio) return
     if (stationRequest?.seedID === seed.entryID) return stationRequest.promise
     if (stationAttempt === current.entryID) return
     stationAttempt = current.entryID
@@ -284,7 +284,7 @@ export function createPlayer(
     const played = current === seed ? stateStore.state.streamTrack : undefined
     const promise = library.trackRadio(played?.id ?? seed.track.id).then(tracks => {
       if (!valid()) return
-      queueState = appendAutoplay(queueState, allowedTracks(tracks), nextEntryID)
+      queueState = appendAutoplay(queueState, allowedTracks(tracks), nextEntryID, library.state?.autoplayLookahead)
       emitState({ autoplayNotice: tracks.length ? undefined : 'Plex has no sonic recommendations for this song. Check that sonic analysis is enabled on its server.' })
       refreshPreloadValidity()
     }).catch(() => {

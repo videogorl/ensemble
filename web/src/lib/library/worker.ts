@@ -118,6 +118,8 @@ export class LibraryWorker {
     for (const session of input.sessions) this.connect(session)
     this.publish({ phase: input.sessions.length ? 'opening' : 'signedOut' })
     this.rules = await loadRules(input.locale)
+    const playbackPolicy = this.rules<{ autoplayLookahead: number } | null>({ playbackPolicy: true })
+    if (playbackPolicy) this.publish(playbackPolicy)
     this.preferenceProjection = new PreferenceProjection(this.rules, input.preferences)
     await Promise.all([...this.connections.values()].map(connection => this.openCache(connection)))
     try {

@@ -214,6 +214,7 @@ export interface PlexAccountRow {
 }
 
 export interface LibraryState {
+  autoplayLookahead?: number
   phase: 'signedOut' | 'opening' | 'loading' | 'ready'
   accounts: PlexAccountRow[]
   sources: SourceRow[]
