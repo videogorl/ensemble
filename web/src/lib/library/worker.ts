@@ -6,6 +6,7 @@ import { CatalogCache, completeMusicSections, loadPlaylists, replaceSection, sam
 import type { PlaylistData, SavedLists, Section } from './cache'
 import { Catalog, serverUnreachable } from './catalog'
 import type { Media } from './catalog'
+import { Moods, moodTrackKeys } from './moods'
 import { Details } from './details'
 import { homeShelves, loadHubs } from './hubs'
 import type { Hub } from './hubs'
@@ -78,6 +79,7 @@ export class LibraryWorker {
   private readonly sources = new Map<string, SourceRow>()
   private readonly art = new Map<string, string>()
   private readonly detail = new Details()
+  private readonly moodBrowser = new Moods()
   private readonly lyricsByTrack = new Map<string, Promise<LyricLine[]>>()
   private state = initial
   private ready: Promise<void> = Promise.resolve()
@@ -736,6 +738,39 @@ export class LibraryWorker {
       }, () => this.serverFor(media))
     }))
     return version === this.sessionVersion ? info : []
+  }
+
+  async moods() {
+    await this.ready
+    const version = this.sessionVersion
+    const groups = await this.moodBrowser.groups(this.state.sources, this.servers, this.locale)
+    return version === this.sessionVersion ? groups.map(([{ id, name }]) => ({ id, name })) : []
+  }
+
+  async mood(id: string) {
+    await this.ready
+    const version = this.sessionVersion
+    const groups = await this.moodBrowser.groups(this.state.sources, this.servers, this.locale)
+    const copies = groups.find(([mood]) => mood.id === id)
+    if (!copies) return
+    const results = await Promise.allSettled(copies.map(async copy => ({ copy, keys: await moodTrackKeys(copy) })))
+    if (version !== this.sessionVersion) return
+    if (results.every(result => result.status === 'rejected')) throw new LibraryError('Couldn’t load songs for this mood.')
+    const seen = new Set<string>()
+    const tracks = results.flatMap(result => {
+      if (result.status !== 'fulfilled') return []
+      const { copy, keys } = result.value
+      return keys.flatMap(key => {
+        const id = this.catalog?.stationTrack(copy.source, key)?.id
+        if (!id) return []
+        const group = this.catalog?.copies(id, 'play')[0]
+        const identity = group ? group.source + '||' + group.item.ratingKey : id
+        if (seen.has(identity)) return []
+        seen.add(identity)
+        return this.catalog?.track(id) ?? []
+      })
+    })
+    return { mood: { id, name: copies[0].name }, tracks }
   }
 
   async trackRadio(id: string) {

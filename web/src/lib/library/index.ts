@@ -226,6 +226,8 @@ export function createLibrary(ownerKey?: string): BrowserLibrary {
     artists: query => request('artists', query),
     tracks: query => request('tracks', query),
     genres: () => request('genres'),
+    moods: () => request('moods'),
+    mood: id => request('mood', id),
     playlists: () => request('listPlaylists'),
     playlistDestinations: ids => request('playlistDestinations', ids),
     createPlaylist: command => request('createPlaylist', command),

@@ -12,6 +12,7 @@ export const paths = {
   more: '/more',
   album: (id: string) => `/albums/${encodeURIComponent(id)}`,
   artist: (id: string) => `/artists/${encodeURIComponent(id)}`,
+  mood: (id: string) => `/moods/${encodeURIComponent(id)}`,
   genre: (id: string) => `/genres/${encodeURIComponent(id)}`,
   playlist: (id: string) => `/playlists/${encodeURIComponent(id)}`,
 }

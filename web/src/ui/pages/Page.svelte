@@ -10,6 +10,7 @@
   import GenresPage from './GenresPage.svelte'
   import HomePage from './HomePage.svelte'
   import HiddenPage from './HiddenPage.svelte'
+  import MoodPage from './MoodPage.svelte'
   import MorePage from './MorePage.svelte'
   import NotFoundPage from './NotFoundPage.svelte'
   import PlaylistPage from './PlaylistPage.svelte'
@@ -32,7 +33,7 @@
     settings: SettingsPage,
     more: MorePage,
   }
-  const details = { albums: AlbumPage, artists: ArtistPage, genres: GenrePage, playlists: PlaylistPage }
+  const details = { albums: AlbumPage, artists: ArtistPage, genres: GenrePage, moods: MoodPage, playlists: PlaylistPage }
 
   const signedOutPages: unknown[] = [SettingsPage, MorePage]
 

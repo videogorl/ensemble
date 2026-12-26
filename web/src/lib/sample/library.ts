@@ -208,6 +208,18 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
     })
   }
 
+  moods() {
+    return this.#answer(() => this.#isEmpty ? [] : ['Chill', 'Dreamy', 'Energetic', 'Focused', 'Reflective'].map(name => ({
+      id: name.toLowerCase(), name,
+    })))
+  }
+
+  async mood(id: string) {
+    const moods = await this.moods()
+    const mood = moods.find(item => item.id === id)
+    if (mood) return { mood, tracks: this.#tracks.slice(moods.indexOf(mood) * 9, moods.indexOf(mood) * 9 + 12) }
+  }
+
   trackRadio(id: string) {
     return this.#answer(() => {
       const tracks = this.#tracks

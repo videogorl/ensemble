@@ -279,6 +279,16 @@ export interface LyricLine {
   startSeconds?: number
 }
 
+export interface MoodRow {
+  id: string
+  name: string
+}
+
+export interface MoodPage {
+  mood: MoodRow
+  tracks: TrackRow[]
+}
+
 export interface Library extends Observable<LibraryState> {
   signIn(): Promise<PlexSignIn>
   signOut(accountID?: string): Promise<void>
@@ -290,6 +300,8 @@ export interface Library extends Observable<LibraryState> {
   artists(query?: ListQuery<ArtistSort>): Promise<ArtistRow[]>
   tracks(query: ListQuery<TrackSort>): Promise<TrackRow[]>
   genres(): Promise<GenreRow[]>
+  moods(): Promise<MoodRow[]>
+  mood(id: string): Promise<MoodPage | undefined>
   playlists(): Promise<PlaylistRow[]>
   playlistDestinations(trackIDs: string[]): Promise<PlaylistDestination[]>
   createPlaylist(command: PlaylistCreate): Promise<{ id: string; skipped: number }>
