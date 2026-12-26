@@ -283,6 +283,15 @@ public actor CloudSyncService {
         await settingsStore.saveSetting(payload, for: key)
     }
 
+    func updateSourceInventory(
+        _ accounts: [EnsembleSourceInventory.Account],
+        previouslyObserved: [EnsembleSourceInventory.Account]? = nil
+    ) async {
+        guard isCloudKitEnabled, !Self.simulatesUnreachableCloudKit else { return }
+        await waitForStart()
+        await settingsStore.updateSourceInventory(accounts, previouslyObserved: previouslyObserved)
+    }
+
     /// Copies a value into a record the zone does not have yet. It is dated in
     /// the distant past, so a record another device wrote first wins the conflict.
     /// Returns the payload the zone now holds, which is what the caller applies.

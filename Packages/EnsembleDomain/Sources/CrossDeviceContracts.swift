@@ -14,6 +14,170 @@ public enum EnsembleKVSKey {
     public static let mergingPreferences = "ensemble.sync.mergingPreferences"
 }
 
+public struct EnsembleSourceInventory: Codable, Equatable, Sendable {
+    public static let recordName = "ensemble.sync.sourceInventory"
+    public let version: Int
+    public private(set) var accounts: [Account]
+
+    public enum Provider: String, Codable, Sendable { case plex, appleMusic }
+
+    public struct Library: Codable, Equatable, Sendable {
+        public enum Kind: String, Codable, Sendable { case music }
+
+        public let libraryID: String
+        public let title: String
+        public let kind: Kind
+
+        public init(libraryID: String, title: String) {
+            self.libraryID = libraryID
+            self.title = title
+            kind = .music
+        }
+    }
+
+    public struct Server: Codable, Equatable, Sendable {
+        public let serverID: String
+        public var name: String
+        public var libraries: [Library]
+        public var updatedAt: TimeInterval
+        public var removedAt: TimeInterval?
+
+        public init(
+            serverID: String, name: String, libraries: [Library], updatedAt: TimeInterval = 0,
+            removedAt: TimeInterval? = nil
+        ) {
+            self.serverID = serverID
+            self.name = name
+            self.libraries = libraries.sorted { $0.libraryID < $1.libraryID }
+            self.updatedAt = updatedAt
+            self.removedAt = removedAt
+        }
+
+        fileprivate func merging(_ server: Self) -> Self {
+            let localWins = (updatedAt, removedAt != nil ? 1 : 0) > (server.updatedAt, server.removedAt != nil ? 1 : 0)
+            var winner = localWins ? self : server
+            guard winner.removedAt == nil else { return winner }
+            let other = localWins ? server : self
+            guard other.removedAt == nil else { return winner }
+            winner.libraries = EnsembleSourceInventory.merge(other.libraries, winner.libraries, keyedBy: \.libraryID) {
+                _, new in new
+            }
+            return winner
+        }
+    }
+
+    public struct Account: Codable, Equatable, Sendable {
+        public static let plexFallbackName = "Plex Account"
+
+        public let provider: Provider
+        public let accountID: String
+        public var displayName: String
+        public var servers: [Server]
+        public var addedAt: TimeInterval
+        public var updatedAt: TimeInterval
+        public var removedAt: TimeInterval?
+
+        public init(
+            provider: Provider, accountID: String, displayName: String, servers: [Server] = [],
+            addedAt: TimeInterval = 0, updatedAt: TimeInterval = 0, removedAt: TimeInterval? = nil
+        ) {
+            self.provider = provider
+            self.accountID = accountID
+            self.displayName = displayName
+            self.servers = servers.sorted { $0.serverID < $1.serverID }
+            self.addedAt = addedAt
+            self.updatedAt = updatedAt
+            self.removedAt = removedAt
+        }
+
+        fileprivate var key: String { "\(provider.rawValue):\(accountID)" }
+
+        fileprivate func merging(_ server: Self) -> Self {
+            if removedAt != nil || server.removedAt != nil {
+                let localChange = (removedAt ?? addedAt, removedAt != nil ? 1 : 0)
+                let serverChange = (server.removedAt ?? server.addedAt, server.removedAt != nil ? 1 : 0)
+                return localChange > serverChange ? self : server
+            }
+            var winner = updatedAt > server.updatedAt ? self : server
+            winner.addedAt = max(addedAt, server.addedAt)
+            winner.servers = EnsembleSourceInventory.merge(servers, server.servers, keyedBy: \.serverID) {
+                $0.merging($1)
+            }
+            return winner
+        }
+
+        fileprivate func observing(_ observation: Self, previous: Self?, at date: TimeInterval) -> Self {
+            guard removedAt == nil else { return self }
+            var updated = self
+            if observation.displayName != Self.plexFallbackName, observation.displayName != displayName,
+                displayName == Self.plexFallbackName
+                    || previous.map({ $0.displayName != observation.displayName }) == true
+            {
+                updated.displayName = observation.displayName
+                updated.updatedAt = max(date, updatedAt)
+            }
+            updated.servers = EnsembleSourceInventory.merge(servers, observation.servers, keyedBy: \.serverID) {
+                old, new in
+                guard old.removedAt == nil else { return old }
+                var observed = old
+                let previousServer = previous?.servers.first { $0.serverID == new.serverID }
+                if previousServer.map({ $0.name != new.name }) == true { observed.name = new.name }
+                observed.libraries = EnsembleSourceInventory.merge(old.libraries, new.libraries, keyedBy: \.libraryID) {
+                    old, new in
+                    let previousLibrary = previousServer?.libraries.first { $0.libraryID == new.libraryID }
+                    return previousLibrary.map({ $0.title != new.title }) == true ? new : old
+                }
+                if observed != old { observed.updatedAt = max(date, old.updatedAt) }
+                return observed
+            }
+            return updated
+        }
+    }
+
+    public init(accounts: [Account] = []) {
+        version = 1
+        self.accounts = accounts.sorted { $0.key < $1.key }
+    }
+
+    public static func decoded(from payload: String) -> Self? {
+        guard let inventory = try? JSONDecoder().decode(Self.self, from: Data(payload.utf8)),
+            inventory.version == 1
+        else { return nil }
+        return inventory
+    }
+
+    public func payload() -> String? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return (try? encoder.encode(self)).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    public func merged(with server: Self) -> Self {
+        Self(accounts: Self.merge(accounts, server.accounts, keyedBy: \.key) { $0.merging($1) })
+    }
+
+    public func observing(_ observations: [Account], previous: [Account] = [], at date: TimeInterval) -> Self {
+        let stamped = observations.map { account in
+            var account = account
+            account.updatedAt = date
+            for index in account.servers.indices { account.servers[index].updatedAt = date }
+            return account
+        }
+        return Self(
+            accounts: Self.merge(accounts, stamped, keyedBy: \.key) { old, new in
+                old.observing(new, previous: previous.first { $0.key == new.key }, at: date)
+            })
+    }
+
+    private static func merge<Entry>(
+        _ local: [Entry], _ remote: [Entry], keyedBy key: KeyPath<Entry, String>,
+        conflict: (Entry, Entry) -> Entry
+    ) -> [Entry] {
+        let entries = Dictionary((local + remote).map { ($0[keyPath: key], $0) }, uniquingKeysWith: conflict)
+        return entries.keys.sorted().compactMap { entries[$0] }
+    }
+}
+
 public struct EnsembleMergingPreferences: Codable, Equatable, Sendable {
     public var isEnabled: Bool
     public var mergeArtists: Bool

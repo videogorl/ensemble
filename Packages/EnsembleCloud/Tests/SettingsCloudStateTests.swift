@@ -203,6 +203,34 @@ final class SettingsCloudStateTests: XCTestCase {
         XCTAssertEqual(state.personalOwner, "B")
     }
 
+    func testSourceInventoryConflictsAndOwnerChangesKeepTombstonesScoped() throws {
+        let name = EnsembleSourceInventory.recordName
+        func value(_ accounts: [EnsembleSourceInventory.Account], at date: Date) throws -> SettingsCloudValue {
+            let payload = try XCTUnwrap(EnsembleSourceInventory(accounts: accounts).payload())
+            return .setting(payload: payload, modifiedAt: date)
+        }
+        let tombstone = try value(
+            [
+                .init(provider: .plex, accountID: "plex", displayName: "Plex Account", updatedAt: 20, removedAt: 20)
+            ], at: old)
+        let staleRefresh = try value(
+            [
+                .init(provider: .plex, accountID: "plex", displayName: "Robin", addedAt: 10, updatedAt: 30)
+            ], at: new)
+        var state = SettingsCloudState()
+        _ = state.adoptPersonalOwner("A")
+        XCTAssertTrue(state.saveLocal(tombstone, for: name))
+        _ = state.receive(staleRefresh, isNewerSchema: false, systemFields: fields, for: name)
+        XCTAssertEqual(state.valueToSend(name), tombstone)
+        let future = SettingsCloudValue.setting(payload: #"{"version":2,"accounts":[]}"#, modifiedAt: new)
+        XCTAssertFalse(state.receive(future, isNewerSchema: false, systemFields: fields, for: name))
+        XCTAssertEqual(state.value(for: name), tombstone)
+        XCTAssertNil(state.valueToSend(name))
+        XCTAssertTrue(state.adoptPersonalOwner("B"))
+        XCTAssertNil(state.value(for: name))
+        XCTAssertFalse(state.pending.contains(name))
+    }
+
     func testLatePersonalResponseNeverRegressesAConfirmedEdit() throws {
         let name = SettingsCloudRecord.sharedPlaylistPersonalName
         func value(_ rating: Int, at date: Date) throws -> SettingsCloudValue {

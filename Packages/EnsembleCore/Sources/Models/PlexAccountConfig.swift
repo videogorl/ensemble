@@ -1,4 +1,5 @@
 import EnsembleAPI
+import EnsembleDomain
 import Foundation
 
 // MARK: - Plex Account Configuration (persisted as JSON in Keychain)
@@ -58,6 +59,21 @@ public struct PlexAccountConfig: Codable, Sendable, Identifiable, Equatable {
             subscription: subscription,
             servers: servers
         )
+    }
+
+    func sourceInventoryEntry(signedInAt: TimeInterval = 0) -> EnsembleSourceInventory.Account {
+        let name = [plexUsername, displayTitle].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty && !$0.contains("@") }
+        return .init(
+            provider: .plex, accountID: id,
+            displayName: name ?? EnsembleSourceInventory.Account.plexFallbackName,
+            servers: servers.map { server in
+                .init(
+                    serverID: server.id, name: server.name,
+                    libraries: server.libraries.map { .init(libraryID: $0.key, title: $0.title) },
+                    updatedAt: signedInAt)
+            },
+            addedAt: signedInAt, updatedAt: signedInAt)
     }
 }
 

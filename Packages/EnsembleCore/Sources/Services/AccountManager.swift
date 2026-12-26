@@ -93,6 +93,16 @@ public final class AccountManager {
         public var isAppleMusicInitialSyncPending: Bool
         public var isAwaitingCloudSources: Bool
         public var credentialLoadState: AccountCredentialLoadState
+        var sourceInventoryAccounts: [EnsembleSourceInventory.Account] {
+            var accounts = plexAccounts.map { $0.sourceInventoryEntry() }
+            if isAppleMusicEnabled {
+                accounts.append(
+                    .init(
+                        provider: .appleMusic, accountID: MusicSourceIdentifier.appleMusic.accountId,
+                        displayName: MusicSourceType.appleMusic.capabilities.displayName))
+            }
+            return accounts
+        }
         public var sourceConfiguration: SourceConfigurationSnapshot {
             AccountManager.makeSourceConfigurationSnapshot(
                 plexAccounts: plexAccounts,
@@ -345,6 +355,7 @@ public final class AccountManager {
     /// Callback invoked when synced credentials arrive with new account IDs
     /// not present locally. DependencyContainer wires this to account discovery.
     public var onNewAccountsFromSync: (([SyncableAccountCredential]) -> Void)?
+    var onSourceInventoryEdit: ((EnsembleSourceInventory.Account) -> Void)?
 
     private func removedAccountTokens() throws -> [String: String] {
         guard let json = try keychain.get(KeychainKey.removedPlexAccountTokens) else { return [:] }
@@ -644,13 +655,21 @@ public final class AccountManager {
         let replacesUnreadable = hasUnreadableStoredAccounts && !fromCloudSync
         guard credentialLoadState == .loaded || replacesUnreadable else { return false }
         let resolvedAccount = applyingSyncedLibraryFlags(to: preservingExistingConfiguration(in: account))
-        guard !plexAccounts.contains(resolvedAccount) else { return true }
+        guard !plexAccounts.contains(resolvedAccount) else {
+            if !fromCloudSync {
+                onSourceInventoryEdit?(resolvedAccount.sourceInventoryEntry(signedInAt: Date().timeIntervalSince1970))
+            }
+            return true
+        }
         guard
             storeAccounts(
                 plexAccounts.filter { $0.id != resolvedAccount.id } + [resolvedAccount],
                 replacingUnreadable: replacesUnreadable)
         else { return false }
-        if !fromCloudSync { try? setRemovedAccountToken(nil, for: resolvedAccount.id) }
+        if !fromCloudSync {
+            try? setRemovedAccountToken(nil, for: resolvedAccount.id)
+            onSourceInventoryEdit?(resolvedAccount.sourceInventoryEntry(signedInAt: Date().timeIntervalSince1970))
+        }
         publishAccountChange(syncCredentials: !fromCloudSync, replacingUnreadableRemote: true)
         return true
     }
@@ -679,6 +698,11 @@ public final class AccountManager {
             try? setRemovedAccountToken(nil, for: id)
             return false
         }
+        let removedAt = Date().timeIntervalSince1970
+        onSourceInventoryEdit?(
+            .init(
+                provider: .plex, accountID: id, displayName: EnsembleSourceInventory.Account.plexFallbackName,
+                updatedAt: removedAt, removedAt: removedAt))
         publishAccountChange(excludingRemote: { $0.accountId == id })
         return true
     }

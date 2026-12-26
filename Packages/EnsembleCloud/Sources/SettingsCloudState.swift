@@ -74,7 +74,7 @@ struct SettingsCloudState: Codable, Equatable {
             return false
         }
 
-        guard pending.contains(name) || name == SettingsCloudRecord.sharedPlaylistPersonalName, let local = entry.value
+        guard pending.contains(name) || SettingsCloudRecord.accountSettingNames.contains(name), let local = entry.value
         else {
             let changed = entry.value != server
             entry.value = server
@@ -114,8 +114,10 @@ struct SettingsCloudState: Codable, Equatable {
     }
 
     mutating func forgetAccountValues() -> Bool {
-        pending.remove(SettingsCloudRecord.sharedPlaylistPersonalName)
-        return entries.removeValue(forKey: SettingsCloudRecord.sharedPlaylistPersonalName) != nil
+        pending.subtract(SettingsCloudRecord.accountSettingNames)
+        let previousCount = entries.count
+        for name in SettingsCloudRecord.accountSettingNames { entries.removeValue(forKey: name) }
+        return entries.count != previousCount
     }
 
     mutating func adoptPersonalOwner(_ user: String?) -> Bool {
