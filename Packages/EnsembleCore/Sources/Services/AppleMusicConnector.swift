@@ -1312,6 +1312,7 @@ struct LibraryPlaylist: Decodable {
 
 public enum AppleMusicSourceError: LocalizedError {
     case musicKitPlaybackRequired
+    case playbackDidNotStart
     case favoriteRemovalUnsupported
     case dislikeUnsupported
     case playlistDeletionUnsupported
@@ -1323,6 +1324,7 @@ public enum AppleMusicSourceError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .musicKitPlaybackRequired: "Apple Music tracks must be played by MusicKit."
+        case .playbackDidNotStart: "Apple Music didn't start playing. Try again."
         case .favoriteRemovalUnsupported: "Removing Apple Music favorites is unavailable on this device."
         case .dislikeUnsupported: "Apple Music songs cannot be disliked in Ensemble."
         case .playlistDeletionUnsupported: "Delete this Apple Music playlist in the Music app."

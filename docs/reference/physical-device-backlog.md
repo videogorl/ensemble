@@ -20,6 +20,17 @@ These items were deferred on 2026-11-02 and written for the iPhone 16 Pro. On
 2026-11-09 Felicity moved them to the iPhone SE. They are not passed and not
 verified until they run there.
 
+### Apple Music start confirmation, `203d476e0` or later
+
+Needs signed-in Apple Music, so it runs on the iPhone 16 Pro. Ordinary starts, resume, Next and a locked advance passed
+there on the phone speaker on 2026-12-24.
+
+- The retry itself: `play()` returning while playback never begins is intermittent and did not recur. Look for
+  `[MusicKitQueue] play() returned but playback never started` in a session log, followed by the track playing.
+- Over AirPlay, switch between Apple Music albums mid-song ten times. Each start should stay loading until sound
+  begins, without flipping to paused. An agent may not pick an AirPlay route, so Felicity starts the route.
+- Press Pause while an Apple Music track is still loading. It should stay paused, and Play should then start it.
+
 ### Shared UI pieces and the Lock Screen backdrop, `refactor/ui-consistency-audit` at `2e54be72f` or later
 
 - Play a song by an artist with at least two photos and lock the phone. The Lock Screen should loop the moving

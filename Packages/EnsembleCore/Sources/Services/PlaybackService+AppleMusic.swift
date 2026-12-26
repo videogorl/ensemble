@@ -155,7 +155,7 @@ extension PlaybackService {
         #if os(iOS) || os(tvOS)
             guard #available(iOS 18, *) else { return }
             guard appleMusicPlaybackController == nil else { return }
-            let controller = AppleMusicPlaybackController()
+        let controller = AppleMusicPlaybackController(clock: ContinuousClock())
             guard appleMusicPlaybackController == nil else { return }
             let adapter = AppleMusicEngineEventAdapter(controller: controller)
             adapter.onEvent = { [weak self] envelope in
