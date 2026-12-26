@@ -1,5 +1,6 @@
-import type { Cloud, CloudState, Library, PlayOptions, Player, PlayerState, RepeatMode, TrackRow } from '../contract'
+import type { Cloud, CloudState, Library, PlayOptions, Player, PlayerState, RepeatMode, StreamingQuality, TrackRow } from '../contract'
 import type { PlexPlayable, PlexSessionScope } from '../library/preferences'
+import { isStreamingQuality } from '../library/streamingQuality'
 import { trackAccount } from '../library/source'
 import { isSharedPlaylistTrack } from '../library/shared'
 import { appendAutoplay, autoplaySeed, autoplaySlots, pruneAutoplay } from './autoplay'
@@ -30,6 +31,8 @@ import {
 import { createPlaybackReporter } from './reporting'
 import {
   clampVolume,
+  readPlayerPreference,
+  savePlayerPreference,
   defaultStorage,
   loadPersistedPosition,
   loadPersistedSession,
@@ -44,9 +47,8 @@ import {
 const MAX_CONSECUTIVE_FAILURES = 3
 const POSITION_TICK_MS = 250
 const POSITION_PERSIST_INTERVAL_MS = 2_000
-const AUTOPLAY_KEY = 'ensemble.player.autoplay'
 
-export type PlayerLibrary = Pick<Library, 'artworkURL'> & Partial<Pick<Library, 'trackRadio'>> & { playable(trackID: string): Promise<PlexPlayable> }
+export type PlayerLibrary = Pick<Library, 'artworkURL'> & Partial<Pick<Library, 'trackRadio'>> & { playable(trackID: string, quality?: StreamingQuality): Promise<PlexPlayable> }
 
 export interface CreatePlayerOptions extends AudioEngineOptions {
   engine?: AudioEngine
@@ -114,10 +116,12 @@ export function createPlayer(
   const initialPosition = initialDuration > 0 ? Math.min(restoredPosition, initialDuration) : restoredPosition
 
   let hasUserQueueEdits = !!queueState.entries.length && persistedSession?.hasUserQueueEdits === true
-  let autoplay = false
-  try { autoplay = storage?.getItem(AUTOPLAY_KEY) === 'true' } catch {}
+  let autoplay = readPlayerPreference(storage, 'autoplay') === 'true'
+  const savedQuality = readPlayerPreference(storage, 'streamingQuality')
+  let streamingQuality: StreamingQuality = isStreamingQuality(savedQuality) ? savedQuality : 'high'
   const stateStore = createObservable<PlayerState>({
     autoplay,
+    streamingQuality,
     hasUserQueueEdits,
     queue: queueState.entries,
     index: queueState.index,
@@ -182,7 +186,7 @@ export function createPlayer(
     if (preloaded?.trackID === upcoming.track.id) return
 
     const trackID = upcoming.track.id
-    const promise = library.playable(trackID)
+    const promise = library.playable(trackID, streamingQuality)
     preloaded = { trackID, promise }
     void promise.catch(() => {
       if (preloaded?.trackID === trackID) preloaded = undefined
@@ -258,7 +262,7 @@ export function createPlayer(
 
   function saveAutoplay(enabled: boolean) {
     autoplay = enabled
-    try { storage?.setItem(AUTOPLAY_KEY, String(enabled)) } catch {}
+    savePlayerPreference(storage, 'autoplay', String(enabled))
   }
 
   function updateAutoplay(enabled: boolean) {
@@ -463,7 +467,7 @@ export function createPlayer(
         preloaded = undefined
         playable = await cachedPromise
       } else {
-        playable = await library.playable(track.id)
+        playable = await library.playable(track.id, streamingQuality)
       }
     } catch {
       const offline = typeof navigator !== 'undefined' && navigator.onLine === false
@@ -889,6 +893,14 @@ export function createPlayer(
       emitState({})
       refreshPreloadValidity()
       persistSessionNow()
+    },
+    setStreamingQuality(quality) {
+      if (streamingQuality === quality) return
+      streamingQuality = quality
+      savePlayerPreference(storage, 'streamingQuality', quality)
+      preloaded = undefined
+      emitState({ streamingQuality })
+      refreshPreloadValidity()
     },
     setAutoplay: updateAutoplay,
     setRepeat(mode: RepeatMode) {

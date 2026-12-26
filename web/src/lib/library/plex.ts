@@ -1,3 +1,6 @@
+import type { StreamingQuality } from '../contract'
+import { streamingBitrate } from './streamingQuality'
+
 export interface PlexItem {
   key: string
   ratingKey?: string
@@ -370,16 +373,21 @@ export class PlexServer {
     return url.toString()
   }
 
-  async stream(item: PlexItem) {
+  async stream(item: PlexItem, quality: StreamingQuality = 'high') {
     const origin = await this.connect()
-    const part = item.Media?.[0]?.Part?.[0]
-    const direct = serverPath(part?.key) && part.key.startsWith('/library/parts/')
-      ? { url: this.url(origin, part.key), contentType: contentType(item.Media?.[0]?.container) } : undefined
+    const media = item.Media?.[0]
+    const part = media?.Part?.[0]
+    const limit = streamingBitrate[quality]
+    const bitrate = part?.Stream?.find(stream => stream.streamType === 2)?.bitrate ?? media?.bitrate
+    const canDirectPlay = limit === undefined || (typeof bitrate === 'number' && bitrate > 0 && bitrate <= limit)
+    const direct = canDirectPlay && serverPath(part?.key) && part.key.startsWith('/library/parts/')
+      ? { url: this.url(origin, part.key), contentType: contentType(media?.container) } : undefined
     const session = crypto.randomUUID()
     const nativeURL = this.url(origin, '/music/:/transcode/universal/start.m3u8', {
       path: '/library/metadata/' + encodeURIComponent(item.ratingKey!), protocol: 'hls',
       mediaIndex: '0', partIndex: '0', offset: '0', directPlay: '0', directStream: '0', directStreamAudio: '0',
-      hasMDE: '1', musicBitrate: '192', audioBitrate: '192', session, transcodeSessionId: session,
+      hasMDE: '1', session, transcodeSessionId: session,
+      ...(limit === undefined ? {} : { musicBitrate: String(limit), audioBitrate: String(limit) }),
       'X-Plex-Session-Identifier': session, 'X-Plex-Product': product, 'X-Plex-Platform': 'Web',
       'X-Plex-Device': 'Browser', 'X-Plex-Device-Name': product,
       'X-Plex-Client-Profile-Extra': 'add-transcode-target(type=musicProfile&context=streaming&protocol=hls&container=mpegts&audioCodec=aac)',

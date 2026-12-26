@@ -5,7 +5,7 @@ import { Store } from './store'
 
 const tickMilliseconds = 250
 const idle: PlayerState = {
-  autoplay: false, queue: [], hasUserQueueEdits: false, index: -1, status: 'idle', durationSeconds: 0, repeat: 'off', shuffled: false, volume: 0.8,
+  autoplay: false, streamingQuality: 'high', queue: [], hasUserQueueEdits: false, index: -1, status: 'idle', durationSeconds: 0, repeat: 'off', shuffled: false, volume: 0.8,
 }
 
 const enqueue = (tracks: TrackRow[]): QueueEntry[] => tracks.map((track) => ({ entryID: crypto.randomUUID(), track }))
@@ -68,7 +68,7 @@ export class SamplePlayer extends Store<PlayerState> implements Player {
     if (!tracks.length) {
       clearInterval(this.#timer)
       this.position.set(0)
-      return this.set({ ...idle, autoplay: this.state.autoplay, volume: this.state.volume })
+      return this.set({ ...idle, autoplay: this.state.autoplay, streamingQuality: this.state.streamingQuality, volume: this.state.volume })
     }
     const ordered = enqueue(tracks)
     this.#unshuffled = options.shuffle ? ordered : undefined
@@ -148,6 +148,10 @@ export class SamplePlayer extends Store<PlayerState> implements Player {
     } catch {
       if (this.state.autoplay && seed === autoplaySeed(this.#queue())) this.#update({ autoplayNotice: 'Couldn’t load Autoplay from Plex.' })
     }
+  }
+
+  setStreamingQuality(streamingQuality: PlayerState['streamingQuality']) {
+    this.#update({ streamingQuality })
   }
 
   setAutoplay(autoplay: boolean) {

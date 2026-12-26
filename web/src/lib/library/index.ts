@@ -261,8 +261,8 @@ export function createLibrary(ownerKey?: string): BrowserLibrary {
         return undefined
       }
     },
-    async playable(id) {
-      const value = await request('playable', id)
+    async playable(id, quality) {
+      const value = await request('playable', id, quality)
       return {
         track: value.track,
         copiesBestFirst: value.copiesBestFirst.map(({ accountID, generation, serverKey, ratingKey, duration, direct, hls }) => ({

@@ -1,6 +1,6 @@
 import type {
   AlbumSort, ArtistSort, HideableKind, LibraryState, ListQuery, LyricLine, MediaRating,
-  PinnedItem, PlaylistCreate, PlexPlaylistEdit, SourceRow, TrackSort,
+  PinnedItem, PlaylistCreate, PlexPlaylistEdit, SourceRow, StreamingQuality, TrackSort,
 } from '../contract'
 import { CatalogCache, completeMusicSections, loadPlaylists, replaceSection, sameCatalogData, validPlaylists, validSection } from './cache'
 import type { PlaylistData, SavedLists, Section } from './cache'
@@ -856,7 +856,7 @@ export class LibraryWorker {
     return task
   }
 
-  async playable(id: string) {
+  async playable(id: string, quality?: StreamingQuality) {
     await this.ready
     const track = this.catalog?.track(id)
     if (!track) throw new LibraryError('This track is no longer in your library.')
@@ -869,7 +869,7 @@ export class LibraryWorker {
       const accountID = sourceAccount(serverKey)!
       const connection = this.connections.get(accountID)
       if (!server?.origin || !connection) return
-      const stream = await server.stream(item)
+      const stream = await server.stream(item, quality)
       if (connection.controller.signal.aborted) return
       return {
         ...stream, accountID, generation: connection.generation, serverKey, ratingKey: item.ratingKey!, duration: track.durationSeconds,

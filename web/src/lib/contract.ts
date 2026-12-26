@@ -264,6 +264,8 @@ export interface CopyInfo {
   }
 }
 
+export type StreamingQuality = 'original' | 'high' | 'medium' | 'low'
+
 export interface Playable {
   track: TrackRow
   copiesBestFirst: {
@@ -336,6 +338,7 @@ export interface QueueEntry {
 export type RepeatMode = 'off' | 'all' | 'one'
 
 export interface PlayerState {
+  streamingQuality: StreamingQuality
   autoplay: boolean
   autoplayNotice?: string
   queue: QueueEntry[]
@@ -369,6 +372,7 @@ export interface Player extends Observable<PlayerState> {
   move(entryID: string, toIndex: number): void
   remove(entryID: string): void
   clearUpcoming(): void
+  setStreamingQuality(quality: StreamingQuality): void
   setAutoplay(enabled: boolean): void
   setRepeat(mode: RepeatMode): void
   setShuffled(shuffled: boolean): void
