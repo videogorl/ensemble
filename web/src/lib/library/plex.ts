@@ -17,6 +17,7 @@ export interface PlexItem {
   parentIndex?: number
   viewCount?: number
   addedAt?: number
+  lastViewedAt?: number
   thumb?: string
   parentThumb?: string
   grandparentThumb?: string
@@ -37,7 +38,7 @@ interface PlexStream {
   provider?: string
 }
 
-interface MediaContainer {
+export interface MediaContainer {
   size: number
   totalSize?: number
   offset?: number

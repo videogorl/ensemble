@@ -3,6 +3,8 @@ import { CatalogCache, completeMusicSections, loadPlaylists, replaceSection, val
 import type { PlaylistData, SavedLists, Section } from './cache'
 import { Catalog, serverUnreachable } from './catalog'
 import type { Media } from './catalog'
+import { homeShelves, loadHubs } from './hubs'
+import type { Hub } from './hubs'
 import { loadLyrics } from './lyrics'
 import { identifier, LibraryError, PlexAccount, PlexError, PlexServer, safeLabel } from './plex'
 import { PreferenceProjection } from './preferences'
@@ -63,6 +65,8 @@ export class LibraryWorker {
   private playlists = new Map<string, PlaylistData>()
   private readonly servers = new Map<string, PlexServer>()
   private readonly unreachable = new Set<string>()
+  private readonly hubs = new Map<string, Hub[]>()
+  private readonly hubLoads = new Map<string, { server: PlexServer; task: Promise<void> }>()
   private readonly sources = new Map<string, SourceRow>()
   private readonly art = new Map<string, string>()
   private readonly biographies = new Map<string, string>()
@@ -114,11 +118,14 @@ export class LibraryWorker {
   }
 
   private openCache({ session, controller }: Connection) {
-    return cache.read(session.account.id, ({ section, playlists }) => {
+    return cache.read(session.account.id, ({ section, playlists, home }) => {
       if (controller.signal.aborted) return
       if (section && validSection(section)) {
         this.sections.set(section.key, section)
         this.register(section, 'waiting')
+      }
+      if (home && sourceAccount(home.key) === session.account.id && Array.isArray(home.shelves)) {
+        this.hubs.set(home.key, home.shelves)
       }
       if (playlists && validPlaylists(playlists)) this.playlists.set(playlists.key, playlists)
     })
@@ -160,6 +167,7 @@ export class LibraryWorker {
       this.rules!, this.locale, [...this.sources.keys()], this.unreachable, this.sharedPlaylists)
     this.sections = sectionsByKey
     this.playlists = playlists
+    for (const key of this.hubs.keys()) if (!this.sources.has(key)) this.hubs.delete(key)
     this.publish({ revision: this.state.revision + 1 })
     this.saveLists()
   }
@@ -416,6 +424,7 @@ export class LibraryWorker {
         for (const key of this.sources.keys()) {
           if (sourceServerKey(key) !== serverKey || listed.has(key)) continue
           this.sections.delete(key)
+          this.hubs.delete(key)
           this.sources.delete(key)
         }
         await this.cacheWrite(account.id, () => cache.keepSections(serverKey, listed))
@@ -423,6 +432,7 @@ export class LibraryWorker {
         progress.total += records.length
         for (const { source } of records) this.register(source, 'loading')
         this.publish()
+        const home = Promise.all(records.map(({ source }) => this.refreshHubs(source.key)))
         const playlistLoad = loadPlaylists(server, serverKey).then(async data => {
           if (signal.aborted) return
           this.rebuild(this.sections, new Map(this.playlists).set(serverKey, data))
@@ -445,7 +455,7 @@ export class LibraryWorker {
             }
           }
         }))
-        await playlistLoad
+        await Promise.all([playlistLoad, home])
       } catch {
         if (signal.aborted) return
         if (![...this.sources.keys()].some(key => sourceServerKey(key) === serverKey)) {
@@ -462,11 +472,40 @@ export class LibraryWorker {
     if (this.unreachable.size > known) this.rebuild()
   }
 
+  private refreshHubs(key: string) {
+    const serverKey = sourceServerKey(key)
+    const section = key.split(':')[3]
+    const server = serverKey && this.servers.get(serverKey)
+    if (!server || !section || !this.sources.get(key)?.enabled) return
+    const pending = this.hubLoads.get(key)
+    if (pending?.server === server) return pending.task
+    const task = loadHubs(server, section).then(async shelves => {
+      if (this.servers.get(serverKey) !== server || !this.sources.has(key)) return
+      this.hubs.set(key, shelves)
+      this.publish({ homeRevision: (this.state.homeRevision ?? 0) + 1 })
+      await this.cacheWrite(sourceAccount(key)!, () => cache.write(sourceAccount(key)!, { home: { key, shelves } }))
+    }).catch(() => {}).finally(() => {
+      if (this.hubLoads.get(key)?.task === task) this.hubLoads.delete(key)
+    })
+    this.hubLoads.set(key, { server, task })
+    return task
+  }
+
+  async home() {
+    await this.ready
+    const sources = [...this.sources.values()].sort((a, b) =>
+      a.server.localeCompare(b.server, this.locale) || a.library.localeCompare(b.library, this.locale)
+      || a.key.localeCompare(b.key))
+    return homeShelves(sources, this.hubs, (kind, id) => this.catalog?.homeItem(kind, id))
+  }
+
   private get preferences() { return this.preferenceProjection.value }
 
   private preferencesChanged(browser = false) {
     for (const [key, source] of this.sources) {
-      this.sources.set(key, { ...source, enabled: this.preferenceProjection.isEnabled(key) })
+      const enabled = this.preferenceProjection.isEnabled(key)
+      this.sources.set(key, { ...source, enabled })
+      if (enabled && !source.enabled) void this.refreshHubs(key)
     }
     if (browser) this.emit({ preferences: this.preferences })
     this.rebuild()

@@ -1,4 +1,5 @@
 import type { AlbumRow, ArtistRow, GenreRow, PlaylistRow, TrackRow } from '../contract'
+import type { SavedHubs } from './hubs'
 import { completePages, itemID, serverPath, validScope, whole } from './plex'
 import type { PlexItem, PlexServer } from './plex'
 
@@ -33,6 +34,7 @@ interface Stored {
   section?: Section
   playlists?: PlaylistData
   lists?: SavedLists
+  home?: SavedHubs
 }
 
 const database = 'ensemble-library'
@@ -93,8 +95,9 @@ export class CatalogCache {
     }
   }
 
-  async write(account: string, value: { section: Section } | { playlists: PlaylistData } | { lists: SavedLists }) {
-    const key = 'section' in value ? value.section.key : 'playlists' in value ? value.playlists.key : listsID(account)
+  async write(account: string, value: { section: Section } | { playlists: PlaylistData } | { lists: SavedLists } | { home: SavedHubs }) {
+    const key = 'section' in value ? value.section.key : 'playlists' in value ? value.playlists.key
+      : 'home' in value ? value.home.key + ':home' : listsID(account)
     try {
       const db = await this.open()
       await this.transaction(db, store => store.put({ ...value, account, id: key }))
@@ -110,7 +113,8 @@ export class CatalogCache {
         const cursor = store.openKeyCursor(IDBKeyRange.bound(serverKey + ':', serverKey + ':\uffff'))
         cursor.onsuccess = () => {
           if (!cursor.result) return
-          if (!keys.has(String(cursor.result.primaryKey))) store.delete(cursor.result.primaryKey)
+          const key = String(cursor.result.primaryKey)
+          if (!keys.has(key) && !keys.has(key.replace(/:home$/, ''))) store.delete(key)
           cursor.result.continue()
         }
       })

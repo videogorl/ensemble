@@ -1,5 +1,5 @@
 import type {
-  AlbumPage, AlbumRow, AlbumSort, ArtistPage, ArtistRow, GenreRow, ListQuery,
+  AlbumPage, AlbumRow, AlbumSort, ArtistPage, ArtistRow, GenreRow, HomeItem, ListQuery,
   PlaylistPage, SearchResults, TrackRow, TrackSort,
 } from '../contract'
 import type { PlaylistData, SavedLists, Section } from './cache'
@@ -90,6 +90,8 @@ export class Catalog {
   private readonly albumPages = new Map<string, AlbumPage>()
   private readonly artistPages = new Map<string, ArtistPage>()
   private readonly playlistPages = new Map<string, PlaylistPage>()
+  private readonly artistIDs: Map<string, string>
+  private readonly albumIDs: Map<string, string>
   private readonly genreKeys = new Map<string, string>()
   private readonly genresByAlbum = new Map<string, string[]>()
   private readonly exactTracks = new Map<string, TrackRow>()
@@ -188,8 +190,8 @@ export class Catalog {
     this.rating = { favorite: projection.trackRating, clear: projection.noRating }
     this.folded = projection.folded
     const favorites = new Set(projection.favorites)
-    const artistIDs = new Map(projection.artists.flatMap(group => group.copies.map(copy => [copy, group.id])))
-    const albumIDs = new Map(projection.albums.flatMap(group => group.copies.map(copy => [copy, group.id])))
+    const artistIDs = this.artistIDs = new Map(projection.artists.flatMap(group => group.copies.map(copy => [copy, group.id])))
+    const albumIDs = this.albumIDs = new Map(projection.albums.flatMap(group => group.copies.map(copy => [copy, group.id])))
     const artistID = (media: Media, key?: string) => key ? artistIDs.get(scope(media.source, key)) : undefined
     const albumRow = (id: string, media: Media, group?: AlbumGroup): AlbumRow => {
       const art = group ? this.media.get(group.art)! : media
@@ -339,6 +341,30 @@ export class Catalog {
       albums: this.albumRows, artists: this.artistRows, genres: this.genreRows,
       playlists: this.playlistRows.filter(list => list.kind !== 'shared'),
       tracks: this.trackRows.map(track => track.unplayableReason ? { ...track, unplayableReason: undefined } : track),
+    }
+  }
+
+  homeItem(kind: HomeItem['kind'], id: string): HomeItem | undefined {
+    switch (kind) {
+      case 'album': {
+        const row = this.album(this.albumIDs.get(id) ?? '')?.album
+        if (row) return { kind, row }
+        break
+      }
+      case 'artist': {
+        const row = this.artist(this.artistIDs.get(id) ?? '')?.artist
+        if (row) return { kind, row }
+        break
+      }
+      case 'track': {
+        const row = this.canPlay(id) && this.track(id)
+        if (row) return { kind, row }
+        break
+      }
+      case 'playlist': {
+        const row = this.playlist(id)?.playlist
+        if (row) return { kind, row }
+      }
     }
   }
 

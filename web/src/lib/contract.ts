@@ -83,6 +83,19 @@ export interface PlaylistPage {
   entries: PlaylistEntry[]
 }
 
+export type HomeItem =
+  | { kind: 'album'; row: AlbumRow }
+  | { kind: 'artist'; row: ArtistRow }
+  | { kind: 'track'; row: TrackRow }
+  | { kind: 'playlist'; row: PlaylistRow }
+
+export interface HomeShelf {
+  id: string
+  title: string
+  server?: string
+  items: HomeItem[]
+}
+
 export interface SearchResults {
   artists: ArtistRow[]
   albums: AlbumRow[]
@@ -120,6 +133,7 @@ export interface LibraryState {
   sources: SourceRow[]
   progress?: { loaded: number; total: number }
   revision: number
+  homeRevision?: number
 }
 
 export interface PlexSignIn {
@@ -151,6 +165,7 @@ export interface Library extends Observable<LibraryState> {
   refresh(): Promise<void>
   setSourceEnabled(key: string, enabled: boolean): Promise<void>
 
+  home(): Promise<HomeShelf[]>
   albums(query: ListQuery<AlbumSort>): Promise<AlbumRow[]>
   artists(): Promise<ArtistRow[]>
   tracks(query: ListQuery<TrackSort>): Promise<TrackRow[]>

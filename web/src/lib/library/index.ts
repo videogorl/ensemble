@@ -198,6 +198,7 @@ export function createLibrary(ownerKey?: string): BrowserLibrary {
     },
     refresh: () => request('refresh'),
     setSourceEnabled: (key, enabled) => request('setSourceEnabled', key, enabled),
+    home: () => request('home'),
     albums: query => request('albums', query),
     artists: () => request('artists'),
     tracks: query => request('tracks', query),
