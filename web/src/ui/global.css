@@ -190,6 +190,14 @@ h1:focus {
   color: var(--on-accent);
 }
 
+.text-button {
+  flex: none;
+  min-height: max(28px, var(--control));
+  color: var(--accent-text);
+  font-weight: 600;
+  line-height: max(28px, var(--control));
+}
+
 .chip {
   flex: none;
   min-height: 30px;
@@ -258,6 +266,11 @@ h1:focus {
   .pill:hover:not(.primary, :disabled),
   .chip:hover:not([aria-pressed='true']) {
     background: var(--fill-strong);
+  }
+
+  .text-button:hover {
+    text-decoration: underline;
+    text-underline-offset: 2px;
   }
 
   .pill.primary:hover {

@@ -22,6 +22,7 @@ import { count } from './format'
 import { forgetListChoices } from './listView.svelte'
 import { Overlays, type IconComponent, type MenuGroup, type MenuItem } from './overlays.svelte'
 import { paths } from './paths'
+import { RecentSearches } from './recentSearches.svelte'
 import { Resource } from './resource.svelte'
 import { Router } from './router.svelte'
 
@@ -41,6 +42,7 @@ interface TrackMenuOptions {
 class AppModel {
   readonly router = new Router()
   readonly overlays = new Overlays()
+  readonly recentSearches = new RecentSearches()
   readonly #fitsColumns = new MediaQuery('(min-width: 1024px)')
   readonly #library: { readonly current: LibraryState }
   readonly #player: { readonly current: PlayerState }
@@ -122,6 +124,7 @@ class AppModel {
     const disconnected = await this.attempt(this.services.library.signOut(), 'Couldn’t disconnect Plex. Try again.')
     if (disconnected && this.library.phase === 'signedOut') {
       if (this.player.queue.length) this.services.player.play([])
+      this.recentSearches.clear()
       forgetListChoices()
     }
     return disconnected
