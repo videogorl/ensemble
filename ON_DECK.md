@@ -1638,3 +1638,11 @@ Evidence: Stats fixture seeding arrives asynchronously; StatsViewModel does not 
 - Next step: when the frame loads outside `icloud.com`, restore the item from the commit that removed it. The frame also
   needs a `frame-src` entry, a lowercase `language-region` locale it has a page for, and `document.referrer`, which
   `web/index.html` and `web/public/_headers` blank.
+
+## Insight detail pages may show a wrong "The bars show the top N of M" note (suspected, 2026-12-26)
+
+- Evidence: read in code, not seen on screen. `barsNote` in `InsightsView.swift` takes the card's large number as the
+  count of bars for any share card. On Discovery that number is new artists (two bars), and on Playlists & Stations it is
+  minutes (five bars).
+- Impact: notes such as "The bars show the top 5 of 360."
+- Next step: open both detail pages with data, then limit the note to Devices, Genres and Decades, as the web app does.
