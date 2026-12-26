@@ -80,7 +80,7 @@
 <style>
   section { padding-block: 14px; }
   header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-block-end: 8px; }
-  header a { font-weight: 600; color: var(--accent-text); }
+  header a { padding-block: 11px; margin-block: -11px; font-weight: 600; color: var(--accent-text); }
   h2 { font-size: var(--text-section); }
   ol { padding: 0; margin: 0; list-style: none; }
   li { display: grid; grid-template-columns: 2rem minmax(0, 1fr) auto; gap: 8px; align-items: center; min-height: 54px; }

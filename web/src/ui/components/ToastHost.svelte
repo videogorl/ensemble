@@ -49,6 +49,8 @@
   }
 
   button {
+    margin: -11px;
+    padding: 11px;
     font-weight: 700;
     text-decoration: underline;
     text-underline-offset: 3px;

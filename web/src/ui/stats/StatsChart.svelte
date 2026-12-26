@@ -52,7 +52,7 @@
   .bars span.filling { opacity: 0.4; }
   .axis { display: flex; justify-content: space-between; min-height: 24px; font-size: var(--text-caption); }
   details { margin-block-start: 6px; }
-  summary { cursor: pointer; width: fit-content; }
+  summary { padding-block: 11px; margin-block: -11px; cursor: pointer; width: fit-content; }
   table { border-collapse: collapse; margin-block: 8px; }
   th, td { padding: 4px 16px 4px 0; text-align: start; }
 </style>

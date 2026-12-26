@@ -56,7 +56,7 @@
 <style>
   section { padding-block: 10px 18px; }
   header { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; min-block-size: 42px; }
-  header a { color: var(--accent-text); font-weight: 600; }
+  header a { padding-block: 11px; margin-block: -11px; color: var(--accent-text); font-weight: 600; }
   h2 { font-size: var(--text-section); }
   .cards { display: grid; grid-template-columns: repeat(3, minmax(130px, 1fr)); overflow: auto; gap: 12px; padding: 4px; margin-inline: -4px; }
   .summary { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 7px; min-height: 124px; padding: 14px; border-radius: 14px; background: var(--fill); border: 1px solid var(--line); }

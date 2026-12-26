@@ -82,7 +82,7 @@
   const comparison = $derived(snapshot && comparisonText(snapshot))
   const missingNames = $derived((snapshot?.missing ?? []).flatMap(key => sources.find(source => source.key === key)?.library ?? []))
   const leftOut = $derived(snapshot?.shared && new Intl.ListFormat('en').format(snapshot.shared))
-  const title = $derived(kind ? rankingTitles[kind] : insight ? insightLabels[insight] : allInsights ? 'Insights' : 'Stats')
+  const title = $derived(kind ? rankingTitles[kind] : insight ? card?.label ?? insightLabels[insight] : allInsights ? 'Insights' : 'Stats')
 
   function statsLink(extra: { ranking?: StatsKind; view?: 'insights'; insight?: InsightKind } = {}) {
     const query = new URLSearchParams()
@@ -280,7 +280,7 @@
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding-block: 8px; }
   .insights { padding-block: 14px; }
   .insights header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-block-end: 8px; }
-  .insights a { font-weight: 600; color: var(--accent-text); }
+  .insights header a { padding-block: 11px; margin-block: -11px; font-weight: 600; color: var(--accent-text); }
   h2 { font-size: var(--text-section); }
   .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); align-items: start; gap: 14px; }
   .note { padding-block: 12px; }

@@ -148,7 +148,7 @@
   polyline { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
   .cumulative i { position: absolute; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); translate: -50% 50%; }
   details { margin-block-start: 6px; }
-  summary { cursor: pointer; width: fit-content; }
+  summary { padding-block: 11px; margin-block: -11px; cursor: pointer; width: fit-content; }
   table { border-collapse: collapse; margin-block: 8px; }
   th, td { padding: 4px 16px 4px 0; text-align: start; }
 </style>
