@@ -596,3 +596,46 @@ test('a share link is accepted only after iCloud identifies a playlist', async (
   assert.match(await client.openShareLink(link), /^shared:/)
   assert.equal(accepts, 1)
 })
+
+test('pin writes round-trip native dates and preserve unseen entries on a change-tag conflict', async () => {
+  const visible = {
+    id: '42', sourceCompositeKey: 'plex:account:server:1', type: 'album', title: 'Visible', pinnedDate: 150,
+    futureField: { value: true },
+  }
+  const unavailable = { ...visible, id: '43', title: 'Unavailable' }
+  const future = { id: '44', sourceCompositeKey: 'other:account', type: 'futureType', title: 'Future', pinnedDate: 200 }
+  const nativePayload = JSON.stringify([visible, unavailable, future])
+  let server = record(names.pins, JSON.stringify([visible]), 'first')
+  const saved = []
+  const client = new SettingsSync({
+    async fetchRecords() { return { records: [server] } },
+    newRecordsBatch() {
+      return {
+        update(edit) { saved.push(edit); return this },
+        async commit() {
+          if (saved.length === 1) {
+            server = record(names.pins, nativePayload, 'second')
+            return { errors: [{ serverErrorCode: 'CONFLICT' }] }
+          }
+          return { records: [{ ...saved.at(-1), recordChangeTag: 'third' }] }
+        },
+      }
+    },
+  }, settingsCache(), async changes => changes.map(({ local, server }) => local || server
+    ? { value: local ?? server, write: !!local } : null), confirm, noop)
+
+  const target = { id: '45', sourceCompositeKey: '', type: 'playlist', title: 'Shared' }
+  await client.editPins({ kind: 'pin', targets: [target] })
+  assert.deepEqual(saved.map(edit => edit.recordChangeTag), ['first', 'second'])
+  const savedPins = JSON.parse(saved.at(-1).fields.payload.value)
+  assert.deepEqual(savedPins.slice(0, 3), [visible, unavailable, future])
+  assert.ok(Math.abs(savedPins[3].pinnedDate + 978307200 - Date.now() / 1000) < 2)
+  assert.deepEqual((await client.projection()).pins, [visible, unavailable, savedPins[3]])
+
+  server = record(names.pins, JSON.stringify(savedPins), 'third')
+  await client.editPins({ kind: 'reorder', ids: ['45', 'plex:account:server:1||42'] })
+  assert.deepEqual(JSON.parse(saved.at(-1).fields.payload.value), [savedPins[3], unavailable, future, visible])
+  server = record(names.pins, nativePayload, 'new-schema', { schemaVersion: { value: 2 } })
+  await assert.rejects(client.editPins({ kind: 'unpin', ids: ['45'] }))
+  assert.equal(saved.length, 3)
+})

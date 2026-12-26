@@ -1,9 +1,11 @@
-import type { AccentColor, Cloud, CloudState } from '../contract'
+import type { AccentColor, Cloud, CloudState, PinCommand } from '../contract'
+import { editPins, visiblePins } from '../cloud/pins'
 import { plexAccounts, type SampleLibrary } from './library'
 import type { Scenario } from './scenario'
 import { Store, wait } from './store'
 
 const accentKey = 'ensemble.sample.accent'
+const pinsKey = 'ensemble.sample.pins'
 
 export class SampleCloud extends Store<CloudState> implements Cloud {
   #library: SampleLibrary
@@ -13,6 +15,7 @@ export class SampleCloud extends Store<CloudState> implements Cloud {
       phase: scenario === 'signedOut' ? 'signedOut' : 'signedIn',
       signInRequired: scenario === 'signedOut',
       knownPlexAccounts: scenario === 'signedOut' ? [] : plexAccounts,
+      pins: scenario === 'signedOut' ? [] : visiblePins(localStorage.getItem(pinsKey) ?? undefined),
       accent: (localStorage.getItem(accentKey) as AccentColor | null) ?? 'blue',
     })
     this.#library = library
@@ -31,6 +34,12 @@ export class SampleCloud extends Store<CloudState> implements Cloud {
   async setAccent(accent: AccentColor) {
     localStorage.setItem(accentKey, accent)
     this.set({ ...this.state, accent })
+  }
+
+  async editPins(command: PinCommand) {
+    const payload = editPins(localStorage.getItem(pinsKey) ?? '[]', command, Date.now())
+    localStorage.setItem(pinsKey, payload)
+    this.set({ ...this.state, pins: visiblePins(payload) })
   }
 
   async openShareLink(url: string) {

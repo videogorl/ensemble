@@ -7,6 +7,7 @@
   import { paths } from '../state/paths'
   import Artwork from './Artwork.svelte'
   import { isWithin, libraryDestinations } from './destinations'
+  import PinRows from './PinRows.svelte'
   import SidebarSection from './SidebarSection.svelte'
 
   const app = useApp()
@@ -44,6 +45,9 @@
       <Icon size={17} stroke-width={1.9} /><span>{title}</span>
     </a>
   {/each}
+  {#if !app.signedOut && app.cloud.pins.length && app.pins.value?.length}
+    <SidebarSection title="Pins"><PinRows /></SidebarSection>
+  {/if}
   {#if playlistsSettled}
     {#if smart.length}
       <SidebarSection title="Smart Playlists">

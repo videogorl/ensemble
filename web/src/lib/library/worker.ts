@@ -1,4 +1,4 @@
-import type { AlbumSort, HideableKind, LibraryState, ListQuery, LyricLine, SourceRow, TrackSort } from '../contract'
+import type { AlbumSort, HideableKind, LibraryState, ListQuery, LyricLine, PinnedItem, SourceRow, TrackSort } from '../contract'
 import { CatalogCache, completeMusicSections, loadPlaylists, replaceSection, validPlaylists, validSection } from './cache'
 import type { PlaylistData, SavedLists, Section } from './cache'
 import { Catalog, serverUnreachable } from './catalog'
@@ -549,6 +549,7 @@ export class LibraryWorker {
     return this.list(lists => isWholeByTitle(query) ? lists.tracks : undefined, catalog => catalog.tracks(query))
   }
   genres() { return this.list(lists => lists.genres, catalog => catalog.genreRows) }
+  async resolvePins(pins: PinnedItem[]) { await this.ready; return this.catalog?.resolvePins(pins) ?? [] }
   listPlaylists() { return this.list(lists => lists.playlists, catalog => catalog.playlistRows) }
   async hidden() { await this.ready; return this.catalog?.hidden ?? { artists: [], albums: [], tracks: [] } }
   async search(text: string) {

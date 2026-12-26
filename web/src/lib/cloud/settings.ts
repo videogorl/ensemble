@@ -1,4 +1,5 @@
-import type { AccentColor } from '../contract'
+import type { AccentColor, PinCommand } from '../contract'
+import { editPins, readablePins, visiblePins } from './pins'
 import type { CloudPreferences, LibraryPreferences } from '../library/preferences'
 import { AccountCheckError, accountRead, checked, code, field, incomplete, lookup, zoneRecords } from './transport'
 import type { CloudRecord, Database } from './transport'
@@ -12,6 +13,7 @@ export const names = {
   hidden: 'currentHiddenMediaState',
   personal: 'sharedPlaylistPersonal',
   sourceInventory: 'ensemble.sync.sourceInventory',
+  pins: 'ensemble.sync.pins',
 } as const
 export type Name = typeof names[keyof typeof names]
 const settingNames = Object.values(names)
@@ -67,7 +69,7 @@ function fromRecord(name: Name, record: CloudRecord): Value | undefined {
   const version = field(record, 'schemaVersion') ?? 1
   if (record.recordType !== recordType(name) || !Number.isInteger(version) || (version as number) > 1) return
   const payload = field(record, name === names.hidden ? 'mutations' : 'payload')
-  if (typeof payload !== 'string') return
+  if (typeof payload !== 'string' || (name === names.pins && !readablePins(payload))) return
   const modifiedAt = field(record, 'modifiedAt') ?? record.modified?.timestamp
   return { payload, modifiedAt: typeof modifiedAt === 'number' && Number.isFinite(modifiedAt) ? modifiedAt : undefined }
 }
@@ -125,7 +127,7 @@ export class SettingsSync {
   private readonly resolve: Resolve
   private readonly confirm: () => Promise<void>
   private readonly changed: () => void | Promise<void>
-  private sourceInventoryBackfilled = false
+  private readonly backfilled = new Set<Name>()
 
   constructor(database: Database, cache: SettingsCache, resolve: Resolve, confirm: () => Promise<void>, changed: () => void | Promise<void>) {
     this.database = database
@@ -187,17 +189,18 @@ export class SettingsSync {
     const knownPlexAccounts = sourceInventory?.accounts
       .filter(account => account.provider === 'plex' && (account.removedAt === undefined || account.addedAt > account.removedAt))
       .map(account => ({ id: account.accountID, name: account.displayName })) ?? []
-    return { accent: accentColor(accent?.value.payload), preferences, personal: personal?.personal, knownPlexAccounts }
+    const pins = visiblePins(results[settingNames.indexOf(names.pins)]?.value.payload)
+    return { pins, accent: accentColor(accent?.value.payload), preferences, personal: personal?.personal, knownPlexAccounts }
   }
 
   async fetch() {
     let page: Awaited<ReturnType<typeof zoneRecords>>
     try {
       page = await this.changes(this.cache.syncToken)
-      if (this.cache.syncToken && !this.sourceInventoryBackfilled
-          && !this.cache.values[names.sourceInventory] && !page.records.has(names.sourceInventory)) {
-        const record = await lookup(this.confirm, this.database, settingsZone, names.sourceInventory)
-        if (record) page.records.set(names.sourceInventory, record)
+      for (const name of [names.sourceInventory, names.pins]) {
+        if (!this.cache.syncToken || this.backfilled.has(name) || this.cache.values[name] || page.records.has(name)) continue
+        const record = await lookup(this.confirm, this.database, settingsZone, name)
+        if (record) page.records.set(name, record)
       }
     } catch (error) {
       if (code(error) === 'ZONE_NOT_FOUND') return
@@ -216,7 +219,7 @@ export class SettingsSync {
       if (result) this.cache.values[name] = result.value
     }
     this.cache.syncToken = page.syncToken
-    this.sourceInventoryBackfilled = true
+    for (const name of [names.sourceInventory, names.pins]) this.backfilled.add(name)
     this.changed()
   }
 
@@ -261,13 +264,24 @@ export class SettingsSync {
     }
   }
 
-  private async write(name: Name, local: Value, pendingIDs: string[]) {
+  async editPins(command: PinCommand) {
+    await this.write(names.pins, server => {
+      const now = Date.now()
+      return {
+        payload: editPins(server?.payload ?? '[]', command, now),
+        modifiedAt: Math.max(now, (server?.modifiedAt ?? 0) + 1),
+      }
+    }, [])
+  }
+
+  private async write(name: Name, edit: Value | ((server?: Value) => Value), pendingIDs: string[]) {
     for (let attempt = 0; attempt < 3; attempt++) {
       await this.confirm()
       const previous = await this.currentRecord(name)
       const server = previous ? fromRecord(name, previous) : undefined
       if (previous && (!server || !previous.recordChangeTag)) throw incomplete()
       const cached = !server ? this.cache.values[name] : undefined
+      const local = typeof edit === 'function' ? edit(server ?? cached) : edit
       const [resolved] = await this.resolve([{ name, local, server: server ?? cached }])
       if (!resolved) throw incomplete()
       let value = resolved.value

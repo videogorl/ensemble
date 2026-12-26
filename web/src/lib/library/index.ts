@@ -203,6 +203,7 @@ export function createLibrary(ownerKey?: string): BrowserLibrary {
     tracks: query => request('tracks', query),
     genres: () => request('genres'),
     playlists: () => request('listPlaylists'),
+    resolvePins: pins => request('resolvePins', pins),
     hidden: () => request('hidden'),
     search: text => request('search', text),
     album: id => request('album', id),

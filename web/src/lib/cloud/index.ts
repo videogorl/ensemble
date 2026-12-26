@@ -37,6 +37,7 @@ export function createCloud(library: BrowserLibrary): Cloud {
     phase: !config ? 'unavailable' : restoring ? 'opening' : 'signedOut',
     signInRequired: !!config && !restoring,
     knownPlexAccounts: [],
+    pins: [],
     accent: restoring ? accentColor(readLocal(restoredAccentKey)) ?? browserAccent : browserAccent,
   }
   const subscribers = new Set<(value: CloudState) => void>()
@@ -104,7 +105,7 @@ export function createCloud(library: BrowserLibrary): Cloud {
       const { id, title, canEdit, items } = list
       const entry = projection.personal?.[personalKey(list)]
       return {
-        id, title, canEdit, items, favorite: entry ? entry.rating >= 8 : undefined,
+        id, title, canEdit, items, pinID: personalKey(list), favorite: entry ? entry.rating >= 8 : undefined,
         lastPlayedAt: entry?.lastPlayed === undefined ? undefined : entry.lastPlayed + 978307200,
       }
     })
@@ -113,8 +114,8 @@ export function createCloud(library: BrowserLibrary): Cloud {
     if (active.accentVersion === accentThrough) {
       const accent = projection.accent ?? browserAccent
       saveLocal(restoredAccentKey, accent)
-      publish({ accent, knownPlexAccounts: projection.knownPlexAccounts })
-    } else publish({ knownPlexAccounts: projection.knownPlexAccounts })
+      publish({ accent, knownPlexAccounts: projection.knownPlexAccounts, pins: projection.pins })
+    } else publish({ knownPlexAccounts: projection.knownPlexAccounts, pins: projection.pins })
   }
 
   async function refresh(active: Account) {
@@ -139,7 +140,7 @@ export function createCloud(library: BrowserLibrary): Cloud {
     account = undefined
     saveLocal(restoredAccentKey)
     void library.cloud.activate().catch(() => {})
-    if (config) publish({ phase: 'signedOut', accent: browserAccent, problem: undefined, knownPlexAccounts: [] })
+    if (config) publish({ phase: 'signedOut', accent: browserAccent, problem: undefined, knownPlexAccounts: [], pins: [] })
   }
 
   function useIdentity(user: User) {
@@ -397,6 +398,13 @@ export function createCloud(library: BrowserLibrary): Cloud {
       const edit = { [names.accent]: { payload: accent, modifiedAt: Date.now() } }
       await syncEdit(active, active.settings.addEdit(edit), editVersion, accentVersion)
         .catch(() => { syncFailed(active); throw new Error('Your accent is saved here and waiting for iCloud.') })
+    },
+    async editPins(command) {
+      const active = requireAccount()
+      return enqueue(active, async () => {
+        await active.settings.editPins(command)
+        await showAccount(active, active.editVersion, active.accentVersion)
+      })
     },
     async openShareLink(url) {
       const active = requireAccount()

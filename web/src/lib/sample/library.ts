@@ -1,6 +1,7 @@
 import type {
-  AlbumRow, AlbumSort, HideableKind, Library, LibraryState, ListQuery, PlexAccountRow, PlexSignIn, SourceRow, TrackRow, TrackSort,
+  AlbumRow, AlbumSort, HideableKind, Library, LibraryState, ListQuery, PinnedItem, PlexAccountRow, PlexSignIn, SourceRow, TrackRow, TrackSort,
 } from '../contract'
+import { groupPins, pinIdentity } from '../library/pins'
 import { genreID, sampleLyrics, type Catalog } from './catalog'
 import { coverURL } from './covers'
 import type { Scenario } from './scenario'
@@ -192,6 +193,17 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
 
   playlists() {
     return this.#answer(() => (this.#isEmpty ? [] : this.#catalog.playlists.map((playlist) => playlist.row)))
+  }
+
+  resolvePins(pins: PinnedItem[]) {
+    return this.#answer(() => {
+      const rows = new Map([
+        ...this.#albums, ...this.#artists, ...this.#catalog.playlists.map(({ row }) => row),
+      ].flatMap(row => (row.pinTargets ?? []).map(target => [pinIdentity(target), {
+        type: target.type, routeID: row.id, title: target.title, artwork: row.artwork,
+      }] as const)))
+      return groupPins(pins, pin => rows.get(pinIdentity(pin)))
+    })
   }
 
   hidden() {

@@ -11,13 +11,16 @@ import ListEnd from 'lucide-svelte/icons/list-end'
 import ListPlus from 'lucide-svelte/icons/list-plus'
 import ListStart from 'lucide-svelte/icons/list-start'
 import MicVocal from 'lucide-svelte/icons/mic-vocal'
+import Pin from 'lucide-svelte/icons/pin'
+import PinOff from 'lucide-svelte/icons/pin-off'
 import Play from 'lucide-svelte/icons/play'
 import Repeat from 'lucide-svelte/icons/repeat'
 import Repeat1 from 'lucide-svelte/icons/repeat-1'
 import Shuffle from 'lucide-svelte/icons/shuffle'
 import type {
-  AlbumRow, ArtistRow, ArtworkRef, CloudState, HideableKind, LibraryState, PlayerState, PlaylistRow, Services, TrackRow,
+  AlbumRow, ArtistRow, ArtworkRef, CloudState, HideableKind, LibraryState, PinTarget, PlayerState, PlaylistRow, ResolvedPin, Services, TrackRow,
 } from '../../lib/contract'
+import { pinIdentity } from '../../lib/library/pins'
 import { count } from './format'
 import { forgetListChoices } from './listView.svelte'
 import { Overlays, type IconComponent, type MenuGroup, type MenuItem } from './overlays.svelte'
@@ -51,6 +54,7 @@ class AppModel {
   readonly #cloud: { readonly current: CloudState }
   readonly #revision = $derived.by(() => this.library.revision)
   readonly playlists: Resource<PlaylistRow[]>
+  readonly pins: Resource<ResolvedPin[]>
   readonly #recentFavorites = new SvelteMap<string, boolean>()
 
   constructor(readonly services: Services) {
@@ -59,6 +63,7 @@ class AppModel {
     this.#position = fromStore(services.player.position)
     this.#cloud = fromStore(services.cloud)
     this.playlists = this.load((library) => library.playlists())
+    this.pins = this.load(library => library.resolvePins(this.cloud.pins))
     services.library.subscribe(({ phase }) => {
       if (phase !== 'signedOut') return
       this.recentSearches.clear()
@@ -288,6 +293,21 @@ class AppModel {
     return [{ label: 'Add to Shared Playlist…', icon: ListPlus, run }]
   }
 
+  #pinGroup(targets?: PinTarget[]): MenuGroup {
+    if (!targets?.length || this.cloud.phase !== 'signedIn') return []
+    const ids = targets.map(pinIdentity)
+    const pinned = new Set(this.cloud.pins.map(pinIdentity))
+    const allPinned = ids.every(id => pinned.has(id))
+    return [{
+      label: allPinned ? 'Unpin' : 'Pin',
+      icon: allPinned ? PinOff : Pin,
+      run: () => void this.attempt(
+        this.services.cloud.editPins(allPinned ? { kind: 'unpin', ids } : { kind: 'pin', targets }),
+        'Couldn’t update pins in iCloud. Try again.',
+      ),
+    }]
+  }
+
   #hideItem(kind: HideableKind, id: string, title: string, hidden: boolean): MenuItem {
     return {
       label: hidden ? 'Unhide' : 'Hide',
@@ -333,7 +353,7 @@ class AppModel {
         ...this.#goTo('Go to Album', DiscAlbum, paths.album(album.id)),
         ...this.#goTo('Go to Artist', MicVocal, album.artistID && paths.artist(album.artistID)),
       ],
-      [this.#hideItem('album', album.id, album.title, hidden)],
+      [...this.#pinGroup(album.pinTargets), this.#hideItem('album', album.id, album.title, hidden)],
     ]
   }
 
@@ -342,7 +362,7 @@ class AppModel {
     return [
       this.#playAllGroup(artist.name, read),
       this.#goTo('Go to Artist', MicVocal, paths.artist(artist.id)),
-      [this.#hideItem('artist', artist.id, artist.name, hidden)],
+      [...this.#pinGroup(artist.pinTargets), this.#hideItem('artist', artist.id, artist.name, hidden)],
     ]
   }
 
@@ -351,6 +371,7 @@ class AppModel {
     return [
       this.#playAllGroup(playlist.title, read),
       this.#addGroup(playlist.title, async () => (await read()).map(({ id }) => id)),
+      this.#pinGroup(playlist.pinTargets),
     ]
   }
 }

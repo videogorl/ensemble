@@ -7,8 +7,32 @@ export interface Observable<State> {
 
 export type ArtworkRef = string
 
+export interface PinTarget {
+  id: string
+  sourceCompositeKey: string
+  type: 'album' | 'artist' | 'playlist'
+  title: string
+}
+
+export interface PinnedItem extends PinTarget {
+  pinnedDate: number
+}
+
+export type PinCommand =
+  | { kind: 'pin'; targets: PinTarget[] }
+  | { kind: 'unpin' | 'reorder'; ids: string[] }
+
+export interface ResolvedPin {
+  type: PinTarget['type']
+  routeID: string
+  title: string
+  artwork?: ArtworkRef
+  pins: string[]
+}
+
 export interface AlbumRow {
   id: string
+  pinTargets?: PinTarget[]
   title: string
   artist?: string
   artistID?: string
@@ -22,6 +46,7 @@ export interface AlbumRow {
 
 export interface ArtistRow {
   id: string
+  pinTargets?: PinTarget[]
   name: string
   artwork?: ArtworkRef
   albumCount: number
@@ -52,6 +77,7 @@ export interface GenreRow {
 
 export interface PlaylistRow {
   id: string
+  pinTargets?: PinTarget[]
   title: string
   kind: 'plex' | 'smart' | 'shared'
   trackCount: number
@@ -156,6 +182,7 @@ export interface Library extends Observable<LibraryState> {
   tracks(query: ListQuery<TrackSort>): Promise<TrackRow[]>
   genres(): Promise<GenreRow[]>
   playlists(): Promise<PlaylistRow[]>
+  resolvePins(pins: PinnedItem[]): Promise<ResolvedPin[]>
   hidden(): Promise<{ artists: ArtistRow[]; albums: AlbumRow[]; tracks: TrackRow[] }>
   search(text: string): Promise<SearchResults>
 
@@ -215,6 +242,7 @@ export interface CloudState {
   signInRequired: boolean
   knownPlexAccounts: PlexAccountRow[]
   accent: AccentColor
+  pins: PinnedItem[]
   problem?: string
 }
 
@@ -222,6 +250,7 @@ export interface Cloud extends Observable<CloudState> {
   signIn(): Promise<void>
   signOut(): Promise<void>
   setAccent(accent: AccentColor): Promise<void>
+  editPins(command: PinCommand): Promise<void>
   openShareLink(url: string): Promise<{ playlistID: string }>
   addToSharedPlaylist(playlistID: string, trackIDs: string[]): Promise<void>
   removeFromSharedPlaylist(playlistID: string, entryIDs: string[]): Promise<void>

@@ -1,7 +1,8 @@
 import type {
   AlbumPage, AlbumRow, AlbumSort, ArtistPage, ArtistRow, GenreRow, ListQuery,
-  PlaylistPage, SearchResults, TrackRow, TrackSort,
+  PinTarget, PinnedItem, PlaylistPage, ResolvedPin, SearchResults, TrackRow, TrackSort,
 } from '../contract'
+import { groupPins, pinIdentity } from './pins'
 import type { PlaylistData, SavedLists, Section } from './cache'
 import { serverPath, validScope } from './plex'
 import type { PlexItem } from './plex'
@@ -89,6 +90,7 @@ export class Catalog {
   private readonly names: Intl.Collator
   private readonly albumPages = new Map<string, AlbumPage>()
   private readonly artistPages = new Map<string, ArtistPage>()
+  private readonly pinRows = new Map<string, Omit<ResolvedPin, 'pins'>>()
   private readonly playlistPages = new Map<string, PlaylistPage>()
   private readonly genreKeys = new Map<string, string>()
   private readonly genresByAlbum = new Map<string, string[]>()
@@ -221,6 +223,10 @@ export class Catalog {
     const albumsByArtist = new Map<string, AlbumRow[]>()
     this.albumRows = projection.albums.map(group => {
       const album = albumRow(group.id, this.media.get(group.copies[0])!, group)
+      album.pinTargets = group.copies.map(id => {
+        const media = this.media.get(id)!
+        return this.pinTarget(media, 'album', names.get(id) ?? album.title)
+      })
       this.albumCopies.set(group.id, group.copies)
       const artistGroups = new Set(group.copies.map(copy => {
         const media = this.media.get(copy)!
@@ -254,6 +260,10 @@ export class Catalog {
     })
     this.artistRows = projection.artists.map(group => {
       const artist = artistRow(group.id, this.media.get(group.art)!, group.name)
+      artist.pinTargets = group.copies.map(id => {
+        const media = this.media.get(id)!
+        return this.pinTarget(media, 'artist', media.item.title ?? artist.name)
+      })
       this.artistCopies.set(group.id, group.copies)
       this.artistPages.set(group.id, {
         artist, albums: albumsByArtist.get(group.id) ?? [],
@@ -276,6 +286,7 @@ export class Catalog {
         .map(entry => ({ entryID: entry.id, track: this.exactTracks.get(entry.track)! }))
       const playlist: PlaylistPage['playlist'] = {
         id, title: media.item.title ?? '', kind: media.item.smart ? 'smart' : 'plex', canEdit: false,
+        pinTargets: [this.pinTarget(media, 'playlist', media.item.title ?? '')],
         trackCount: entries.length, durationSeconds: entries.reduce((sum, entry) => sum + entry.track.durationSeconds, 0),
         artwork: artwork(media, media.item.composite ?? media.item.thumb) ?? entries[0]?.track.artwork,
       }
@@ -298,6 +309,13 @@ export class Catalog {
       this.playlistRows.push(page.playlist)
     }
     this.playlistRows.sort((a, b) => this.compareTitles(a.title, b.title))
+    for (const row of [...this.albumRows, ...this.artistRows, ...this.playlistRows]) {
+      for (const target of row.pinTargets ?? []) {
+        this.pinRows.set(pinIdentity(target), {
+          type: target.type, routeID: row.id, artwork: row.artwork, title: 'name' in row ? row.name : row.title,
+        })
+      }
+    }
     this.hidden = {
       albums: projection.hiddenAlbums.map(id => albumRow(id, this.media.get(id)!))
         .sort((a, b) => this.compareTitles(a.title, b.title)),
@@ -340,6 +358,17 @@ export class Catalog {
       playlists: this.playlistRows.filter(list => list.kind !== 'shared'),
       tracks: this.trackRows.map(track => track.unplayableReason ? { ...track, unplayableReason: undefined } : track),
     }
+  }
+
+  private pinTarget(media: Media, type: PinTarget['type'], title: string): PinTarget {
+    return { type, title, id: media.item.ratingKey!, sourceCompositeKey: media.source }
+  }
+
+  resolvePins(pins: PinnedItem[]) {
+    return groupPins(pins, pin => {
+      const row = this.pinRows.get(pinIdentity(pin))
+      return row?.type === pin.type ? row : undefined
+    })
   }
 
   album(id: string) { return this.albumPages.get(id) }

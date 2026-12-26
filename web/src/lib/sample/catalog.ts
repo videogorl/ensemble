@@ -162,6 +162,15 @@ export function buildCatalog(): Catalog {
     playlist(8, 'Birthday Ideas', 0, { kind: 'shared', otherOwnerName: 'Sam', canEdit: true }),
   ]
 
+  for (const album of albums) album.pinTargets = [{
+    id: album.id, title: album.title, type: 'album', sourceCompositeKey: 'plex:robin:home:music',
+  }]
+  for (const artist of artists) artist.pinTargets = [{
+    id: artist.id, title: artist.name, type: 'artist', sourceCompositeKey: 'plex:robin:home:music',
+  }]
+  for (const { row } of playlists) row.pinTargets = [{
+    id: row.id, title: row.title, type: 'playlist', sourceCompositeKey: row.kind === 'shared' ? '' : 'plex:robin:home',
+  }]
   return { artists, albums, tracks, genres, playlists }
 }
 

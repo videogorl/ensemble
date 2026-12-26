@@ -1,6 +1,8 @@
 <script lang="ts">
   import ChevronRight from 'lucide-svelte/icons/chevron-right'
   import { moreDestinations } from '../components/destinations'
+  import PinRows from '../components/PinRows.svelte'
+  import SidebarSection from '../components/SidebarSection.svelte'
   import PageHeader from '../components/PageHeader.svelte'
   import { useApp } from '../state/app.svelte'
 
@@ -16,6 +18,9 @@
     </li>
   {/each}
 </ul>
+{#if app.cloud.pins.length && app.pins.value?.length}
+  <SidebarSection title="Pins"><PinRows /></SidebarSection>
+{/if}
 
 <style>
   a {
