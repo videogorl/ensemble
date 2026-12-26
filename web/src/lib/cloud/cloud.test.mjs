@@ -205,7 +205,7 @@ function installBrowser(t, container) {
   })
 }
 
-test('failure of a superseded iCloud sign-in leaves the newer account active', async t => {
+test('a second iCloud owner replaces the first, whose Plex connection ends and whose late failure is ignored', async t => {
   const { createCloud } = await import('./index.ts')
   const first = Promise.withResolvers()
   const projecting = Promise.withResolvers()
@@ -222,7 +222,8 @@ test('failure of a superseded iCloud sign-in leaves the newer account active', a
   }
   installBrowser(t, container)
   let projections = 0
-  const cloud = createCloud({ cloud: {
+  let disconnected = 0
+  const cloud = createCloud({ async signOut() { disconnected++ }, cloud: {
     subscribeEdits() {},
     async activate() {},
     async apply() {},
@@ -244,6 +245,7 @@ test('failure of a superseded iCloud sign-in leaves the newer account active', a
   first.reject(new Error('A late failure'))
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(cloud.state.phase, 'signedIn')
+  assert.equal(disconnected, 1)
 })
 
 test('retrying a partially saved add reuses the IDs from the batch with a lost reply', async () => {
@@ -293,6 +295,7 @@ test('songs link to the playlist only once it is shared, and a rejected add keep
   const sent = []
   let current = root
   let errors
+  let failure
   const database = {
     async fetchAllRecordZones() { return { zones: [{ zoneID }] } },
     async fetchRecordZoneChanges() { return page(zoneID, [current], 'cursor') },
@@ -302,6 +305,7 @@ test('songs link to the playlist only once it is shared, and a rejected add keep
         create(record) { records.push(record) },
         async commit() {
           sent.push(...records.map(record => record.parent?.recordName))
+          if (failure) throw failure
           return errors ? { records: [], errors } : { records }
         },
       }
@@ -319,6 +323,15 @@ test('songs link to the playlist only once it is shared, and a rejected add keep
   errors = [Object.assign(new Error('could not encrypt bytes'), { serverErrorCode: 'DO_NOT_RETRY' })]
   await assert.rejects(add('Rejected'), /couldn’t add the selected songs/)
   assert.deepEqual(additions, {})
+  errors = undefined
+  const lost = client.add.bind(client, playlist.id, ['Lost'], async () => [{ title: 'Lost' }])
+  failure = new Error('Reply lost')
+  await assert.rejects(lost(), /hasn’t confirmed 1/)
+  const [{ records: [{ recordName }] }] = Object.values(additions)
+  failure = undefined
+  errors = [{ serverErrorCode: 'EXISTS' }]
+  await assert.rejects(lost(), /hasn’t confirmed 1/)
+  assert.equal(Object.values(additions)[0].records[0].recordName, recordName)
 })
 
 function sharedBrowserStorage() {
@@ -383,8 +396,9 @@ test('failed account checks keep unsent edits and signing out discards them', as
   installGlobals(t, sharedBrowserStorage())
   const never = new Promise(() => {})
   let identify = async () => { throw new Error('Offline') }
+  let setUp = async () => ({ userRecordName: 'owner' })
   installBrowser(t, {
-    async setUpAuth() { return { userRecordName: 'owner' } },
+    setUpAuth: () => setUp(),
     fetchCurrentUserIdentity: () => identify(),
     whenUserSignsIn: () => never,
     whenUserSignsOut: () => never,
@@ -393,7 +407,8 @@ test('failed account checks keep unsent edits and signing out discards them', as
     sharedCloudDatabase: noZones,
   })
   const key = await opaqueKey('iCloud.test', 'development', 'owner')
-  const stored = async () => (await accountCache().open(key)).value.settings.pending
+  const snapshot = async () => (await accountCache().open(key)).value
+  const stored = async () => (await snapshot()).settings.pending
   const seeded = await accountCache().open(key)
   const edit = { name: names.accent, value: { payload: 'pink', modifiedAt: 1 } }
   seeded.value.settings.pending.edit = edit
@@ -420,12 +435,19 @@ test('failed account checks keep unsent edits and signing out discards them', as
   await new Promise(resolve => setTimeout(resolve, 10))
   checking.reject({ serverErrorCode: 'AUTHENTICATION_REQUIRED' })
   await saving
-  assert.equal(expiring.state.phase, 'signedOut')
+  assert.equal(expiring.state.phase, 'paused')
   assert.equal(expiring.state.signInRequired, false)
   assert.equal(expiring.state.accent, 'green')
   const payloads = Object.values(await stored()).map(({ value }) => value.payload)
   assert.deepEqual(payloads.sort(), ['green', 'pink'])
 
+  const working = setUp
+  setUp = async () => { throw new Error('Offline') }
+  await assert.rejects(expiring.signIn(), /couldn’t finish/)
+  assert.equal(expiring.state.phase, 'paused')
+  assert.equal(expiring.state.accent, 'green')
+
+  setUp = working
   identify = signedIn
   await expiring.signIn()
   assert.equal(expiring.state.phase, 'signedIn')
@@ -435,7 +457,37 @@ test('failed account checks keep unsent edits and signing out discards them', as
   await cloud.signOut()
   assert.equal(cloud.state.signInRequired, true)
   await new Promise(resolve => setTimeout(resolve, 10))
-  assert.deepEqual(await stored(), {})
+  const { settings, playlists } = await snapshot()
+  assert.deepEqual({ settings, playlists }, { settings: { values: {}, pending: {}, syncToken: undefined }, playlists: {} })
+})
+
+test('signing out in one tab signs out the others', async t => {
+  const { createCloud } = await import('./index.ts')
+  const never = new Promise(() => {})
+  const container = {
+    async setUpAuth() { return { userRecordName: 'owner' } },
+    async fetchCurrentUserIdentity() { return { userRecordName: 'owner' } },
+    whenUserSignsIn: () => never,
+    whenUserSignsOut: () => never,
+    signOut() {},
+    privateCloudDatabase: noZones,
+    sharedCloudDatabase: noZones,
+  }
+  installBrowser(t, container)
+  const saved = new Map()
+  installGlobals(t, { localStorage: {
+    getItem: key => saved.get(key) ?? null,
+    setItem: (key, value) => saved.set(key, value),
+    removeItem: key => saved.delete(key),
+  } })
+  const library = { cloud: { subscribeEdits() {}, async activate() {}, async apply() {}, async settings() { return [] } } }
+  const tabs = [createCloud(library), createCloud(library)]
+  await Promise.all(tabs.map(tab => tab.signIn()))
+  await tabs[0].signOut()
+  assert.equal(tabs[1].state.phase, 'signedIn')
+  window.dispatchEvent(Object.assign(new Event('storage'), { key: null }))
+  assert.equal(tabs[1].state.phase, 'signedOut')
+  assert.equal(tabs[1].state.signInRequired, true)
 })
 
 test('a saved sign-in that failed to restore tries again when the network returns', async t => {

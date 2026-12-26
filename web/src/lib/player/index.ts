@@ -679,7 +679,7 @@ export function createPlayer(
     mediaSession.clear()
   })
   cloud?.subscribe(({ phase }) => {
-    if (phase === 'signedIn') return
+    if (phase === 'signedIn' || phase === 'paused') return
     const next = filterQueue(queueState, libraryEntry)
     if (next === queueState) return
     const removedCurrent = currentEntry(next) !== currentEntry(queueState)

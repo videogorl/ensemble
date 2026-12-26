@@ -67,8 +67,12 @@ export function createLibrary(): BrowserLibrary {
     if (value === persistedSession) return
     const next = parse<Session>(value)
     void request('followSession', ++sessionVersion, next).catch(() => {})
+    showSession(value, next, 'The Plex session changed in another tab.')
+  }
+
+  function showSession(value: string | null, next: Session | undefined, reason: string) {
     updateSession(value, next)
-    const error = new Error('The Plex session changed in another tab.')
+    const error = new Error(reason)
     for (const pin of pins.values()) pin.reject(error)
     pins.clear()
     art.clear()
@@ -167,7 +171,11 @@ export function createLibrary(): BrowserLibrary {
       void finished.catch(() => {})
       return { link, finished, cancel: () => { void request('cancelSignIn', id).catch(() => {}) } }
     },
-    signOut: () => request('signOut'),
+    async signOut() {
+      if (!failed) return request('signOut')
+      save(storage.session, null)
+      showSession(null, undefined, 'Plex was disconnected.')
+    },
     refresh: () => request('refresh'),
     setSourceEnabled: (key, enabled) => request('setSourceEnabled', key, enabled),
     albums: query => request('albums', query),

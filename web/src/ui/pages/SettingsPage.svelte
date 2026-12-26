@@ -38,7 +38,7 @@
           <span class="dim">Keeps your settings the same everywhere and brings in Shared Playlists</span>
           {#if app.cloud.problem}<span class="problem">{app.cloud.problem}</span>{/if}
         </div>
-        {#if app.cloud.phase === 'signedOut'}
+        {#if app.cloud.phase === 'signedOut' || app.cloud.phase === 'paused'}
           <button
             class="pill primary"
             onclick={() => app.attempt(cloud.signIn(), 'Couldn’t sign in to iCloud. Try again.')}

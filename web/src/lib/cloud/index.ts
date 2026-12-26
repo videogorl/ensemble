@@ -14,6 +14,7 @@ const sessionEnded = 'Your iCloud session ended. Sign in again.'
 
 interface Account {
   owner: string
+  key: string
   scope: string
   queue: Promise<unknown>
   refreshing?: Promise<void>
@@ -21,13 +22,15 @@ interface Account {
   accentVersion: number
   settings: SettingsSync
   playlists: PlaylistSync
-  save(): Promise<void>
+  clear(): Promise<void>
   adoptPending(): Promise<void>
 }
 
 export function createCloud(library: BrowserLibrary): Cloud {
   const config = configuration(import.meta.env)
   const restoreKey = config && `ensemble.icloud.restore.${config.containerIdentifier}.${config.environment}`
+  const ownerKey = config && `ensemble.icloud.owner.${config.containerIdentifier}.${config.environment}`
+  let browserOwner = ownerKey && readLocal(ownerKey)
   const restoring = canRestore()
   let browserAccent = accentColor(readLocal(browserAccentKey)) ?? 'blue'
   let state: CloudState = {
@@ -47,13 +50,17 @@ export function createCloud(library: BrowserLibrary): Cloud {
 
   function publish(patch: Partial<Omit<CloudState, 'signInRequired'>>) {
     state = { ...state, ...patch }
-    const sessionPaused = state.phase === 'signedOut' && !!account
-    state.signInRequired = !!config && state.phase !== 'signedIn' && !sessionPaused && !canRestore()
+    state.signInRequired = !!config && !['signedIn', 'paused'].includes(state.phase) && !canRestore()
     for (const subscriber of subscribers) subscriber(state)
   }
 
   function canRestore() {
     return !!restoreKey && readLocal(restoreKey) === 'yes'
+  }
+
+  function rememberOwner(key?: string) {
+    browserOwner = key
+    if (ownerKey) saveLocal(ownerKey, key)
   }
 
   function requireAccount() {
@@ -141,7 +148,7 @@ export function createCloud(library: BrowserLibrary): Cloud {
     }
     if (adoption?.owner === user.userRecordName) return adoption.task
     if (account?.owner === user.userRecordName) {
-      if (state.phase === 'signedOut') {
+      if (state.phase === 'paused') {
         publish({ phase: 'signedIn', problem: undefined })
         finishAuth()
         resume()
@@ -156,11 +163,14 @@ export function createCloud(library: BrowserLibrary): Cloud {
     const task = (async () => {
       const owner = user.userRecordName
       const key = await opaqueKey(config!.containerIdentifier, config!.environment, owner)
-      const { value: stored, save, adoptPending } = await cache.open(key)
+      const { value: stored, save, clear, adoptPending } = await cache.open(key)
       if (ticket !== epoch) return
+      if (browserOwner && browserOwner !== key) await library.signOut()
+      if (ticket !== epoch) return
+      rememberOwner(key)
       const scope = crypto.randomUUID()
       const active: Account = {
-        owner, scope, queue: Promise.resolve(), editVersion: 0, accentVersion: 0, save, adoptPending,
+        owner, key, scope, queue: Promise.resolve(), editVersion: 0, accentVersion: 0, clear, adoptPending,
         settings: new SettingsSync(
           container!.privateCloudDatabase, stored.settings,
           changes => library.cloud.settings<Awaited<ReturnType<Resolve>>>(scope, changes),
@@ -200,12 +210,20 @@ export function createCloud(library: BrowserLibrary): Cloud {
   }
 
   function authFailed(ticket: number) {
-    if (ticket === epoch) endSession('iCloud sign-in couldn’t finish. Try again.')
+    if (ticket !== epoch) return
+    const problem = 'iCloud sign-in couldn’t finish. Try again.'
+    if (!account || adoption) {
+      endSession(problem)
+      return
+    }
+    initialization = undefined
+    if (state.phase === 'paused') publish({ problem })
+    finishAuth(new Error(problem))
   }
 
   function sessionExpired() {
     initialization = undefined
-    publish({ phase: 'signedOut', problem: sessionEnded })
+    publish({ phase: account ? 'paused' : 'signedOut', problem: sessionEnded })
     finishAuth(new Error(sessionEnded))
   }
 
@@ -275,6 +293,18 @@ export function createCloud(library: BrowserLibrary): Cloud {
     return task
   }
 
+  function followStoredOwner() {
+    const owner = readLocal(ownerKey!)
+    if (owner === browserOwner) return
+    browserOwner = owner
+    if (owner) {
+      if (account && account.key !== owner) location.reload()
+    } else if (account || adoption) {
+      initialization = undefined
+      leaveAccount()
+    }
+  }
+
   async function syncEdit(active: Account, edit: Promise<void>, editVersion: number, accentVersion: number) {
     await edit
     await enqueue(active, async () => {
@@ -313,6 +343,7 @@ export function createCloud(library: BrowserLibrary): Cloud {
     })
     window.addEventListener('focus', resume)
     window.addEventListener('online', resume)
+    window.addEventListener('storage', event => { if (event.key === ownerKey || event.key === null) followStoredOwner() })
     document.addEventListener('visibilitychange', () => { if (!document.hidden) resume() })
     void initialize()
   }
@@ -340,10 +371,9 @@ export function createCloud(library: BrowserLibrary): Cloud {
     async signOut() {
       finishAuth(new Error('iCloud signed out.'))
       if (restoreKey) saveLocal(restoreKey)
-      if (account) {
-        account.settings.cache.pending = {}
-        void account.save()
-      }
+      if (account) void account.clear()
+      else if (browserOwner) void cache.open(browserOwner).then(({ clear }) => clear())
+      rememberOwner()
       leaveAccount()
       try { container?.signOut() } catch { throw new Error('iCloud couldn’t sign out. Try again.') }
     },

@@ -205,7 +205,7 @@ export interface Player extends Observable<PlayerState> {
 export type AccentColor = 'purple' | 'blue' | 'pink' | 'red' | 'orange' | 'yellow' | 'green'
 
 export interface CloudState {
-  phase: 'unavailable' | 'signedOut' | 'opening' | 'signedIn'
+  phase: 'unavailable' | 'signedOut' | 'opening' | 'signedIn' | 'paused'
   signInRequired: boolean
   accent: AccentColor
   problem?: string

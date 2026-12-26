@@ -321,18 +321,16 @@ export class PlaylistSync {
       }
       for (let start = 0; start < records.length; start += 100) {
         const chunk = records.slice(start, start + 100)
+        const sending = new Set(chunk.map(record => record.recordName).filter(id => !pending?.uncertain.includes(id)))
         if (pending) {
-          pending.uncertain = [...new Set([...pending.uncertain, ...chunk.map(record => record.recordName)])]
+          pending.uncertain.push(...sending)
           await this.changed()
         }
         await this.confirm()
         const batch = database.newRecordsBatch({ zoneID: list.zoneID, atomic: true })
         for (const record of chunk) batch[action](record)
         const response = await accountRead(this.confirm, () => batch.commit())
-        if (pending && response.errors?.length) {
-          const rejected = new Set(chunk.map(record => record.recordName))
-          pending.uncertain = pending.uncertain.filter(id => !rejected.has(id))
-        }
+        if (pending && response.errors?.length) pending.uncertain = pending.uncertain.filter(id => !sending.has(id))
         checked(response)
         if (chunk.some(record => !response.records?.some(saved =>
           saved.recordName === record.recordName && !saved.serverErrorCode))) throw incomplete()

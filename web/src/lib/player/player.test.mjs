@@ -602,6 +602,9 @@ it('scopes saved queues to Plex accounts and clears Shared Playlist entries on i
   player.play([shared, local])
   player.setRepeat('all')
 
+  cloud.state = { phase: 'paused' }
+  for (const listener of cloudListeners) listener(cloud.state)
+  assert.equal(player.state.queue.length, 2)
   cloud.state = { phase: 'signedOut' }
   for (const listener of cloudListeners) listener(cloud.state)
   assert.deepEqual(player.state.queue.map(entry => entry.track.id), [local.id])

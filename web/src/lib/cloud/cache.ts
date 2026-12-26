@@ -109,6 +109,14 @@ export function accountCache() {
         persisted = current
       })
 
+      const clear = () => {
+        value.settings.values = {}
+        value.settings.pending = {}
+        delete value.settings.syncToken
+        for (const id of Object.keys(value.playlists)) delete value.playlists[id]
+        return save()
+      }
+
       try {
         const accounts = (await transaction('readonly')).objectStore('accounts')
         const snapshot: { settings: Omit<SettingsCache, 'pending'>; playlists: AccountCache['playlists'] } | undefined
@@ -119,7 +127,7 @@ export function accountCache() {
         }
       } catch {}
       await adoptPending()
-      return { value, save, adoptPending }
+      return { value, save, clear, adoptPending }
     },
   }
 }
