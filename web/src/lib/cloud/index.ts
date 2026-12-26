@@ -465,10 +465,6 @@ export function createCloud(library: BrowserLibrary): Cloud {
         }
       })
     },
-    async inviteToSharedPlaylist(id) {
-      const active = requireAccount()
-      return enqueue(active, () => active.playlists.invite(id))
-    },
     async addToSharedPlaylist(id, tracks) {
       const active = requireAccount()
       return enqueue(active, async () => {

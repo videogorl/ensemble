@@ -86,15 +86,6 @@ export function authControls() {
   }
 }
 
-const sharePageLocales = new Set(('da-dk de-de en-au en-ca en-gb en-us es-es es-mx fi-fi fr-ca fr-fr it-it ja-jp ko-kr nl-nl no-no '
-  + 'pl-pl pt-br pt-pt ru-ru sv-se tr-tr zh-cn zh-hk zh-tw').split(' '))
-
-export function appleLocale(browserLanguage: string) {
-  const { language, region } = new Intl.Locale(browserLanguage).maximize()
-  const locale = `${language === 'nb' || language === 'nn' ? 'no' : language}-${region}`.toLowerCase()
-  return sharePageLocales.has(locale) ? locale : 'en-us'
-}
-
 export async function loadCloudKit(config: Configuration, controls: ReturnType<typeof authControls>) {
   const browser = window as Window & { CloudKit?: SDK }
   if (!browser.CloudKit) {
@@ -114,7 +105,7 @@ export async function loadCloudKit(config: Configuration, controls: ReturnType<t
   const { containerIdentifier, environment, apiToken } = config
   const sessionKey = `ensemble.icloud.session.${containerIdentifier}.${environment}`
   browser.CloudKit.configure({
-    locale: appleLocale(navigator.language),
+    locale: navigator.language,
     services: {
       logger: { log: silent, warn: silent, info: silent, error: silent },
       authTokenStore: {

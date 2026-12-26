@@ -449,7 +449,6 @@ export interface Cloud extends Observable<CloudState> {
   openShareLink(url: string): Promise<{ playlistID: string }>
   createSharedPlaylist(title: string): Promise<string>
   editSharedPlaylist(id: string, command: SharedPlaylistEdit): Promise<void>
-  inviteToSharedPlaylist(id: string): Promise<void>
   addToSharedPlaylist(playlistID: string, trackIDs: string[]): Promise<void>
   removeFromSharedPlaylist(playlistID: string, entryIDs: string[]): Promise<void>
 }

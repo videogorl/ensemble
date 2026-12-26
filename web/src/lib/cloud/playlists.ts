@@ -375,31 +375,6 @@ export class PlaylistSync {
     if (!response.records?.some(deleted => deleted.recordName === name && !deleted.serverErrorCode)) throw incomplete()
   }
 
-  async invite(id: string) {
-    const cached = this.cache[id]
-    if (!cached || cached.shared) throw new Error('Only the owner can invite people.')
-    const { database, list, records, root } = await this.currentPlaylist(cached)
-    const orphans = list.items.flatMap(item => {
-      const record = records.get(item.id)!
-      if (record.parent?.recordName === rootName) return []
-      if (record.parent) throw incomplete()
-      return [{ ...record, fields: {}, parent: { recordName: rootName } }]
-    })
-    await this.saveRecords(database, list.zoneID, 'update', orphans)
-    const latest = orphans.length ? (await this.currentPlaylist(cached)).root : root
-    await this.confirm()
-    const result = await accountRead(this.confirm, () => database.shareWithUI({
-      record: latest, zoneID: list.zoneID, shareTitle: list.title,
-      supportedAccess: ['PRIVATE'], supportedPermissions: ['READ_WRITE', 'READ_ONLY'],
-    }))
-    if (result?.share) {
-      const current = await this.currentPlaylist(cached)
-      await this.confirm()
-      this.cache[id] = current.list
-      await this.changed()
-    }
-  }
-
   async add(id: string, tracks: string[], resolve: () => Promise<SharedSong[]>) {
     if (!tracks.length) return
     if (!this.cache[id]?.canEdit) throw new Error('You don’t have permission to edit this Shared Playlist.')

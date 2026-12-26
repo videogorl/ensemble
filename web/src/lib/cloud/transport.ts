@@ -79,9 +79,6 @@ export interface Database {
   fetchRecords(name: string, options: { zoneID: ZoneID }): Promise<Response>
   saveRecordZones(zone: { zoneID: ZoneID }): Promise<Response>
   deleteRecordZones(zone: ZoneID): Promise<Response>
-  shareWithUI(options: {
-    record: CloudRecord; zoneID: ZoneID; shareTitle: string; supportedAccess: string[]; supportedPermissions: string[]
-  }): Promise<{ share?: CloudRecord }>
   newRecordsBatch(options: { zoneID: ZoneID; atomic?: boolean }): Batch
 }
 
