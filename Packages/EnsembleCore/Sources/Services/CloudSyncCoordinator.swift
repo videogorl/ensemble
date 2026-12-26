@@ -75,6 +75,26 @@ final class CloudSyncCoordinator {
     func wireCallbacks() {
         wireProfileAndCloudCallbacks()
         wireKVSSyncCallbacks()
+        wireSourceInventory()
+    }
+
+    private func wireSourceInventory() {
+        guard cloudSyncService.isCloudKitEnabled else { return }
+        let (edits, editContinuation) = AsyncStream.makeStream(of: EnsembleSourceInventory.Account.self)
+        accountManager.onSourceInventoryEdit = { editContinuation.yield($0) }
+        kvsSyncSubscriptions.append(
+            edits.observe(self) { coordinator, edit in
+                await coordinator.cloudSyncService.queueSourceInventoryEdit(edit)
+            })
+        let observations = accountManager.snapshots()
+            .map { $0.credentialLoadState == .loaded ? $0.sourceInventoryAccounts : [] }
+            .removeDuplicates()
+            .adjacentPairs()
+        kvsSyncSubscriptions.append(
+            observations.observe(self) { coordinator, pair in
+                guard coordinator.syncSettingsManager.isFeatureEnabled(.sources) else { return }
+                await coordinator.cloudSyncService.observeSourceInventory(pair.1, previouslyObserved: pair.0)
+            })
     }
 
     private func wireProfileAndCloudCallbacks() {
@@ -168,6 +188,7 @@ final class CloudSyncCoordinator {
         case EnsembleKVSKey.pins: return .pins
         case EnsembleKVSKey.libraryFlags: return .libraries
         case EnsembleKVSKey.mergingPreferences: return .merging
+        case EnsembleSourceInventory.recordName: return .sources
         case SettingsCloudRecord.hiddenMediaName: return .hiddenItems
         default: return nil
         }
@@ -192,12 +213,12 @@ final class CloudSyncCoordinator {
     /// Writes a local setting to CloudKit and keeps the key-value copy current
     /// for one release. `seed` dates it in the past so an existing record wins.
     private func pushSetting(_ payload: String, for key: String, seed: Bool = false) {
-        if !PlatformCapabilities.syncsViaICloudKeychainAndKVS {
-            // No key-value store on this platform.
-        } else if Self.settingUsesStringInKVS(key) {
-            kvsSyncService.pushString(payload, forKey: key)
-        } else {
-            kvsSyncService.pushData(Data(payload.utf8), forKey: key)
+        if key != EnsembleSourceInventory.recordName, PlatformCapabilities.syncsViaICloudKeychainAndKVS {
+            if Self.settingUsesStringInKVS(key) {
+                kvsSyncService.pushString(payload, forKey: key)
+            } else {
+                kvsSyncService.pushData(Data(payload.utf8), forKey: key)
+            }
         }
         guard cloudSyncService.isCloudKitEnabled else { return }
         let cloud = cloudSyncService
@@ -841,7 +862,15 @@ final class CloudSyncCoordinator {
         case .hiddenItems:
             return await bootstrapHiddenMedia(reason: reason)
         case .sources:
-            return bootstrapSources(reason: reason)
+            let settled = bootstrapSources(reason: reason)
+            if syncSettingsManager.isFeatureEnabled(.sources), cloudSyncService.isCloudKitEnabled,
+                await cloudSyncService.refresh()
+            {
+                let accounts =
+                    accountManager.credentialLoadState == .loaded ? accountManager.snapshot.sourceInventoryAccounts : []
+                await cloudSyncService.observeSourceInventory(accounts, previouslyObserved: [])
+            }
+            return settled
         case .libraries:
             return await bootstrapLibraryFlags(reason: reason)
         }

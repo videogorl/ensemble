@@ -99,15 +99,7 @@ public final class AddPlexAccountViewModel {
 
         do {
             let discovery = try await accountDiscoveryService.discoverAccount(authToken: token)
-            discoveredIdentity = discovery.identity
-            serverLibraryErrors = discovery.serverLibraryErrors
-            discoveredServers = discovery.servers
-            servers = discovery.servers.map(Self.mapServerConfigToServer)
-
-            // Default to all discovered libraries selected.
-            selectedLibraryCompositeKeys = Set(discovery.servers.flatMap { server in
-                server.libraries.map { Self.selectionKey(serverId: server.id, libraryKey: $0.key) }
-            })
+            applyDiscovery(discovery)
         } catch {
             self.error = error.localizedDescription
         }
@@ -116,6 +108,21 @@ public final class AddPlexAccountViewModel {
     }
 
     // MARK: - Library Selection
+
+    private var discoveredAccountID: String? {
+        guard let id = discoveredIdentity?.id.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else {
+            return nil
+        }
+        return id
+    }
+
+    private var existingAccount: PlexAccountConfig? {
+        accountManager.plexAccounts.first { $0.id == discoveredAccountID }
+    }
+
+    public var canConfirmLibraries: Bool {
+        !discoveredServers.isEmpty && (existingAccount != nil || !selectedLibraryCompositeKeys.isEmpty)
+    }
 
     public func toggleLibrary(for serverId: String, library: Library) {
         let compositeKey = Self.selectionKey(serverId: serverId, libraryKey: library.key)
@@ -142,7 +149,8 @@ public final class AddPlexAccountViewModel {
 
     public func confirmLibraries() {
         guard let authToken = authToken else { return }
-        guard !selectedLibraryCompositeKeys.isEmpty else {
+        let isSigningInAgain = existingAccount != nil
+        guard isSigningInAgain || !selectedLibraryCompositeKeys.isEmpty else {
             error = "Please select at least one library"
             return
         }
@@ -153,6 +161,7 @@ public final class AddPlexAccountViewModel {
         }
 
         let serverConfigs = discoveredServers.map { server in
+            guard serverLibraryErrors[server.id] == nil else { return server }
             let updatedLibraries = server.libraries.map { library in
                 PlexLibraryConfig(
                     id: library.id,
@@ -166,25 +175,10 @@ public final class AddPlexAccountViewModel {
                 )
             }
 
-            return PlexServerConfig(
-                id: server.id,
-                name: server.name,
-                url: server.url,
-                connections: server.connections,
-                token: server.token,
-                owned: server.owned,
-                platform: server.platform,
-                libraries: updatedLibraries
-            )
+            return server.replacing(libraries: updatedLibraries)
         }
 
-        let accountId = discoveredIdentity?.id.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolvedAccountID = (accountId?.isEmpty == false) ? accountId! : UUID().uuidString
-        guard !accountManager.plexAccounts.contains(where: { $0.id == resolvedAccountID }) else {
-            error = "This Plex account has already been added."
-            return
-        }
-
+        let resolvedAccountID = discoveredAccountID ?? UUID().uuidString
         let tokenMetadata = PlexAuthService.tokenMetadata(from: authToken)
         let account = PlexAccountConfig(
             id: resolvedAccountID,
@@ -196,9 +190,24 @@ public final class AddPlexAccountViewModel {
             servers: serverConfigs
         )
 
-        guard accountManager.addPlexAccount(account) else {
+        guard accountManager.addPlexAccount(account, serversWithLibraryErrors: Set(serverLibraryErrors.keys)) else {
             error = "Couldn’t save this account to the Keychain. Unlock your device and try again."
             return
+        }
+        if isSigningInAgain {
+            for server in serverConfigs where serverLibraryErrors[server.id] == nil {
+                for library in server.libraries {
+                    guard
+                        accountManager.setLibraryEnabled(
+                            accountId: resolvedAccountID, serverId: server.id, libraryKey: library.key,
+                            isEnabled: library.isEnabled
+                        )
+                    else {
+                        error = "Couldn’t save library selections. Unlock your device and try again."
+                        return
+                    }
+                }
+            }
         }
         error = nil
         
@@ -255,14 +264,31 @@ public final class AddPlexAccountViewModel {
     internal func applyDiscoveryForTesting(
         authToken: String,
         identity: PlexAccountIdentity,
-        servers: [PlexServerConfig]
+        servers: [PlexServerConfig],
+        serverLibraryErrors: [String: String] = [:]
     ) {
         self.authToken = authToken
-        discoveredIdentity = identity
-        discoveredServers = servers
-        self.servers = servers.map(Self.mapServerConfigToServer)
-        selectedLibraryCompositeKeys = Set(servers.flatMap { server in
-            server.libraries.map { Self.selectionKey(serverId: server.id, libraryKey: $0.key) }
+        applyDiscovery(.init(identity: identity, servers: servers, serverLibraryErrors: serverLibraryErrors))
+    }
+
+    private func applyDiscovery(_ discovery: PlexAccountDiscoveryResult) {
+        discoveredIdentity = discovery.identity
+        discoveredServers = discovery.servers
+        serverLibraryErrors = discovery.serverLibraryErrors
+        servers = discoveredServers.map(Self.mapServerConfigToServer)
+        let savedSelection = existingAccount.map { account in
+            Set(
+                account.servers.flatMap { server in
+                    server.libraries.filter(\.isEnabled).map {
+                        Self.selectionKey(serverId: server.id, libraryKey: $0.key)
+                    }
+                })
+        }
+        selectedLibraryCompositeKeys = Set(
+            discoveredServers.flatMap { server -> [String] in
+                guard serverLibraryErrors[server.id] == nil else { return [] }
+                return server.libraries.map { Self.selectionKey(serverId: server.id, libraryKey: $0.key) }
+                    .filter { savedSelection?.contains($0) ?? true }
         })
     }
 

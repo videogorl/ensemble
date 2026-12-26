@@ -11,9 +11,11 @@ export const names = {
   merging: 'ensemble.sync.mergingPreferences',
   hidden: 'currentHiddenMediaState',
   personal: 'sharedPlaylistPersonal',
+  sourceInventory: 'ensemble.sync.sourceInventory',
 } as const
 export type Name = typeof names[keyof typeof names]
 const settingNames = Object.values(names)
+const writableNames = settingNames.filter(name => name !== names.sourceInventory)
 
 interface Value {
   payload: string
@@ -35,6 +37,9 @@ interface Resolved extends Partial<LibraryPreferences> {
   value: Value
   write: boolean
   personal?: Record<string, PersonalEntry>
+  sourceInventory?: {
+    accounts: { provider: 'plex' | 'appleMusic'; accountID: string; displayName: string; addedAt: number; removedAt?: number }[]
+  }
 }
 
 export type Resolve = (changes: Change[]) => Promise<(Resolved | null)[]>
@@ -120,6 +125,7 @@ export class SettingsSync {
   private readonly resolve: Resolve
   private readonly confirm: () => Promise<void>
   private readonly changed: () => void | Promise<void>
+  private sourceInventoryBackfilled = false
 
   constructor(database: Database, cache: SettingsCache, resolve: Resolve, confirm: () => Promise<void>, changed: () => void | Promise<void>) {
     this.database = database
@@ -130,7 +136,7 @@ export class SettingsSync {
   }
 
   async addEdit(edits: Values) {
-    const changes = settingNames.flatMap(name =>
+    const changes = writableNames.flatMap(name =>
       edits[name] ? [{ name, local: edits[name] }] : [])
     const resolutions = await this.resolve(changes)
     for (const [index, { name }] of changes.entries()) {
@@ -164,7 +170,7 @@ export class SettingsSync {
 
   async projection() {
     const changes = await Promise.all(settingNames.map(async name =>
-      ({ name, server: this.cache.values[name], local: (await this.mergedPending(name)).value })))
+      ({ name, server: this.cache.values[name], local: name === names.sourceInventory ? undefined : (await this.mergedPending(name)).value })))
     const results = await this.resolve(changes)
     const [accent, flags, merging, hidden, personal] = results
     const preferences: CloudPreferences = { confirmed: {}, pending: {} }
@@ -177,13 +183,22 @@ export class SettingsSync {
       const target = this.cache.values[names.hidden] ? preferences.confirmed : preferences.pending
       target.hiddenMutations = hidden.hiddenMutations
     }
-    return { accent: accentColor(accent?.value.payload), preferences, personal: personal?.personal }
+    const sourceInventory = results[settingNames.indexOf(names.sourceInventory)]?.sourceInventory
+    const knownPlexAccounts = sourceInventory?.accounts
+      .filter(account => account.provider === 'plex' && (account.removedAt === undefined || account.addedAt > account.removedAt))
+      .map(account => ({ id: account.accountID, name: account.displayName })) ?? []
+    return { accent: accentColor(accent?.value.payload), preferences, personal: personal?.personal, knownPlexAccounts }
   }
 
   async fetch() {
     let page: Awaited<ReturnType<typeof zoneRecords>>
     try {
       page = await this.changes(this.cache.syncToken)
+      if (this.cache.syncToken && !this.sourceInventoryBackfilled
+          && !this.cache.values[names.sourceInventory] && !page.records.has(names.sourceInventory)) {
+        const record = await lookup(this.confirm, this.database, settingsZone, names.sourceInventory)
+        if (record) page.records.set(names.sourceInventory, record)
+      }
     } catch (error) {
       if (code(error) === 'ZONE_NOT_FOUND') return
       throw error
@@ -191,7 +206,8 @@ export class SettingsSync {
     const changes = settingNames.flatMap(name => {
       const record = page.records.get(name)
       const server = record && !record.deleted ? fromRecord(name, record) : undefined
-      return server ? [{ name, server }] : []
+      const local = name === names.sourceInventory ? this.cache.values[name] : undefined
+      return server ? [{ name, server, local }] : []
     })
     const results = await this.resolve(changes)
     await this.confirm()
@@ -200,6 +216,7 @@ export class SettingsSync {
       if (result) this.cache.values[name] = result.value
     }
     this.cache.syncToken = page.syncToken
+    this.sourceInventoryBackfilled = true
     this.changed()
   }
 
@@ -216,7 +233,7 @@ export class SettingsSync {
 
   async flush() {
     let failed = false
-    for (const name of settingNames) {
+    for (const name of writableNames) {
       try {
         const { ids, value } = await this.mergedPending(name)
         if (value) await this.write(name, value, ids)

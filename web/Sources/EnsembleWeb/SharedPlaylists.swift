@@ -68,7 +68,7 @@ struct SharedPlaylist: Decodable {
                                 query, rows: keyed + hinted, eligibility: eligibility, preferences: preferences
                             ) { track in
                                 EnsembleSourceScope(sourceKey: track.sourceCompositeKey).map {
-                                    reachable.contains($0.serverID)
+                                    reachable.contains($0.serverSourceKey)
                                 } ?? false
                             }
                         }

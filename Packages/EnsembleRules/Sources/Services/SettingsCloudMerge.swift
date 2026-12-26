@@ -14,6 +14,9 @@ public enum SettingsCloudRecord {
     public static let profileRecordType = "UserProfile"
     public static let hiddenMediaRecordType = "HiddenMediaState"
     public static let schemaVersion: Int64 = 1
+    public static let accountSettingNames: Set<String> = [
+        sharedPlaylistPersonalName, EnsembleSourceInventory.recordName,
+    ]
 
     public static let settingNames: Set<String> = [
         EnsembleKVSKey.accentColor,
@@ -23,6 +26,7 @@ public enum SettingsCloudRecord {
         EnsembleKVSKey.pins,
         EnsembleKVSKey.libraryFlags,
         EnsembleKVSKey.mergingPreferences,
+        EnsembleSourceInventory.recordName,
     ]
 
     public static func recordType(for name: String) -> String? {
@@ -40,6 +44,7 @@ public enum SettingsCloudRecord {
         case .setting(let payload, _):
             return expected == settingRecordType
                 && (name != sharedPlaylistPersonalName || SharedPlaylistPersonalEntry.decoded(from: payload) != nil)
+                && (name != EnsembleSourceInventory.recordName || EnsembleSourceInventory.decoded(from: payload) != nil)
         case .profile: return expected == profileRecordType
         case .hiddenMedia: return expected == hiddenMediaRecordType
         }
@@ -77,6 +82,16 @@ public enum SettingsCloudMerge {
                 if merged == serverEntries { return server }
                 if merged == localEntries { return local }
                 guard let payload = SharedPlaylistPersonalEntry.payload(merged) else { return server }
+                return .setting(payload: payload, modifiedAt: max(localDate, serverDate))
+            }
+            if name == EnsembleSourceInventory.recordName {
+                guard let remote = EnsembleSourceInventory.decoded(from: serverPayload),
+                    let inventory = EnsembleSourceInventory.decoded(from: localPayload)
+                else { return server }
+                let merged = inventory.merged(with: remote)
+                if merged == remote { return server }
+                if merged == inventory { return local }
+                guard let payload = merged.payload() else { return server }
                 return .setting(payload: payload, modifiedAt: max(localDate, serverDate))
             }
             return localDate > serverDate ? local : server

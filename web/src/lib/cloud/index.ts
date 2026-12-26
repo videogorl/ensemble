@@ -113,8 +113,8 @@ export function createCloud(library: BrowserLibrary): Cloud {
     if (active.accentVersion === accentThrough) {
       const accent = projection.accent ?? browserAccent
       saveLocal(restoredAccentKey, accent)
-      publish({ accent })
-    }
+      publish({ accent, knownPlexAccounts: projection.knownPlexAccounts })
+    } else publish({ knownPlexAccounts: projection.knownPlexAccounts })
   }
 
   async function refresh(active: Account) {
@@ -139,7 +139,7 @@ export function createCloud(library: BrowserLibrary): Cloud {
     account = undefined
     saveLocal(restoredAccentKey)
     void library.cloud.activate().catch(() => {})
-    if (config) publish({ phase: 'signedOut', accent: browserAccent, problem: undefined })
+    if (config) publish({ phase: 'signedOut', accent: browserAccent, problem: undefined, knownPlexAccounts: [] })
   }
 
   function useIdentity(user: User) {

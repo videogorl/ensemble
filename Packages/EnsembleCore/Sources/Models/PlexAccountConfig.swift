@@ -1,5 +1,7 @@
 import EnsembleAPI
+import EnsembleDomain
 import Foundation
+import Network
 
 // MARK: - Plex Account Configuration (persisted as JSON in Keychain)
 
@@ -58,6 +60,48 @@ public struct PlexAccountConfig: Codable, Sendable, Identifiable, Equatable {
             subscription: subscription,
             servers: servers
         )
+    }
+
+    func sourceInventoryEntry(signedInAt: TimeInterval = 0) -> EnsembleSourceInventory.Account {
+        let name = [plexUsername, displayTitle].compactMap { Self.inventoryLabel($0) }.first
+        return .init(
+            provider: .plex, accountID: id,
+            displayName: name ?? EnsembleSourceInventory.Account.plexFallbackName,
+            servers: servers.map { server in
+                .init(
+                    serverID: server.id,
+                    name: Self.inventoryLabel(server.name, excludesAddress: true)
+                        ?? EnsembleSourceInventory.Server.fallbackName,
+                    libraries: server.libraries.map {
+                        .init(
+                            libraryID: $0.key,
+                            title: Self.inventoryLabel($0.title, excludesAddress: true)
+                                ?? EnsembleSourceInventory.Library.fallbackTitle)
+                    },
+                    updatedAt: signedInAt)
+            },
+            addedAt: signedInAt, updatedAt: signedInAt)
+    }
+
+    private static func inventoryLabel(_ value: String?, excludesAddress: Bool = false) -> String? {
+        guard let label = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !label.isEmpty, !label.contains("@")
+        else { return nil }
+        if excludesAddress,
+            label.split(whereSeparator: { $0.isWhitespace || "()<>,".contains($0) })
+                .contains(where: isServerAddress)
+        {
+            return nil
+        }
+        return label
+    }
+
+    private static func isServerAddress(_ token: Substring) -> Bool {
+        let address = token.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        let host = URLComponents(string: "https://\(token)")
+        return IPv4Address(address) != nil || IPv6Address(address) != nil || token.contains("://")
+            || token.hasPrefix("//") || host?.port != nil
+            || (host?.host?.split(separator: ".").count ?? 0) > 1
     }
 }
 
