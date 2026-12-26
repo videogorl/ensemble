@@ -1,3 +1,4 @@
+import type { InfoRequest } from '../../lib/contract'
 import type { Icon } from 'lucide-svelte'
 
 export type IconComponent = typeof Icon
@@ -35,6 +36,7 @@ const toastMilliseconds = 5_000
 export class Overlays {
   menu = $state.raw<OpenMenu>()
   toast = $state.raw<Toast>()
+  itemInfo = $state.raw<InfoRequest>()
   announcement = $state('')
   addingToPlaylist = $state.raw<{ title: string; trackIDs: () => Promise<string[]> }>()
   #toastTimer?: ReturnType<typeof setTimeout>

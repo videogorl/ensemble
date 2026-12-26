@@ -8,7 +8,7 @@
   import Artwork from './Artwork.svelte'
 
   interface Props {
-    href: string
+    href?: string
     title: string
     subtitle?: string
     subtitleHref?: string
@@ -28,17 +28,27 @@
 
 <div class={['card', { round }]} role="group" aria-label={title} oncontextmenu={openMenu}>
   <div class="cover">
-    <a {href} {tabindex} data-primary aria-label={subtitle ? `${title}, ${subtitle}` : title}>
-      <Artwork {artwork} {round} size={200} />
-    </a>
-    <button class="overlay play" {tabindex} aria-label="Play {title}" onclick={onplay}>
-      <Play size={16} fill="currentColor" />
-    </button>
+    {#if href}
+      <a {href} {tabindex} data-primary aria-label={subtitle ? `${title}, ${subtitle}` : title}>
+        <Artwork {artwork} {round} size={200} />
+      </a>
+      <button class="overlay play" {tabindex} aria-label="Play {title}" onclick={onplay}>
+        <Play size={16} fill="currentColor" />
+      </button>
+    {:else}
+      <button class="art-button" {tabindex} data-primary aria-label="Play {title}" onclick={onplay}>
+        <Artwork {artwork} {round} size={200} />
+      </button>
+    {/if}
     <button class="overlay more" {tabindex} aria-label="More for {title}" aria-haspopup="menu" onclick={openMenu}>
       <Ellipsis size={18} />
     </button>
   </div>
-  <a class="title two-lines" {href} tabindex="-1" aria-hidden="true">{title}</a>
+  {#if href}
+    <a class="title two-lines" {href} tabindex="-1" aria-hidden="true">{title}</a>
+  {:else}
+    <span class="title two-lines">{title}</span>
+  {/if}
   <span class="subtitle dim">
     {#if shared}<Users size={13} />{/if}
     {#if subtitleHref}
@@ -55,8 +65,10 @@
     --artwork-radius: 12px;
   }
 
-  .cover > a {
+  .cover > a,
+  .art-button {
     display: block;
+    width: 100%;
     border-radius: 12px;
   }
 

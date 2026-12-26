@@ -1,6 +1,8 @@
-import type { AlbumRow, ArtistRow, GenreRow, PlaylistRow, TrackRow } from '../contract'
+import type { AlbumRow, ArtistRow, GenreRow, PlaylistRow, ReleaseFormat, TrackRow } from '../contract'
+import type { SavedHubs } from './hubs'
 import { completePages, itemID, serverPath, validScope, whole } from './plex'
 import type { PlexItem, PlexServer } from './plex'
+import { releaseFormats } from './releases'
 
 export interface Section {
   key: string
@@ -11,6 +13,7 @@ export interface Section {
   albums: PlexItem[]
   tracks: PlexItem[]
   genres: PlexItem[]
+  releaseFormats?: Record<string, ReleaseFormat>
 }
 
 export interface PlaylistData {
@@ -33,6 +36,7 @@ interface Stored {
   section?: Section
   playlists?: PlaylistData
   lists?: SavedLists
+  home?: SavedHubs
 }
 
 const database = 'ensemble-library'
@@ -93,8 +97,9 @@ export class CatalogCache {
     }
   }
 
-  async write(account: string, value: { section: Section } | { playlists: PlaylistData } | { lists: SavedLists }) {
-    const key = 'section' in value ? value.section.key : 'playlists' in value ? value.playlists.key : listsID(account)
+  async write(account: string, value: { section: Section } | { playlists: PlaylistData } | { lists: SavedLists } | { home: SavedHubs }) {
+    const key = 'section' in value ? value.section.key : 'playlists' in value ? value.playlists.key
+      : 'home' in value ? value.home.key + ':home' : listsID(account)
     try {
       const db = await this.open()
       await this.transaction(db, store => store.put({ ...value, account, id: key }))
@@ -110,7 +115,8 @@ export class CatalogCache {
         const cursor = store.openKeyCursor(IDBKeyRange.bound(serverKey + ':', serverKey + ':\uffff'))
         cursor.onsuccess = () => {
           if (!cursor.result) return
-          if (!keys.has(String(cursor.result.primaryKey))) store.delete(cursor.result.primaryKey)
+          const key = String(cursor.result.primaryKey)
+          if (!keys.has(key) && !keys.has(key.replace(/:home$/, ''))) store.delete(key)
           cursor.result.continue()
         }
       })
@@ -194,6 +200,7 @@ export async function replaceSection(
   source: Pick<Section, 'key' | 'serverID' | 'server' | 'library'>,
   sectionID: string,
   commit: (section: Section) => Promise<void>,
+  previousFormats?: Section['releaseFormats'],
 ) {
   const base = '/library/sections/' + encodeURIComponent(sectionID)
   const types = { '8': 'artist', '9': 'album', '10': 'track' } as const
@@ -203,10 +210,15 @@ export async function replaceSection(
     if ((item.type && item.type !== types[type]) || (type === '8' && typeof item.title !== 'string')) return
     return validMetadata(item)
   })
-  const [artists, albums, tracks, genres] = await Promise.all([
+  const [artists, albums, tracks, genres, formats] = await Promise.all([
     media('8'), media('9'), media('10'), completePages(params => server.container(base + '/genre', params), genreID),
+    releaseFormats(server, base).catch(() => previousFormats),
   ])
-  await commit({ ...source, artists, albums, tracks, genres })
+  const found = formats && Object.fromEntries(albums.flatMap(album => {
+    const key = album.ratingKey!
+    return Object.hasOwn(formats, key) ? [[key, formats[key]]] : []
+  }))
+  await commit({ ...source, artists, albums, tracks, genres, releaseFormats: found })
 }
 
 export async function loadPlaylists(server: PlexServer, key: string): Promise<PlaylistData> {

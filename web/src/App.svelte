@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Services } from './lib/contract'
+  import ItemInfo from './ui/components/ItemInfo.svelte'
   import MenuHost from './ui/components/MenuHost.svelte'
   import PlaylistPicker from './ui/components/PlaylistPicker.svelte'
   import Shell from './ui/components/Shell.svelte'
@@ -36,6 +37,9 @@
 {#if app.nowPlayingVisible && track}<NowPlaying {track} />{/if}
 <PlaylistPicker />
 <MenuHost />
+{#if !app.signedOut && app.overlays.itemInfo}
+  {#key app.overlays.itemInfo}<ItemInfo request={app.overlays.itemInfo} />{/key}
+{/if}
 <ToastHost />
 <div class="visually-hidden" aria-live="polite">{nowPlaying ? `Now playing ${nowPlaying}` : ''}</div>
 <div class="visually-hidden" aria-live="polite">{app.overlays.announcement}</div>
