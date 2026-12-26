@@ -69,7 +69,7 @@ export function authControls() {
     },
     show() { if (!dialog.open) dialog.showModal() },
     ready() {
-      status.textContent = 'Continue with Apple to sign in to iCloud.'
+      status.textContent = 'Continue with Apple, then choose “Keep me signed in”. Without it, iCloud signs you out after about 30 minutes away.'
       const button = this.button
       if (!button || button instanceof HTMLButtonElement) return
       button.setAttribute('role', 'button')
