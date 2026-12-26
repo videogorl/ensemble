@@ -402,6 +402,7 @@ test('Plex history deduplicates sections within an account and leaves out shared
   assert.deepEqual(result.shared, ['Shared Plex'])
   const [shared] = await library.plexStats([{ range: 'allTime', offset: 0 }], 'plex:bob:server:1')
   assert.equal(shared.available, false)
+  assert.deepEqual(shared.shared, ['Shared Plex'])
 })
 
 test('the following tab clears a removed account after its in-flight cache write finishes', async t => {

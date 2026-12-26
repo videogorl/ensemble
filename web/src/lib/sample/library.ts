@@ -177,7 +177,7 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
   plexStats(periods: StatsPeriod[], source?: string) {
     return this.#answer(() => periods.map(period => {
       const missing = this.#missing(source)
-      const shared = this.state.sources.filter(row => !source && row.enabled && sharedSources.has(row.key)).map(row => row.server)
+      const shared = this.state.sources.filter(row => (!source || row.key === source) && row.enabled && sharedSources.has(row.key)).map(row => row.server)
       const available = this.state.sources.some(row => row.enabled && !sharedSources.has(row.key) && (!source || row.key === source))
       return {
         ...this.#totals(this.#plexListens(source), period, false, missing.length > 0, available),
@@ -212,9 +212,8 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
   }
 
   #missing(source?: string) {
-    return this.state.sources.filter(row => row.enabled && (source
-      ? row.key === source && (row.status === 'failed' || sharedSources.has(row.key))
-      : row.status === 'failed' && !sharedSources.has(row.key))).map(row => row.key)
+    return this.state.sources.filter(row => row.enabled && row.status === 'failed'
+      && (!source || row.key === source) && !sharedSources.has(row.key)).map(row => row.key)
   }
 
   #listens(source?: string) {

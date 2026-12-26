@@ -611,7 +611,7 @@ export class LibraryWorker {
     for (const source of sources) {
       const serverKey = sourceServerKey(source.key)!
       const server = this.servers.get(serverKey)
-      if (!selected && server?.resource.owned === false) {
+      if (server?.resource.owned === false) {
         shared.add(source.server)
         continue
       }

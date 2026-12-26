@@ -159,7 +159,7 @@
     <Skeleton shape="rows" />
   {:else if snapshot.shared && !snapshot.available}
     <Message icon={ChartColumn} title="No Plex History to Count"
-      detail="Every enabled library is shared with you. Plex keeps that history on the owner’s server." />
+      detail="{mode ? 'This library is' : 'Every enabled library is'} shared with you. Plex keeps that history on the owner’s server." />
   {:else}
     {#if leftOut}
       {const one = $derived(snapshot.shared!.length === 1)}
