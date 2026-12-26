@@ -52,6 +52,7 @@ struct CloudSettingChange: Decodable {
         let hiddenMutations: [HiddenMediaMutation]?
         let mergingPreferences: EnsembleMergingPreferences?
         let personal: [String: SharedPlaylistPersonalEntry]?
+        let sourceInventory: EnsembleSourceInventory?
     }
 
     func resolve() throws -> Result? {
@@ -72,11 +73,11 @@ struct CloudSettingChange: Decodable {
         } else {
             wire = try CloudSetting(value)
         }
-        let changes = localValue != nil && value != serverValue
+        let changes = name != EnsembleSourceInventory.recordName && localValue != nil && value != serverValue
         if case .hiddenMedia(let mutations) = value {
             return Result(
                 value: wire, write: changes, libraryFlags: nil, hiddenMutations: mutations,
-                mergingPreferences: nil, personal: nil)
+                mergingPreferences: nil, personal: nil, sourceInventory: nil)
         }
         return Result(
             value: wire, write: changes,
@@ -89,7 +90,9 @@ struct CloudSettingChange: Decodable {
             mergingPreferences: name == EnsembleKVSKey.mergingPreferences
                 ? try JSONDecoder().decode(EnsembleMergingPreferences.self, from: Data(wire.payload.utf8)) : nil,
             personal: name == SettingsCloudRecord.sharedPlaylistPersonalName
-                ? SharedPlaylistPersonalEntry.decoded(from: wire.payload) : nil
+                ? SharedPlaylistPersonalEntry.decoded(from: wire.payload) : nil,
+            sourceInventory: name == EnsembleSourceInventory.recordName
+                ? EnsembleSourceInventory.decoded(from: wire.payload) : nil
         )
     }
 
