@@ -13,6 +13,7 @@ const browserAccentKey = 'ensemble.accent'
 const restoredAccentKey = 'ensemble.icloud.accent'
 const sessionEnded = 'Your iCloud session ended. Sign in again.'
 const signedOut = 'iCloud signed out.'
+const sessionRenewalMilliseconds = 10 * 60_000
 
 interface Account {
   owner: string
@@ -339,6 +340,11 @@ export function createCloud(library: BrowserLibrary): Cloud {
     }).finally(() => { active.refreshing = undefined })
   }
 
+  function renewSession() {
+    const active = account
+    if (active && state.phase === 'signedIn') void enqueue(active, () => confirm(active)).catch(() => {})
+  }
+
   if (config) {
     library.cloud.subscribeEdits((scope, delta: LibraryPreferences, editVersion: number) => {
       const active = account
@@ -352,6 +358,7 @@ export function createCloud(library: BrowserLibrary): Cloud {
     window.addEventListener('online', resume)
     window.addEventListener('storage', event => { if (event.key === ownerKey || event.key === null) followStoredOwner() })
     document.addEventListener('visibilitychange', () => { if (!document.hidden) resume() })
+    window.setInterval(renewSession, sessionRenewalMilliseconds)
     void initialize()
   }
 

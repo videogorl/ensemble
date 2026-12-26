@@ -233,7 +233,10 @@ async function publishCloudOwner(_scope, owner) {
 function installBrowser(t, container) {
   const node = () => ({ setAttribute() {}, append() {}, addEventListener() {}, showModal() {}, close() {}, querySelector() {} })
   installGlobals(t, {
-    window: Object.assign(new EventTarget(), { CloudKit: { configure() {}, getDefaultContainer: () => container } }),
+    window: Object.assign(new EventTarget(), {
+      CloudKit: { configure() {}, getDefaultContainer: () => container },
+      setInterval(run) { window.addEventListener('test:interval', run) },
+    }),
     document: Object.assign(new EventTarget(), { createElement: node, body: node() }),
   })
 }
@@ -586,6 +589,32 @@ test('a saved sign-in that failed to restore tries again when the network return
   window.dispatchEvent(new Event('online'))
   await reached('signedIn')
   assert.equal(cloud.state.problem, undefined)
+})
+
+test('an open page keeps renewing its iCloud session without focus', async t => {
+  const { createCloud } = await import('./index.ts')
+  const never = new Promise(() => {})
+  let checked
+  installBrowser(t, {
+    async setUpAuth() { return { userRecordName: 'owner' } },
+    async fetchCurrentUserIdentity() {
+      checked?.()
+      return { userRecordName: 'owner' }
+    },
+    whenUserSignsIn: () => never,
+    whenUserSignsOut: () => never,
+    privateCloudDatabase: noZones,
+    sharedCloudDatabase: noZones,
+  })
+  installLocalStorage(t, [['ensemble.icloud.restore.iCloud.test.development', 'yes']])
+  const cloud = createCloud({ cloud: {
+    subscribeEdits() {}, async activate() {}, async apply() {}, async settings() { return [] },
+  } })
+  await new Promise(resolve => cloud.subscribe(state => { if (state.phase === 'signedIn') resolve() }))
+  const renewed = new Promise(resolve => { checked = resolve })
+  window.dispatchEvent(new Event('test:interval'))
+  await renewed
+  assert.equal(cloud.state.phase, 'signedIn')
 })
 
 test('a share link is accepted only after iCloud identifies a playlist', async () => {
