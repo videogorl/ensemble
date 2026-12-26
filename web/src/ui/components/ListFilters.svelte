@@ -6,8 +6,10 @@
   let { label, view }: { label: string; view: ListView } = $props()
 </script>
 
-<div class="filter"><SearchField {label} value={view.text} onsearch={(filter) => view.choose({ filter })} /></div>
-<GenreChips {view} />
+<div class="filters">
+  <div class="filter"><SearchField {label} value={view.text} onsearch={(filter) => view.choose({ filter })} /></div>
+  <div class="genres"><GenreChips {view} /></div>
+</div>
 
 <style>
   .filter {
@@ -15,12 +17,23 @@
   }
 
   @media (min-width: 768px) {
-    .filter {
-      max-width: 340px;
+    .filters {
+      display: flex;
+      gap: 16px;
     }
 
-    .filter :global(.field) {
+    .filter {
+      flex: 0 1 240px;
+    }
+
+    .filter > :global(.field) {
       height: 34px;
+    }
+
+    .genres {
+      --chips-lead: 8px;
+      flex: 1;
+      min-width: 0;
     }
   }
 </style>

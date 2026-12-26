@@ -1,5 +1,5 @@
 <script module lang="ts">
-  const scrollTops = new Map<BrowseSection, number>()
+  const places = new Map<BrowseSection, { scrollTop: number; selectedID?: string }>()
 </script>
 
 <script lang="ts">
@@ -35,6 +35,7 @@
     artists: {
       ...artists,
       prompt: 'Select an Artist',
+      absent: 'Artists appear once your library has music.',
       read: async (library: Library): Promise<Row[]> =>
         (await library.artists()).map((artist) => ({
           ...artist,
@@ -46,12 +47,14 @@
     genres: {
       ...genres,
       prompt: 'Select a Genre',
+      absent: 'Genres come from the albums in your library.',
       read: async (library: Library): Promise<Row[]> =>
         (await library.genres()).map(({ id, name }) => ({ id, href: paths.genre(id), title: name })),
     },
     playlists: {
       ...playlists,
       prompt: 'Select a Playlist',
+      absent: 'Playlists you make in Plex or share with someone show up here.',
       read: async (library: Library): Promise<Row[]> =>
         (await library.playlists()).map((playlist) => ({
           ...playlist,
@@ -77,13 +80,16 @@
     if (top < scrollTop || top > scrollTop + clientHeight * 0.75) scroller.scrollTop = top - clientHeight / 3
   }
 
-  $effect(() => {
-    if (scroller && collection) scroller.scrollTop = scrollTops.get(section) ?? 0
-  })
+  function rememberPlace() {
+    if (scroller) places.set(section, { scrollTop: scroller.scrollTop, selectedID })
+  }
 
   $effect(() => {
-    const id = selectedID
-    if (collection) untrack(() => showSelection(id))
+    if (!scroller || !collection) return
+    const place = places.get(section)
+    if (place) scroller.scrollTop = place.scrollTop
+    if (!place || place.selectedID !== selectedID) untrack(() => showSelection(selectedID))
+    rememberPlace()
   })
 </script>
 
@@ -93,7 +99,7 @@
     aria-label={list.title}
     data-keeps-focus
     bind:this={scroller}
-    onscroll={(event) => scrollTops.set(section, event.currentTarget.scrollTop)}
+    onscroll={rememberPlace}
   >
     <header>
       <svelte:element this={selectedID ? 'h2' : 'h1'} class="title truncate" tabindex="-1">{list.title}</svelte:element>
@@ -123,7 +129,7 @@
           {/snippet}
         </Collection>
       {/snippet}
-      {#snippet empty()}<Message icon={list.icon} title="No {list.title}" />{/snippet}
+      {#snippet empty()}<Message icon={list.icon} title="No {list.title}" detail={list.absent} />{/snippet}
     </Loadable>
   </section>
   <div class="detail">
@@ -140,6 +146,7 @@
   .columns {
     display: grid;
     grid-template-columns: 280px minmax(0, 1fr);
+    margin-bottom: calc(-1 * var(--player-clearance));
     margin-left: calc(-1 * var(--gutter));
   }
 
@@ -175,7 +182,7 @@
 
   .detail {
     min-width: 0;
-    padding-left: var(--gutter);
+    padding: 0 0 var(--player-clearance) var(--gutter);
   }
 
   .row {

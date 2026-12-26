@@ -32,7 +32,7 @@
 {:else if failed}
   <div class="banner" role="status">
     <CircleAlert size={16} />
-    <span>Some music couldn’t be updated. You’re seeing what was here before.</span>
+    <span>Some music couldn’t be updated.</span>
     <button class="pill" onclick={() => app.attempt(app.services.library.refresh(), 'That didn’t work. Try again later.')}>
       Try Again
     </button>

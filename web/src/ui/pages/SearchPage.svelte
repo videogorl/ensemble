@@ -52,6 +52,10 @@
     return () => clearTimeout(timer)
   })
   onDestroy(remember)
+
+  $effect(() => {
+    if (!text) void app.router.contentReady()
+  })
 </script>
 
 {#snippet rows(id: (typeof sections)[number]['id'], found: SearchResults, limit = Infinity)}
@@ -72,37 +76,37 @@
   <PageHeader title="Search" />
   <SearchField autofocus label="Search your library" value={text} onsearch={(value) => app.router.setQuery({ q: value })} />
 {/if}
-<Loadable resource={results} shape="rows" {isEmpty}>
-  {#snippet children({ found, searched })}
-    {#if expanded}
-      <p class="dim summary">{count(found[expanded.id].length, 'result')} for “{searched}”</p>
-      {@render rows(expanded.id, found)}
-    {:else}
-      {#each sections as { id, title } (id)}
-        {const total = $derived(found[id].length)}
-        {const limit = $derived(id === 'tracks' ? songsShown : cardsShown)}
-        {#if total}
-          <div class="heading">
-            <h2 class="section-title">{title} ({total.toLocaleString()})</h2>
-            {#if total > limit}
-              <a class="text-button" href="{searchPath}&show={id}">Show All<span class="visually-hidden"> {title}</span></a>
-            {/if}
-          </div>
-          {@render rows(id, found, limit)}
-        {/if}
-      {/each}
-    {/if}
-  {/snippet}
-  {#snippet empty()}
-    {#if text}
+{#if text}
+  <Loadable resource={results} shape="rows" {isEmpty}>
+    {#snippet children({ found, searched })}
+      {#if expanded}
+        <p class="dim summary">{count(found[expanded.id].length, 'result')} for “{searched}”</p>
+        {@render rows(expanded.id, found)}
+      {:else}
+        {#each sections as { id, title } (id)}
+          {const total = $derived(found[id].length)}
+          {const limit = $derived(id === 'tracks' ? songsShown : cardsShown)}
+          {#if total}
+            <div class="heading">
+              <h2 class="section-title">{title} ({total.toLocaleString()})</h2>
+              {#if total > limit}
+                <a class="text-button" href="{searchPath}&show={id}">Show All<span class="visually-hidden"> {title}</span></a>
+              {/if}
+            </div>
+            {@render rows(id, found, limit)}
+          {/if}
+        {/each}
+      {/if}
+    {/snippet}
+    {#snippet empty()}
       <Message icon={Search} title="No results for “{text}”" detail="Check the spelling or try fewer words." />
-    {:else if app.recentSearches.all.length}
-      <RecentSearches />
-    {:else}
-      <Message icon={Search} title="Find something to play" detail="Search by artist, album, song or playlist." />
-    {/if}
-  {/snippet}
-</Loadable>
+    {/snippet}
+  </Loadable>
+{:else if app.recentSearches.all.length}
+  <RecentSearches />
+{:else}
+  <Message icon={Search} title="Find something to play" detail="Search by artist, album, song or playlist." />
+{/if}
 
 <style>
   .heading {

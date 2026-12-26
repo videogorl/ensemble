@@ -28,12 +28,13 @@
 
 <style>
   .chips {
+    --lead: var(--chips-lead, var(--gutter));
     display: flex;
     gap: 8px;
-    margin: -2px calc(-1 * var(--gutter)) 14px;
-    padding: 4px 32px 4px var(--gutter);
+    margin: -2px calc(-1 * var(--gutter)) 14px calc(-1 * var(--lead));
+    padding: 4px 32px 4px var(--lead);
     overflow-x: auto;
     scrollbar-width: none;
-    mask-image: linear-gradient(to right, transparent, #000 var(--gutter), #000 calc(100% - 32px), transparent);
+    mask-image: linear-gradient(to right, transparent, #000 var(--lead), #000 calc(100% - 32px), transparent);
   }
 </style>
