@@ -28,6 +28,24 @@ function save(key: string, value: unknown) {
   } catch {}
 }
 
+function canLoad(origin: string) {
+  return new Promise<boolean>(resolve => {
+    const image = new Image()
+    const finish = (loaded: boolean) => {
+      clearTimeout(timer)
+      image.onload = image.onerror = null
+      resolve(loaded)
+    }
+    const timer = setTimeout(() => {
+      finish(false)
+      image.src = ''
+    }, 4000)
+    image.onload = () => finish(true)
+    image.onerror = () => finish(false)
+    image.src = `${origin}/web/favicon.ico?${crypto.randomUUID()}`
+  })
+}
+
 export function createLibrary(): BrowserLibrary {
   const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name: 'ensemble-library' })
   const subscribers = new Set<(state: LibraryState) => void>()
@@ -104,6 +122,8 @@ export function createLibrary(): BrowserLibrary {
       save(storage.preferences, data.preferences)
     } else if ('cloudEdit' in data) {
       for (const subscriber of cloudEdits) subscriber(data.scope, data.cloudEdit, data.editVersion)
+    } else if ('pageLoad' in data) {
+      void canLoad(data.origin).then(loaded => request('pageLoaded', data.pageLoad, loaded)).catch(() => {})
     } else {
       const pin = pins.get(data.signIn)
       pins.delete(data.signIn)

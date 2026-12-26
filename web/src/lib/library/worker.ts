@@ -26,6 +26,7 @@ export type WorkerEvent =
   | { preferences: LibraryPreferences }
   | { cloudEdit: LibraryPreferences; scope: string; editVersion: number }
   | { signIn: number; error?: string }
+  | { pageLoad: number; origin: string }
 
 const cache = new CatalogCache()
 const savingPause = 1000
@@ -44,6 +45,8 @@ export class LibraryWorker {
   private ratingTask?: Promise<void>
   private pin?: { id: number; controller: AbortController }
   private client?: PlexAccount
+  private pageLoads = 0
+  private readonly pageLoadReplies = new Map<number, (loaded: boolean) => void>()
   private locale = 'en'
   private rules?: Rules
   private preferenceProjection!: PreferenceProjection
@@ -81,7 +84,10 @@ export class LibraryWorker {
   }
 
   private async open(input: Bootstrap) {
-    this.client = new PlexAccount(input.clientID)
+    this.client = new PlexAccount(input.clientID, origin => new Promise(resolve => {
+      this.pageLoadReplies.set(++this.pageLoads, resolve)
+      this.emit({ pageLoad: this.pageLoads, origin })
+    }))
     this.locale = input.locale
     this.session = input.session
     this.publish(this.session ? { accountName: this.session.account.name } : { phase: 'signedOut' })
@@ -598,6 +604,11 @@ export class LibraryWorker {
   async scrobble(generation: number, serverID: string, ratingKey: string) {
     if (generation !== this.generation) return
     await this.servers.get(serverID)?.request('/:/scrobble', { key: ratingKey, identifier }, { retry: false })
+  }
+
+  pageLoaded(id: number, loaded: boolean) {
+    this.pageLoadReplies.get(id)?.(loaded)
+    this.pageLoadReplies.delete(id)
   }
 
   private async serverFor(media: Media) {

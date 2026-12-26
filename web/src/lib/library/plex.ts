@@ -111,8 +111,9 @@ function secureOrigin(uri: string): string | undefined {
 
 export async function selectAddress(
   connections: Connection[],
-  probe: (origin: string, signal: AbortSignal) => Promise<void>,
+  probe: (origin: string, signal: AbortSignal) => Promise<{ playable: boolean }>,
   graceMs = 350,
+  playableWaitMs = 5000,
 ): Promise<string> {
   const ranked = new Map<string, number>()
   for (const connection of connections) {
@@ -127,7 +128,7 @@ export async function selectAddress(
   try {
     return await new Promise<string>((resolve, reject) => {
       let remaining = ranked.size
-      let best: { origin: string; rank: number } | undefined
+      let best: { origin: string; rank: number; playable: boolean } | undefined
       let timer: ReturnType<typeof setTimeout> | undefined
       const pending = [...ranked.values()]
       const finish = () => {
@@ -136,12 +137,15 @@ export async function selectAddress(
         else reject(new LibraryError(serverUnavailable))
       }
       for (const [origin, rank] of ranked) {
-        void Promise.resolve().then(() => probe(origin, controller.signal)).then(() => {
-          if (!best || rank < best.rank) best = { origin, rank }
-          timer ??= setTimeout(finish, graceMs)
+        void Promise.resolve().then(() => probe(origin, controller.signal)).then(({ playable }) => {
+          if (playable && !best?.playable) {
+            clearTimeout(timer)
+            timer = setTimeout(finish, graceMs)
+          } else timer ??= setTimeout(finish, playableWaitMs)
+          if (!best || (playable === best.playable ? rank < best.rank : playable)) best = { origin, rank, playable }
         }, () => {}).finally(() => {
           pending.splice(pending.indexOf(rank), 1)
-          if (--remaining === 0 || (best && pending.every(rank => rank >= best!.rank))) finish()
+          if (--remaining === 0 || (best?.playable && pending.every(rank => rank >= best!.rank))) finish()
         })
       }
     })
@@ -152,9 +156,11 @@ export async function selectAddress(
 
 export class PlexAccount {
   readonly clientID: string
+  readonly pageCanLoad: (origin: string) => Promise<boolean>
 
-  constructor(clientID: string) {
+  constructor(clientID: string, pageCanLoad: (origin: string) => Promise<boolean>) {
     this.clientID = clientID
+    this.pageCanLoad = pageCanLoad
   }
 
   private headers(token?: string) {
@@ -264,9 +270,12 @@ export class PlexServer {
     if (this.pending) return this.pending
     const connections = this.resource.connections.filter(connection => secureOrigin(connection?.uri) !== exclude)
     const pending = selectAddress(connections, async (origin, signal) => {
-      const response = await this.client.send(new URL('/library/sections', origin), this.token,
-        { signal: AbortSignal.any([this.signal, signal]) })
+      const [response, playable] = await Promise.all([
+        this.client.send(new URL('/library/sections', origin), this.token, { signal: AbortSignal.any([this.signal, signal]) }),
+        this.client.pageCanLoad(origin),
+      ])
       whole(unpack(await response.json()))
+      return { playable }
     }).then(origin => {
       if (this.pending === pending) {
         this.origin = origin

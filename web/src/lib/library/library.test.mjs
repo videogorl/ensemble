@@ -62,9 +62,9 @@ test('starts every eligible route together and prefers a better reply within the
   const chosen = selectAddress(addresses, origin => new Promise(resolve => probes.set(origin, resolve)), 100)
   await Promise.resolve()
   assert.deepEqual([...probes.keys()], [home, remote, relay])
-  probes.get(relay)()
-  probes.get(remote)()
-  probes.get(home)()
+  probes.get(relay)({ playable: true })
+  probes.get(remote)({ playable: true })
+  probes.get(home)({ playable: true })
   assert.equal(await chosen, home)
 })
 
@@ -73,13 +73,27 @@ test('returns the responsive remote route after a short grace period and aborts 
   const remote = 'https://remote.plex.direct'
   let canceled = false
   const chosen = await selectAddress([{ uri: home, local: true }, { uri: remote, local: false }], (origin, signal) => {
-    if (origin === remote) return Promise.resolve()
+    if (origin === remote) return Promise.resolve({ playable: true })
     return new Promise((_, reject) => {
       signal.addEventListener('abort', () => { canceled = true; reject(signal.reason) }, { once: true })
     })
   }, 5)
   assert.equal(chosen, remote)
   assert.equal(canceled, true)
+})
+
+test('waits for a route the page can play from and settles for a data-only route when none can', async () => {
+  const home = 'https://home.plex.direct'
+  const remote = 'https://remote.plex.direct'
+  const addresses = [{ uri: home, local: true }, { uri: remote, local: false }]
+  const reply = remotePlays => async origin => {
+    if (origin === remote) await new Promise(resolve => setTimeout(resolve, 20))
+    return { playable: origin === remote && remotePlays }
+  }
+  assert.equal(await selectAddress(addresses, reply(true), 5), remote)
+  assert.equal(await selectAddress(addresses, reply(false), 5), home)
+  const stalled = origin => origin === home ? Promise.resolve({ playable: false }) : new Promise(() => {})
+  assert.equal(await selectAddress(addresses, stalled, 5, 10), home)
 })
 
 test('only a complete section listing can prove that a music library was removed', async () => {
