@@ -58,6 +58,11 @@ class AppModel {
     this.#position = fromStore(services.player.position)
     this.#cloud = fromStore(services.cloud)
     this.playlists = this.load((library) => library.playlists())
+    services.library.subscribe(({ phase }) => {
+      if (phase !== 'signedOut') return
+      this.recentSearches.clear()
+      forgetListChoices()
+    })
   }
 
   get library() {
@@ -122,11 +127,7 @@ class AppModel {
 
   async disconnectPlex() {
     const disconnected = await this.attempt(this.services.library.signOut(), 'Couldn’t disconnect Plex. Try again.')
-    if (disconnected && this.library.phase === 'signedOut') {
-      if (this.player.queue.length) this.services.player.play([])
-      this.recentSearches.clear()
-      forgetListChoices()
-    }
+    if (disconnected && this.library.phase === 'signedOut' && this.player.queue.length) this.services.player.play([])
     return disconnected
   }
 
