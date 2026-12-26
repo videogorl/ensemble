@@ -76,9 +76,9 @@ export async function copyInfo(
     year: positive(item.year),
     discNumber: positive(item.parentIndex),
     trackNumber: positive(item.index),
-    trackCount: kind === 'album' ? finite(item.leafCount) ?? tracks?.length : undefined,
+    trackCount: kind === 'album' || kind === 'playlist' ? finite(item.leafCount) ?? tracks?.length : undefined,
     albumCount: kind === 'artist' ? section?.albums.filter(album => album.parentRatingKey === item.ratingKey).length : undefined,
-    durationSeconds: kind === 'track' ? (positive(item.duration) ?? 0) / 1000
+    durationSeconds: kind === 'track' || kind === 'playlist' ? (positive(item.duration) ?? 0) / 1000
       : tracks?.reduce((total, track) => total + (positive(track.duration) ?? 0) / 1000, 0),
     playCount: finite(item.viewCount) ?? (kind === 'track' ? 0 : undefined),
     addedAt: positive(item.addedAt),

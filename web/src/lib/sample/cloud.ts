@@ -1,3 +1,4 @@
+import { editActions, visibleActions, type ActionEdit } from '../cloud/actions'
 import type { AccentColor, Cloud, CloudState, PinCommand, SharedPlaylistEdit, StatsPeriod } from '../contract'
 import { editPins, visiblePins } from '../cloud/pins'
 import { plexAccounts, type SampleLibrary } from './library'
@@ -5,6 +6,7 @@ import type { Scenario } from './scenario'
 import { Store, wait } from './store'
 
 const accentKey = 'ensemble.sample.accent'
+const actionsKey = 'ensemble.sample.actions'
 const pinsKey = 'ensemble.sample.pins'
 
 export class SampleCloud extends Store<CloudState> implements Cloud {
@@ -14,7 +16,9 @@ export class SampleCloud extends Store<CloudState> implements Cloud {
     super({
       phase: scenario === 'signedOut' ? 'signedOut' : 'signedIn',
       signInRequired: scenario === 'signedOut',
+      accountKey: 'sample',
       knownPlexAccounts: scenario === 'signedOut' ? [] : plexAccounts,
+      actions: visibleActions(localStorage.getItem(actionsKey) ?? undefined),
       pins: scenario === 'signedOut' ? [] : visiblePins(localStorage.getItem(pinsKey) ?? undefined),
       accent: (localStorage.getItem(accentKey) as AccentColor | null) ?? 'blue',
     })
@@ -38,6 +42,12 @@ export class SampleCloud extends Store<CloudState> implements Cloud {
   async setAccent(accent: AccentColor) {
     localStorage.setItem(accentKey, accent)
     this.set({ ...this.state, accent })
+  }
+
+  async editActions(edit: ActionEdit) {
+    const payload = editActions(localStorage.getItem(actionsKey) ?? undefined, edit)
+    localStorage.setItem(actionsKey, payload)
+    this.set({ ...this.state, actions: visibleActions(payload) })
   }
 
   async editPins(command: PinCommand) {

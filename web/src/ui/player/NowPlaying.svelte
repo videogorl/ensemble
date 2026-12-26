@@ -1,7 +1,6 @@
 <script lang="ts">
   import ChevronDown from 'lucide-svelte/icons/chevron-down'
   import Ellipsis from 'lucide-svelte/icons/ellipsis'
-  import Heart from 'lucide-svelte/icons/heart'
   import HeartOff from 'lucide-svelte/icons/heart-off'
   import List from 'lucide-svelte/icons/list'
   import Quote from 'lucide-svelte/icons/message-square-quote'
@@ -43,7 +42,14 @@
   const playing = $derived(playback.status === 'playing' || playback.status === 'loading')
   const exact = $derived(playback.streamTrack ?? track)
   const rating = $derived(app.rating(exact))
-  const favorite = $derived(rating === 'favorite')
+  const menu = $derived(nowPlayingMenu(app, track))
+  const buttons = $derived.by(() => {
+    const items = menu.flat()
+    return app.cloud.actions.flatMap(id => {
+      const item = items.find(item => item.action === id)
+      return item?.icon ? [{ ...item, icon: item.icon }] : []
+    })
+  })
   const backdrop = $derived(track.artwork && app.artworkURL(track.artwork, 120))
   let dialog = $state<HTMLElement>()
   let closeButton = $state<HTMLElement>()
@@ -67,7 +73,7 @@
 
   const toggleDrawer = (name: Drawer) => morph(() => (drawer.open = drawer.open === name ? undefined : name))
   const openMenu = (event: MouseEvent) =>
-    app.overlays.openMenu(event, track.title, nowPlayingMenu(app, track))
+    app.overlays.openMenu(event, track.title, menu)
 </script>
 
 <div
@@ -145,14 +151,19 @@
       </button>
       <div class="capsule">
         <VolumeControl />
-        <button
-          class="icon-button"
-          aria-label="Favorite"
-          aria-pressed={favorite}
-          onclick={() => app.toggleFavorite(exact)}
-        >
-          {#if rating === 'disliked'}<HeartOff size={19} />{:else}<Heart size={19} fill={favorite ? 'currentColor' : 'none'} />{/if}
-        </button>
+        {#each buttons as item (item.action)}
+          {const favorite = $derived(item.action === 'favorite')}
+          {const Icon = $derived(favorite && rating === 'disliked' ? HeartOff : item.icon)}
+          <button
+            class="icon-button"
+            aria-label={item.label}
+            title={item.label}
+            aria-pressed={item.checked}
+            onclick={() => favorite ? app.toggleFavorite(exact) : item.run()}
+          >
+            <Icon size={19} fill={favorite && item.checked ? 'currentColor' : 'none'} />
+          </button>
+        {/each}
         <button class="icon-button" aria-label="More" aria-haspopup="menu" onclick={openMenu}><Ellipsis size={20} /></button>
       </div>
       <button
@@ -311,6 +322,7 @@
 
   .bar {
     margin-top: 14px;
+    container-type: inline-size;
   }
 
   .skip,
@@ -360,7 +372,6 @@
 
   .capsule {
     display: flex;
-    gap: 6px;
     align-items: center;
     height: 48px;
     padding: 0 8px;
@@ -371,6 +382,20 @@
   .capsule :global(.icon-button) {
     width: 44px;
     height: 44px;
+  }
+
+  @container (width < 304px) {
+    .capsule > button:nth-child(4):not(:last-child) { display: none; }
+  }
+
+  @media (hover: hover), (pointer: fine) {
+    @container (width < 348px) {
+      .capsule > button:nth-child(4):not(:last-child) { display: none; }
+    }
+
+    @container (width < 304px) {
+      .capsule > button:nth-child(3):not(:last-child) { display: none; }
+    }
   }
 
   .drawer {

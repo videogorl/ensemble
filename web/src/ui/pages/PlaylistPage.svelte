@@ -5,7 +5,6 @@
   import Plus from 'lucide-svelte/icons/plus'
   import Users from 'lucide-svelte/icons/users'
   import type { PlaylistEntry, PlaylistRow } from '../../lib/contract'
-  import AddSongsDialog from '../components/AddSongsDialog.svelte'
   import Hero from '../components/Hero.svelte'
   import Loadable from '../components/Loadable.svelte'
   import Message from '../components/Message.svelte'
@@ -19,7 +18,6 @@
   let { id }: { id: string } = $props()
   const app = useApp()
   const page = app.load((library) => library.playlist(id))
-  let addingSongs = $state(false)
 
   const describe = ({ trackCount, durationSeconds, kind }: PlaylistRow) =>
     [
@@ -81,7 +79,7 @@
             onshuffle={() => app.shuffle(tracks)}
           >
             {#if playlist.canEdit}
-              <button class="pill" onclick={() => (addingSongs = true)}><Plus size={16} /><span class="add-label">Add Songs</span></button>
+              <button class="pill" onclick={() => (app.overlays.addingSongs = playlist)}><Plus size={16} /><span class="add-label">Add Songs</span></button>
             {/if}
           </PlayActions>
         {/snippet}
@@ -112,11 +110,10 @@
           detail={playlist.canEdit && playlist.kind === 'shared' ? 'Add the first one and it shows up for both of you.' : undefined}
         >
           {#if playlist.canEdit}
-            <button class="pill" onclick={() => (addingSongs = true)}><Plus size={16} />Add Songs</button>
+            <button class="pill" onclick={() => (app.overlays.addingSongs = playlist)}><Plus size={16} />Add Songs</button>
           {/if}
         </Message>
       {/if}
-      {#if addingSongs}<AddSongsDialog {playlist} onclose={() => (addingSongs = false)} />{/if}
     {/if}
   {/snippet}
   {#snippet empty()}

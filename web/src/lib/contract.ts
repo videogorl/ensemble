@@ -1,3 +1,5 @@
+import type { ActionEdit } from './cloud/actions'
+
 export type Unsubscribe = () => void
 
 export interface Observable<State> {
@@ -36,6 +38,7 @@ export type ReleaseFormat = 'album' | 'ep' | 'single'
 
 export interface AlbumRow {
   id: string
+  playlistServerKey?: string
   pinTargets?: PinTarget[]
   title: string
   artist?: string
@@ -56,6 +59,7 @@ export interface AlbumRow {
 
 export interface ArtistRow {
   id: string
+  playlistServerKey?: string
   pinTargets?: PinTarget[]
   name: string
   artwork?: ArtworkRef
@@ -66,6 +70,7 @@ export interface ArtistRow {
 
 export interface TrackRow {
   id: string
+  playlistServerKey?: string
   genres?: string[]
   title: string
   artist?: string
@@ -98,6 +103,7 @@ export interface PlaylistRow {
   pinTargets?: PinTarget[]
   title: string
   kind: 'plex' | 'smart' | 'shared'
+  hidden?: boolean
   trackCount: number
   durationSeconds?: number
   addedAt?: number
@@ -261,7 +267,7 @@ export interface PlexSignIn {
   cancel(): void
 }
 
-export type HideableKind = 'track' | 'album' | 'artist'
+export type HideableKind = 'track' | 'album' | 'artist' | 'playlist'
 
 export interface InfoRequest {
   kind: HideableKind
@@ -345,7 +351,7 @@ export interface Library extends Observable<LibraryState> {
   createPlaylist(command: PlaylistCreate): Promise<{ id: string; skipped: number }>
   editPlaylist(id: string, command: PlexPlaylistEdit): Promise<number>
   resolvePins(pins: PinnedItem[]): Promise<ResolvedPin[]>
-  hidden(): Promise<{ artists: ArtistRow[]; albums: AlbumRow[]; tracks: TrackRow[] }>
+  hidden(): Promise<SearchResults>
   search(text: string, plexServerKeys?: string[]): Promise<SearchResults>
 
   album(id: string): Promise<AlbumPage | undefined>
@@ -426,9 +432,11 @@ export type AccentColor = 'purple' | 'blue' | 'pink' | 'red' | 'orange' | 'yello
 export interface CloudState {
   phase: 'unavailable' | 'signedOut' | 'opening' | 'signedIn' | 'paused'
   scope?: string
+  accountKey?: string
   signInRequired: boolean
   knownPlexAccounts: PlexAccountRow[]
   accent: AccentColor
+  actions: (string | null)[]
   pins: PinnedItem[]
   problem?: string
 }
@@ -445,6 +453,7 @@ export interface Cloud extends Observable<CloudState> {
   setAccent(accent: AccentColor): Promise<void>
   listeningClearedAt(): Promise<number | undefined>
   listeningStats(period: StatsPeriod): Promise<StatsSnapshot>
+  editActions(edit: ActionEdit): Promise<void>
   editPins(command: PinCommand): Promise<void>
   openShareLink(url: string): Promise<{ playlistID: string }>
   createSharedPlaylist(title: string): Promise<string>

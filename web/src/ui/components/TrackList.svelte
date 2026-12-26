@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Section } from '../state/sections'
   import type { MenuGroup } from '../state/overlays.svelte'
   import type { TrackRow } from '../../lib/contract'
   import { useApp } from '../state/app.svelte'
@@ -6,6 +7,7 @@
   import TrackItem, { type TrackLayout } from './TrackItem.svelte'
 
   interface Props {
+    sections?: Section[]
     tracks: TrackRow[]
     label?: string
     entryIDs?: string[]
@@ -20,6 +22,7 @@
   }
 
   let {
+    sections,
     tracks,
     label = 'Songs',
     entryIDs,
@@ -53,6 +56,7 @@
 </script>
 
 <Collection
+  {sections}
   items={tracks}
   {label}
   key={(track, index) => entryIDs?.[index] ?? track.id}

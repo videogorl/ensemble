@@ -18,6 +18,7 @@
   const app = useApp()
   const view = new ListView<TrackSort>(app.router, songSorts)
   const tracks = app.load((library) => library.tracks(view.query))
+  const indexable = $derived(view.sort.id === 'title')
 </script>
 
 {#snippet noMatches()}
@@ -26,18 +27,19 @@
 
 <PageHeader title="Songs">
   {#snippet actions()}
-    <SortButton {view} />
+    <SortButton {view} {indexable} />
     <FavoritesFilter {view} />
   {/snippet}
 </PageHeader>
 <ListFilters label="Filter songs" {view} />
 <Loadable resource={tracks} shape="rows" isEmpty={(rows) => rows.length === 0} empty={noMatches}>
   {#snippet children(all)}
-    {const rows = $derived(view.matching(all, ({ title, artist, album }) => [title, artist, album]))}
+    {const visible = $derived(view.matching(all, ({ title, artist, album }) => [title, artist, album]))}
+    {const { rows, index } = $derived(view.sectioned(visible, indexable, row => row.title))}
     {#if rows.length}
       <ListActions summary={count(rows.length, 'song')} onplay={() => app.play(rows)} onshuffle={() => app.shuffle(rows)} />
       <SongColumns {view} />
-      <TrackList tracks={rows} />
+      <TrackList tracks={rows} sections={index} />
     {:else}{@render noMatches()}{/if}
   {/snippet}
 </Loadable>

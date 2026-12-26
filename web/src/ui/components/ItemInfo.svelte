@@ -19,7 +19,7 @@
   const lyrics = app.load(library => request.kind === 'track' ? library.lyrics(request.id) : Promise.resolve([]))
   const lyricText = $derived(lyrics.value?.map(line => line.text).join('\n'))
   const copies = app.load(library => library.info(request.kind, request.id))
-  const kindName = { track: 'Song', album: 'Album', artist: 'Artist' }
+  const kindName = { track: 'Song', album: 'Album', artist: 'Artist', playlist: 'Playlist' }
   const dates = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
   const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 })
   const knownCodecs: Record<string, string> = { pcm: 'WAV', opus: 'Opus', vorbis: 'Vorbis' }

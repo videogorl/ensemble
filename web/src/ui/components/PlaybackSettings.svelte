@@ -29,6 +29,7 @@
     <div class="text"><b>Smart Shuffle</b><span class="dim">Shuffle similar songs together</span></div>
     <Switch label="Smart Shuffle" checked={app.player.smartShuffle} onchange={enabled => app.services.player.setSmartShuffle(enabled)} />
   </div>
+  <button class="text-button" onclick={() => (app.overlays.customizingActions = true)}>Now Playing Actions…</button>
 </section>
 
 <style>
