@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { MenuGroup } from '../state/overlays.svelte'
   import type { TrackRow } from '../../lib/contract'
   import { useApp } from '../state/app.svelte'
   import Collection from './Collection.svelte'
@@ -12,7 +13,7 @@
     layout?: TrackLayout
     familiarArtist?: string
     hidden?: boolean
-    playlist?: { title: string; remove(entryID: string): void }
+    playlist?: { title: string; remove(entryID: string): void; canRemove?(entryID: string): boolean; moves?(entryID: string): MenuGroup }
     queue?: { tracks: TrackRow[]; offset: number }
     playsAlone?: boolean
   }
@@ -39,10 +40,13 @@
   function menu(track: TrackRow, index: number) {
     const entryID = entryIDs?.[index]
     const onremove =
-      playlist && entryID ? { label: `Remove from “${playlist.title}”`, run: () => playlist.remove(entryID) } : undefined
+      playlist && entryID && (playlist.canRemove?.(entryID) ?? true) ? { label: `Remove from “${playlist.title}”`, run: () => playlist.remove(entryID) } : undefined
     const shuffleFromHere =
       playsAlone || queue.tracks.length < 2 ? undefined : () => app.play(queue.tracks, queue.offset + index, { shuffle: true })
-    return app.trackMenu(track, { hidden, play: () => play(index), shuffleFromHere, onremove })
+    return [
+      ...app.trackMenu(track, { hidden, play: () => play(index), shuffleFromHere, onremove }),
+      ...(entryID && playlist?.moves ? [playlist.moves(entryID)] : []),
+    ]
   }
 </script>
 

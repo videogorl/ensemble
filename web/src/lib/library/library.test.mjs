@@ -416,3 +416,51 @@ test('Undo and the Hidden page restore all copies of songs, albums and artists i
     await library.setHidden(kind, id, false)
   }
 })
+
+test('playlist writes run in order and preserve stable item IDs across a Plex conflict', async () => {
+  const { PlaylistTasks, editPlexPlaylist, playlistOwner } = await import('./playlistEdits.ts')
+  const playlist = { key: '/playlists/7/items', ratingKey: '7', title: 'Queue', smart: false, leafCount: 2 }
+  const entry = (ratingKey, playlistItemID) => ({ key: '/library/metadata/' + ratingKey, ratingKey, playlistItemID })
+  let entries = [entry('110', 10), entry('120', 20)]
+  const writes = []
+  const snapshots = []
+  const server = {
+    id: 'server',
+    async container(path) {
+      const items = path === '/playlists' ? [playlist] : entries
+      return { size: items.length, Metadata: items }
+    },
+    async request(path, query, options) {
+      writes.push([path, query, options])
+      if (path.endsWith('/move')) {
+        entries = [entry('130', 30), entry('120', 20)]
+        throw new PlexError(409)
+      }
+      entries = entries.filter(item => item.playlistItemID !== 20)
+      playlist.leafCount = entries.length
+      return new Response()
+    },
+  }
+  const publish = async (_id, data) => { snapshots.push(data.entries.map(item => item.playlistItemID)) }
+  const tasks = new PlaylistTasks()
+  const owner = playlistOwner('plex:bob:server||7')
+  assert.deepEqual(owner, { key: 'plex:bob:server', ratingKey: '7' })
+  assert.equal(playlistOwner('plex:bob:server:1||7'), undefined)
+  const move = tasks.run(owner.key, () => editPlexPlaylist(server, owner.ratingKey,
+    { kind: 'move', itemID: '10', afterID: '20' }, [], publish))
+  const remove = tasks.run(owner.key, () => editPlexPlaylist(server, owner.ratingKey,
+    { kind: 'remove', itemID: '20' }, [], publish))
+  await assert.rejects(move, /playlist changed/)
+  await remove
+  assert.deepEqual(writes, [
+    ['/playlists/7/items/10/move', { after: '20' }, { method: 'PUT', retry: false }],
+    ['/playlists/7/items/20', {}, { method: 'DELETE', retry: false }],
+  ])
+  assert.deepEqual(snapshots, [[30, 20], [30]])
+  await assert.rejects(editPlexPlaylist(server, owner.ratingKey, { kind: 'remove', itemID: '10' }, [], publish), /playlist changed/)
+  for (const state of [{ smart: true }, { smart: false, owned: false }]) {
+    Object.assign(playlist, state)
+    await assert.rejects(editPlexPlaylist(server, owner.ratingKey, { kind: 'delete' }, [], publish), /read-only/)
+  }
+  assert.equal(writes.length, 2)
+})

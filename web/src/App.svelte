@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Services } from './lib/contract'
   import MenuHost from './ui/components/MenuHost.svelte'
+  import PlaylistEditor from './ui/components/PlaylistEditor.svelte'
   import PlaylistPicker from './ui/components/PlaylistPicker.svelte'
   import Shell from './ui/components/Shell.svelte'
   import ToastHost from './ui/components/ToastHost.svelte'
@@ -34,7 +35,8 @@
 <Shortcuts />
 <Shell><Page /></Shell>
 {#if app.nowPlayingVisible && track}<NowPlaying {track} />{/if}
-<PlaylistPicker />
+{#if app.overlays.addingToPlaylist}<PlaylistPicker />{/if}
+{#if app.overlays.playlistEditor}<PlaylistEditor request={app.overlays.playlistEditor} />{/if}
 <MenuHost />
 <ToastHost />
 <div class="visually-hidden" aria-live="polite">{nowPlaying ? `Now playing ${nowPlaying}` : ''}</div>

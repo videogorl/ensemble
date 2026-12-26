@@ -4,6 +4,7 @@ import type {
 } from '../contract'
 import { groupPins, pinIdentity } from './pins'
 import type { PlaylistData, SavedLists, Section } from './cache'
+import { canEditPlaylist, playlistItemID } from './playlistEdits'
 import { serverPath, validScope } from './plex'
 import type { PlexItem } from './plex'
 import type { LibraryPreferences } from './preferences'
@@ -92,6 +93,7 @@ export class Catalog {
   private readonly artistPages = new Map<string, ArtistPage>()
   private readonly pinRows = new Map<string, Omit<ResolvedPin, 'pins'>>()
   private readonly playlistPages = new Map<string, PlaylistPage>()
+  private readonly playlistRoutes = new Map<string, string>()
   private readonly genreKeys = new Map<string, string>()
   private readonly genresByAlbum = new Map<string, string[]>()
   private readonly exactTracks = new Map<string, TrackRow>()
@@ -128,7 +130,7 @@ export class Catalog {
     this.names = new Intl.Collator(locale, { sensitivity: 'accent' })
     const artists: Media[] = [], albums: Media[] = [], tracks: Media[] = [], allGenres: Media[] = []
     const playlistMedia = new Map<string, Media>()
-    const playlistEntries = new Map<string, { id: string; track: string }[]>()
+    const playlistEntries = new Map<string, { id: string; track: string; itemID?: string }[]>()
     const extra = new Map<string, Media>()
     for (const section of sections) {
       const serverKey = sourceServerKey(section.key)!
@@ -153,7 +155,8 @@ export class Catalog {
             extra.set(track, media)
             this.media.set(track, media)
           }
-          return { id: scope(id, String(entry.playlistItemID ?? index)), track }
+          const itemID = playlistItemID(entry)
+          return { id: scope(id, itemID ?? `row:${index}`), track, itemID }
         }))
       }
     }
@@ -280,17 +283,49 @@ export class Catalog {
       return { id, name, albumCount: genreCounts.get(key) ?? 0 }
     }).sort((a, b) => this.compareTitles(a.name, b.name))
     const visiblePlaylistTracks = new Set([...projection.playlistTracks, ...this.playableTrackIDs.keys()])
-    this.playlistRows = projection.playlists.map(id => {
+    const plexPages = projection.playlists.map(id => {
       const media = playlistMedia.get(id)!
-      const entries = playlistEntries.get(id)!.filter(entry => visiblePlaylistTracks.has(entry.track))
-        .map(entry => ({ entryID: entry.id, track: this.exactTracks.get(entry.track)! }))
+      const allEntries = playlistEntries.get(id)!
+      const canEdit = canEditPlaylist(media.item)
+      const canEditEntries = canEdit && allEntries.every(entry => entry.itemID)
+      const entries = allEntries.filter(entry => visiblePlaylistTracks.has(entry.track))
+        .map(entry => ({
+          entryID: entry.id, track: this.exactTracks.get(entry.track)!,
+          plex: canEditEntries ? { playlistID: id, itemID: entry.itemID! } : undefined,
+        }))
       const playlist: PlaylistPage['playlist'] = {
-        id, title: media.item.title ?? '', kind: media.item.smart ? 'smart' : 'plex', canEdit: false,
+        id, title: media.item.title ?? '', kind: media.item.smart ? 'smart' : 'plex', canEdit,
+        plexCopies: [{ id, serverKey: media.serverKey, canEdit }],
         pinTargets: [this.pinTarget(media, 'playlist', media.item.title ?? '')],
         trackCount: entries.length, durationSeconds: entries.reduce((sum, entry) => sum + entry.track.durationSeconds, 0),
         artwork: artwork(media, media.item.composite ?? media.item.thumb) ?? entries[0]?.track.artwork,
       }
-      this.playlistPages.set(id, { playlist, entries })
+      return { playlist, entries }
+    })
+    const merging = settings.mergingPreferences
+    const preferred = merging?.preferredSourceKeys.map(sourceServerKey) ?? []
+    const rank = (page: PlaylistPage) => {
+      const index = preferred.indexOf(page.playlist.plexCopies![0].serverKey)
+      return index < 0 ? Infinity : index
+    }
+    const groups = Map.groupBy(plexPages, ({ playlist }) =>
+      merging?.isEnabled === false || merging?.mergePlaylists === false
+        ? playlist.id : playlistGroupKey(playlist))
+    this.playlistRows = [...groups.values()].flatMap(pages => {
+      const servers = new Set(pages.map(page => page.playlist.plexCopies![0].serverKey.split(':')[2]))
+      return servers.size === pages.length ? [pages] : pages.map(page => [page])
+    }).map(pages => {
+      pages.sort((a, b) => rank(a) - rank(b) || this.compareTitles(a.playlist.id, b.playlist.id))
+      const { playlist: primary, entries: firstEntries } = pages[0]
+      const entries = pages.length === 1 ? firstEntries : interleavedEntries(pages)
+      const playlist = pages.length === 1 ? primary : {
+        ...primary, canEdit: pages.some(page => page.playlist.canEdit),
+        trackCount: entries.length, durationSeconds: entries.reduce((sum, entry) => sum + entry.track.durationSeconds, 0),
+        pinTargets: pages.flatMap(page => page.playlist.pinTargets ?? []),
+        plexCopies: pages.flatMap(page => page.playlist.plexCopies ?? []),
+      }
+      this.playlistPages.set(playlist.id, { playlist, entries })
+      for (const copy of pages) this.playlistRoutes.set(copy.playlist.id, playlist.id)
       return playlist
     })
     for (const list of shared) {
@@ -373,7 +408,7 @@ export class Catalog {
 
   album(id: string) { return this.albumPages.get(id) }
   artist(id: string) { return this.artistPages.get(id) }
-  playlist(id: string) { return this.playlistPages.get(id) }
+  playlist(id: string) { return this.playlistPages.get(this.playlistRoutes.get(id) ?? id) }
   track(id: string) { return this.exactTracks.get(id) }
   canPlay(id: string) { return this.playableTrackIDs.has(id) }
   ratingCopy(id: string) {
@@ -416,4 +451,22 @@ export class Catalog {
 
 function lexical(a: string, b: string) {
   return Number(a > b) - Number(a < b)
+}
+
+function playlistGroupKey(playlist: PlaylistPage['playlist']) {
+  const title = playlist.title.normalize('NFKD').replace(/\p{M}/gu, '').trim().replace(/\s+/g, ' ').toLocaleLowerCase()
+  return JSON.stringify([playlist.kind, title])
+}
+
+function interleavedEntries(pages: PlaylistPage[]) {
+  const entries: PlaylistPage['entries'] = []
+  let active = pages
+  for (let index = 0; active.length; index++) {
+    active = active.filter(page => {
+      const entry = page.entries[index]
+      if (entry) entries.push(entry)
+      return index + 1 < page.entries.length
+    })
+  }
+  return entries
 }

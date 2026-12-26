@@ -149,7 +149,7 @@ const optionalText = (value: unknown) => value == null || typeof value === 'stri
 const optionalNumber = (value: unknown) => value == null || (typeof value === 'number' && Number.isFinite(value)
   && value >= -2147483648 && value <= 2147483647)
 
-function validMetadata(item: PlexItem) {
+export function validMetadata(item: PlexItem) {
   if (!serverPath(item.key) || ![
     item.title, item.parentTitle, item.grandparentTitle, item.originalTitle, item.parentRatingKey, item.grandparentRatingKey,
     item.thumb, item.parentThumb, item.grandparentThumb, item.art, item.composite,
@@ -209,28 +209,37 @@ export async function replaceSection(
   await commit({ ...source, artists, albums, tracks, genres })
 }
 
-export async function loadPlaylists(server: PlexServer, key: string): Promise<PlaylistData> {
+export async function loadPlaylistHeaders(server: Pick<PlexServer, 'container'>) {
   const playlists = whole(await server.container('/playlists', { playlistType: 'audio' }))
   const ids = new Set<string>()
-  const lists: PlaylistData['lists'] = []
   for (const item of playlists) {
     const id = item && validMetadata(item)
     if (!id || typeof item.title !== 'string' || ids.has(id)) throw new Error('Plex returned inconsistent playlists.')
     ids.add(id)
-    if (item.playlistType && item.playlistType !== 'audio') continue
-    const entries = whole(await server.container(`/playlists/${encodeURIComponent(id)}/items`))
-    const entryIDs = new Set<string>()
-    for (const entry of entries) {
-      const entryID = entry?.playlistItemID == null ? undefined : String(entry.playlistItemID)
-      if (!entry || !validMetadata(entry) || (entryID && entryIDs.has(entryID))) {
-        throw new Error('Plex returned incomplete playlist items.')
-      }
-      if (entryID) entryIDs.add(entryID)
-    }
-    if (typeof item.leafCount === 'number' && item.leafCount !== entries.length) {
+  }
+  return playlists.filter(item => !item.playlistType || item.playlistType === 'audio')
+}
+
+export async function loadPlaylistEntries(server: Pick<PlexServer, 'container'>, item: PlexItem) {
+  const entries = whole(await server.container(`/playlists/${encodeURIComponent(item.ratingKey!)}/items`))
+  const entryIDs = new Set<string>()
+  for (const entry of entries) {
+    const entryID = entry?.playlistItemID == null ? undefined : String(entry.playlistItemID)
+    if (!entry || !validMetadata(entry) || (entryID && entryIDs.has(entryID))) {
       throw new Error('Plex returned incomplete playlist items.')
     }
-    lists.push({ item, entries })
+    if (entryID) entryIDs.add(entryID)
+  }
+  if (typeof item.leafCount === 'number' && item.leafCount !== entries.length) {
+    throw new Error('Plex returned incomplete playlist items.')
+  }
+  return entries
+}
+
+export async function loadPlaylists(server: PlexServer, key: string): Promise<PlaylistData> {
+  const lists: PlaylistData['lists'] = []
+  for (const item of await loadPlaylistHeaders(server)) {
+    lists.push({ item, entries: await loadPlaylistEntries(server, item) })
   }
   return { key, serverID: server.id, lists }
 }

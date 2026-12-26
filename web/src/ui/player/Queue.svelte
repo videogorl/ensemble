@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ListPlus from 'lucide-svelte/icons/list-plus'
   import GripVertical from 'lucide-svelte/icons/grip-vertical'
   import { tick } from 'svelte'
   import Collection from '../components/Collection.svelte'
@@ -21,6 +22,11 @@
   const entries = $derived(
     showsHistory ? app.player.queue.slice(0, app.player.index).reverse() : app.player.queue.slice(app.player.index),
   )
+  function saveQueue() {
+    const ids = [...new Set(app.player.queue.map(({ track }) => track.id))]
+    app.overlays.addingToPlaylist = { title: 'Save Queue as Playlist', queue: true, trackIDs: async () => ids }
+  }
+
   const upcoming = $derived(app.player.queue.length - app.player.index - 1)
   const travel = $derived(drag ? drag.pointerY - drag.startY + drag.scrolled : 0)
   const target = $derived(
@@ -94,6 +100,11 @@
   <button class="chip" aria-pressed={!showsHistory} onclick={() => (showsHistory = false)}>Queue</button>
   <button class="chip" aria-pressed={showsHistory} onclick={() => (showsHistory = true)}>History</button>
   <span class="dim">{showsHistory ? '' : `${count(upcoming, 'song')} next`}</span>
+  {#if !showsHistory && app.player.queue.length}
+    <button class="icon-button" aria-label="Save Queue as Playlist" title="Save Queue as Playlist" onclick={saveQueue}>
+      <ListPlus size={18} />
+    </button>
+  {/if}
   {#if !showsHistory && upcoming > 0}
     <button class="chip" onclick={() => player.clearUpcoming()}>Clear</button>
   {/if}

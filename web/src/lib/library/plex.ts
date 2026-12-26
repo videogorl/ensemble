@@ -24,6 +24,9 @@ export interface PlexItem {
   summary?: string
   composite?: string
   smart?: boolean
+  owned?: boolean
+  readOnly?: boolean
+  canEdit?: boolean
   playlistType?: string
   playlistItemID?: string | number
   Genre?: { tag: string }[]
@@ -319,8 +322,8 @@ export class PlexServer {
     }
   }
 
-  async container(path: string, query?: Record<string, string>) {
-    return unpack(await (await this.request(path, query)).json())
+  async container(path: string, query?: Record<string, string>, options?: { method?: string; retry?: boolean }) {
+    return unpack(await (await this.request(path, query, options)).json())
   }
 
   url(origin: string, path: string, query: Record<string, string> = {}) {

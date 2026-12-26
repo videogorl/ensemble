@@ -13,6 +13,8 @@ import ListStart from 'lucide-svelte/icons/list-start'
 import MicVocal from 'lucide-svelte/icons/mic-vocal'
 import Pin from 'lucide-svelte/icons/pin'
 import PinOff from 'lucide-svelte/icons/pin-off'
+import Pencil from 'lucide-svelte/icons/pencil'
+import Trash from 'lucide-svelte/icons/trash-2'
 import Play from 'lucide-svelte/icons/play'
 import Repeat from 'lucide-svelte/icons/repeat'
 import Repeat1 from 'lucide-svelte/icons/repeat-1'
@@ -230,12 +232,22 @@ class AppModel {
     })
   }
 
-  async addToPlaylist(playlist: PlaylistRow, trackIDs: string[]) {
+  async addToPlaylist(playlist: PlaylistRow, trackIDs: string[], serverKey?: string) {
+    const add = async () => {
+      if (playlist.kind === 'shared') return this.services.cloud.addToSharedPlaylist(playlist.id, trackIDs)
+      const destinations = await this.services.library.playlistDestinations(trackIDs)
+      const copies = playlist.plexCopies?.filter(copy => copy.canEdit) ?? []
+      const copy = copies.length === 1 && !serverKey ? copies[0]
+        : copies.find(copy => copy.serverKey === (serverKey ?? destinations[0]?.key))
+      if (!copy) throw new Error('This playlist has no editable copy on the selected Plex server.')
+      await this.services.library.editPlaylist(copy.id, { kind: 'add', trackIDs })
+    }
     const saved = await this.attempt(
-      this.services.cloud.addToSharedPlaylist(playlist.id, trackIDs),
+      add(),
       (error) => error instanceof Error ? error.message : `Couldn’t add to “${playlist.title}”. Try again.`,
     )
-    if (saved) this.overlays.show(`Added ${count(trackIDs.length, 'song')} to “${playlist.title}”`)
+    if (saved) this.overlays.show(`“${playlist.title}” updated`)
+    return saved
   }
 
   #playGroup(
@@ -286,11 +298,11 @@ class AppModel {
   }
 
   #addGroup(title: string, trackIDs: () => Promise<string[]>): MenuGroup {
-    if (!this.editablePlaylists.length) return []
+    if (!this.library.sources.some(source => source.enabled) && !this.editablePlaylists.length) return []
     const run = () => {
       this.overlays.addingToPlaylist = { title, trackIDs }
     }
-    return [{ label: 'Add to Shared Playlist…', icon: ListPlus, run }]
+    return [{ label: 'Add to Playlist…', icon: ListPlus, run }]
   }
 
   #pinGroup(targets?: PinTarget[]): MenuGroup {
@@ -372,6 +384,10 @@ class AppModel {
       this.#playAllGroup(playlist.title, read),
       this.#addGroup(playlist.title, async () => (await read()).map(({ id }) => id)),
       this.#pinGroup(playlist.pinTargets),
+      playlist.kind === 'plex' && playlist.canEdit ? [
+        { label: 'Rename Playlist…', icon: Pencil, run: () => { this.overlays.playlistEditor = { kind: 'rename', playlist } } },
+        { label: 'Delete Playlist…', icon: Trash, run: () => { this.overlays.playlistEditor = { kind: 'delete', playlist } } },
+      ] : [],
     ]
   }
 }

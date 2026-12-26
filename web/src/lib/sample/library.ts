@@ -1,5 +1,5 @@
 import type {
-  AlbumRow, AlbumSort, HideableKind, Library, LibraryState, ListQuery, PinnedItem, PlexAccountRow, PlexSignIn, SourceRow, TrackRow, TrackSort,
+  AlbumRow, AlbumSort, HideableKind, Library, LibraryState, ListQuery, PinnedItem, PlaylistCreate, PlaylistRow, PlexAccountRow, PlexPlaylistEdit, PlexSignIn, SourceRow, TrackRow, TrackSort,
 } from '../contract'
 import { groupPins, pinIdentity } from '../library/pins'
 import { genreID, sampleLyrics, type Catalog } from './catalog'
@@ -287,18 +287,70 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
     this.#update({})
   }
 
-  editPlaylist(id: string, { add = [], remove = [] }: { add?: string[]; remove?: string[] }) {
+  async playlistDestinations(trackIDs: string[]) {
+    return [
+      { key: 'plex:robin:home', label: 'Living Room · Robin' },
+      ...(!trackIDs.length ? [{ key: 'plex:sam:house', label: 'Sam’s House' }] : []),
+    ]
+  }
+
+  async createPlaylist({ title, serverKey, trackIDs }: PlaylistCreate) {
+    const id = crypto.randomUUID()
+    const row: PlaylistRow = {
+      id, title, kind: 'plex', canEdit: true, trackCount: 0,
+      plexCopies: [{ id, serverKey, canEdit: true }],
+      pinTargets: [{ id, title, type: 'playlist', sourceCompositeKey: serverKey }],
+    }
+    this.#catalog.playlists.push({ row, entries: [] })
+    this.updatePlaylist(id, { add: trackIDs })
+    return id
+  }
+
+  async editPlaylist(id: string, command: PlexPlaylistEdit) {
+    await wait(150)
+    const playlist = this.#catalog.playlists.find(({ row }) => row.id === id)
+    if (playlist?.row.kind !== 'plex' || !playlist.row.canEdit) throw new Error('This playlist is read-only.')
+    if (command.kind === 'delete') {
+      this.#catalog.playlists = this.#catalog.playlists.filter(({ row }) => row.id !== id)
+      this.#update({})
+    } else if (command.kind === 'rename') {
+      this.updatePlaylist(id, { title: command.title })
+    } else if (command.kind === 'add') {
+      this.updatePlaylist(id, { add: command.trackIDs.filter(id => !playlist.entries.some(entry => entry.track.id === id)) })
+    } else if (command.kind === 'remove') {
+      this.updatePlaylist(id, { remove: [command.itemID] })
+    } else {
+      this.updatePlaylist(id, { move: command })
+    }
+  }
+
+  updatePlaylist(id: string, { add = [], remove = [], title, move }: {
+    add?: string[]; remove?: string[]; title?: string; move?: { itemID: string; afterID: string | null }
+  }) {
     this.#catalog.playlists = this.#catalog.playlists.map((playlist) => {
       if (playlist.row.id !== id) return playlist
       const added = add.flatMap((trackID) => {
         const track = this.#catalog.tracks.find((row) => row.id === trackID)
-        return track ? [{ entryID: crypto.randomUUID(), track }] : []
+        const entryID = crypto.randomUUID()
+        return track ? [{
+          entryID, track, plex: playlist.row.kind === 'plex' ? { playlistID: id, itemID: entryID } : undefined,
+        }] : []
       })
       const entries = [...playlist.entries.filter((entry) => !remove.includes(entry.entryID)), ...added]
+      if (move) {
+        const from = entries.findIndex(entry => entry.entryID === move.itemID)
+        if (from < 0 || (move.afterID !== null && !entries.some(entry => entry.entryID === move.afterID))) {
+          throw new Error('The playlist changed. Try again.')
+        }
+        const [entry] = entries.splice(from, 1)
+        entries.splice(entries.findIndex(candidate => candidate.entryID === move.afterID) + 1, 0, entry)
+      }
       return {
         entries,
         row: {
           ...playlist.row,
+          title: title ?? playlist.row.title,
+          pinTargets: playlist.row.pinTargets?.map(pin => ({ ...pin, title: title ?? pin.title })),
           trackCount: entries.length,
           artwork: entries[0]?.track.artwork,
           durationSeconds: entries.reduce((sum, entry) => sum + entry.track.durationSeconds, 0),

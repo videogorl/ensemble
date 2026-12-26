@@ -1,5 +1,6 @@
 <script lang="ts">
   import ListMusic from 'lucide-svelte/icons/list-music'
+  import Plus from 'lucide-svelte/icons/plus'
   import Search from 'lucide-svelte/icons/search'
   import Users from 'lucide-svelte/icons/users'
   import type { PlaylistRow } from '../../lib/contract'
@@ -62,6 +63,11 @@
       >
         <ListMusic size={17} stroke-width={1.9} /><span>All Playlists</span>
       </a>
+      {#if app.library.sources.some(source => source.enabled)}
+        <button class="item create" onclick={() => (app.overlays.playlistEditor = { kind: 'create', trackIDs: [] })}>
+          <Plus size={17} /><span>New Playlist…</span>
+        </button>
+      {/if}
       {#each regular as playlist (playlist.id)}{@render playlistRow(playlist)}{/each}
     </SidebarSection>
   {/if}
@@ -86,7 +92,7 @@
     font-weight: 600;
   }
 
-  a {
+  a, .create {
     display: flex;
     gap: 9px;
     align-items: center;
@@ -120,7 +126,9 @@
     margin: 0 -2px 0 -3px;
   }
 
-  a:hover {
+  .create { width: 100%; text-align: left; }
+
+  a:hover, .create:hover {
     background: var(--fill);
   }
 

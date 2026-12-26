@@ -50,11 +50,11 @@ export class SampleCloud extends Store<CloudState> implements Cloud {
 
   async addToSharedPlaylist(playlistID: string, trackIDs: string[]) {
     await wait(150)
-    this.#library.editPlaylist(playlistID, { add: trackIDs })
+    this.#library.updatePlaylist(playlistID, { add: trackIDs })
   }
 
   async removeFromSharedPlaylist(playlistID: string, entryIDs: string[]) {
     await wait(150)
-    this.#library.editPlaylist(playlistID, { remove: entryIDs })
+    this.#library.updatePlaylist(playlistID, { remove: entryIDs })
   }
 }

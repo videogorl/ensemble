@@ -1,8 +1,10 @@
 <script lang="ts">
+  import ArrowDown from 'lucide-svelte/icons/arrow-down'
+  import ArrowUp from 'lucide-svelte/icons/arrow-up'
   import ListMusic from 'lucide-svelte/icons/list-music'
   import Plus from 'lucide-svelte/icons/plus'
   import Users from 'lucide-svelte/icons/users'
-  import type { PlaylistRow } from '../../lib/contract'
+  import type { PlaylistEntry, PlaylistRow } from '../../lib/contract'
   import AddSongsDialog from '../components/AddSongsDialog.svelte'
   import Hero from '../components/Hero.svelte'
   import Loadable from '../components/Loadable.svelte'
@@ -28,12 +30,33 @@
       .filter(Boolean)
       .join(' · ')
 
-  async function remove(playlist: PlaylistRow, entryID: string) {
+  const failure = (error: unknown) => error instanceof Error ? error.message : 'Couldn’t update the playlist. Try again.'
+
+  async function remove(playlist: PlaylistRow, entry: PlaylistEntry) {
+    const edit = entry.plex
     const removed = await app.attempt(
-      app.services.cloud.removeFromSharedPlaylist(playlist.id, [entryID]),
-      'Couldn’t remove that song. Try again.',
+      edit ? app.services.library.editPlaylist(edit.playlistID, { kind: 'remove', itemID: edit.itemID })
+        : app.services.cloud.removeFromSharedPlaylist(playlist.id, [entry.entryID]),
+      failure,
     )
     if (removed) app.overlays.show(`Removed from “${playlist.title}”`)
+  }
+
+  function moves(entries: PlaylistEntry[], entry: PlaylistEntry) {
+    const edit = entry.plex
+    if (!edit) return []
+    const own = entries.filter(candidate => candidate.plex?.playlistID === edit.playlistID)
+    const index = own.indexOf(entry)
+    const move = async (afterID: string | null) => {
+      const saved = await app.attempt(app.services.library.editPlaylist(edit.playlistID, {
+        kind: 'move', itemID: edit.itemID, afterID,
+      }), failure)
+      if (saved) app.overlays.announcement = `Moved ${entry.track.title} in the playlist.`
+    }
+    return [
+      ...(index > 0 ? [{ label: 'Move Up', icon: ArrowUp, run: () => void move(own[index - 2]?.plex?.itemID ?? null) }] : []),
+      ...(index < own.length - 1 ? [{ label: 'Move Down', icon: ArrowDown, run: () => void move(own[index + 1].plex!.itemID) }] : []),
+    ]
   }
 </script>
 
@@ -68,14 +91,25 @@
           {tracks}
           entryIDs={entries.map((entry) => entry.entryID)}
           playlist={playlist.canEdit
-            ? { title: playlist.title, remove: (entryID) => void remove(playlist, entryID) }
+            ? {
+              title: playlist.title,
+              canRemove: entryID => playlist.kind === 'shared' || entries.some(entry => entry.entryID === entryID && entry.plex),
+              remove: entryID => {
+                const entry = entries.find(row => row.entryID === entryID)
+                if (entry) void remove(playlist, entry)
+              },
+              moves: entryID => {
+                const entry = entries.find(row => row.entryID === entryID)
+                return entry ? moves(entries, entry) : []
+              },
+            }
             : undefined}
         />
       {:else}
         <Message
           icon={ListMusic}
           title="No songs yet"
-          detail={playlist.canEdit ? 'Add the first one and it shows up for both of you.' : undefined}
+          detail={playlist.canEdit && playlist.kind === 'shared' ? 'Add the first one and it shows up for both of you.' : undefined}
         >
           {#if playlist.canEdit}
             <button class="pill" onclick={() => (addingSongs = true)}><Plus size={16} />Add Songs</button>

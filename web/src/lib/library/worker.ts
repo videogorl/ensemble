@@ -1,10 +1,11 @@
-import type { AlbumSort, HideableKind, LibraryState, ListQuery, LyricLine, PinnedItem, SourceRow, TrackSort } from '../contract'
+import type { AlbumSort, HideableKind, LibraryState, ListQuery, LyricLine, PinnedItem, PlaylistCreate, PlexPlaylistEdit, SourceRow, TrackSort } from '../contract'
 import { CatalogCache, completeMusicSections, loadPlaylists, replaceSection, validPlaylists, validSection } from './cache'
 import type { PlaylistData, SavedLists, Section } from './cache'
 import { Catalog, serverUnreachable } from './catalog'
 import type { Media } from './catalog'
 import { loadLyrics } from './lyrics'
 import { identifier, LibraryError, PlexAccount, PlexError, PlexServer, safeLabel } from './plex'
+import { createPlexPlaylist, editPlexPlaylist, playlistOwner, PlaylistTasks } from './playlistEdits'
 import { PreferenceProjection } from './preferences'
 import type { CloudPreferences, HiddenMediaMutation, LibraryPreferences } from './preferences'
 import type { Session } from './session'
@@ -61,6 +62,7 @@ export class LibraryWorker {
   private catalog?: Catalog
   private sections = new Map<string, Section>()
   private playlists = new Map<string, PlaylistData>()
+  private readonly playlistTasks = new PlaylistTasks()
   private readonly servers = new Map<string, PlexServer>()
   private readonly unreachable = new Set<string>()
   private readonly sources = new Map<string, SourceRow>()
@@ -423,8 +425,9 @@ export class LibraryWorker {
         progress.total += records.length
         for (const { source } of records) this.register(source, 'loading')
         this.publish()
-        const playlistLoad = loadPlaylists(server, serverKey).then(async data => {
-          if (signal.aborted) return
+        const playlistLoad = this.playlistTasks.run(serverKey, async () => {
+          const data = await loadPlaylists(server, serverKey)
+          if (signal.aborted || this.servers.get(serverKey) !== server) return
           this.rebuild(this.sections, new Map(this.playlists).set(serverKey, data))
           await this.cacheWrite(account.id, () => cache.write(account.id, { playlists: data }))
         }).catch(() => {})
@@ -549,6 +552,70 @@ export class LibraryWorker {
     return this.list(lists => isWholeByTitle(query) ? lists.tracks : undefined, catalog => catalog.tracks(query))
   }
   genres() { return this.list(lists => lists.genres, catalog => catalog.genreRows) }
+  private playlistTrackKeys(trackIDs: string[], key: string) {
+    return trackIDs.flatMap(id => {
+      const media = this.catalog?.copies(id, 'play').find(copy => copy.serverKey === key)
+      return media?.item.ratingKey ? [media.item.ratingKey] : []
+    })
+  }
+
+  async playlistDestinations(trackIDs: string[]) {
+    await this.ready
+    const enabled = new Set(this.state.sources.filter(source => source.enabled).map(source => sourceServerKey(source.key)))
+    const source = trackIDs.length ? this.catalog?.copies(trackIDs[0], 'play')[0]?.serverKey : undefined
+    return [...this.servers].flatMap(([key, server]) => {
+      if (!enabled.has(key) || (trackIDs.length && !this.playlistTrackKeys(trackIDs, key).length)) return []
+      const account = this.connections.get(sourceAccount(key)!)?.session.account
+      return account ? [{ key, label: this.connections.size > 1 ? `${server.name} · ${account.name}` : server.name }] : []
+    }).sort((a, b) => Number(b.key === source) - Number(a.key === source))
+  }
+
+  private async writePlaylist<T>(
+    key: string,
+    operation: (server: PlexServer, publish: (id: string, value: PlaylistData['lists'][number] | null) => Promise<void>) => Promise<T>,
+  ) {
+    return this.playlistTasks.run(key, async () => {
+      const account = sourceAccount(key)
+      const connection = account && this.connections.get(account)
+      const server = this.servers.get(key)
+      if (!account || !connection || !server || !this.state.sources.some(source => source.enabled && sourceServerKey(source.key) === key)) {
+        throw new LibraryError('Connect the Plex account that owns this playlist.')
+      }
+      return operation(server, async (id, value) => {
+        if (connection.controller.signal.aborted || this.connections.get(account) !== connection || this.servers.get(key) !== server) {
+          throw new LibraryError('The Plex account changed. Refresh before trying again.')
+        }
+        const data = this.playlists.get(key)
+        const lists = (data?.lists ?? []).filter(list => list.item.ratingKey !== id)
+        if (value) lists.push(value)
+        const playlists = { key, serverID: server.id, lists }
+        this.rebuild(this.sections, new Map(this.playlists).set(key, playlists))
+        await this.cacheWrite(account, () => cache.write(account, { playlists }))
+      })
+    })
+  }
+
+  async createPlaylist({ serverKey, title, trackIDs }: PlaylistCreate) {
+    await this.ready
+    const id = await this.writePlaylist(serverKey, (server, publish) => {
+      const keys = this.playlistTrackKeys(trackIDs, serverKey)
+      if (trackIDs.length && !keys.length) throw new LibraryError('None of these songs are on that Plex server.')
+      return createPlexPlaylist(server, title, keys, publish)
+    })
+    return serverKey + '||' + id
+  }
+
+  async editPlaylist(id: string, command: PlexPlaylistEdit) {
+    await this.ready
+    const copy = playlistOwner(id)
+    if (!copy) throw new LibraryError('The playlist’s Plex account could not be identified.')
+    return this.writePlaylist(copy.key, (server, publish) => {
+      const keys = command.kind === 'add' ? this.playlistTrackKeys(command.trackIDs, copy.key) : []
+      if (command.kind === 'add' && !keys.length) throw new LibraryError('None of these songs are on that playlist’s Plex server.')
+      return editPlexPlaylist(server, copy.ratingKey, command, keys, publish)
+    })
+  }
+
   async resolvePins(pins: PinnedItem[]) { await this.ready; return this.catalog?.resolvePins(pins) ?? [] }
   listPlaylists() { return this.list(lists => lists.playlists, catalog => catalog.playlistRows) }
   async hidden() { await this.ready; return this.catalog?.hidden ?? { artists: [], albums: [], tracks: [] } }

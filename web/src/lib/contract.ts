@@ -85,11 +85,31 @@ export interface PlaylistRow {
   artwork?: ArtworkRef
   otherOwnerName?: string
   canEdit: boolean
+  plexCopies?: { id: string; serverKey: string; canEdit: boolean }[]
+}
+
+export interface PlaylistDestination {
+  key: string
+  label: string
+}
+
+export type PlexPlaylistEdit =
+  | { kind: 'rename'; title: string }
+  | { kind: 'delete' }
+  | { kind: 'add'; trackIDs: string[] }
+  | { kind: 'remove'; itemID: string }
+  | { kind: 'move'; itemID: string; afterID: string | null }
+
+export interface PlaylistCreate {
+  title: string
+  serverKey: string
+  trackIDs: string[]
 }
 
 export interface PlaylistEntry {
   entryID: string
   track: TrackRow
+  plex?: { playlistID: string; itemID: string }
 }
 
 export interface AlbumPage {
@@ -182,6 +202,9 @@ export interface Library extends Observable<LibraryState> {
   tracks(query: ListQuery<TrackSort>): Promise<TrackRow[]>
   genres(): Promise<GenreRow[]>
   playlists(): Promise<PlaylistRow[]>
+  playlistDestinations(trackIDs: string[]): Promise<PlaylistDestination[]>
+  createPlaylist(command: PlaylistCreate): Promise<string>
+  editPlaylist(id: string, command: PlexPlaylistEdit): Promise<void>
   resolvePins(pins: PinnedItem[]): Promise<ResolvedPin[]>
   hidden(): Promise<{ artists: ArtistRow[]; albums: AlbumRow[]; tracks: TrackRow[] }>
   search(text: string): Promise<SearchResults>

@@ -1,3 +1,4 @@
+import type { PlaylistRow } from '../../lib/contract'
 import type { Icon } from 'lucide-svelte'
 
 export type IconComponent = typeof Icon
@@ -36,7 +37,11 @@ export class Overlays {
   menu = $state.raw<OpenMenu>()
   toast = $state.raw<Toast>()
   announcement = $state('')
-  addingToPlaylist = $state.raw<{ title: string; trackIDs: () => Promise<string[]> }>()
+  addingToPlaylist = $state.raw<{ title: string; trackIDs: () => Promise<string[]>; queue?: boolean }>()
+  playlistEditor = $state.raw<
+    | { kind: 'create'; trackIDs: string[]; serverKey?: string; acrossSources?: boolean; title?: string }
+    | { kind: 'rename' | 'delete'; playlist: PlaylistRow }
+  >()
   #toastTimer?: ReturnType<typeof setTimeout>
 
   openMenu(event: MouseEvent, title: string, groups: (MenuGroup | HeadedGroup)[]) {

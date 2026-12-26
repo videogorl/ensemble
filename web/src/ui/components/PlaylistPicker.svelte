@@ -8,25 +8,67 @@
   const app = useApp()
   const request = $derived(app.overlays.addingToPlaylist)
   const close = () => (app.overlays.addingToPlaylist = undefined)
+  const selection = app.load(async library => {
+    const current = request
+    if (!current) return
+    const tracks = await current.trackIDs()
+    return { tracks, destinations: await library.playlistDestinations(tracks) }
+  })
+  let selected = $state('')
+  let saving = $state(false)
+  const serverKey = $derived(selected || selection.value?.destinations[0]?.key)
+
+  function startCreate(title?: string) {
+    const tracks = selection.value?.tracks
+    if (!tracks?.length) return
+    app.overlays.playlistEditor = {
+      kind: 'create', trackIDs: tracks, title, serverKey, acrossSources: request?.queue,
+    }
+    close()
+  }
 
   async function choose(playlist: PlaylistRow) {
-    const trackIDs = request?.trackIDs
-    close()
-    if (!trackIDs) return
+    const tracks = selection.value?.tracks
+    if (!tracks?.length || saving) return
+    if (playlist.kind === 'plex' && (playlist.plexCopies?.length ?? 0) > 1
+      && !playlist.plexCopies?.some(copy => copy.canEdit && copy.serverKey === serverKey)) {
+      startCreate(playlist.title)
+      return
+    }
+    saving = true
     try {
-      await app.addToPlaylist(playlist, await trackIDs())
-    } catch {
-      app.overlays.show('Couldn’t get those songs. Try again.')
+      const target = (playlist.plexCopies?.length ?? 0) > 1 ? serverKey : undefined
+      if (await app.addToPlaylist(playlist, tracks, target)) close()
+    } finally {
+      saving = false
     }
   }
 </script>
 
 {#if request}
-  <Dialog title="Add “{request.title}” to" onclose={close}>
+  <Dialog title={request.queue ? request.title : `Add “${request.title}” to Playlist`} onclose={close}>
+    {#if selection.value?.destinations.length}
+      {#if selection.value.destinations.length > 1 && !request.queue}
+        <label>Plex server
+          <select value={serverKey} onchange={(event) => (selected = event.currentTarget.value)}>
+            {#each selection.value.destinations as server (server.key)}
+              <option value={server.key}>{server.label}</option>
+            {/each}
+          </select>
+        </label>
+      {/if}
+      <button class="pill new" disabled={saving || !selection.value.tracks.length} onclick={() => startCreate()}>New Playlist…</button>
+    {/if}
+    {#if selection.failed}<p role="alert">Couldn’t get those songs. Try again.</p>{/if}
     <ul>
-      {#each app.editablePlaylists as playlist (playlist.id)}
+      {#each ['plex', 'shared'] as kind (kind)}
+        {const rows = $derived(app.editablePlaylists.filter(playlist => playlist.kind === kind))}
+        {#if rows.length}<li><h3>{kind === 'plex' ? 'Plex Playlists' : 'Shared Playlists'}</h3></li>{/if}
+        {#each rows as playlist (playlist.id)}
         <li>
-          <button onclick={() => choose(playlist)}>
+          <button disabled={saving || !selection.value?.tracks.length || (playlist.kind === 'plex'
+            && !playlist.plexCopies?.some(copy => selection.value?.destinations.some(server => server.key === copy.serverKey))
+            && (playlist.plexCopies?.length ?? 0) < 2)} onclick={() => choose(playlist)}>
             <span class="cover"><Artwork artwork={playlist.artwork} size={44} /></span>
             <span class="text">
               <span class="truncate">{playlist.title}</span>
@@ -36,18 +78,23 @@
             </span>
           </button>
         </li>
+        {/each}
       {/each}
     </ul>
   </Dialog>
 {/if}
 
 <style>
+  label { display: grid; gap: 4px; margin-bottom: 8px; }
+  select { padding: 7px 9px; background: var(--fill); color: var(--ink); border-radius: 8px; }
+  .new { width: fit-content; margin-bottom: 8px; }
+  h3 { padding: 6px 8px; color: var(--dim); font-size: var(--text-caption); }
   ul {
     margin-inline: -8px;
     overflow: auto;
   }
 
-  button {
+  li button {
     display: flex;
     gap: 12px;
     align-items: center;
