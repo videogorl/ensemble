@@ -1,10 +1,12 @@
 <script lang="ts">
+  import ArrowDownRight from 'lucide-svelte/icons/arrow-down-right'
+  import ArrowUpRight from 'lucide-svelte/icons/arrow-up-right'
   import ChartColumn from 'lucide-svelte/icons/chart-column'
   import { plexStatsWithCutoff } from '../../lib/library/stats'
   import { useApp } from '../state/app.svelte'
   import { paths } from '../state/paths'
   import { Resource } from '../state/resource.svelte'
-  import { counted, feedLabels, feedRanges } from './format'
+  import { comparisonText, counted, feedLabels, feedRanges } from './format'
 
   const app = useApp()
   const sources = $derived(app.library.sources.filter(source => source.enabled && source.key.split(':').length === 4)
@@ -31,6 +33,20 @@
         <ChartColumn size={20} aria-hidden="true" />
         <span>{feedLabels[range as keyof typeof feedLabels]}</span>
         <strong>{card ? counted(card.plays, 'Plex play') : 'Plex history'}</strong>
+        {#if card?.rankings.artists[0]}<span class="truncate">Top artist: {card.rankings.artists[0].title}</span>{/if}
+        {const comparison = $derived(card && comparisonText(card))}
+        {#if comparison}
+          <span class="dim">
+            {#if card!.comparison!.change > 0}<ArrowUpRight size={14} aria-hidden="true" />{:else}<ArrowDownRight size={14} aria-hidden="true" />{/if}
+            {comparison}
+          </span>
+        {/if}
+        {#if card}
+          {const max = $derived(Math.max(1, ...card.buckets.map(bucket => bucket.value)))}
+          <span class="bars" aria-hidden="true">
+            {#each card.buckets as bucket (bucket.at)}<i style:height={`${100 * bucket.value / max}%`}></i>{/each}
+          </span>
+        {/if}
         {#if card?.incomplete}<span class="dim">Partial history</span>{/if}
       </a>
     {/each}
@@ -43,6 +59,9 @@
   header a { color: var(--accent-text); font-weight: 600; }
   h2 { font-size: var(--text-section); }
   .cards { display: grid; grid-template-columns: repeat(3, minmax(130px, 1fr)); overflow: auto; gap: 12px; padding: 4px; margin-inline: -4px; }
-  .summary { display: grid; align-content: start; gap: 7px; min-height: 124px; padding: 14px; border-radius: 14px; background: var(--fill); border: 1px solid var(--line); }
-  .summary :global(svg), strong { color: var(--accent-text); }
+  .summary { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 7px; min-height: 124px; padding: 14px; border-radius: 14px; background: var(--fill); border: 1px solid var(--line); }
+  .summary > :global(svg), strong { color: var(--accent-text); }
+  .dim :global(svg) { vertical-align: -2px; }
+  .bars { display: flex; align-items: end; gap: 2px; height: 36px; }
+  .bars i { flex: 1; min-height: 1px; border-radius: 2px 2px 0 0; background: var(--accent); }
 </style>
