@@ -299,10 +299,10 @@ class AppModel {
   }
 
   async appendToPlaylist(playlist: PlaylistRow, trackIDs: string[], serverKey?: string) {
-    const { accountKey } = this.cloud
+    const { cloud } = this
     if (playlist.kind === 'shared') {
       await this.services.cloud.addToSharedPlaylist(playlist.id, trackIDs)
-      this.recentPlaylists.remember(accountKey, playlist.id)
+      this.recentPlaylists.remember(cloud, playlist.id)
       return 0
     }
     const { library } = this.services
@@ -311,7 +311,7 @@ class AppModel {
     const copy = target ? copies.find(copy => copy.serverKey === target) : copies.length === 1 ? copies[0] : undefined
     if (!copy?.canEdit) throw new Error('This playlist has no editable copy on the selected Plex server.')
     const skipped = await library.editPlaylist(copy.id, { kind: 'add', trackIDs })
-    if (skipped < trackIDs.length) this.recentPlaylists.remember(accountKey, copy.id, copy.serverKey)
+    if (skipped < trackIDs.length) this.recentPlaylists.remember(cloud, copy.id, copy.serverKey)
     return skipped
   }
 
@@ -498,7 +498,7 @@ class AppModel {
           { label: 'Add Songs…', icon: ListPlus, run: () => { this.overlays.addingSongs = playlist } },
           { label: 'Rename Playlist…', icon: Pencil, run: () => { this.overlays.playlistEditor = { kind: 'rename', playlist } } },
         ] : []),
-        ...(playlist.kind === 'shared' ? [] : [this.#hideItem('playlist', playlist.id, playlist.title, !!playlist.hidden)]),
+        this.#hideItem('playlist', playlist.id, playlist.title, !!playlist.hidden),
         ...((playlist.kind === 'plex' && playlist.canEdit) || playlist.sharedAccess === 'owner' ? [
           { label: 'Delete Playlist…', icon: Trash, run: () => { this.overlays.playlistEditor = { kind: 'delete', playlist } } },
         ] : []),

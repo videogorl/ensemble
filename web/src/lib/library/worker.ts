@@ -24,6 +24,7 @@ import { createPlexPlaylist, editPlexPlaylist, playlistOwner, PlaylistTasks } fr
 import { PreferenceProjection } from './preferences'
 import type { CloudPreferences, HiddenMediaMutation, LibraryPreferences } from './preferences'
 import type { Session } from './session'
+import { hiddenIdentity } from './shared'
 import type { SharedPlaylist } from './shared'
 import { plexServerKey, sourceAccount, sourceServerKey } from './source'
 import { loadRules } from './wasm'
@@ -728,6 +729,12 @@ export class LibraryWorker {
 
   async setHidden(kind: HideableKind, id: string, isHidden: boolean) {
     await this.ready
+    const shared = kind === 'playlist' ? this.sharedPlaylists.find(list => list.id === id) : undefined
+    if (shared) {
+      const identity = hiddenIdentity(shared)
+      if (identity) this.editPreferences({ identities: [identity], isHidden })
+      return
+    }
     if (!isHidden) {
       const undo = this.lastHide?.kind === kind && this.lastHide.id === id ? this.lastHide : undefined
       const hidden = this.preferences.hiddenMutations.filter(mutation => mutation.isHidden && mutation.identity.kind === kind)

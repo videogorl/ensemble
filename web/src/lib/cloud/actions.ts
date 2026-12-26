@@ -14,6 +14,7 @@ export const actionNames = {
 export type Action = keyof typeof actionNames
 export type ActionEdit = { index: number; action: Action | null } | 'reset'
 export const isAction = (value: string): value is Action => Object.hasOwn(actionNames, value)
+const replacedByReset = (id: string | null) => id === null || isAction(id) || id === 'shareAudioFile' || id === 'addToLibrary'
 const defaults = ['airPlay', 'favorite', 'info'] as const
 
 function layout(payload?: string) {
@@ -42,7 +43,7 @@ export function editActions(payload: string | undefined, edit: ActionEdit) {
   const editable = (index: number) => slots[index] === null || isAction(slots[index])
   if (edit === 'reset') {
     defaults.forEach((action, index) => {
-      if (editable(index)) slots[index] = action
+      if (replacedByReset(slots[index])) slots[index] = action
     })
   } else {
     const { index, action } = edit

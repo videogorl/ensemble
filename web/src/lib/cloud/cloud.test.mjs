@@ -770,3 +770,30 @@ test('Now Playing edits swap visible buttons and preserve native-only, hidden an
   await assert.rejects(client.editActions('reset'))
   assert.equal(saved.length, 3)
 })
+
+test('adding skips copies already in the Shared Playlist or repeated in the same add', async () => {
+  const stored = []
+  const database = {
+    async fetchAllRecordZones() { return { zones: [{ zoneID }] } },
+    async fetchRecordZoneChanges() { return page(zoneID, [root, ...stored], 'cursor') },
+    newRecordsBatch() {
+      const records = []
+      return {
+        create(record) { records.push(record) },
+        async commit() { stored.push(...records); return { records } },
+      }
+    },
+  }
+  const additions = {}
+  const container = { privateCloudDatabase: database, sharedCloudDatabase: noZones }
+  const client = new PlaylistSync(container, 'owner', {}, confirm, noop, additions)
+  const { loaded: [playlist] } = await client.refresh()
+  const song = key => ({ title: 'Same title', plexServerID: 'home', plexRatingKey: key })
+  const add = (...keys) => client.add(playlist.id, keys, async () => keys.map(song))
+  await add('1')
+  await add('1', '2', '2')
+  assert.deepEqual(stored.map(record => record.fields.plexRatingKey.value), ['1', '2'])
+  await assert.rejects(add('2', '1'), /already in this playlist/)
+  assert.equal(stored.length, 2)
+  assert.deepEqual(additions, {})
+})

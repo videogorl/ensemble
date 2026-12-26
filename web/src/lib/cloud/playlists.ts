@@ -1,6 +1,6 @@
 import type { SharedPlaylistEdit } from '../contract'
 import { positionsAfterMove } from './playlistOrder'
-import { sharedPlaylistPrefix } from '../library/shared'
+import { sameCopy, sharedPlaylistPrefix } from '../library/shared'
 import type { SharedItem, SharedPlaylist, SharedSong } from '../library/shared'
 import { AccountCheckError, accountRead, checked, code, field, incomplete, lookup, opaqueKey, zoneRecords } from './transport'
 import type { CloudRecord, Container, Database, ShareResult, Zone, ZoneID } from './transport'
@@ -30,6 +30,10 @@ function shareZoneID(result?: ShareResult) {
   const zone = shareTargetZone(result)
   const ownerRecordName = result?.ownerIdentity?.userRecordName ?? zone?.ownerRecordName
   if (zone && ownerRecordName) return { zoneName: zone.zoneName, ownerRecordName }
+}
+
+function addFailure(error: unknown) {
+  return error instanceof Error && !code(error) ? error : new Error('iCloud couldn’t add the selected songs. Try again.')
 }
 
 export function personalKey(playlist: CachedPlaylist) {
@@ -382,8 +386,14 @@ export class PlaylistSync {
     let pending = this.additions[key]
     if (!pending) {
       const songs = await resolve()
+      const { list } = await this.currentPlaylist(this.cache[id]).catch(error => { throw addFailure(error) })
+      const added: SharedSong[] = []
+      for (const song of songs) {
+        if (![...list.items, ...added].some(existing => sameCopy(song, existing))) added.push(song)
+      }
+      if (songs.length && !added.length) throw new Error('These songs are already in this playlist.')
       const date = Date.now()
-      pending = { records: songs.map((song, index) => encodeItem(song, date + index)), saved: [], uncertain: [] }
+      pending = { records: added.map((song, index) => encodeItem(song, date + index)), saved: [], uncertain: [] }
       this.additions[key] = pending
     }
     try {
@@ -397,7 +407,7 @@ export class PlaylistSync {
       if (!saved && !uncertain) {
         delete this.additions[key]
         await this.changed()
-        throw error instanceof Error && !code(error) ? error : new Error('iCloud couldn’t add the selected songs. Try again.')
+        throw addFailure(error)
       }
       const remaining = pending.records.length - saved - uncertain
       const progress = [

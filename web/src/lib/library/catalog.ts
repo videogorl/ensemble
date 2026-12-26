@@ -13,7 +13,7 @@ import type { LibraryPreferences } from './preferences'
 import { releaseFormat } from './releases'
 import { sourceServerKey } from './source'
 import type { Rules } from './wasm'
-import { sharedPage } from './shared'
+import { hiddenIdentity, sharedPage } from './shared'
 import type { SharedPlaylist, SharedResolution, SharedSong } from './shared'
 
 export interface Media {
@@ -395,7 +395,12 @@ export class Catalog {
         return track
       })
       this.playlistPages.set(list.id, page)
-      this.playlistRows.push(page.playlist)
+      const identity = hiddenIdentity(list)
+      page.playlist.hidden = !!identity && !!settings.hiddenMutations?.some(mutation => mutation.isHidden
+        && mutation.identity.kind === 'playlist' && mutation.identity.itemID === identity.itemID
+        && mutation.identity.sourceCompositeKey === identity.sourceCompositeKey)
+      const rows = page.playlist.hidden ? hiddenPlaylists : this.playlistRows
+      rows.push(page.playlist)
     }
     this.playlistRows.sort((a, b) => this.compareTitles(a.title, b.title))
     for (const row of [...this.albumRows, ...this.artistRows, ...this.playlistRows]) {

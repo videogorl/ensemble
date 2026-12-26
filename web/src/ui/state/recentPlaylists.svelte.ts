@@ -18,7 +18,8 @@ export class RecentPlaylists {
     store(key, undefined)
   }
 
-  remember(accountKey: string | undefined, id: string, server?: string) {
+  remember({ phase, accountKey }: CloudState, id: string, server?: string) {
+    if (phase === 'opening') return
     const servers = this.#targets.accountKey === accountKey ? this.#targets.servers : {}
     this.#targets = server ? { accountKey, servers: { ...servers, [server]: id } } : { accountKey, servers, shared: id }
     store(key, this.#targets)

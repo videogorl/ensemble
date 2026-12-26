@@ -43,7 +43,7 @@
     problem = ''
     try {
       const { cloud, library } = app.services
-      const { accountKey } = app.cloud
+      const account = app.cloud
       if (request.kind === 'create') {
         if (destination === 'shared') {
           const id = await cloud.createSharedPlaylist(title)
@@ -53,7 +53,7 @@
           if (tracks.length && await app.attempt(
             cloud.addToSharedPlaylist(id, tracks),
             error => error instanceof Error ? error.message : 'Playlist created. iCloud couldn’t add those songs.',
-          )) app.recentPlaylists.remember(accountKey, id)
+          )) app.recentPlaylists.remember(account, id)
           return
         }
         const targets = destination === '*' ? destinations.value?.map(server => server.key) ?? [] : [destination!]
@@ -65,7 +65,7 @@
           const failed = created[0]
           throw failed?.status === 'rejected' ? failed.reason : new Error('No compatible Plex server is available.')
         }
-        for (const result of successes) app.recentPlaylists.remember(accountKey, result.id, result.key)
+        for (const result of successes) app.recentPlaylists.remember(account, result.id, result.key)
         close()
         app.router.go(paths.playlist(successes[0].id))
         const skipped = successes.filter(result => result.skipped).map(result => {

@@ -38,6 +38,15 @@ export interface SharedResolution {
 
 export const sharedPlaylistPrefix = 'shared:'
 
+export function sameCopy(a: SharedSong, b: SharedSong) {
+  return (!!a.plexServerID && !!a.plexRatingKey && a.plexServerID === b.plexServerID && a.plexRatingKey === b.plexRatingKey)
+    || (!!a.appleCatalogID && a.appleCatalogID === b.appleCatalogID)
+    || (!!a.appleLibraryID && a.appleLibraryID === b.appleLibraryID)
+}
+
+export const hiddenIdentity = ({ pinID }: SharedPlaylist) =>
+  pinID ? { kind: 'playlist' as const, itemID: pinID, sourceCompositeKey: 'cloud-playlist' } : undefined
+
 export function isSharedPlaylistTrack(track: TrackRow) {
   return track.id.startsWith('["' + sharedPlaylistPrefix)
 }
