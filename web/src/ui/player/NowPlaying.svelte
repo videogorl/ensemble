@@ -121,13 +121,13 @@
       >
         {#if playback.repeat === 'one'}<Repeat1 size={20} />{:else}<Repeat size={20} />{/if}
       </button>
-      <button class="skip" use:scanOnHold={() => scan(-1)} aria-label="Previous" onclick={() => player.previous()}>
+      <button class="skip" {@attach scanOnHold(() => scan(-1))} aria-label="Previous" onclick={() => player.previous()}>
         <SkipBack size={28} fill="currentColor" />
       </button>
       <button class="play" aria-label={playing ? 'Pause' : 'Play'} onclick={() => player.toggle()}>
         <PlayGlyph size={44} />
       </button>
-      <button class="skip" use:scanOnHold={() => scan(1)} aria-label="Next" onclick={() => player.next()}>
+      <button class="skip" {@attach scanOnHold(() => scan(1))} aria-label="Next" onclick={() => player.next()}>
         <SkipForward size={28} fill="currentColor" />
       </button>
       <button
