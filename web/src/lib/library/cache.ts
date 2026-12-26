@@ -202,12 +202,17 @@ export function sameCatalogData(before: unknown, after: unknown): boolean {
 }
 
 export async function completeMusicSections(server: Pick<PlexServer, 'container'>) {
-  const sections = whole({ ...await server.container('/library/sections'), Metadata: undefined })
+  const page = await server.container('/library/sections')
+  if (page.Metadata !== undefined) throw new Error('Plex returned incomplete library sections.')
+  const sections = whole(page)
   if (new Set(sections.map(section => section?.key)).size !== sections.length
     || sections.some(section => !validScope(section?.key) || !section.type?.trim() || !section.title?.trim())) {
     throw new Error('Plex returned incomplete library sections.')
   }
-  return sections.filter(section => section.type === 'artist')
+  return {
+    sections: sections.filter(section => section.type === 'artist'),
+    complete: page.totalSize !== undefined || Array.isArray(page.Directory),
+  }
 }
 
 export async function replaceSection(
@@ -219,14 +224,21 @@ export async function replaceSection(
 ) {
   const base = '/library/sections/' + encodeURIComponent(sectionID)
   const types = { '8': 'artist', '9': 'album', '10': 'track' } as const
-  const media = (type: keyof typeof types) => completePages(params => server.container(base + '/all', {
+  const read = async (path: string, params: Record<string, string>) => {
+    const page = await server.container(base + path, params)
+    if (!matchesSection(page, sectionID)) throw new Error('Plex returned data for another library.')
+    return page
+  }
+  const media = (type: keyof typeof types) => completePages(params => read('/all', {
     ...params, type, ...(type === '8' ? {} : { includeMedia: '1', includeElements: 'Media' }),
   }), item => {
-    if ((item.type && item.type !== types[type]) || (type === '8' && typeof item.title !== 'string')) return
+    if (!matchesSection(item, sectionID) || (item.type != null && item.type !== types[type])
+      || (type === '8' && typeof item.title !== 'string')) return
     return validMetadata(item)
   })
   const [artists, albums, tracks, genres, formats] = await Promise.all([
-    media('8'), media('9'), media('10'), completePages(params => server.container(base + '/genre', params), genreID),
+    media('8'), media('9'), media('10'),
+    completePages(params => read('/genre', params), item => matchesSection(item, sectionID) ? genreID(item) : undefined),
     releaseFormats(server, base).catch(() => previousFormats),
   ])
   const found = formats && Object.fromEntries(albums.flatMap(album => {
@@ -237,37 +249,63 @@ export async function replaceSection(
   await commit({ key, serverID, server: serverName, library, artists, albums, tracks, genres, releaseFormats: found })
 }
 
-export async function loadPlaylistHeaders(server: Pick<PlexServer, 'container'>) {
-  const playlists = whole(await server.container('/playlists', { playlistType: 'audio' }))
-  const ids = new Set<string>()
-  for (const item of playlists) {
-    const id = item && validMetadata(item)
-    if (!id || typeof item.title !== 'string' || ids.has(id)) throw new Error('Plex returned inconsistent playlists.')
-    ids.add(id)
-  }
-  return playlists.filter(item => !item.playlistType || item.playlistType === 'audio')
+export function matchesSection(item: { librarySectionID?: number | string }, sectionID: string) {
+  return item.librarySectionID === undefined || String(item.librarySectionID) === sectionID
 }
 
-export async function loadPlaylistEntries(server: Pick<PlexServer, 'container'>, item: PlexItem) {
-  const entries = whole(await server.container(`/playlists/${encodeURIComponent(item.ratingKey!)}/items`))
-  const entryIDs = new Set<string>()
-  for (const entry of entries) {
-    const entryID = entry?.playlistItemID == null ? undefined : String(entry.playlistItemID)
-    if (!entry || !validMetadata(entry) || (entryID && entryIDs.has(entryID))) {
-      throw new Error('Plex returned incomplete playlist items.')
-    }
-    if (entryID) entryIDs.add(entryID)
-  }
-  if (typeof item.leafCount === 'number' && item.leafCount !== entries.length) {
-    throw new Error('Plex returned incomplete playlist items.')
-  }
-  return entries
+type Reader = Pick<PlexServer, 'container'>
+
+async function playlistPages(server: Reader, path: string, query: Record<string, string>,
+  identity: (item: PlexItem) => string | undefined, count?: number) {
+  let confirmed = false
+  let first = true
+  const rows = await completePages(async paging => {
+    const page = await server.container(path, { ...query, ...paging })
+    if (page.Directory !== undefined) throw new Error('Plex returned incomplete playlist metadata.')
+    if (!first) return { ...page, totalSize: page.totalSize ?? count }
+    first = false
+    confirmed = page.totalSize !== undefined || count !== undefined
+    return { ...page, totalSize: page.totalSize ?? count ?? page.size }
+  }, identity)
+  return { rows, confirmed }
 }
 
-export async function loadPlaylists(server: PlexServer, key: string): Promise<PlaylistData> {
+async function readPlaylistHeaders(server: Reader) {
+  const { rows, confirmed } = await playlistPages(server, '/playlists', { playlistType: 'audio' }, item =>
+    (item.type === undefined || item.type === 'playlist') && item.key?.startsWith('/playlists/')
+      && (item.playlistType === undefined || ['audio', 'video', 'photo'].includes(item.playlistType))
+      && typeof item.title === 'string' ? validMetadata(item) : undefined)
+  return { headers: rows.filter(item => !item.playlistType || item.playlistType === 'audio'), confirmed }
+}
+
+export async function loadPlaylistHeaders(server: Reader) {
+  return (await readPlaylistHeaders(server)).headers
+}
+
+export async function loadPlaylistEntries(server: Reader, item: PlexItem) {
+  const count = Number.isSafeInteger(item.leafCount) && item.leafCount! >= 0 ? item.leafCount : undefined
+  let withoutID = 0
+  const { rows, confirmed } = await playlistPages(server, `/playlists/${encodeURIComponent(item.ratingKey!)}/items`, {}, entry => {
+    if ((entry.type !== undefined && entry.type !== 'track') || !validMetadata(entry)) return
+    return entry.playlistItemID == null ? 'row:' + withoutID++ : 'id:' + entry.playlistItemID
+  }, count)
+  if (!confirmed || (count !== undefined && count !== rows.length)) throw new Error('Plex returned incomplete playlist items.')
+  return rows
+}
+
+export async function refreshPlaylists(server: Reader, known: PlaylistData, touched?: ReadonlySet<string>) {
+  const { headers, confirmed } = await readPlaylistHeaders(server)
+  const prior = new Map(known.lists.map(list => [list.item.ratingKey, list]))
   const lists: PlaylistData['lists'] = []
-  for (const item of await loadPlaylistHeaders(server)) {
-    lists.push({ item, entries: await loadPlaylistEntries(server, item) })
+  const ids = new Set(headers.map(item => item.ratingKey))
+  for (const item of headers) {
+    const previous = prior.get(item.ratingKey)
+    prior.delete(item.ratingKey)
+    if (previous && touched && !touched.has('*') && !touched.has(item.ratingKey!) && sameCatalogData(previous.item, item)) {
+      lists.push(previous)
+    } else lists.push({ item, entries: await loadPlaylistEntries(server, item) })
   }
-  return { key, serverID: server.id, lists }
+  if (!confirmed) lists.push(...prior.values())
+  const checked = touched?.has('*') ? headers.length > 0 : [...touched ?? []].every(id => ids.has(id))
+  return { data: { ...known, lists }, confirmed: confirmed || (!prior.size && checked) }
 }

@@ -48,10 +48,10 @@
     {/each}
   </ol>
   <span class="sr-only" role="status">{announcement}</span>
-  <footer>
-    <button class="pill" onclick={restore}>Reset Order</button>
-    <button class="pill primary" onclick={() => onsave(reset ? undefined : draft.map(({ id }) => id))}>Done</button>
-  </footer>
+  <form method="dialog" onsubmit={() => onsave(reset ? undefined : draft.map(({ id }) => id))}>
+    <button class="pill" type="button" onclick={restore}>Reset Order</button>
+    <button class="pill primary" type="submit">Done</button>
+  </form>
 </Dialog>
 
 <style>
@@ -60,5 +60,5 @@
   .title { display: inline-flex; vertical-align: middle; width: calc(100% - 100px); flex-direction: column; overflow-wrap: anywhere; }
   .icon-button { width: 44px; height: 44px; display: inline-grid; vertical-align: middle; }
   button[aria-disabled='true'] { opacity: 0.35; cursor: default; }
-  footer { display: flex; gap: 8px; justify-content: space-between; }
+  form { display: flex; gap: 8px; justify-content: space-between; }
 </style>

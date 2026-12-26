@@ -1,4 +1,4 @@
-import type { StatsEntry, StatsKind, StatsPeriod, StatsRange, StatsSnapshot } from '../contract'
+import type { Cloud, Library, StatsEntry, StatsKind, StatsPeriod, StatsRange, StatsSnapshot } from '../contract'
 
 export const statsRanges: Record<StatsRange, string> = {
   week: 'Week', month: 'Month', sixMonths: '6 Months', year: 'Year', allTime: 'All Time',
@@ -18,6 +18,18 @@ export interface Listen {
 const unix = (date: Date) => date.getTime() / 1000
 const current = () => new Date()
 const maxEntries = 100_000
+
+export async function plexStatsWithCutoff(cloud: Pick<Cloud, 'state' | 'listeningClearedAt'>,
+  library: Pick<Library, 'plexStats'>, periods: StatsPeriod[], source?: string) {
+  const scope = cloud.state.scope
+  const cloudReady = cloud.state.phase === 'signedIn' || cloud.state.phase === 'paused'
+  const cleared = cloudReady ? await cloud.listeningClearedAt() : undefined
+  const results = await library.plexStats(periods, source, cleared)
+  if (scope !== cloud.state.scope) throw new Error('The iCloud account changed.')
+  const latest = cloudReady ? await cloud.listeningClearedAt() : undefined
+  if (scope !== cloud.state.scope || cleared !== latest) throw new Error('Listening history changed. Try again.')
+  return results
+}
 
 export function statsInterval({ range, offset }: StatsPeriod, now = current()) {
   const year = now.getFullYear()
@@ -115,10 +127,18 @@ export class StatsTotals {
       .sort((a, b) => b[byTime ? 'seconds' : 'plays']! - a[byTime ? 'seconds' : 'plays']!
         || collator.compare(a.title, b.title) || a.id.localeCompare(b.id))
       .slice(0, 100)
+    const buckets = new Map(this.buckets)
+    if (this.period.range === 'allTime') {
+      const year = new Date(Math.min(...buckets.keys()) * 1000)
+      for (; unix(year) < this.interval[1]; year.setFullYear(year.getFullYear() + 1)) {
+        const at = unix(year)
+        if (!buckets.has(at)) buckets.set(at, 0)
+      }
+    }
     return {
       period: this.period, available, incomplete, plays: this.plays, seconds: this.measured ? this.seconds : undefined,
       songCount: this.entries.songs.size, artistCount: this.entries.artists.size,
-      buckets: [...this.buckets].sort(([a], [b]) => a - b).map(([at, value]) => ({ at, value })),
+      buckets: [...buckets].sort(([a], [b]) => a - b).map(([at, value]) => ({ at, value })),
       rankings: { artists: rank('artists'), songs: rank('songs'), albums: rank('albums') },
       byTime: this.measured ? { artists: rank('artists', true), songs: rank('songs', true), albums: rank('albums', true) } : undefined,
     }

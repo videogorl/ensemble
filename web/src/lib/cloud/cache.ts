@@ -64,6 +64,20 @@ export function accountCache() {
   })
 
   return {
+    async listeningCutoff(account: string, confirmed?: number) {
+      const active = transaction(await database(), confirmed === undefined ? 'readonly' : 'readwrite')
+      const completed = completion(active)
+      const store = active.objectStore('accounts')
+      const key = ['listeningCutoff', account]
+      const read = success(store.get(key)).then(stored => {
+        const prior = typeof stored === 'number' && Number.isFinite(stored) ? stored : undefined
+        if (confirmed === undefined || (prior !== undefined && prior >= confirmed)) return prior
+        store.put(confirmed, key)
+        return confirmed
+      })
+      const [cutoff] = await Promise.all([read, completed])
+      return cutoff
+    },
     async forget(account: string) {
       const forgetting = transaction(await database(), 'readwrite')
       const completed = completion(forgetting)

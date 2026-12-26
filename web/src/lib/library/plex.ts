@@ -83,6 +83,7 @@ interface PlexHub {
 
 export interface MediaContainer {
   size: number
+  librarySectionID?: number | string
   totalSize?: number
   offset?: number
   Metadata?: PlexItem[]
@@ -222,14 +223,15 @@ export class PlexAccount {
     }
   }
 
-  async send(url: URL, token?: string, options: RequestInit = {}) {
+  async send(url: URL, token?: string, options: RequestInit = {}, timeout = true) {
     const { headers, signal, ...init } = options
+    const deadline = timeout ? AbortSignal.timeout(15_000) : undefined
     let response: Response
     try {
       response = await fetch(url, {
         ...init, headers: { ...this.headers(token), ...headers },
         redirect: 'error', referrerPolicy: 'no-referrer', credentials: 'omit', cache: 'no-store',
-        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
+        signal: deadline && signal ? AbortSignal.any([signal, deadline]) : signal ?? deadline,
       })
     } catch {
       throw new PlexError(0)
@@ -381,13 +383,11 @@ export class PlexServer {
     return url.toString()
   }
 
-  notificationURL() {
-    if (!this.origin) return
-    const url = new URL(this.url(this.origin, '/:/websockets/notifications', {
-      'X-Plex-Product': product, 'X-Plex-Version': '1.0',
-    }))
-    url.protocol = 'wss:'
-    return url.href
+  notifications(signal: AbortSignal) {
+    if (!this.origin) throw new PlexError(0)
+    return this.client.send(new URL('/:/eventsource/notifications', this.origin), this.token, {
+      headers: { Accept: 'text/event-stream' }, signal: AbortSignal.any([signal, this.signal]),
+    }, false)
   }
 
   async stream(item: PlexItem, quality: StreamingQuality = 'high') {
@@ -456,7 +456,7 @@ export async function completePages(
       'X-Plex-Container-Start': String(items.length), 'X-Plex-Container-Size': String(pageSize),
     })
     const batch = page.Metadata ?? page.Directory ?? []
-    if (page.size !== batch.length || !Number.isSafeInteger(page.totalSize)
+    if (!Array.isArray(batch) || page.size !== batch.length || !Number.isSafeInteger(page.totalSize)
       || (total !== undefined && page.totalSize !== total)
       || (page.offset ?? 0) !== items.length || items.length + batch.length > page.totalSize!
       || (!batch.length && items.length !== page.totalSize)) throw new Error('Plex returned incomplete library data.')

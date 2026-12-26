@@ -23,7 +23,6 @@ interface Account {
   refreshing?: Promise<void>
   editVersion: number
   accentVersion: number
-  listeningCutoff?: number
   settings: SettingsSync
   playlists: PlaylistSync
   adoptPending(): Promise<void>
@@ -87,10 +86,11 @@ export function createCloud(library: BrowserLibrary): Cloud {
   }
 
   async function clearBefore(active: Account) {
-    const cutoff = await listeningClearedAt(() => confirm(active), container!.privateCloudDatabase)
+    const confirmed = await listeningClearedAt(() => confirm(active), container!.privateCloudDatabase)
     current(active)
-    if (cutoff !== undefined) active.listeningCutoff = Math.max(cutoff, active.listeningCutoff ?? cutoff)
-    return active.listeningCutoff
+    const cutoff = await cache.listeningCutoff(active.key, confirmed)
+    current(active)
+    return cutoff
   }
 
   function enqueue<T>(active: Account, operation: () => Promise<T>): Promise<T> {
@@ -145,7 +145,7 @@ export function createCloud(library: BrowserLibrary): Cloud {
     account = undefined
     saveLocal(restoredAccentKey)
     void library.cloud.activate().catch(() => {})
-    if (config) publish({ phase: 'signedOut', accent: browserAccent, problem: undefined, knownPlexAccounts: [], pins: [] })
+    if (config) publish({ phase: 'signedOut', scope: undefined, accent: browserAccent, problem: undefined, knownPlexAccounts: [], pins: [] })
   }
 
   function useIdentity(user: User) {
@@ -193,7 +193,7 @@ export function createCloud(library: BrowserLibrary): Cloud {
       await enqueue(active, () => showAccount(active, 0, 0))
       current(active)
       saveLocal(restoreKey!, 'yes')
-      publish({ phase: 'signedIn', problem: undefined })
+      publish({ phase: 'signedIn', scope, problem: undefined })
       finishAuth()
       void enqueue(active, () => refresh(active)).catch(() => syncFailed(active))
     })().catch(() => authFailed(ticket))

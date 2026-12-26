@@ -32,7 +32,6 @@
   function saveOrder(visible?: string[]) {
     saved = visible ? rememberHomeOrder(saved, visible) : []
     store(orderKey, saved.length ? saved : undefined)
-    editing = false
   }
 </script>
 

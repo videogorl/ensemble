@@ -1,5 +1,6 @@
 <script lang="ts">
   import ChartColumn from 'lucide-svelte/icons/chart-column'
+  import { plexStatsWithCutoff } from '../../lib/library/stats'
   import { useApp } from '../state/app.svelte'
   import { paths } from '../state/paths'
   import { Resource } from '../state/resource.svelte'
@@ -11,15 +12,14 @@
   const ready = $derived(app.library.phase === 'ready' && app.library.progress === undefined)
   const cloudReady = $derived(app.cloud.phase === 'signedIn' || app.cloud.phase === 'paused')
   const history = $derived(app.library.historyRevision)
+  const requestKey = $derived(`${sources}|${cloudReady}|${app.cloud.scope ?? ''}|${history ?? 0}`)
   const cards = new Resource(async () => {
-    const scope = sources
-    void history
-    if (!ready || !scope) return { scope, cards: [] }
-    const cleared = cloudReady ? await app.services.cloud.listeningClearedAt() : undefined
-    const results = await app.services.library.plexStats(feedRanges.map(range => ({ range, offset: 0 })), undefined, cleared)
-    return { scope, cards: results.filter(result => result.plays > 0) }
+    const key = requestKey
+    if (!ready || !sources) return { key, cards: [] }
+    const results = await plexStatsWithCutoff(app.services.cloud, app.services.library, feedRanges.map(range => ({ range, offset: 0 })))
+    return { key, cards: results.filter(result => result.plays > 0) }
   })
-  const shown = $derived(cards.value?.scope === sources ? cards.value?.cards ?? [] : [])
+  const shown = $derived(cards.value?.key === requestKey ? cards.value?.cards ?? [] : [])
 </script>
 
 <section aria-labelledby="your-stats">

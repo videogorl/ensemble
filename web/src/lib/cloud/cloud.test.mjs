@@ -20,6 +20,7 @@ registerHooks({
 const { SettingsSync, names } = await import('./settings.ts')
 const { PlaylistSync } = await import('./playlists.ts')
 const { accountCache } = await import('./cache.ts')
+const { listeningStats } = await import('./listening.ts')
 const { opaqueKey } = await import('./transport.ts')
 
 const record = (name, payload, tag, additional = {}) => ({
@@ -32,6 +33,35 @@ const page = (zoneID, records, syncToken, moreComing = false) => ({
 const settingsCache = () => ({ values: {}, pending: {} })
 const noop = () => {}
 const confirm = async () => {}
+
+test('listening totals decode native NSData payloads and skip a whole corrupt day', async () => {
+  const [day, payload] = readFileSync(new URL('./fixtures/native-listening.txt', import.meta.url), 'utf8').trim().split('\n')
+  const { deflateRawSync, inflateRawSync } = await import('node:zlib')
+  const native = JSON.parse(inflateRawSync(Buffer.from(payload, 'base64')))
+  const validRow = { ...native.rows[0], id: 'review:other' }
+  const badDay = deflateRawSync(JSON.stringify({ version: 1, rows: [validRow, { ...validRow, id: 'wrong' }] })).toString('base64')
+  const listeningDay = (day, value) => ({
+    recordName: 'review.' + day, recordType: 'ListeningDay',
+    fields: { day: { value: day }, deviceID: { value: 'review' }, payload: { value } },
+  })
+  const database = {
+    async fetchRecordZoneChanges({ zoneID, syncToken }) {
+      return syncToken ? page(zoneID, [listeningDay(day + '~1', badDay)], 'end')
+        : page(zoneID, [listeningDay(day, payload)], 'next', true)
+    },
+  }
+  const period = { range: 'allTime', offset: 0 }
+  const load = (readCutoff = async () => undefined, check = confirm) => listeningStats(check, database, period, readCutoff)
+  const result = await load()
+  assert.equal(result.seconds, 61.5)
+  assert.equal(result.plays, 1)
+  assert.equal(result.incomplete, true)
+  const cutoff = native.rows[0].startedAt + 978307200
+  assert.equal((await load(async () => cutoff)).plays, 0)
+  let reads = 0
+  await assert.rejects(load(async () => ++reads === 1 ? undefined : cutoff), /history changed/)
+  await assert.rejects(load(undefined, async () => { throw Error('Account changed') }), /Account changed/)
+})
 
 test('missing and partial settings fetches preserve the cache; a complete explicit empty value applies', async () => {
   const cached = settingsCache()
@@ -421,6 +451,18 @@ function sharedBrowserStorage() {
     IDBKeyRange: { bound: ([account, kind]) => ({ account, kind }) },
   }
 }
+
+test('the confirmed listening cutoff survives reload and account cache writes', async t => {
+  installGlobals(t, sharedBrowserStorage())
+  const cache = accountCache()
+  const tab = await cache.open('first')
+  assert.equal(await cache.listeningCutoff('first', 100), 100)
+  await tab.save()
+  const reopened = accountCache()
+  assert.equal(await reopened.listeningCutoff('first'), 100)
+  assert.equal(await reopened.listeningCutoff('first', 50), 100)
+  assert.equal(await reopened.listeningCutoff('second'), undefined)
+})
 
 test('a tab saving its older snapshot keeps pending edits and retries another tab stored', async t => {
   installGlobals(t, sharedBrowserStorage())
