@@ -14,8 +14,7 @@ export type CandidateSource =
   | { kind: 'hls'; copy: PlayableCopy; url: string; nativeURL: string; headers: Record<string, string> }
 
 export type StartResult =
-  | { status: 'playing'; copy: PlayableCopy }
-  | { status: 'autoplayBlocked'; copy: PlayableCopy }
+  | { status: 'playing' | 'paused' | 'autoplayBlocked'; copy: PlayableCopy }
   | { status: 'cancelled' }
   | { status: 'failed'; offline: boolean }
 
@@ -59,6 +58,7 @@ export interface AudioEngine {
   showPlaybackTargets?: () => void
   readonly currentTime: number
   readonly duration: number
+  readonly directURL?: string
   setVolume(volume: number): void
   primeForAutoplay(): void
   hasActiveSource(): boolean
@@ -71,6 +71,7 @@ export interface AudioEngine {
     startPositionSeconds: number,
     isCancelled: () => boolean,
     onEvent: (event: EngineRuntimeEvent) => void,
+    options?: { paused?: boolean; canPlay?: (copy: PlayableCopy) => boolean },
   ): Promise<StartResult>
 }
 
@@ -155,6 +156,7 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
   let mediaGeneration = 0
   let unlocked = false
   let activeSource = false
+  let directURL: string | undefined
 
   function clearListenersAndHls(): void {
     startupAbort?.abort()
@@ -166,6 +168,7 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
       hls = undefined
     }
     activeSource = false
+    directURL = undefined
   }
 
   function detachMedia(): void {
@@ -239,9 +242,11 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
     ownsMedia: () => boolean,
     isCancelled: () => boolean,
     onEvent: (event: EngineRuntimeEvent) => void,
+    paused: boolean,
   ): Promise<StartResult> {
     clearListenersAndHls()
     audio.pause()
+    directURL = candidate.kind === 'direct' ? candidate.url : undefined
 
     let hlsConstructor: HlsConstructor | undefined
     if (useHlsJS) {
@@ -274,6 +279,10 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
       const startAudioPlayback = () => {
         if (settled || isCancelled()) {
           finish({ status: 'cancelled' })
+          return
+        }
+        if (paused) {
+          finish({ status: 'paused', copy: candidate.copy })
           return
         }
         void audio.play().then(
@@ -347,17 +356,19 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
         instance.loadSource(candidate.url)
         instance.attachMedia(audio as HTMLMediaElement)
       } else {
-        if (startPositionSeconds > 0) {
+        if (paused || startPositionSeconds > 0) {
           audio.addEventListener('loadedmetadata', () => {
-            if (isCancelled()) return
-            const maxSeek = Number.isFinite(audio.duration) && audio.duration > 0
-              ? Math.max(0, audio.duration - 0.1)
-              : startPositionSeconds
-            audio.currentTime = Math.min(startPositionSeconds, maxSeek)
+            if (!isCancelled() && startPositionSeconds > 0) {
+              const maxSeek = Number.isFinite(audio.duration) && audio.duration > 0
+                ? Math.max(0, audio.duration - 0.1)
+                : startPositionSeconds
+              audio.currentTime = Math.min(startPositionSeconds, maxSeek)
+            }
+            if (paused) startAudioPlayback()
           }, { once: true, signal: controller.signal })
         }
         audio.src = candidate.kind === 'hls' ? candidate.nativeURL : candidate.url
-        startAudioPlayback()
+        if (!paused) startAudioPlayback()
       }
     })
 
@@ -367,7 +378,7 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
       return { status: 'cancelled' }
     }
 
-    if (result.status === 'playing' || result.status === 'autoplayBlocked') {
+    if (result.status !== 'failed' && result.status !== 'cancelled') {
       activeSource = true
       attachRuntimeListeners(hls, hlsConstructor, onEvent)
       return result
@@ -386,6 +397,7 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
     get duration() {
       return Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0
     },
+    get directURL() { return directURL },
     setVolume(volume) {
       audio.volume = volume
     },
@@ -433,7 +445,7 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
       mediaGeneration += 1
       detachMedia()
     },
-    async playCandidates(copies, startPositionSeconds, wasCancelled, onEvent) {
+    async playCandidates(copies, startPositionSeconds, wasCancelled, onEvent, { paused = false, canPlay } = {}) {
       if (wasCancelled()) return { status: 'cancelled' }
       const candidates = buildCandidateSources(copies, audio)
       if (candidates.length === 0) {
@@ -448,10 +460,14 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
 
       for (const candidate of candidates) {
         if (isCancelled()) return { status: 'cancelled' }
+        const eligible = () => canPlay?.(candidate.copy) !== false
+        if (!eligible()) continue
 
         const useHlsJS = candidate.kind === 'hls' && !nativeHLS
-        const outcome = await trySource(candidate, useHlsJS, startPositionSeconds, ownsMedia, isCancelled, onEvent)
+        const outcome = await trySource(candidate, useHlsJS, startPositionSeconds, ownsMedia,
+          () => isCancelled() || !eligible(), onEvent, paused)
         if (isCancelled()) return { status: 'cancelled' }
+        if (outcome.status === 'cancelled') continue
         if (outcome.status !== 'failed') return outcome
         lastOffline = outcome.offline
         if (lastOffline) return outcome

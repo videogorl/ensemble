@@ -108,8 +108,9 @@ export function loadPersistedSession(
     const candidate = parsed as Record<string, unknown>
     const queue = parseEntries(candidate.queue)
     if (!queue) return undefined
+    const omitted = parseEntries(candidate.omitted) ?? []
     const originalOrder = Array.isArray(candidate.originalOrderIDs)
-      ? entriesInOrder(queue, candidate.originalOrderIDs)
+      ? entriesInOrder([...omitted, ...queue], candidate.originalOrderIDs)
       : queue
     const index = typeof candidate.index === 'number' && Number.isFinite(candidate.index)
       ? Math.trunc(candidate.index)
@@ -201,6 +202,10 @@ export function savePersistedSession(
     const start = Math.max(0, session.index - PERSISTED_PLAYED_ENTRIES)
     const queue = session.queue.slice(start, session.index + PERSISTED_UPCOMING_ENTRIES)
     const keptIDs = new Set(queue.map(entry => entry.entryID))
+    const visibleIDs = new Set(session.queue.map(entry => entry.entryID))
+    const omitted = session.originalOrder.filter(entry => !visibleIDs.has(entry.entryID))
+      .slice(0, Math.max(0, session.index + PERSISTED_UPCOMING_ENTRIES - start - queue.length))
+    for (const entry of omitted) keptIDs.add(entry.entryID)
     storage.setItem(SESSION_STORAGE_KEY + scope, JSON.stringify({
       queue,
       hasUserQueueEdits: session.hasUserQueueEdits,
@@ -208,6 +213,7 @@ export function savePersistedSession(
       repeat: session.repeat,
       shuffled: session.shuffled,
       originalOrderIDs: session.originalOrder.map(entry => entry.entryID).filter(id => keptIDs.has(id)),
+      ...(omitted.length ? { omitted } : {}),
     }))
     const current = session.queue[session.index]
     if (current) savePersistedPosition(storage, current.entryID, session.position, scope)

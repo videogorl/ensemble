@@ -98,11 +98,11 @@ function createFakeEngine(behavior = {}) {
       active = false
       onEvent = undefined
     },
-    async playCandidates(copies, startPositionSeconds, isCancelled, handler) {
+    async playCandidates(copies, startPositionSeconds, isCancelled, handler, options) {
       calls.push({ type: 'playCandidates', copies, startPositionSeconds })
       if (behavior.playCandidates) {
-        const result = await behavior.playCandidates(copies, startPositionSeconds, isCancelled, handler)
-        if (result.status === 'playing' || result.status === 'autoplayBlocked') {
+        const result = await behavior.playCandidates(copies, startPositionSeconds, isCancelled, handler, options)
+        if (result.status === 'playing' || result.status === 'autoplayBlocked' || result.status === 'paused') {
           active = true
           onEvent = handler
           currentTime = startPositionSeconds
@@ -712,4 +712,199 @@ it('discards an old station reply and puts fresh recommendations after songs add
   } finally {
     if (player.state.status === 'playing') player.toggle()
   }
+})
+
+it('continues Track Radio after Next and retries an attempt invalidated by Clear', async t => {
+  const [seed, next, stale] = ['seed', 'next', 'stale'].map(id => makeTrack(id))
+  const engine = createFakeEngine()
+  const first = deferred()
+  const second = deferred()
+  const requests = [first, second]
+  let calls = 0
+  const player = createPlayer({
+    artworkURL() {},
+    playable: async id => ({ track: id === seed.id ? seed : next, copiesBestFirst: [makeCopy(id)] }),
+    trackRadio: () => requests[calls++]?.promise ?? Promise.resolve([]),
+  }, { engine, storage: memoryStorage() })
+  t.after(() => { if (player.state.status === 'playing') player.toggle() })
+
+  player.play([seed], { autoplay: true })
+  await flushMicrotasks()
+  player.playNext([stale])
+  player.clearUpcoming()
+  first.resolve([stale])
+  player.next()
+  player.next()
+  assert.equal(calls, 2)
+  second.resolve([next])
+  await flushMicrotasks()
+  assert.equal(player.state.queue[player.state.index].track, next)
+  assert.equal(player.state.status, 'playing')
+  assert.equal(player.state.queue.some(entry => entry.track === stale), false)
+})
+
+it('uses the played seed copy for station refills until its account disconnects', async t => {
+  const seed = makeTrack('plex:alice:home:1||1')
+  const fallback = makeTrack('plex:bob:home:1||1')
+  const next = makeTrack('plex:alice:home:1||2')
+  const accounts = new Set(['alice', 'bob'])
+  let onSessionChange
+  const plexSession = { accounts, current: true, subscribe(listener) { onSessionChange = listener } }
+  const engine = createFakeEngine()
+  const stationIDs = []
+  const player = createPlayer({
+    artworkURL() {},
+    playable: async id => ({ track: id === seed.id ? seed : next, copiesBestFirst: [id === seed.id
+      ? { ...makeCopy(id), track: fallback, accountID: 'bob' } : makeCopy(id)] }),
+    async trackRadio(id) {
+      stationIDs.push(id)
+      return stationIDs.length === 1 ? [next] : []
+    },
+  }, { engine, plexSession, storage: memoryStorage() })
+  t.after(() => { if (player.state.status === 'playing') player.toggle() })
+
+  player.play([seed], { autoplay: true })
+  await flushMicrotasks()
+  engine.emit({ type: 'ended' })
+  await flushMicrotasks()
+  assert.deepEqual(stationIDs, [fallback.id, fallback.id])
+  accounts.delete('bob')
+  onSessionChange()
+  engine.emit({ type: 'ended' })
+  await flushMicrotasks()
+  assert.deepEqual(stationIDs, [fallback.id, fallback.id, seed.id])
+})
+
+it('checks both the queued source and the exact preloaded copy without a second lookup', async t => {
+  const [a, b, disabled] = ['plex:alice:home:1||1', 'plex:alice:home:1||2', 'plex:bob:home:2||3'].map(id => makeTrack(id))
+  const alternate = makeTrack('plex:bob:home:2||2')
+  const tracks = [a, b, disabled]
+  const engine = createFakeEngine()
+  const lookups = []
+  let enabled = true
+  const player = createPlayer({
+    artworkURL() {},
+    get state() { return { sources: [{ key: 'plex:bob:home:2', enabled }] } },
+    async playable(id) {
+      lookups.push(id)
+      const track = tracks.find(candidate => candidate.id === id)
+      const own = { ...makeCopy(id), track }
+      return { track, copiesBestFirst: id === b.id ? [{ ...makeCopy(alternate.id), track: alternate }, own] : [own] }
+    },
+  }, { engine, storage: memoryStorage() })
+  t.after(() => { if (player.state.status === 'playing') player.toggle() })
+
+  player.play(tracks)
+  await flushMicrotasks()
+  enabled = false
+  engine.emit({ type: 'ended' })
+  await flushMicrotasks()
+  assert.equal(player.state.streamTrack, b)
+  assert.deepEqual(lookups, [a.id, b.id])
+  engine.emit({ type: 'ended' })
+  await flushMicrotasks()
+  assert.equal(player.state.status, 'failed')
+  assert.deepEqual(player.state.queue.map(entry => entry.track.id), tracks.map(track => track.id))
+})
+
+it('applies quality changes during startup and keeps position and play intent on reload', async t => {
+  const track = makeTrack('quality')
+  const startup = deferred()
+  const engine = createFakeEngine({
+    async playCandidates([copy], _position, cancelled, _handler, { paused } = {}) {
+      return { status: cancelled() ? 'cancelled' : paused ? 'paused' : 'playing', copy }
+    },
+  })
+  const player = createPlayer({
+    artworkURL() {},
+    playable: async (_id, quality) => quality === 'high' ? startup.promise : { track, copiesBestFirst: [makeCopy(quality)] },
+  }, { engine, storage: memoryStorage() })
+  t.after(() => { if (player.state.status === 'playing') player.toggle() })
+
+  player.play([track])
+  player.seek(12)
+  player.setStreamingQuality('medium')
+  await flushMicrotasks()
+  startup.resolve({ track, copiesBestFirst: [makeCopy('high')] })
+  await flushMicrotasks()
+  engine.currentTime = 30
+  player.setStreamingQuality('low')
+  await flushMicrotasks()
+  assert.equal(player.state.status, 'playing')
+  player.toggle()
+  player.setStreamingQuality('original')
+  await flushMicrotasks()
+  assert.equal(player.state.status, 'paused')
+  assert.equal(player.position.state, 30)
+  assert.deepEqual(engine.calls.filter(call => call.type === 'playCandidates')
+    .map(call => [call.copies[0].id, call.startPositionSeconds]), [['medium', 12], ['low', 30], ['original', 30]])
+})
+
+it('keeps an unchanged direct stream and loads a new paused stream without playing it', async t => {
+  const track = makeTrack('direct')
+  const copy = makeCopy(track.id)
+  const played = []
+  const audio = Object.assign(new EventTarget(), {
+    src: '', currentTime: 0, duration: 100,
+    canPlayType: () => 'probably',
+    async play() { played.push(this.src) },
+    pause() {}, load() {}, removeAttribute() { this.src = '' },
+  })
+  const engine = createAudioEngine({ audio, isSafari: () => true })
+  const player = createPlayer({
+    artworkURL() {},
+    playable: async (_id, quality) => ({ track, copiesBestFirst: [quality === 'low' ? { ...copy, direct: undefined } : copy] }),
+  }, { engine, storage: memoryStorage() })
+  t.after(() => { if (player.state.status === 'playing') player.toggle(); engine.stop() })
+
+  player.play([track])
+  await flushMicrotasks()
+  const starts = played.length
+  player.setStreamingQuality('medium')
+  await flushMicrotasks()
+  assert.equal(played.length, starts)
+  assert.equal(audio.src, copy.direct.url)
+  assert.equal(player.state.status, 'playing')
+
+  audio.currentTime = 27
+  player.toggle()
+  player.setStreamingQuality('low')
+  await flushMicrotasks()
+  assert.equal(audio.src, copy.hls.nativeURL)
+  audio.currentTime = 0
+  audio.dispatchEvent(new Event('loadedmetadata'))
+  await flushMicrotasks()
+  assert.equal(audio.currentTime, 27)
+  assert.equal(player.state.status, 'paused')
+  assert.equal(played.length, starts)
+  player.toggle()
+  await flushMicrotasks()
+  assert.equal(player.state.status, 'playing')
+  assert.equal(played.at(-1), copy.hls.nativeURL)
+})
+
+it('keeps omitted Smart Shuffle entries across a reload and removes them through Clear', async t => {
+  const [a, b, c] = ['a', 'b', 'c'].map(id => makeTrack(id))
+  b.rating = 'disliked'
+  const storage = memoryStorage()
+  const library = {
+    artworkURL() {},
+    playable: async id => ({ track: [a, b, c].find(track => track.id === id), copiesBestFirst: [makeCopy(id)] }),
+  }
+  const create = () => createPlayer(library, { engine: createFakeEngine(), storage })
+  const player = create()
+  t.after(() => { if (player.state.status === 'playing') player.toggle() })
+  player.play([a, b, c])
+  await flushMicrotasks()
+  player.setSmartShuffle(true)
+  player.setShuffled(true)
+  const restored = create()
+  restored.setShuffled(false)
+  assert.deepEqual(restored.state.queue.map(entry => entry.track.id), ['a', 'b', 'c'])
+  restored.setShuffled(true)
+  restored.clearUpcoming()
+  assert.deepEqual(create().state.queue.map(entry => entry.track.id), ['a'])
+  const cleared = create()
+  cleared.setShuffled(false)
+  assert.deepEqual(cleared.state.queue.map(entry => entry.track.id), ['a'])
 })

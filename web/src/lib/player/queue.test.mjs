@@ -190,3 +190,27 @@ it('smart shuffle leaves out disliked songs and favours a sonic neighbour withou
   assert.equal(order([sameAlbum, neighbour, other, disliked], () => 0, lead)[0], neighbour)
   assert.deepEqual(order([disliked], () => 0, lead), [disliked])
 })
+
+it('restores Smart Shuffle omissions unless upcoming songs were cleared', () => {
+  const base = replaceQueue(emptyQueueState(), ['a', 'b', 'c'].map(makeTrack), {}, sequentialIDs())
+  const order = entries => entries.filter(entry => entry.track.id !== 'b')
+  const shuffled = setShuffleMode(base, true, () => 0, order)
+  const restored = restoreQueueState(shuffled)
+  assert.deepEqual(trackIDs(setShuffleMode(restored, false)), ['a', 'b', 'c'])
+  assert.deepEqual(trackIDs(setShuffleMode(clearUpcomingEntries(restored), false)), ['a'])
+  assert.deepEqual(trackIDs(setShuffleMode(clearUpcomingEntries({ ...restored, index: 1 }), false)), ['a', 'c'])
+})
+
+it('deduplicates recordings across accounts and caps upcoming Autoplay after rewinding', () => {
+  const nextID = sequentialIDs()
+  const seed = makeTrack('plex:alice:home:1||1')
+  const sameRecording = makeTrack('plex:bob:home:2||1')
+  const otherServer = makeTrack('plex:bob:other:1||1')
+  const base = replaceQueue(emptyQueueState(), [seed], {}, nextID)
+  const first = appendAutoplay(base, [sameRecording, otherServer, ...['2', '3', '4', '5'].map(makeTrack)], nextID)
+  assert.deepEqual(trackIDs(first), [seed.id, otherServer.id, '2', '3', '4', '5'])
+  const later = appendAutoplay({ ...first, index: 3 }, ['6', '7', '8'].map(makeTrack), nextID)
+  const rewound = pruneAutoplay({ ...later, index: 1 }, true)
+  assert.deepEqual(trackIDs(rewound), [seed.id, otherServer.id, '2', '3', '4', '5', '6'])
+  assert.deepEqual(rewound.originalOrder, rewound.entries)
+})

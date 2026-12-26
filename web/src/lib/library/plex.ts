@@ -51,7 +51,7 @@ export interface PlexItem {
     container?: string
     audioCodec?: string
     audioChannels?: number
-    bitrate?: number
+    bitrate?: number | string
     Part?: { key?: string; file?: string; size?: number; Stream?: PlexStream[] }[]
   }[]
 }
@@ -61,7 +61,7 @@ interface PlexStream {
   key?: string
   streamType: number
   codec?: string
-  bitrate?: number
+  bitrate?: number | string
   samplingRate?: number
   bitDepth?: number
   channels?: number
@@ -395,8 +395,8 @@ export class PlexServer {
     const media = item.Media?.[0]
     const part = media?.Part?.[0]
     const limit = streamingBitrate[quality]
-    const bitrate = part?.Stream?.find(stream => stream.streamType === 2)?.bitrate ?? media?.bitrate
-    const canDirectPlay = limit === undefined || (typeof bitrate === 'number' && bitrate > 0 && bitrate <= limit)
+    const bitrate = positiveBitrate(part?.Stream?.find(stream => stream.streamType === 2)?.bitrate) ?? positiveBitrate(media?.bitrate)
+    const canDirectPlay = limit === undefined || (bitrate !== undefined && bitrate <= limit)
     const direct = canDirectPlay && serverPath(part?.key) && part.key.startsWith('/library/parts/')
       ? { url: this.url(origin, part.key), contentType: contentType(media?.container) } : undefined
     const session = crypto.randomUUID()
@@ -413,6 +413,11 @@ export class PlexServer {
     url.searchParams.delete('X-Plex-Token')
     return { direct, hls: { url: url.toString(), headers: { 'X-Plex-Token': this.token }, nativeURL } }
   }
+}
+
+export function positiveBitrate(value: number | string | undefined) {
+  const bitrate = typeof value === 'string' ? Number(value) : value
+  return bitrate && Number.isFinite(bitrate) && bitrate > 0 ? bitrate : undefined
 }
 
 function contentType(container: string | undefined) {

@@ -5,7 +5,7 @@
   const app = useApp()
 
   const isTyping = (target: Element) => target.matches('input:not([type=range]), textarea')
-  const usesSpace = (target: Element) => target.matches('button:not([data-primary]), input[type=radio]')
+  const usesSpace = (target: Element) => target.matches('button:not([data-primary]), input[type=radio], select')
 
   function focusSearch() {
     const field = document.querySelector<HTMLElement>('main [data-search]')

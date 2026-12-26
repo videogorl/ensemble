@@ -10,6 +10,7 @@ export type PlayableCopy = Playable['copiesBestFirst'][number]
 
 export interface PlaybackReporter {
   beginPlay(copy: PlayableCopy, seconds: number): void
+  continuePlay(copy: PlayableCopy, event: 'playing' | 'paused', seconds: number): void
   resetPlay(seconds: number): void
   observePlaying(seconds: number, durationSeconds: number): void
   reportState(event: 'playing' | 'paused' | 'stopped', seconds: number): void
@@ -56,6 +57,14 @@ export function createPlaybackReporter(now: () => number = Date.now): PlaybackRe
       consecutiveFailures = 0
       lastTimelineAt = now()
       sendReport(copy, 'playing', seconds)
+    },
+    continuePlay(copy, event, seconds) {
+      if (activeCopy) {
+        activeCopy = copy
+        this.reportState(event, seconds)
+      } else if (event === 'playing') {
+        this.beginPlay(copy, seconds)
+      }
     },
     resetPlay(seconds) {
       if (!activeCopy) return

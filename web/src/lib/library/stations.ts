@@ -9,5 +9,6 @@ export async function loadTrackRadio(server: PlexServer, ratingKey: string) {
       if (error instanceof PlexError && (error.status === 404 || error.status === 501)) return undefined
       throw error
     })
-  return (response?.Metadata ?? []).flatMap(item => item.ratingKey && item.ratingKey !== ratingKey ? [item.ratingKey] : [])
+  return (response?.Metadata ?? []).flatMap(item => item.ratingKey && item.ratingKey !== ratingKey
+    ? [{ ratingKey: item.ratingKey, sectionID: item.librarySectionID }] : [])
 }

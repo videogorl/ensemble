@@ -12,7 +12,7 @@ registerHooks({
 })
 
 const { CatalogCache, completeMusicSections, replaceSection } = await import('./cache.ts')
-const { PlexAccount, PlexError, selectAddress } = await import('./plex.ts')
+const { PlexAccount, PlexError, PlexServer, selectAddress } = await import('./plex.ts')
 const { PreferenceProjection } = await import('./preferences.ts')
 const { Catalog, serverUnreachable } = await import('./catalog.ts')
 const { bindCloudOwner, legacySessionKey, readSessions, removeSession, restoreCloudOwner, sessionsKey, setSession, writeSessions } =
@@ -25,6 +25,21 @@ test('a library switched off in the apps is off on the web', () => {
   })
   assert.equal(projection.isEnabled('plex:account:server:1'), false)
   assert.equal(projection.isEnabled('plex:account:server:2'), true)
+})
+
+test('Plex stream selection normalizes string bitrate before falling back to the media bitrate', async () => {
+  const origin = 'https://home.plex.direct'
+  const server = new PlexServer(new PlexAccount('browser'), {
+    clientIdentifier: 'server', connections: [{ uri: origin }],
+  }, 'fixture', new AbortController().signal)
+  server.origin = origin
+  const audio = { id: 1, streamType: 2, bitrate: '128' }
+  const item = { ratingKey: '1', Media: [{ bitrate: 400, Part: [{ key: '/library/parts/1/file', Stream: [audio] }] }] }
+  assert.equal(new URL((await server.stream(item, 'low')).direct.url).pathname, '/library/parts/1/file')
+  audio.bitrate = 'unknown'
+  const fallback = await server.stream(item, 'low')
+  assert.equal(fallback.direct, undefined)
+  assert.equal(new URL(fallback.hls.url).searchParams.get('musicBitrate'), '128')
 })
 
 test('a truncated track page leaves the entire previous section in the cache', async () => {

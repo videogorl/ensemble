@@ -258,27 +258,15 @@ export function removeEntry(
 
 export function filterQueue(state: QueueState, keep: (entry: QueueEntry) => boolean): QueueState {
   const entries = state.entries.filter(keep)
-  if (entries.length === state.entries.length) return state
+  const originalOrder = state.shuffled ? state.originalOrder.filter(keep) : entries
+  if (entries.length === state.entries.length && originalOrder.length === state.originalOrder.length) return state
   const index = clampIndex(state.entries.slice(0, state.index).filter(keep).length, entries.length)
-  return { ...state, entries, index, originalOrder: state.originalOrder.filter(keep) }
+  return { ...state, entries, index, originalOrder }
 }
 
 export function clearUpcomingEntries(state: QueueState): QueueState {
-  if (state.entries.length === 0 || state.index < 0 || state.index >= state.entries.length - 1) {
-    return state
-  }
-
-  const droppedIDs = new Set(state.entries.slice(state.index + 1).map(entry => entry.entryID))
-  const entries = state.entries.slice(0, state.index + 1)
-  const originalOrder = state.shuffled
-    ? state.originalOrder.filter(entry => !droppedIDs.has(entry.entryID))
-    : entries
-
-  return {
-    ...state,
-    entries,
-    originalOrder,
-  }
+  const kept = new Set(state.entries.slice(0, state.index + 1))
+  return filterQueue(state, entry => kept.has(entry))
 }
 
 export function jumpToEntry(
@@ -415,17 +403,17 @@ export function restoreQueueState(snapshot: {
     return emptyQueueState(snapshot.repeat, snapshot.shuffled)
   }
 
-  const entryIDs = new Set(snapshot.entries.map(entry => entry.entryID))
-  const validOriginal =
-    snapshot.originalOrder
-    && snapshot.originalOrder.length === snapshot.entries.length
-    && snapshot.originalOrder.every(entry => entryIDs.has(entry.entryID))
+  const originalOrder = snapshot.shuffled ? snapshot.originalOrder : undefined
+  const entriesByID = new Map(snapshot.entries.map(entry => [entry.entryID, entry]))
+  const originalIDs = new Set(originalOrder?.map(entry => entry.entryID))
+  const validOriginal = originalOrder && originalOrder.length === originalIDs.size
+    && snapshot.entries.every(entry => originalIDs.has(entry.entryID))
 
   return {
     entries: snapshot.entries,
     index: clampIndex(snapshot.index, snapshot.entries.length),
     repeat: snapshot.repeat,
     shuffled: snapshot.shuffled,
-    originalOrder: validOriginal ? snapshot.originalOrder! : snapshot.entries,
+    originalOrder: validOriginal ? originalOrder.map(entry => entriesByID.get(entry.entryID) ?? entry) : snapshot.entries,
   }
 }
