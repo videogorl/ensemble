@@ -1646,3 +1646,11 @@ Evidence: Stats fixture seeding arrives asynchronously; StatsViewModel does not 
   minutes (five bars).
 - Impact: notes such as "The bars show the top 5 of 360."
 - Next step: open both detail pages with data, then limit the note to Devices, Genres and Decades, as the web app does.
+
+## Web stats can't combine Plex history with Ensemble recordings (confirmed, 2026-12-26)
+
+- Evidence: `StatsPage.svelte` reads one or the other, chosen in the History menu. Plex history has no listening time, and
+  recordings cover only what Ensemble apps played.
+- Impact: neither choice shows everything heard.
+- Next step: decide how to match the duplicates, since a song played in Ensemble can appear in both, with different
+  timestamps. Check real data for how far apart the two records are before combining any totals.
