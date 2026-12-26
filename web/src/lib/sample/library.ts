@@ -1,5 +1,5 @@
 import type {
-  AlbumRow, AlbumSort, HideableKind, Library, LibraryState, ListQuery, PinnedItem, PlaylistCreate, PlaylistRow, PlexAccountRow, PlexPlaylistEdit, PlexSignIn, SourceRow, TrackRow, TrackSort,
+  AlbumRow, AlbumSort, HideableKind, Library, LibraryState, ListQuery, PinnedItem, PlaylistCreate, PlaylistRow, PlexAccountRow, PlexPlaylistEdit, PlexSignIn, SharedPlaylistEdit, SourceRow, TrackRow, TrackSort,
 } from '../contract'
 import { groupPins, pinIdentity } from '../library/pins'
 import { genreID, sampleLyrics, type Catalog } from './catalog'
@@ -292,6 +292,25 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
       { key: 'plex:robin:home', label: 'Living Room · Robin' },
       ...(!trackIDs.length ? [{ key: 'plex:sam:house', label: 'Sam’s House' }] : []),
     ]
+  }
+
+  createSharedPlaylist(title: string) {
+    const id = crypto.randomUUID()
+    const row: PlaylistRow = {
+      id, title, kind: 'shared', sharedAccess: 'owner', canEdit: true, trackCount: 0,
+      pinTargets: [{ id, title, type: 'playlist', sourceCompositeKey: '' }],
+    }
+    this.#catalog.playlists.push({ row, entries: [] })
+    this.#update({})
+    return id
+  }
+
+  editSharedPlaylist(id: string, edit: SharedPlaylistEdit) {
+    if (edit.kind === 'delete' || edit.kind === 'leave') {
+      this.#catalog.playlists = this.#catalog.playlists.filter(({ row }) => row.id !== id)
+      this.#update({})
+    } else if (edit.kind === 'rename') this.updatePlaylist(id, { title: edit.title })
+    else if (edit.kind === 'move') this.updatePlaylist(id, { move: edit })
   }
 
   async createPlaylist({ title, serverKey, trackIDs }: PlaylistCreate) {

@@ -1,3 +1,5 @@
+import type { SharedPlaylistEdit } from '../contract'
+import { positionsAfterMove } from './playlistOrder'
 import { sharedPlaylistPrefix } from '../library/shared'
 import type { SharedItem, SharedPlaylist, SharedSong } from '../library/shared'
 import { AccountCheckError, accountRead, checked, code, field, incomplete, lookup, opaqueKey, zoneRecords } from './transport'
@@ -126,10 +128,12 @@ export class PlaylistSync {
     return shared ? this.container.sharedCloudDatabase : this.container.privateCloudDatabase
   }
 
-  private async load(zone: Zone, shared: boolean): Promise<CachedPlaylist> {
+  private async load(
+    zone: Zone, shared: boolean, readRecords?: Map<string, CloudRecord>,
+  ): Promise<CachedPlaylist> {
     const { zoneID } = zone
     const database = this.database(shared)
-    const { records } = await zoneRecords(this.confirm, database, zoneID)
+    const records = readRecords ?? (await zoneRecords(this.confirm, database, zoneID)).records
     const root = records.get(rootName)
     if (!root || root.deleted || !supported(root, rootName, rootType)) throw incomplete()
     const title = text(root, 'title')
@@ -238,6 +242,144 @@ export class PlaylistSync {
     }
   }
 
+  private async currentPlaylist(cached: CachedPlaylist) {
+    const database = this.database(cached.shared)
+    const zone = cached.shared
+      ? checked(await accountRead(this.confirm, () => database.fetchAllRecordZones())).zones?.find(zone =>
+        !zone.serverErrorCode && !!zone.zoneID && sameZone(zone.zoneID, cached.zoneID))
+      : { zoneID: cached.zoneID }
+    if (!zone) throw incomplete()
+    const { records } = await zoneRecords(this.confirm, database, zone.zoneID)
+    const list = await this.load(zone, cached.shared, records)
+    return { database, zone, records, list, root: records.get(rootName)! }
+  }
+
+  private async saveRecords(database: Database, zoneID: ZoneID, action: 'create' | 'update', records: CloudRecord[]) {
+    for (let start = 0; start < records.length; start += 100) {
+      const chunk = records.slice(start, start + 100)
+      if (action === 'update' && chunk.some(record => !record.recordChangeTag)) throw incomplete()
+      await this.confirm()
+      const batch = database.newRecordsBatch({ zoneID, atomic: true })
+      for (const record of chunk) batch[action](record)
+      const response = checked(await accountRead(this.confirm, () => batch.commit()))
+      if (chunk.some(record => !response.records?.some(saved =>
+        saved.recordName === record.recordName && saved.recordChangeTag && !saved.serverErrorCode))) throw incomplete()
+    }
+  }
+
+  async create(rawTitle: string) {
+    const title = rawTitle.trim()
+    if (!title) throw new Error('Enter a playlist name.')
+    const zoneID = { zoneName: zonePrefix + crypto.randomUUID().toUpperCase() }
+    const database = this.database(false)
+    await this.confirm()
+    const response = checked(await accountRead(this.confirm, () => database.saveRecordZones({ zoneID })))
+    if (!response.zones?.some(zone => zone.zoneID?.zoneName === zoneID.zoneName && !zone.serverErrorCode)) throw incomplete()
+    const createdAt = Date.now()
+    await this.saveRecords(database, zoneID, 'create', [{
+      recordName: rootName, recordType: rootType,
+      fields: { schemaVersion: { value: 1, type: 'INT64' }, title: { value: title }, createdAt: { value: createdAt, type: 'TIMESTAMP' } },
+    }])
+    const id = sharedPlaylistPrefix + await opaqueKey(zoneID.zoneName, '')
+    await this.confirm()
+    this.cache[id] = { id, zoneID, title, canEdit: true, items: [], shared: false, linksItems: false }
+    await this.changed()
+    return id
+  }
+
+  async edit(id: string, command: SharedPlaylistEdit) {
+    const cached = this.cache[id]
+    if (!cached) throw new Error('This Shared Playlist is unavailable.')
+    if (command.kind === 'delete' || command.kind === 'leave') {
+      if (cached.shared !== (command.kind === 'leave')) throw new Error('You don’t have permission for that action.')
+      if (cached.shared) await this.leave(cached)
+      else {
+        const { database, zone } = await this.currentPlaylist(cached)
+        await this.confirm()
+        const response = checked(await accountRead(this.confirm, () => database.deleteRecordZones(zone.zoneID)))
+        if (!response.zones?.some(deleted => deleted.zoneID?.zoneName === zone.zoneID.zoneName && !deleted.serverErrorCode)) {
+          throw incomplete()
+        }
+      }
+      await this.confirm()
+      delete this.cache[id]
+      await this.changed()
+      return
+    }
+
+    if (!cached.canEdit) throw new Error('You don’t have permission to edit this Shared Playlist.')
+    try {
+      for (let attempt = 0; ; attempt++) {
+        const { database, list, records, root } = await this.currentPlaylist(cached)
+        if (!list.canEdit) throw new Error('You don’t have permission to edit this Shared Playlist.')
+        const updates = command.kind === 'rename'
+          ? [{ ...root, fields: { title: { value: command.title.trim() } } }]
+          : positionsAfterMove(list.items, command.itemID, command.afterID).map(({ id, position }) => ({
+            ...records.get(id)!, fields: { position: { value: position, type: 'DOUBLE' } },
+          }))
+        if (command.kind === 'rename' && !command.title.trim()) throw new Error('Enter a playlist name.')
+        try {
+          await this.saveRecords(database, list.zoneID, 'update', updates)
+        } catch (error) {
+          if (attempt === 0 && ['CONFLICT', 'NOT_FOUND'].includes(code(error) ?? '')) continue
+          throw error
+        }
+        const current = await this.currentPlaylist(cached)
+        await this.confirm()
+        this.cache[id] = current.list
+        await this.changed()
+        return
+      }
+    } catch (error) {
+      if (error instanceof AccountCheckError) throw error
+      const latest = await this.currentPlaylist(cached).catch(() => undefined)
+      if (latest) {
+        await this.confirm()
+        this.cache[id] = latest.list
+        await this.changed()
+      }
+      throw error instanceof Error && !code(error) ? error : new Error('iCloud couldn’t confirm the playlist edit. Review it before retrying.')
+    }
+  }
+
+  private async leave(cached: CachedPlaylist) {
+    const { database, zone, root } = await this.currentPlaylist(cached)
+    const name = root.share?.recordName ?? zone.share?.recordName
+    const share = name && await lookup(this.confirm, database, zone.zoneID, name)
+    if (!share || !['cloudkit.share', 'cloudkit.zoneshare'].includes(share.recordType) || !share.recordChangeTag) throw incomplete()
+    await this.confirm()
+    const batch = database.newRecordsBatch({ zoneID: zone.zoneID })
+    const response = checked(await accountRead(this.confirm, () => batch.delete({
+      recordName: share.recordName, recordType: share.recordType, recordChangeTag: share.recordChangeTag, fields: {},
+    }).commit()))
+    if (!response.records?.some(deleted => deleted.recordName === name && !deleted.serverErrorCode)) throw incomplete()
+  }
+
+  async invite(id: string) {
+    const cached = this.cache[id]
+    if (!cached || cached.shared) throw new Error('Only the owner can invite people.')
+    const { database, list, records, root } = await this.currentPlaylist(cached)
+    const orphans = list.items.flatMap(item => {
+      const record = records.get(item.id)!
+      return record.parent?.recordName === rootName ? [] : [{
+        ...record, fields: {}, parent: { recordName: rootName },
+      }]
+    })
+    await this.saveRecords(database, list.zoneID, 'update', orphans)
+    const latest = orphans.length ? (await this.currentPlaylist(cached)).root : root
+    await this.confirm()
+    const result = await accountRead(this.confirm, () => database.shareWithUI({
+      record: latest, zoneID: list.zoneID, shareTitle: list.title,
+      supportedAccess: ['PRIVATE'], supportedPermissions: ['READ_WRITE', 'READ_ONLY'],
+    }))
+    if (result?.share) {
+      const current = await this.currentPlaylist(cached)
+      await this.confirm()
+      this.cache[id] = current.list
+      await this.changed()
+    }
+  }
+
   async add(id: string, tracks: string[], resolve: () => Promise<SharedSong[]>) {
     if (!tracks.length) return
     if (!this.cache[id]?.canEdit) throw new Error('You don’t have permission to edit this Shared Playlist.')
@@ -296,11 +438,7 @@ export class PlaylistSync {
     let failure: { error: unknown } | undefined
     try {
       await this.confirm()
-      const zone = cached.shared
-        ? checked(await accountRead(this.confirm, () => database.fetchAllRecordZones())).zones?.find(zone => sameZone(zone.zoneID, cached.zoneID))
-        : { zoneID: cached.zoneID }
-      if (!zone) throw incomplete()
-      const list = await this.load(zone, cached.shared)
+      const { list } = await this.currentPlaylist(cached)
       await this.confirm()
       if (!list.canEdit) throw new Error('You don’t have permission to edit this Shared Playlist.')
       this.cache[id] = list

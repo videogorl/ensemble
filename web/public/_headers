@@ -1,5 +1,5 @@
 /*
-  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.apple-cloudkit.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.plex.direct:*; media-src 'self' data: blob: https://*.plex.direct:*; connect-src 'self' https://plex.tv https://*.plex.tv https://*.plex.direct:* https://*.apple-cloudkit.com; worker-src 'self' blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.apple-cloudkit.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.plex.direct:*; media-src 'self' data: blob: https://*.plex.direct:*; connect-src 'self' https://plex.tv https://*.plex.tv https://*.plex.direct:* https://*.apple-cloudkit.com; frame-src https://cdn.apple-cloudkit.com/applications/ck-share-ui/; worker-src 'self' blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   Referrer-Policy: no-referrer
   X-Content-Type-Options: nosniff
   Permissions-Policy: camera=(), geolocation=(), microphone=(), payment=()

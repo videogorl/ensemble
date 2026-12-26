@@ -148,7 +148,8 @@ export function buildCatalog(): Catalog {
       canEdit: false,
       ...details,
     }
-    if (row.kind !== 'shared') {
+    if (row.kind === 'shared') row.sharedAccess = index === 1 ? 'participant' : 'owner'
+    else {
       row.canEdit = row.kind === 'plex'
       row.plexCopies = [{ id: row.id, serverKey: 'plex:robin:home', canEdit: row.canEdit }]
       if (row.canEdit) for (const entry of entries) entry.plex = { playlistID: row.id, itemID: entry.entryID }

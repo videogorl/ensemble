@@ -40,7 +40,7 @@ export class Overlays {
   addingToPlaylist = $state.raw<{ title: string; trackIDs: () => Promise<string[]>; queue?: boolean }>()
   playlistEditor = $state.raw<
     | { kind: 'create'; trackIDs: string[]; serverKey?: string; acrossSources?: boolean; title?: string }
-    | { kind: 'rename' | 'delete'; playlist: PlaylistRow }
+    | { kind: 'rename' | 'delete' | 'leave'; playlist: PlaylistRow }
   >()
   #toastTimer?: ReturnType<typeof setTimeout>
 

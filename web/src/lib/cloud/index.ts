@@ -102,10 +102,10 @@ export function createCloud(library: BrowserLibrary): Cloud {
     const projection = await active.settings.projection()
     current(active)
     const playlists = Object.values(active.playlists.cache).map(list => {
-      const { id, title, canEdit, items } = list
+      const { id, title, canEdit, items, shared } = list
       const entry = projection.personal?.[personalKey(list)]
       return {
-        id, title, canEdit, items, pinID: personalKey(list), favorite: entry ? entry.rating >= 8 : undefined,
+        id, title, canEdit, items, pinID: personalKey(list), access: shared ? 'participant' as const : 'owner' as const, favorite: entry ? entry.rating >= 8 : undefined,
         lastPlayedAt: entry?.lastPlayed === undefined ? undefined : entry.lastPlayed + 978307200,
       }
     })
@@ -416,6 +416,28 @@ export function createCloud(library: BrowserLibrary): Cloud {
           await showAccount(active, 0, 0)
         }
       })
+    },
+    async createSharedPlaylist(title) {
+      const active = requireAccount()
+      return enqueue(active, async () => {
+        const id = await active.playlists.create(title)
+        await showAccount(active, active.editVersion, active.accentVersion)
+        return id
+      })
+    },
+    async editSharedPlaylist(id, command) {
+      const active = requireAccount()
+      return enqueue(active, async () => {
+        try {
+          await active.playlists.edit(id, command)
+        } finally {
+          await showAccount(active, active.editVersion, active.accentVersion)
+        }
+      })
+    },
+    async inviteToSharedPlaylist(id) {
+      const active = requireAccount()
+      return enqueue(active, () => active.playlists.invite(id))
     },
     async addToSharedPlaylist(id, tracks) {
       const active = requireAccount()

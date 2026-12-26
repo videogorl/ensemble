@@ -85,6 +85,7 @@ export interface PlaylistRow {
   artwork?: ArtworkRef
   otherOwnerName?: string
   canEdit: boolean
+  sharedAccess?: 'owner' | 'participant'
   plexCopies?: { id: string; serverKey: string; canEdit: boolean }[]
 }
 
@@ -269,12 +270,21 @@ export interface CloudState {
   problem?: string
 }
 
+export type SharedPlaylistEdit =
+  | { kind: 'rename'; title: string }
+  | { kind: 'delete' }
+  | { kind: 'leave' }
+  | { kind: 'move'; itemID: string; afterID: string | null }
+
 export interface Cloud extends Observable<CloudState> {
   signIn(): Promise<void>
   signOut(): Promise<void>
   setAccent(accent: AccentColor): Promise<void>
   editPins(command: PinCommand): Promise<void>
   openShareLink(url: string): Promise<{ playlistID: string }>
+  createSharedPlaylist(title: string): Promise<string>
+  editSharedPlaylist(id: string, command: SharedPlaylistEdit): Promise<void>
+  inviteToSharedPlaylist(id: string): Promise<void>
   addToSharedPlaylist(playlistID: string, trackIDs: string[]): Promise<void>
   removeFromSharedPlaylist(playlistID: string, entryIDs: string[]): Promise<void>
 }

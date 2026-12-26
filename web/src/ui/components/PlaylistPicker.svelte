@@ -57,7 +57,9 @@
           </select>
         </label>
       {/if}
-      <button class="pill new" disabled={saving || !selection.value.tracks.length} onclick={() => startCreate()}>New Playlist…</button>
+    {/if}
+    {#if selection.value?.tracks.length && (selection.value.destinations.length || app.cloud.phase === 'signedIn')}
+      <button class="pill new" disabled={saving} onclick={() => startCreate()}>New Playlist…</button>
     {/if}
     {#if selection.failed}<p role="alert">Couldn’t get those songs. Try again.</p>{/if}
     <ul>

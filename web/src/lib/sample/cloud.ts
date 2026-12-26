@@ -1,4 +1,4 @@
-import type { AccentColor, Cloud, CloudState, PinCommand } from '../contract'
+import type { AccentColor, Cloud, CloudState, PinCommand, SharedPlaylistEdit } from '../contract'
 import { editPins, visiblePins } from '../cloud/pins'
 import { plexAccounts, type SampleLibrary } from './library'
 import type { Scenario } from './scenario'
@@ -46,6 +46,20 @@ export class SampleCloud extends Store<CloudState> implements Cloud {
     await wait(700)
     if (!url.includes('icloud.com')) throw new Error('Not a share link')
     return { playlistID: 'playlist-1' }
+  }
+
+  async createSharedPlaylist(title: string) {
+    await wait(150)
+    return this.#library.createSharedPlaylist(title)
+  }
+
+  async editSharedPlaylist(id: string, command: SharedPlaylistEdit) {
+    await wait(150)
+    this.#library.editSharedPlaylist(id, command)
+  }
+
+  async inviteToSharedPlaylist() {
+    await wait(150)
   }
 
   async addToSharedPlaylist(playlistID: string, trackIDs: string[]) {

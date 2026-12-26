@@ -14,6 +14,8 @@ import MicVocal from 'lucide-svelte/icons/mic-vocal'
 import Pin from 'lucide-svelte/icons/pin'
 import PinOff from 'lucide-svelte/icons/pin-off'
 import Pencil from 'lucide-svelte/icons/pencil'
+import LogOut from 'lucide-svelte/icons/log-out'
+import UserPlus from 'lucide-svelte/icons/user-plus'
 import Trash from 'lucide-svelte/icons/trash-2'
 import Play from 'lucide-svelte/icons/play'
 import Repeat from 'lucide-svelte/icons/repeat'
@@ -378,16 +380,35 @@ class AppModel {
     ]
   }
 
+  async inviteToPlaylist(playlist: PlaylistRow) {
+    try {
+      await this.services.cloud.inviteToSharedPlaylist(playlist.id)
+      this.overlays.show('iCloud sharing updated')
+    } catch (error) {
+      if (!(error instanceof Error && error.message === 'canceled')) this.overlays.show('Couldn’t open iCloud sharing. Try again.')
+    }
+  }
+
   playlistMenu(playlist: PlaylistRow): MenuGroup[] {
     const read = () => this.playlistTracks(playlist.id)
     return [
       this.#playAllGroup(playlist.title, read),
       this.#addGroup(playlist.title, async () => (await read()).map(({ id }) => id)),
       this.#pinGroup(playlist.pinTargets),
-      playlist.kind === 'plex' && playlist.canEdit ? [
-        { label: 'Rename Playlist…', icon: Pencil, run: () => { this.overlays.playlistEditor = { kind: 'rename', playlist } } },
-        { label: 'Delete Playlist…', icon: Trash, run: () => { this.overlays.playlistEditor = { kind: 'delete', playlist } } },
-      ] : [],
+      [
+        ...(playlist.canEdit ? [
+          { label: 'Rename Playlist…', icon: Pencil, run: () => { this.overlays.playlistEditor = { kind: 'rename', playlist } } },
+        ] : []),
+        ...(playlist.sharedAccess === 'owner' ? [
+          { label: 'Invite People…', icon: UserPlus, run: () => void this.inviteToPlaylist(playlist) },
+        ] : []),
+        ...((playlist.kind === 'plex' && playlist.canEdit) || playlist.sharedAccess === 'owner' ? [
+          { label: 'Delete Playlist…', icon: Trash, run: () => { this.overlays.playlistEditor = { kind: 'delete', playlist } } },
+        ] : []),
+        ...(playlist.sharedAccess === 'participant' ? [
+          { label: 'Leave Playlist…', icon: LogOut, run: () => { this.overlays.playlistEditor = { kind: 'leave', playlist } } },
+        ] : []),
+      ],
     ]
   }
 }

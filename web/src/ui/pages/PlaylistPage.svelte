@@ -42,20 +42,20 @@
     if (removed) app.overlays.show(`Removed from “${playlist.title}”`)
   }
 
-  function moves(entries: PlaylistEntry[], entry: PlaylistEntry) {
+  function moves(playlist: PlaylistRow, entries: PlaylistEntry[], entry: PlaylistEntry) {
     const edit = entry.plex
-    if (!edit) return []
-    const own = entries.filter(candidate => candidate.plex?.playlistID === edit.playlistID)
+    if (!edit && playlist.kind !== 'shared') return []
+    const own = edit ? entries.filter(candidate => candidate.plex?.playlistID === edit.playlistID) : entries
     const index = own.indexOf(entry)
-    const move = async (afterID: string | null) => {
-      const saved = await app.attempt(app.services.library.editPlaylist(edit.playlistID, {
-        kind: 'move', itemID: edit.itemID, afterID,
-      }), failure)
+    const move = async (after?: PlaylistEntry) => {
+      const command = { kind: 'move' as const, itemID: edit?.itemID ?? entry.entryID, afterID: after?.plex?.itemID ?? after?.entryID ?? null }
+      const saved = await app.attempt(edit ? app.services.library.editPlaylist(edit.playlistID, command)
+        : app.services.cloud.editSharedPlaylist(playlist.id, command), failure)
       if (saved) app.overlays.announcement = `Moved ${entry.track.title} in the playlist.`
     }
     return [
-      ...(index > 0 ? [{ label: 'Move Up', icon: ArrowUp, run: () => void move(own[index - 2]?.plex?.itemID ?? null) }] : []),
-      ...(index < own.length - 1 ? [{ label: 'Move Down', icon: ArrowDown, run: () => void move(own[index + 1].plex!.itemID) }] : []),
+      ...(index > 0 ? [{ label: 'Move Up', icon: ArrowUp, run: () => void move(own[index - 2]) }] : []),
+      ...(index < own.length - 1 ? [{ label: 'Move Down', icon: ArrowDown, run: () => void move(own[index + 1]) }] : []),
     ]
   }
 </script>
@@ -100,7 +100,7 @@
               },
               moves: entryID => {
                 const entry = entries.find(row => row.entryID === entryID)
-                return entry ? moves(entries, entry) : []
+                return entry ? moves(playlist, entries, entry) : []
               },
             }
             : undefined}

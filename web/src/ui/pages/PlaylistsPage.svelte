@@ -12,7 +12,7 @@
 
 <PageHeader title="Playlists">
   {#snippet actions()}
-    {#if app.library.sources.some(source => source.enabled)}
+    {#if app.cloud.phase === 'signedIn' || app.library.sources.some(source => source.enabled)}
       <button class="pill" onclick={() => (app.overlays.playlistEditor = { kind: 'create', trackIDs: [] })}>New Playlist…</button>
     {/if}
     <OpenSharedLink />
