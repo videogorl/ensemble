@@ -2,6 +2,7 @@
   import type { Services } from './lib/contract'
   import ItemInfo from './ui/components/ItemInfo.svelte'
   import MenuHost from './ui/components/MenuHost.svelte'
+  import NowPlayingActions from './ui/components/NowPlayingActions.svelte'
   import PlaylistEditor from './ui/components/PlaylistEditor.svelte'
   import PlaylistPicker from './ui/components/PlaylistPicker.svelte'
   import Shell from './ui/components/Shell.svelte'
@@ -39,6 +40,7 @@
 {#if app.overlays.addingToPlaylist}<PlaylistPicker />{/if}
 {#if app.overlays.playlistEditor}<PlaylistEditor request={app.overlays.playlistEditor} />{/if}
 <MenuHost />
+{#if !app.signedOut && app.overlays.customizingActions}<NowPlayingActions />{/if}
 {#if !app.signedOut && app.overlays.itemInfo}
   {#key app.overlays.itemInfo}<ItemInfo request={app.overlays.itemInfo} />{/key}
 {/if}

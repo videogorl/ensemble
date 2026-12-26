@@ -1,3 +1,4 @@
+import { editActions, visibleActions, type ActionEdit } from './actions'
 import type { AccentColor, PinCommand } from '../contract'
 import { editPins, readablePins, visiblePins } from './pins'
 import type { CloudPreferences, LibraryPreferences } from '../library/preferences'
@@ -14,9 +15,11 @@ export const names = {
   personal: 'sharedPlaylistPersonal',
   sourceInventory: 'ensemble.sync.sourceInventory',
   pins: 'ensemble.sync.pins',
+  actions: 'ensemble.sync.nowPlayingActions',
 } as const
 export type Name = typeof names[keyof typeof names]
 const settingNames = Object.values(names)
+const backfillNames = [names.sourceInventory, names.pins, names.actions]
 const writableNames = settingNames.filter(name => name !== names.sourceInventory)
 
 interface Value {
@@ -190,14 +193,15 @@ export class SettingsSync {
       .filter(account => account.provider === 'plex' && (account.removedAt === undefined || account.addedAt > account.removedAt))
       .map(account => ({ id: account.accountID, name: account.displayName })) ?? []
     const pins = visiblePins(results[settingNames.indexOf(names.pins)]?.value.payload)
-    return { pins, accent: accentColor(accent?.value.payload), preferences, personal: personal?.personal, knownPlexAccounts }
+    const actions = visibleActions(results[settingNames.indexOf(names.actions)]?.value.payload)
+    return { actions, pins, accent: accentColor(accent?.value.payload), preferences, personal: personal?.personal, knownPlexAccounts }
   }
 
   async fetch() {
     let page: Awaited<ReturnType<typeof zoneRecords>>
     try {
       page = await this.changes(this.cache.syncToken)
-      for (const name of [names.sourceInventory, names.pins]) {
+      for (const name of backfillNames) {
         if (!this.cache.syncToken || this.backfilled.has(name) || this.cache.values[name] || page.records.has(name)) continue
         const record = await lookup(this.confirm, this.database, settingsZone, name)
         if (record) page.records.set(name, record)
@@ -219,7 +223,7 @@ export class SettingsSync {
       if (result) this.cache.values[name] = result.value
     }
     this.cache.syncToken = page.syncToken
-    for (const name of [names.sourceInventory, names.pins]) this.backfilled.add(name)
+    for (const name of backfillNames) this.backfilled.add(name)
     this.changed()
   }
 
@@ -264,11 +268,19 @@ export class SettingsSync {
     }
   }
 
-  async editPins(command: PinCommand) {
-    await this.write(names.pins, server => {
+  editActions(edit: ActionEdit) {
+    return this.update(names.actions, payload => editActions(payload, edit))
+  }
+
+  editPins(command: PinCommand) {
+    return this.update(names.pins, (payload, now) => editPins(payload ?? '[]', command, now))
+  }
+
+  private update(name: Name, apply: (payload: string | undefined, now: number) => string) {
+    return this.write(name, server => {
       const now = Date.now()
       return {
-        payload: editPins(server?.payload ?? '[]', command, now),
+        payload: apply(server?.payload, now),
         modifiedAt: Math.max(now, (server?.modifiedAt ?? 0) + 1),
       }
     }, [])

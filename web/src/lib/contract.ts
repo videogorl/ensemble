@@ -1,3 +1,5 @@
+import type { ActionEdit } from './cloud/actions'
+
 export type Unsubscribe = () => void
 
 export interface Observable<State> {
@@ -429,6 +431,7 @@ export interface CloudState {
   signInRequired: boolean
   knownPlexAccounts: PlexAccountRow[]
   accent: AccentColor
+  actions: (string | null)[]
   pins: PinnedItem[]
   problem?: string
 }
@@ -445,6 +448,7 @@ export interface Cloud extends Observable<CloudState> {
   setAccent(accent: AccentColor): Promise<void>
   listeningClearedAt(): Promise<number | undefined>
   listeningStats(period: StatsPeriod): Promise<StatsSnapshot>
+  editActions(edit: ActionEdit): Promise<void>
   editPins(command: PinCommand): Promise<void>
   openShareLink(url: string): Promise<{ playlistID: string }>
   createSharedPlaylist(title: string): Promise<string>

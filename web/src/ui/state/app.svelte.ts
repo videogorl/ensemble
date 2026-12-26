@@ -35,6 +35,7 @@ import { Overlays, type IconComponent, type MenuGroup, type MenuItem } from './o
 import { paths } from './paths'
 import { RecentSearches } from './recentSearches.svelte'
 import { Resource } from './resource.svelte'
+import { sharing } from './sharing'
 import { Router } from './router.svelte'
 
 const artworkSizes = [96, 192, 384, 640, 1200]
@@ -277,7 +278,7 @@ class AppModel {
     ] as const
     const current = this.rating(row)
     return choices.map(({ id, label, icon }) => ({
-      label, icon, checked: current === id, run: () => void this.#setRating(row, id),
+      action: id === 'favorite' ? 'favorite' : undefined, label, icon, checked: current === id, run: () => void this.#setRating(row, id),
     }))
   }
 
@@ -364,9 +365,10 @@ class AppModel {
     ]
   }
 
-  #goTo(label: string, icon: IconComponent, path?: string): MenuGroup {
+  #goTo(action: 'goToAlbum' | 'goToArtist', path?: string): MenuGroup {
     if (!path || (this.router.path === path && !this.router.nowPlayingOpen)) return []
-    return [{ label, icon, run: () => this.router.go(path) }]
+    const album = action === 'goToAlbum'
+    return [{ action, label: album ? 'Go to Album' : 'Go to Artist', icon: album ? DiscAlbum : MicVocal, run: () => this.router.go(path) }]
   }
 
   #addGroup(title: string, trackIDs: () => Promise<string[]>): MenuGroup {
@@ -374,7 +376,7 @@ class AppModel {
     const run = () => {
       this.overlays.addingToPlaylist = { title, trackIDs }
     }
-    return [{ label: 'Add to Playlist…', icon: ListPlus, run }]
+    return [{ action: 'addToPlaylist', label: 'Add to Playlist…', icon: ListPlus, run }]
   }
 
   #pinGroup(targets?: PinTarget[]): MenuGroup {
@@ -393,7 +395,7 @@ class AppModel {
   }
 
   #info(request: InfoRequest): MenuItem {
-    return { label: 'Get Info…', icon: Info, run: () => { this.overlays.itemInfo = request } }
+    return { action: 'info', label: 'Get Info…', icon: Info, run: () => { this.overlays.itemInfo = request } }
   }
 
   #hideItem(kind: HideableKind, id: string, title: string, hidden: boolean): MenuItem {
@@ -416,9 +418,10 @@ class AppModel {
       this.#addGroup(track.title, async () => [track.id]),
       this.#ratingGroup(exact),
       [
-        ...this.#goTo('Go to Album', DiscAlbum, track.albumID && paths.album(track.albumID)),
-        ...this.#goTo('Go to Artist', MicVocal, track.artistID && paths.artist(track.artistID)),
+        ...this.#goTo('goToAlbum', track.albumID && paths.album(track.albumID)),
+        ...this.#goTo('goToArtist', track.artistID && paths.artist(track.artistID)),
       ],
+      sharing(this.overlays, track),
       transport ? this.#transportGroup() : [],
       [
         this.#info({ ...exact, kind: 'track' }),
@@ -435,9 +438,10 @@ class AppModel {
       this.#addGroup(album.title, async () => (await read()).map(({ id }) => id)),
       this.#ratingGroup(album),
       [
-        ...this.#goTo('Go to Album', DiscAlbum, paths.album(album.id)),
-        ...this.#goTo('Go to Artist', MicVocal, album.artistID && paths.artist(album.artistID)),
+        ...this.#goTo('goToAlbum', paths.album(album.id)),
+        ...this.#goTo('goToArtist', album.artistID && paths.artist(album.artistID)),
       ],
+      sharing(this.overlays, album),
       this.#pinGroup(album.pinTargets),
       [this.#info({ ...album, kind: 'album' }), this.#hideItem('album', album.id, album.title, hidden)],
     ]
@@ -448,7 +452,8 @@ class AppModel {
     return [
       this.#playAllGroup(artist.name, read, true),
       this.#addGroup(artist.name, async () => (await read()).map(({ id }) => id)),
-      this.#goTo('Go to Artist', MicVocal, paths.artist(artist.id)),
+      this.#goTo('goToArtist', paths.artist(artist.id)),
+      sharing(this.overlays, artist),
       this.#pinGroup(artist.pinTargets),
       [
         this.#info({ ...artist, kind: 'artist', title: artist.name }),
@@ -462,6 +467,7 @@ class AppModel {
     return [
       this.#playAllGroup(playlist.title, read),
       this.#addGroup(playlist.title, async () => (await read()).map(({ id }) => id)),
+      sharing(this.overlays, playlist),
       this.#pinGroup(playlist.pinTargets),
       [
         ...(playlist.canEdit ? [

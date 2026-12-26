@@ -738,3 +738,35 @@ test('pin writes round-trip native dates and preserve unseen entries on a change
   await assert.rejects(client.editPins({ kind: 'unpin', ids: ['45'] }))
   assert.equal(saved.length, 3)
 })
+
+test('Now Playing edits swap visible buttons and preserve native-only, hidden and future data on retry', async () => {
+  const native = { slots: ['info', 'favorite', 'addToLibrary', 'shareAudioFile', 'future'], extra: true }
+  let server = record('ensemble.sync.nowPlayingActions', JSON.stringify(native), 'first')
+  const saved = []
+  const client = new SettingsSync({
+    async fetchRecords() { return { records: [server] } },
+    newRecordsBatch() {
+      return {
+        update(edit) { saved.push(edit); return this },
+        async commit() {
+          if (saved.length === 1) {
+            native.slots[2] = 'newAction'
+            server = record(names.actions, JSON.stringify(native), 'second')
+            return { errors: [{ serverErrorCode: 'CONFLICT' }] }
+          }
+          server = { ...saved.at(-1), recordChangeTag: 'third' }
+          return { records: [server] }
+        },
+      }
+    },
+  }, settingsCache(), async changes => changes.map(({ local, server }) => local || server
+    ? { value: local ?? server, write: !!local } : null), confirm, noop)
+  await client.editActions({ index: 0, action: 'favorite' })
+  assert.deepEqual(JSON.parse(server.fields.payload.value), { ...native, slots: ['favorite', 'info', ...native.slots.slice(2)] })
+  await client.editActions('reset')
+  assert.deepEqual((await client.projection()).actions, ['airPlay', 'favorite', 'newAction'])
+  await assert.rejects(client.editActions({ index: 2, action: null }))
+  server = record(names.actions, '{"slots":[42]}', 'bad')
+  await assert.rejects(client.editActions('reset'))
+  assert.equal(saved.length, 3)
+})
