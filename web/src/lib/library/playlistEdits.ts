@@ -26,14 +26,28 @@ export function playlistOwner(id: string) {
 
 export class PlaylistTasks {
   private readonly pending = new Map<string, Promise<unknown>>()
+  private readonly refreshes = new Map<string, object>()
 
   run<T>(key: string, operation: () => Promise<T>): Promise<T> {
+    this.refreshes.delete(key)
     const result = (this.pending.get(key) ?? Promise.resolve()).then(operation)
     const settled = result.catch(() => {})
     this.pending.set(key, settled)
     return result.finally(() => {
       if (this.pending.get(key) === settled) this.pending.delete(key)
     })
+  }
+
+  async refresh(key: string, load: (current: () => boolean) => Promise<void>) {
+    const ticket = {}
+    this.refreshes.set(key, ticket)
+    const current = () => this.refreshes.get(key) === ticket
+    try {
+      await this.pending.get(key)
+      if (current()) await load(current)
+    } finally {
+      if (current()) this.refreshes.delete(key)
+    }
   }
 }
 
@@ -64,11 +78,24 @@ async function snapshot(server: Server, id: string) {
 
 export async function createPlexPlaylist(server: Server, name: string, keys: string[], publish: Publish) {
   const query = { title: title(name), type: 'audio', smart: '0', ...(keys.length ? { uri: metadata(server, keys) } : {}) }
-  const [created] = whole(await server.container('/playlists', query, write('POST')))
-  if (!created?.ratingKey) throw unconfirmed()
-  const current = await snapshot(server, created.ratingKey).catch(() => { throw unconfirmed() })
-  await publish(created.ratingKey, current)
-  return created.ratingKey
+  const before = new Set((await loadPlaylistHeaders(server)).map(item => item.ratingKey))
+  let id: string | undefined
+  try {
+    const response = whole(await server.container('/playlists', query, write('POST')))
+    const created = response[0]?.ratingKey
+    if (response.length === 1 && created && !before.has(created)) id = created
+  } catch (error) {
+    if (error instanceof PlexError && error.status >= 400 && error.status < 500 && error.status !== 408) throw error
+  }
+  if (!id) {
+    const matches = (await loadPlaylistHeaders(server).catch(() => []))
+      .filter(item => !before.has(item.ratingKey) && item.title === query.title && canEditPlaylist(item))
+    if (matches.length === 1) id = matches[0].ratingKey
+  }
+  if (!id) throw new LibraryError('Plex couldn’t confirm playlist creation. Check that server’s playlists before trying again.')
+  const current = await snapshot(server, id).catch(() => { throw unconfirmed() })
+  await publish(id, current)
+  return id
 }
 
 export async function editPlexPlaylist(

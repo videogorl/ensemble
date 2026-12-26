@@ -18,6 +18,16 @@
   let saving = $state(false)
   const serverKey = $derived(selected || selection.value?.destinations[0]?.key)
 
+  function serverFor(playlist: PlaylistRow) {
+    const copies = playlist.plexCopies ?? []
+    return copies.length === 1 ? copies[0].serverKey : serverKey
+  }
+
+  function compatibleCount(playlist: PlaylistRow) {
+    if (playlist.kind === 'shared') return selection.value?.tracks.length ?? 0
+    return selection.value?.destinations.find(server => server.key === serverFor(playlist))?.trackIDs.length ?? 0
+  }
+
   function startCreate(title?: string) {
     const tracks = selection.value?.tracks
     if (!tracks?.length) return
@@ -29,7 +39,7 @@
 
   async function choose(playlist: PlaylistRow) {
     const tracks = selection.value?.tracks
-    if (!tracks?.length || saving) return
+    if (!tracks?.length || saving || !compatibleCount(playlist)) return
     if (playlist.kind === 'plex' && (playlist.plexCopies?.length ?? 0) > 1
       && !playlist.plexCopies?.some(copy => copy.canEdit && copy.serverKey === serverKey)) {
       startCreate(playlist.title)
@@ -51,7 +61,7 @@
         <label>Plex server
           <select value={serverKey} onchange={(event) => (selected = event.currentTarget.value)}>
             {#each selection.value?.destinations ?? [] as server (server.key)}
-              <option value={server.key}>{server.label}</option>
+              <option value={server.key}>{server.label} · {count(server.trackIDs.length, 'song')}</option>
             {/each}
           </select>
         </label>
@@ -66,14 +76,16 @@
         {#if rows.length}<li><h3>{kind === 'plex' ? 'Plex Playlists' : 'Shared Playlists'}</h3></li>{/if}
         {#each rows as playlist (playlist.id)}
         <li>
-          <button disabled={saving || !selection.value?.tracks.length || (playlist.kind === 'plex'
-            && !playlist.plexCopies?.some(copy => selection.value?.destinations.some(server => server.key === copy.serverKey))
-            && (playlist.plexCopies?.length ?? 0) < 2)} onclick={() => choose(playlist)}>
+          <button disabled={saving || !compatibleCount(playlist)} onclick={() => choose(playlist)}>
             <span class="cover"><Artwork artwork={playlist.artwork} size={44} /></span>
             <span class="text">
               <span class="truncate">{playlist.title}</span>
               <span class="dim truncate">
-                {count(playlist.trackCount, 'song')}{playlist.otherOwnerName ? ` · with ${playlist.otherOwnerName}` : ''}
+                {#if playlist.kind === 'plex' && selection.value}
+                  {compatibleCount(playlist)} of {count(selection.value.tracks.length, 'song')} can be added
+                {:else}
+                  {count(playlist.trackCount, 'song')}{playlist.otherOwnerName ? ` · with ${playlist.otherOwnerName}` : ''}
+                {/if}
               </span>
             </span>
           </button>

@@ -235,22 +235,29 @@ class AppModel {
   }
 
   async appendToPlaylist(playlist: PlaylistRow, trackIDs: string[], serverKey?: string) {
-    if (playlist.kind === 'shared') return this.services.cloud.addToSharedPlaylist(playlist.id, trackIDs)
+    if (playlist.kind === 'shared') {
+      await this.services.cloud.addToSharedPlaylist(playlist.id, trackIDs)
+      return 0
+    }
     const { library } = this.services
     const copies = playlist.plexCopies ?? []
     const target = copies.length > 1 ? serverKey ?? (await library.playlistDestinations(trackIDs))[0]?.key : undefined
     const copy = target ? copies.find(copy => copy.serverKey === target) : copies.length === 1 ? copies[0] : undefined
     if (!copy?.canEdit) throw new Error('This playlist has no editable copy on the selected Plex server.')
-    await library.editPlaylist(copy.id, { kind: 'add', trackIDs })
+    return library.editPlaylist(copy.id, { kind: 'add', trackIDs })
   }
 
   async addToPlaylist(playlist: PlaylistRow, trackIDs: string[], serverKey?: string) {
-    const saved = await this.attempt(
-      this.appendToPlaylist(playlist, trackIDs, serverKey),
-      (error) => error instanceof Error ? error.message : `Couldn’t add to “${playlist.title}”. Try again.`,
-    )
-    if (saved) this.overlays.show(`“${playlist.title}” updated`)
-    return saved
+    try {
+      const skipped = await this.appendToPlaylist(playlist, trackIDs, serverKey)
+      this.overlays.show(skipped
+        ? `“${playlist.title}” updated. ${count(skipped, 'song')} skipped (different music source).`
+        : `“${playlist.title}” updated`)
+      return true
+    } catch (error) {
+      this.overlays.show(error instanceof Error ? error.message : `Couldn’t add to “${playlist.title}”. Try again.`)
+      return false
+    }
   }
 
   #playGroup(
@@ -318,7 +325,7 @@ class AppModel {
       icon: allPinned ? PinOff : Pin,
       run: () => void this.attempt(
         this.services.cloud.editPins(allPinned ? { kind: 'unpin', ids } : { kind: 'pin', targets }),
-        'Couldn’t update pins in iCloud. Try again.',
+        error => error instanceof Error ? error.message : 'Couldn’t update pins in iCloud. Try again.',
       ),
     }]
   }

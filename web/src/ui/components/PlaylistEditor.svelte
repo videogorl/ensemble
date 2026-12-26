@@ -2,6 +2,7 @@
   import { untrack } from 'svelte'
   import { useApp } from '../state/app.svelte'
   import type { Overlays } from '../state/overlays.svelte'
+  import { count } from '../state/format'
   import { paths } from '../state/paths'
   import Dialog from './Dialog.svelte'
 
@@ -21,7 +22,11 @@
   const options = $derived(request.kind === 'create'
     ? [
       ...(request.acrossSources && (destinations.value?.length ?? 0) > 1 ? [{ key: '*', label: 'All compatible servers' }] : []),
-      ...(destinations.value ?? []),
+      ...(destinations.value ?? []).map(server => ({
+        key: server.key,
+        label: request.trackIDs.length
+          ? `${server.label} · ${server.trackIDs.length} of ${count(request.trackIDs.length, 'song')}` : server.label,
+      })),
       ...(app.cloud.phase === 'signedIn' ? [{ key: 'shared', label: 'Shared Playlist (iCloud)' }] : []),
     ]
     : copies.map(copy => ({
@@ -53,14 +58,20 @@
         const targets = destination === '*' ? destinations.value?.map(server => server.key) ?? [] : [destination!]
         const created = await Promise.allSettled(targets.map(serverKey =>
           library.createPlaylist({ title, serverKey, trackIDs: request.kind === 'create' ? request.trackIDs : [] })))
-        const successes = created.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
+        const successes = created.flatMap((result, index) => result.status === 'fulfilled'
+          ? [{ ...result.value, key: targets[index] }] : [])
         if (!successes.length) {
           const failed = created[0]
           throw failed?.status === 'rejected' ? failed.reason : new Error('No compatible Plex server is available.')
         }
         close()
-        app.router.go(paths.playlist(successes[0]))
-        if (successes.length < targets.length) app.overlays.show('Playlist created on some servers. Refresh before retrying the others.')
+        app.router.go(paths.playlist(successes[0].id))
+        const skipped = successes.filter(result => result.skipped).map(result => {
+          const label = destinations.value?.find(server => server.key === result.key)?.label ?? result.key
+          return `${label}: ${count(result.skipped, 'song')} skipped.`
+        })
+        if (successes.length < targets.length) skipped.push('Some servers did not confirm creation. Check their playlists before retrying.')
+        if (skipped.length) app.overlays.show(skipped.join(' '))
       } else {
         if (shared) {
           await cloud.editSharedPlaylist(request.playlist.id, request.kind === 'rename'
@@ -102,6 +113,13 @@
       </label>
     {:else if !shared && destinations.loaded}
       <p class="dim">No compatible Plex server is available.</p>
+    {/if}
+    {#if request.kind === 'create' && destination === '*' && request.trackIDs.length}
+      <ul>
+        {#each destinations.value ?? [] as server (server.key)}
+          <li>{server.label} · {server.trackIDs.length} of {count(request.trackIDs.length, 'song')}</li>
+        {/each}
+      </ul>
     {/if}
     {#if problem}<p role="alert">{problem}</p>{/if}
     <footer>

@@ -289,8 +289,8 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
 
   async playlistDestinations(trackIDs: string[]) {
     return [
-      { key: 'plex:robin:home', label: 'Living Room · Robin' },
-      ...(!trackIDs.length ? [{ key: 'plex:sam:house', label: 'Sam’s House' }] : []),
+      { key: 'plex:robin:home', label: 'Living Room · Robin', trackIDs },
+      ...(!trackIDs.length ? [{ key: 'plex:sam:house', label: 'Sam’s House', trackIDs: [] }] : []),
     ]
   }
 
@@ -322,7 +322,7 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
     }
     this.#catalog.playlists.push({ row, entries: [] })
     this.updatePlaylist(id, { add: trackIDs })
-    return id
+    return { id, skipped: 0 }
   }
 
   async editPlaylist(id: string, command: PlexPlaylistEdit) {
@@ -341,6 +341,7 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
     } else {
       this.updatePlaylist(id, { move: command })
     }
+    return 0
   }
 
   updatePlaylist(id: string, { add = [], remove = [], title, move }: {

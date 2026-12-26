@@ -16,12 +16,16 @@
   let status = $state('')
   const results = app.load((library) => (text ? library.search(text) : Promise.resolve(undefined)))
   const tracks = $derived((results.value?.tracks ?? []).slice(0, shown))
+  const destinations = app.load(library => playlist.kind === 'plex' && tracks.length
+    ? library.playlistDestinations(tracks.map(track => track.id)) : Promise.resolve([]))
+  const compatible = $derived(new Set(destinations.value?.filter(server =>
+    playlist.plexCopies?.some(copy => copy.canEdit && copy.serverKey === server.key)).flatMap(server => server.trackIDs)))
 
   async function add(track: TrackRow) {
     added.add(track.id)
     try {
-      await app.appendToPlaylist(playlist, [track.id])
-      status = `Added “${track.title}”`
+      const skipped = await app.appendToPlaylist(playlist, [track.id])
+      status = skipped ? '1 song skipped (different music source).' : `Added “${track.title}”`
     } catch (error) {
       added.delete(track.id)
       status = error instanceof Error ? error.message : `Couldn’t add “${track.title}”. Try again.`
@@ -43,7 +47,8 @@
         <button
           class="icon-button"
           aria-label={added.has(track.id) ? `Added ${track.title}` : `Add ${track.title}`}
-          disabled={added.has(track.id)}
+          title={playlist.kind === 'plex' && !compatible.has(track.id) ? 'This song is on a different music source' : undefined}
+          disabled={added.has(track.id) || (playlist.kind === 'plex' && !compatible.has(track.id))}
           onclick={() => add(track)}
         >
           {#if added.has(track.id)}<Check size={18} />{:else}<Plus size={18} />{/if}

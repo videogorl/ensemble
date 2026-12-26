@@ -425,9 +425,9 @@ export class LibraryWorker {
         progress.total += records.length
         for (const { source } of records) this.register(source, 'loading')
         this.publish()
-        const playlistLoad = this.playlistTasks.run(serverKey, async () => {
+        const playlistLoad = this.playlistTasks.refresh(serverKey, async current => {
           const data = await loadPlaylists(server, serverKey)
-          if (signal.aborted || this.servers.get(serverKey) !== server) return
+          if (!current() || signal.aborted || this.servers.get(serverKey) !== server) return
           this.rebuild(this.sections, new Map(this.playlists).set(serverKey, data))
           await this.cacheWrite(account.id, () => cache.write(account.id, { playlists: data }))
         }).catch(() => {})
@@ -552,21 +552,27 @@ export class LibraryWorker {
     return this.list(lists => isWholeByTitle(query) ? lists.tracks : undefined, catalog => catalog.tracks(query))
   }
   genres() { return this.list(lists => lists.genres, catalog => catalog.genreRows) }
-  private playlistTrackKeys(trackIDs: string[], key: string) {
+  private playlistTracks(trackIDs: string[]) {
     return trackIDs.flatMap(id => {
-      const media = this.catalog?.copies(id, 'play').find(copy => copy.serverKey === key)
-      return media?.item.ratingKey ? [media.item.ratingKey] : []
+      const media = this.catalog?.ratingCopy(id)?.media
+      return media?.item.ratingKey ? [{ id, serverKey: media.serverKey, ratingKey: media.item.ratingKey }] : []
     })
   }
 
   async playlistDestinations(trackIDs: string[]) {
     await this.ready
     const enabled = new Set(this.state.sources.filter(source => source.enabled).map(source => sourceServerKey(source.key)))
-    const source = trackIDs.length ? this.catalog?.copies(trackIDs[0], 'play')[0]?.serverKey : undefined
+    const tracks = this.playlistTracks(trackIDs)
+    const byServer = Map.groupBy(tracks, track => track.serverKey)
+    const source = tracks[0]?.serverKey
     return [...this.servers].flatMap(([key, server]) => {
-      if (!enabled.has(key) || (trackIDs.length && !this.playlistTrackKeys(trackIDs, key).length)) return []
+      const eligible = byServer.get(key) ?? []
+      if (!enabled.has(key) || (trackIDs.length && !eligible.length)) return []
       const account = this.connections.get(sourceAccount(key)!)?.session.account
-      return account ? [{ key, label: this.connections.size > 1 ? `${server.name} · ${account.name}` : server.name }] : []
+      return account ? [{
+        key, label: this.connections.size > 1 ? `${server.name} · ${account.name}` : server.name,
+        trackIDs: eligible.map(track => track.id),
+      }] : []
     }).sort((a, b) => Number(b.key === source) - Number(a.key === source))
   }
 
@@ -582,13 +588,15 @@ export class LibraryWorker {
         throw new LibraryError('Connect the Plex account that owns this playlist.')
       }
       return operation(server, async (id, value) => {
-        if (connection.controller.signal.aborted || this.connections.get(account) !== connection || this.servers.get(key) !== server) {
+        if (connection.controller.signal.aborted || this.connections.get(account) !== connection) {
           throw new LibraryError('The Plex account changed. Refresh before trying again.')
         }
+        const current = this.servers.get(key)
+        if (!current) throw new LibraryError('The Plex server disconnected. Refresh before trying again.')
         const data = this.playlists.get(key)
         const lists = (data?.lists ?? []).filter(list => list.item.ratingKey !== id)
         if (value) lists.push(value)
-        const playlists = { key, serverID: server.id, lists }
+        const playlists = { key, serverID: current.id, lists }
         this.rebuild(this.sections, new Map(this.playlists).set(key, playlists))
         await this.cacheWrite(account, () => cache.write(account, { playlists }))
       })
@@ -597,22 +605,24 @@ export class LibraryWorker {
 
   async createPlaylist({ serverKey, title, trackIDs }: PlaylistCreate) {
     await this.ready
-    const id = await this.writePlaylist(serverKey, (server, publish) => {
-      const keys = this.playlistTrackKeys(trackIDs, serverKey)
+    return this.writePlaylist(serverKey, async (server, publish) => {
+      const keys = this.playlistTracks(trackIDs).filter(track => track.serverKey === serverKey).map(track => track.ratingKey)
       if (trackIDs.length && !keys.length) throw new LibraryError('None of these songs are on that Plex server.')
-      return createPlexPlaylist(server, title, keys, publish)
+      const id = await createPlexPlaylist(server, title, [...new Set(keys)], publish)
+      return { id: serverKey + '||' + id, skipped: trackIDs.length - keys.length }
     })
-    return serverKey + '||' + id
   }
 
   async editPlaylist(id: string, command: PlexPlaylistEdit) {
     await this.ready
     const copy = playlistOwner(id)
     if (!copy) throw new LibraryError('The playlist’s Plex account could not be identified.')
-    return this.writePlaylist(copy.key, (server, publish) => {
-      const keys = command.kind === 'add' ? this.playlistTrackKeys(command.trackIDs, copy.key) : []
+    return this.writePlaylist(copy.key, async (server, publish) => {
+      const trackIDs = command.kind === 'add' ? command.trackIDs : []
+      const keys = this.playlistTracks(trackIDs).filter(track => track.serverKey === copy.key).map(track => track.ratingKey)
       if (command.kind === 'add' && !keys.length) throw new LibraryError('None of these songs are on that playlist’s Plex server.')
-      return editPlexPlaylist(server, copy.ratingKey, command, keys, publish)
+      await editPlexPlaylist(server, copy.ratingKey, command, keys, publish)
+      return trackIDs.length - keys.length
     })
   }
 

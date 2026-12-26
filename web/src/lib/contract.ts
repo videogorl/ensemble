@@ -92,6 +92,7 @@ export interface PlaylistRow {
 export interface PlaylistDestination {
   key: string
   label: string
+  trackIDs: string[]
 }
 
 export type PlexPlaylistEdit =
@@ -204,8 +205,8 @@ export interface Library extends Observable<LibraryState> {
   genres(): Promise<GenreRow[]>
   playlists(): Promise<PlaylistRow[]>
   playlistDestinations(trackIDs: string[]): Promise<PlaylistDestination[]>
-  createPlaylist(command: PlaylistCreate): Promise<string>
-  editPlaylist(id: string, command: PlexPlaylistEdit): Promise<void>
+  createPlaylist(command: PlaylistCreate): Promise<{ id: string; skipped: number }>
+  editPlaylist(id: string, command: PlexPlaylistEdit): Promise<number>
   resolvePins(pins: PinnedItem[]): Promise<ResolvedPin[]>
   hidden(): Promise<{ artists: ArtistRow[]; albums: AlbumRow[]; tracks: TrackRow[] }>
   search(text: string): Promise<SearchResults>
