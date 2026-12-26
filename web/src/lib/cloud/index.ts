@@ -128,6 +128,14 @@ export function createCloud(library: BrowserLibrary): Cloud {
     } else publish({ knownPlexAccounts, pins, actions })
   }
 
+  async function editSetting(edit: (settings: SettingsSync) => Promise<void>) {
+    const active = requireAccount()
+    return enqueue(active, async () => {
+      await edit(active.settings)
+      await showAccount(active, active.editVersion, active.accentVersion)
+    })
+  }
+
   async function refresh(active: Account) {
     const editVersion = active.editVersion
     const accentVersion = active.accentVersion
@@ -150,7 +158,10 @@ export function createCloud(library: BrowserLibrary): Cloud {
     account = undefined
     saveLocal(restoredAccentKey)
     void library.cloud.activate().catch(() => {})
-    if (config) publish({ phase: 'signedOut', scope: undefined, accent: browserAccent, problem: undefined, knownPlexAccounts: [], pins: [], actions: visibleActions() })
+    if (config) publish({
+      phase: 'signedOut', scope: undefined, accountKey: undefined, accent: browserAccent, problem: undefined,
+      knownPlexAccounts: [], pins: [], actions: visibleActions(),
+    })
   }
 
   function useIdentity(user: User) {
@@ -198,7 +209,7 @@ export function createCloud(library: BrowserLibrary): Cloud {
       await enqueue(active, () => showAccount(active, 0, 0))
       current(active)
       saveLocal(restoreKey!, 'yes')
-      publish({ phase: 'signedIn', scope, problem: undefined })
+      publish({ phase: 'signedIn', scope, accountKey: key, problem: undefined })
       finishAuth()
       void enqueue(active, () => refresh(active)).catch(() => syncFailed(active))
     })().catch(() => authFailed(ticket))
@@ -432,20 +443,8 @@ export function createCloud(library: BrowserLibrary): Cloud {
       await syncEdit(active, active.settings.addEdit(edit), editVersion, accentVersion)
         .catch(() => { syncFailed(active); throw new Error('Your accent is saved here and waiting for iCloud.') })
     },
-    async editActions(edit) {
-      const active = requireAccount()
-      return enqueue(active, async () => {
-        await active.settings.editActions(edit)
-        await showAccount(active, active.editVersion, active.accentVersion)
-      })
-    },
-    async editPins(command) {
-      const active = requireAccount()
-      return enqueue(active, async () => {
-        await active.settings.editPins(command)
-        await showAccount(active, active.editVersion, active.accentVersion)
-      })
-    },
+    editActions: edit => editSetting(settings => settings.editActions(edit)),
+    editPins: command => editSetting(settings => settings.editPins(command)),
     async openShareLink(url) {
       const active = requireAccount()
       return enqueue(active, async () => {

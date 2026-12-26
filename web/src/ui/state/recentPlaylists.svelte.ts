@@ -1,9 +1,9 @@
 import { online } from 'svelte/reactivity/window'
-import type { PlaylistRow } from '../../lib/contract'
+import type { CloudState, PlaylistRow } from '../../lib/contract'
 import { readStored, store } from './stored'
 
 interface Targets {
-  scope?: string
+  accountKey?: string
   shared?: string
   servers: Record<string, string>
 }
@@ -18,15 +18,15 @@ export class RecentPlaylists {
     store(key, undefined)
   }
 
-  remember(scope: string | undefined, id: string, server?: string) {
-    const servers = this.#targets.scope === scope ? this.#targets.servers : {}
-    this.#targets = server ? { scope, servers: { ...servers, [server]: id } } : { scope, servers, shared: id }
+  remember(accountKey: string | undefined, id: string, server?: string) {
+    const servers = this.#targets.accountKey === accountKey ? this.#targets.servers : {}
+    this.#targets = server ? { accountKey, servers: { ...servers, [server]: id } } : { accountKey, servers, shared: id }
     store(key, this.#targets)
   }
 
-  target(scope: string | undefined, playlists: PlaylistRow[], server: string | undefined, signedIn: boolean) {
-    if (this.#targets.scope !== scope) return
-    if (signedIn && online.current && this.#targets.shared) {
+  target(cloud: CloudState, playlists: PlaylistRow[], server?: string) {
+    if (this.#targets.accountKey !== cloud.accountKey) return
+    if (cloud.phase === 'signedIn' && online.current && this.#targets.shared) {
       const shared = playlists.find(row => row.kind === 'shared' && row.id === this.#targets.shared)
       if (shared) return shared
     }

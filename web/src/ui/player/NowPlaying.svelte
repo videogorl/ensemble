@@ -384,12 +384,18 @@
     height: 44px;
   }
 
-  @container (width < 348px) {
+  @container (width < 304px) {
     .capsule > button:nth-child(4):not(:last-child) { display: none; }
   }
 
-  @container (width < 304px) {
-    .capsule > button:nth-child(3):not(:last-child) { display: none; }
+  @media (hover: hover), (pointer: fine) {
+    @container (width < 348px) {
+      .capsule > button:nth-child(4):not(:last-child) { display: none; }
+    }
+
+    @container (width < 304px) {
+      .capsule > button:nth-child(3):not(:last-child) { display: none; }
+    }
   }
 
   .drawer {

@@ -16,6 +16,7 @@ export class SampleCloud extends Store<CloudState> implements Cloud {
     super({
       phase: scenario === 'signedOut' ? 'signedOut' : 'signedIn',
       signInRequired: scenario === 'signedOut',
+      accountKey: 'sample',
       knownPlexAccounts: scenario === 'signedOut' ? [] : plexAccounts,
       actions: visibleActions(localStorage.getItem(actionsKey) ?? undefined),
       pins: scenario === 'signedOut' ? [] : visiblePins(localStorage.getItem(pinsKey) ?? undefined),

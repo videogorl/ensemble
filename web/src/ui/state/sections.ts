@@ -14,11 +14,11 @@ export function sections<Row>(rows: Row[], field: (row: Row) => string | undefin
   const letters = [...grouped.keys()].filter(letter => letter !== '#').sort()
   if (reversed) letters.reverse()
   if (grouped.has('#')) letters.push('#')
-  let offset = 0
-  const index = letters.map(letter => {
-    const section = { letter, offset }
-    offset += grouped.get(letter)!.length
-    return section
-  })
-  return { rows: letters.flatMap(letter => grouped.get(letter)!), index }
+  const index: Section[] = []
+  const ordered: Row[] = []
+  for (const letter of letters) {
+    index.push({ letter, offset: ordered.length })
+    for (const row of grouped.get(letter)!) ordered.push(row)
+  }
+  return { rows: ordered, index }
 }
