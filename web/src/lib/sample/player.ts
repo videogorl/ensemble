@@ -73,8 +73,13 @@ export class SamplePlayer extends Store<PlayerState> implements Player {
     }
     const ordered = enqueue(tracks)
     this.#unshuffled = options.shuffle ? ordered : undefined
-    this.#update({ autoplay: options.autoplay ?? this.state.autoplay, autoplayNotice: undefined, hasUserQueueEdits: false, queue: options.shuffle ? this.#order(ordered) : ordered, shuffled: options.shuffle ?? false })
-    this.#start(options.startAt ?? 0)
+    const chosen = options.startAt === undefined ? undefined : ordered[options.startAt]
+    const queue = !options.shuffle ? ordered : chosen
+      ? [chosen, ...this.#order(ordered.filter(entry => entry !== chosen), chosen)]
+      : this.#order(ordered)
+    this.#update({ autoplay: options.autoplay ?? this.state.autoplay, autoplayNotice: undefined, hasUserQueueEdits: false,
+      queue, shuffled: options.shuffle ?? false })
+    this.#start(options.shuffle ? 0 : options.startAt ?? 0)
   }
 
   playNext(tracks: TrackRow[]) {

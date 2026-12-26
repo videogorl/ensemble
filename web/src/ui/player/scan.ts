@@ -1,23 +1,26 @@
 export function scanOnHold(button: HTMLButtonElement, seek: () => boolean) {
-  let threshold: ReturnType<typeof setTimeout> | undefined
-  let interval: ReturnType<typeof setInterval> | undefined
+  let frame = 0
   let scanned = false
 
   function stop() {
-    clearTimeout(threshold)
-    clearInterval(interval)
+    cancelAnimationFrame(frame)
   }
 
   function start(event: PointerEvent) {
     if (!event.isPrimary || event.button !== 0) return
     stop()
     scanned = false
-    threshold = setTimeout(() => {
-      if (!seek()) return
-      scanned = true
-      button.setPointerCapture(event.pointerId)
-      interval = setInterval(() => { if (!seek()) stop() }, 250)
-    }, 350)
+    let next = performance.now() + 350
+    function advance(now: number) {
+      if (now >= next) {
+        if (!seek()) return
+        if (!scanned) button.setPointerCapture(event.pointerId)
+        scanned = true
+        next = now + 250
+      }
+      frame = requestAnimationFrame(advance)
+    }
+    frame = requestAnimationFrame(advance)
   }
 
   function suppressSkip(event: MouseEvent) {
