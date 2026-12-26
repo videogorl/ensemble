@@ -13,10 +13,14 @@ export const plexAccounts: PlexAccountRow[] = [
 const signedInAccounts = plexAccounts.slice(0, 1)
 
 const sources: SourceRow[] = [
-  { key: 'home/music', server: 'Living Room', library: 'Music', enabled: true, status: 'ready' },
-  { key: 'home/live', server: 'Living Room', library: 'Live Recordings', enabled: true, status: 'ready' },
-  { key: 'sam/music', server: 'Sam’s House', library: 'Music', enabled: false, status: 'waiting' },
+  { key: 'plex:robin:home:music', server: 'Living Room', library: 'Music', enabled: true, status: 'ready' },
+  { key: 'plex:robin:home:live', server: 'Living Room', library: 'Live Recordings', enabled: true, status: 'ready' },
+  { key: 'plex:sam:house:music', server: 'Sam’s House', library: 'Music', enabled: true, status: 'ready' },
 ]
+
+function accountSources(accounts: PlexAccountRow[]) {
+  return sources.filter(source => accounts.some(({ id }) => source.key.startsWith(`plex:${id}:`)))
+}
 
 const byText = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true }).compare
 
@@ -45,10 +49,11 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
   }
 
   constructor(catalog: Catalog, scenario: Scenario) {
+    const accounts = scenario === 'signedOut' ? [] : scenario === 'ready' ? plexAccounts : signedInAccounts
     super({
       phase: scenario === 'signedOut' ? 'signedOut' : scenario === 'loading' ? 'loading' : 'ready',
-      accounts: scenario === 'signedOut' ? [] : signedInAccounts,
-      sources: sources.map((source, index) =>
+      accounts,
+      sources: accountSources(accounts).map((source, index) =>
         scenario === 'failed' && index === 1 ? { ...source, status: 'failed', problem: 'It didn’t answer.' } : source,
       ),
       progress: scenario === 'loading' ? { loaded: 4_200, total: 19_000 } : undefined,
@@ -69,7 +74,7 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
   }
 
   get #isEmpty() {
-    return this.#scenario === 'empty' || this.#scenario === 'loading'
+    return !this.state.accounts.length || this.#scenario === 'empty' || this.#scenario === 'loading'
   }
 
   #isHidden(row: { id: string; albumID?: string; artistID?: string }, kind: HideableKind) {
@@ -106,22 +111,31 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
   }
 
   #loadAfterSignIn() {
+    const next = plexAccounts.find(account => !this.state.accounts.some(({ id }) => id === account.id))
+    if (!next) return
+    const accounts = [...this.state.accounts, next]
+    if (this.state.accounts.length) {
+      this.#update({ accounts, sources: accountSources(accounts) })
+      return
+    }
     this.#scenario = 'loading'
     const total = this.#catalog.tracks.length
     let loaded = 0
-    this.#update({ phase: 'loading', accounts: signedInAccounts, sources, progress: { loaded, total } })
+    this.#update({ phase: 'loading', accounts, sources: accountSources(accounts), progress: { loaded, total } })
     const timer = setInterval(() => {
       loaded = Math.min(total, loaded + 1_900)
-      if (loaded < total) return this.set({ ...this.state, progress: { loaded, total } })
+      if (this.state.phase === 'loading' && loaded < total) return this.set({ ...this.state, progress: { loaded, total } })
       clearInterval(timer)
+      if (this.state.phase !== 'loading') return
       this.#scenario = 'ready'
       this.#update({ phase: 'ready', progress: undefined })
     }, 250)
   }
 
-  async signOut() {
+  async signOut(accountID?: string) {
     await wait(200)
-    this.#update({ phase: 'signedOut', accounts: [], sources: [] })
+    const accounts = this.state.accounts.filter(account => accountID !== undefined && account.id !== accountID)
+    this.#update({ phase: accounts.length ? 'ready' : 'signedOut', accounts, sources: accountSources(accounts), progress: undefined })
   }
 
   async refresh() {
@@ -130,7 +144,7 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
     await wait(1_200)
     if (this.#scenario === 'broken') this.#scenario = 'ready'
     this.#update({
-      sources: settled.map((row) => (row.enabled ? { ...row, status: 'ready', problem: undefined } : row)),
+      sources: this.state.sources.map((row) => (row.enabled ? { ...row, status: 'ready', problem: undefined } : row)),
     })
   }
 
@@ -182,9 +196,9 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
 
   hidden() {
     return this.#answer(() => ({
-      artists: this.#catalog.artists.filter((artist) => this.#hidden.artist.has(artist.id)),
-      albums: this.#catalog.albums.filter((album) => this.#hidden.album.has(album.id)),
-      tracks: this.#catalog.tracks.filter((track) => this.#hidden.track.has(track.id)),
+      artists: this.#isEmpty ? [] : this.#catalog.artists.filter((artist) => this.#hidden.artist.has(artist.id)),
+      albums: this.#isEmpty ? [] : this.#catalog.albums.filter((album) => this.#hidden.album.has(album.id)),
+      tracks: this.#isEmpty ? [] : this.#catalog.tracks.filter((track) => this.#hidden.track.has(track.id)),
     }))
   }
 
@@ -199,13 +213,14 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
         artists: this.#artists.filter((artist) => matches(artist.name)),
         albums: this.#albums.filter((album) => matches(album.title, album.artist)),
         tracks: this.#tracks.filter((track) => matches(track.title, track.artist)).slice(0, 200),
-        playlists: this.#catalog.playlists.map((playlist) => playlist.row).filter((row) => matches(row.title)),
+        playlists: this.#isEmpty ? [] : this.#catalog.playlists.map((playlist) => playlist.row).filter((row) => matches(row.title)),
       }
     })
   }
 
   album(id: string) {
     return this.#answer(() => {
+      if (this.#isEmpty) return
       const album = this.#catalog.albums.find((row) => row.id === id)
       return album && { album, tracks: this.#catalog.tracks.filter((track) => track.albumID === id && !this.#hidden.track.has(track.id)) }
     })
@@ -213,6 +228,7 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
 
   artist(id: string) {
     return this.#answer(() => {
+      if (this.#isEmpty) return
       const artist = this.#catalog.artists.find((row) => row.id === id)
       if (!artist) return undefined
       return {
@@ -232,6 +248,7 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
 
   playlist(id: string) {
     return this.#answer(() => {
+      if (this.#isEmpty) return
       const found = this.#catalog.playlists.find((playlist) => playlist.row.id === id)
       return found && { playlist: found.row, entries: found.entries }
     })
@@ -239,6 +256,7 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
 
   lyrics(trackID: string) {
     return this.#answer(() => {
+      if (this.#isEmpty) return []
       const track = this.#catalog.tracks.find((row) => row.id === trackID)
       return track ? sampleLyrics(track) : []
     })
