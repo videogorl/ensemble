@@ -6,6 +6,7 @@
   import Users from 'lucide-svelte/icons/users'
   import { untrack, type Snippet } from 'svelte'
   import type { ArtworkRef, Library } from '../../lib/contract'
+  import { artistList } from '../state/artistList'
   import { useApp, type BrowseSection } from '../state/app.svelte'
   import { count } from '../state/format'
   import type { MenuGroup } from '../state/overlays.svelte'
@@ -13,6 +14,8 @@
   import Artwork from './Artwork.svelte'
   import Collection from './Collection.svelte'
   import { artists, genres, playlists } from './destinations'
+  import FavoritesFilter from './FavoritesFilter.svelte'
+  import SortButton from './SortButton.svelte'
   import Loadable from './Loadable.svelte'
   import Message from './Message.svelte'
   import OpenSharedLink from './OpenSharedLink.svelte'
@@ -30,6 +33,7 @@
 
   let { section, selectedID, detail }: { section: BrowseSection; selectedID?: string; detail: Snippet } = $props()
   const app = useApp()
+  const artistView = artistList(app.router)
 
   const lists = {
     artists: {
@@ -37,7 +41,7 @@
       prompt: 'Select an Artist',
       absent: 'Artists appear once your library has music.',
       read: async (library: Library): Promise<Row[]> =>
-        (await library.artists()).map((artist) => ({
+        (await library.artists(artistView.query)).map((artist) => ({
           ...artist,
           href: paths.artist(artist.id),
           title: artist.name,
@@ -104,6 +108,7 @@
     <header>
       <svelte:element this={selectedID ? 'h2' : 'h1'} class="title truncate" tabindex="-1">{list.title}</svelte:element>
       {#if section === 'playlists'}<OpenSharedLink />{/if}
+      {#if section === 'artists'}<SortButton view={artistView} /><FavoritesFilter view={artistView} />{/if}
     </header>
     <Loadable resource={rows} shape="rows" isEmpty={(value) => value.length === 0} settlesPage={!selectedID}>
       {#snippet children(value)}
@@ -129,7 +134,15 @@
           {/snippet}
         </Collection>
       {/snippet}
-      {#snippet empty()}<Message icon={list.icon} title="No {list.title}" detail={list.absent} />{/snippet}
+      {#snippet empty()}
+        {#if section === 'artists' && artistView.filtered}
+          <Message icon={list.icon} title="No matching artists">
+            <button class="pill" onclick={() => artistView.clearFilters()}>Clear Filters</button>
+          </Message>
+        {:else}
+          <Message icon={list.icon} title="No {list.title}" detail={list.absent} />
+        {/if}
+      {/snippet}
     </Loadable>
   </section>
   <div class="detail">

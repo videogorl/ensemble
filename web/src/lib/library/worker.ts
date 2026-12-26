@@ -1,4 +1,4 @@
-import type { AlbumSort, HideableKind, LibraryState, ListQuery, LyricLine, SourceRow, TrackSort } from '../contract'
+import type { AlbumSort, ArtistSort, HideableKind, LibraryState, ListQuery, LyricLine, MediaRating, SourceRow, TrackSort } from '../contract'
 import { CatalogCache, completeMusicSections, loadPlaylists, replaceSection, validPlaylists, validSection } from './cache'
 import type { PlaylistData, SavedLists, Section } from './cache'
 import { Catalog, serverUnreachable } from './catalog'
@@ -46,8 +46,8 @@ const cache = new CatalogCache()
 const savingPause = 1000
 const initial: LibraryState = { phase: 'opening', accounts: [], sources: [], revision: 0 }
 
-const isWholeByTitle = (query: ListQuery<AlbumSort | TrackSort>) =>
-  query.sort === 'title' && !query.descending && !query.genre && !query.favoritesOnly
+const isWholeByTitle = (query: ListQuery<AlbumSort | ArtistSort | TrackSort>) =>
+  query.sort === 'title' && !query.descending && !query.genre && !query.favoritesOnly && !query.rated && !query.hideSingles
 
 export class LibraryWorker {
   private readonly connections = new Map<string, Connection>()
@@ -584,7 +584,9 @@ export class LibraryWorker {
   albums(query: ListQuery<AlbumSort>) {
     return this.list(lists => isWholeByTitle(query) ? lists.albums : undefined, catalog => catalog.albums(query))
   }
-  artists() { return this.list(lists => lists.artists, catalog => catalog.artistRows) }
+  artists(query?: ListQuery<ArtistSort>) {
+    return this.list(lists => !query || isWholeByTitle(query) ? lists.artists : undefined, catalog => catalog.artists(query))
+  }
   tracks(query: ListQuery<TrackSort>) {
     return this.list(lists => isWholeByTitle(query) ? lists.tracks : undefined, catalog => catalog.tracks(query))
   }
@@ -664,10 +666,16 @@ export class LibraryWorker {
     return []
   }
 
-  async setFavorite(id: string, favorite: boolean) {
+  setFavorite(id: string, favorite: boolean) {
+    return this.setRating(id, favorite ? 'favorite' : 'unrated')
+  }
+
+  async setRating(id: string, choice: MediaRating) {
     await this.ready
     const target = this.catalog?.ratingCopy(id)
-    if (!target) throw new LibraryError('This track is no longer in your library.')
+    if (!target || (target.media.item.type && !['track', 'album'].includes(target.media.item.type))) {
+      throw new LibraryError('This item is no longer in your library.')
+    }
     const accountID = sourceAccount(target.media.source)!
     const connection = this.connections.get(accountID)
     if (!connection) throw new LibraryError('This Plex account is no longer connected.')
@@ -681,7 +689,8 @@ export class LibraryWorker {
       const media = this.catalog?.ratingCopy(target.id)?.media
       if (!media || !this.catalog) throw new LibraryError('This track is no longer in your library.')
       const { item, source, serverKey } = media
-      const rating = favorite ? this.catalog.rating.favorite : this.catalog.rating.clear
+      const rating = this.catalog.rating[choice]
+      if (!Number.isFinite(rating)) throw new LibraryError('This rating isn’t available.')
       const server = await this.serverFor(media)
       checkAccount()
       await server.request('/:/rate', { key: item.ratingKey!, identifier, rating: String(rating) }, { method: 'PUT' })

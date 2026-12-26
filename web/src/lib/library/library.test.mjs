@@ -243,15 +243,17 @@ function workerRules({ names, project, settings }) {
   const [albums, hiddenAlbums] = partition(project.albums, 'album')
   const [artists, hiddenArtists] = partition(project.artists, 'artist')
   return {
-    tracks: tracks.length ? [tracks] : [], favorites: project.tracks.filter(track => track.rating >= 8).map(copyID),
+    tracks: tracks.length ? [tracks] : [],
+    favorites: [...project.tracks, ...project.albums].filter(item => item.rating >= 8).map(copyID),
+    dislikes: [...project.tracks, ...project.albums].filter(item => item.rating >= 1 && item.rating <= 4).map(copyID),
     albums: albums.length ? [{ id: 'merged:album', copies: albums, art: albums[0], genres: [], tracks: [] }] : [],
     artists: artists.length ? [{ id: 'merged:artist', name: 'Artist', copies: artists, art: artists[0] }] : [],
-    playlists: [], playlistTracks: [], genres: [], trackRating: 10, noRating: -1,
+    playlists: [], playlistTracks: [], genres: [], trackRating: 10, noRating: -1, dislikeRating: 2,
     hiddenArtists, hiddenAlbums, hiddenTracks, folded: {},
   }
 }
 
-async function workerFixture(t, { write, discover } = {}) {
+async function workerFixture(t, { write, discover, hub, emit = () => {} } = {}) {
   const originalSelf = globalThis.self
   globalThis.self = {}
   const { LibraryWorker } = await import('./worker.ts')
@@ -272,6 +274,7 @@ async function workerFixture(t, { write, discover } = {}) {
     return [{
       id: 'server', name: 'Shared Plex', origin: 'https://example.invalid',
       async container(path, query) {
+        if (path === '/hubs/sections/1' && hub) return hub(id)
         if (path === '/library/sections') return { size: 1, Directory: [{ key: '1', title: 'Music', type: 'artist' }] }
         if (query?.type === '8' || query?.type === '9') {
           const item = { ratingKey: query.type, key: '/library/metadata/' + query.type, title: query.type === '8' ? 'Artist' : 'Album' }
@@ -287,7 +290,7 @@ async function workerFixture(t, { write, discover } = {}) {
     }]
   })
   function worker() {
-    const library = new LibraryWorker(() => {})
+    const library = new LibraryWorker(emit)
     library.rules = workerRules
     library.preferenceProjection = new PreferenceProjection(workerRules)
     return library
@@ -415,4 +418,54 @@ test('Undo and the Hidden page restore all copies of songs, albums and artists i
     assert.equal((await hiddenRows(restored)).length, 0)
     await library.setHidden(kind, id, false)
   }
+})
+
+test('Home publishes available shelves and retains only the failed account’s last good contribution', async t => {
+  const bob = Promise.withResolvers()
+  const showingAlice = Promise.withResolvers()
+  let renewed = false
+  const response = (title, id) => ({ size: 1, Hub: [{
+    hubIdentifier: 'music.related', title, size: 1,
+    Metadata: [{ key: '/library/metadata/1', ratingKey: '1', type: 'track', title: id }],
+  }] })
+  const { worker } = await workerFixture(t, {
+    async hub(id) {
+      if (id === 'alice') return response(renewed ? 'Alice Updated' : 'Alice', id)
+      if (renewed) return { size: 1, Hub: [] }
+      return bob.promise
+    },
+    emit(event) {
+      if (!event.state?.homeRevision) return
+      void library.home().then(shelves => {
+        if (shelves.some(shelf => shelf.title === 'Alice')) showingAlice.resolve(shelves)
+      })
+    },
+  })
+  const library = worker()
+  await library.followSessions(1, [accountSession('alice'), accountSession('bob')], [])
+  const refresh = library.refresh()
+  assert.deepEqual((await showingAlice.promise).map(shelf => shelf.title), ['Alice'])
+  bob.resolve(response('Bob', 'bob'))
+  await refresh
+  assert.deepEqual((await library.home()).map(shelf => shelf.title), ['Alice', 'Bob'])
+  renewed = true
+  await library.refresh()
+  assert.deepEqual((await library.home()).map(shelf => shelf.title), ['Alice Updated', 'Bob'])
+})
+
+test('disliking and clearing an exact copy leave the other account’s rating intact', async t => {
+  const { worker, rateCalls } = await workerFixture(t)
+  const library = worker()
+  const alice = 'plex:alice:server:1'
+  const bob = 'plex:bob:server:1'
+  await library.followSessions(1, [accountSession('alice'), accountSession('bob')], [])
+  await library.refresh()
+  await library.setRating(alice + '||1', 'disliked')
+  assert.deepEqual((await library.tracks({ sort: 'rating', rated: 'disliked' })).map(row => row.id), [alice + '||1'])
+  assert.deepEqual((await library.tracks({ sort: 'rating', rated: 'favorite' })).map(row => row.id), [bob + '||1'])
+  await library.setRating(bob + '||9', 'disliked')
+  assert.equal((await library.albums({ sort: 'title', rated: 'disliked' }))[0].ratingID, bob + '||9')
+  await library.setRating(alice + '||1', 'unrated')
+  assert.deepEqual(await library.tracks({ sort: 'title', rated: 'disliked' }), [])
+  assert.deepEqual(rateCalls, [['alice', '/:/rate', '2'], ['bob', '/:/rate', '2'], ['alice', '/:/rate', '-1']])
 })

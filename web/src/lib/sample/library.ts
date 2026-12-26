@@ -1,6 +1,7 @@
 import type {
-  AlbumDetails, AlbumRow, AlbumSort, ArtistDetails, CopyInfo, HomeShelf, HideableKind, Library, LibraryState, ListQuery, PlexAccountRow, PlexSignIn, SourceRow, TrackRow, TrackSort,
+  AlbumDetails, AlbumRow, AlbumSort, ArtistDetails, ArtistSort, CopyInfo, HomeShelf, HideableKind, Library, LibraryState, ListQuery, MediaRating, PlexAccountRow, PlexSignIn, SourceRow, TrackRow, TrackSort,
 } from '../contract'
+import { mediaRating, ratingFilter } from '../library/ratings'
 import { genreID, sampleLyrics, type Catalog } from './catalog'
 import { coverURL } from './covers'
 import type { Scenario } from './scenario'
@@ -28,6 +29,9 @@ const albumOrder: Record<AlbumSort, (a: AlbumRow, b: AlbumRow) => number> = {
   title: (a, b) => byText(a.title, b.title),
   artist: (a, b) => byText(a.artist ?? '', b.artist ?? '') || (a.year ?? 0) - (b.year ?? 0),
   year: (a, b) => (a.year ?? 0) - (b.year ?? 0),
+  modified: (a, b) => (a.modifiedAt ?? 0) - (b.modifiedAt ?? 0),
+  rating: (a, b) => (a.userRating ?? 0) - (b.userRating ?? 0),
+  duration: (a, b) => (a.durationSeconds ?? 0) - (b.durationSeconds ?? 0),
   added: (a, b) => (a.addedAt ?? 0) - (b.addedAt ?? 0),
 }
 
@@ -37,6 +41,10 @@ const trackOrder: Record<TrackSort, (a: TrackRow, b: TrackRow) => number> = {
   album: (a, b) => byText(a.album ?? '', b.album ?? '') || a.discNumber - b.discNumber || a.trackNumber - b.trackNumber,
   added: (a, b) => (a.addedAt ?? 0) - (b.addedAt ?? 0),
   plays: (a, b) => a.playCount - b.playCount,
+  modified: (a, b) => (a.modifiedAt ?? 0) - (b.modifiedAt ?? 0),
+  played: (a, b) => (a.lastPlayedAt ?? 0) - (b.lastPlayedAt ?? 0),
+  rating: (a, b) => (a.userRating ?? 0) - (b.userRating ?? 0),
+  duration: (a, b) => a.durationSeconds - b.durationSeconds,
 }
 
 export class SampleLibrary extends Store<LibraryState> implements Library {
@@ -174,21 +182,32 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
     })
   }
 
-  albums({ sort, descending, genre, favoritesOnly }: ListQuery<AlbumSort>) {
+  albums(query: ListQuery<AlbumSort>) {
+    const { sort, descending, genre, hideSingles } = query
+    const rated = ratingFilter(query)
     return this.#answer(() => {
       const rows = this.#albums
         .filter((album) => !genre || album.genres.some((name) => genreID(name) === genre))
-        .filter((album) => !favoritesOnly || album.favorite)
+        .filter((album) => (!rated || mediaRating(album) === rated) && (!hideSingles || album.trackCount > 1))
         .sort(albumOrder[sort])
       return descending ? rows.reverse() : rows
     })
   }
 
-  artists() {
-    return this.#answer(() => this.#artists.sort((a, b) => byText(a.name, b.name)))
+  artists(query: ListQuery<ArtistSort> = { sort: 'title' }) {
+    return this.#answer(() => {
+      const rated = ratingFilter(query)
+      const artists = rated && new Set(this.#albums.filter(row => mediaRating(row) === rated).map(row => row.artistID))
+      const rows = this.#artists.filter(row => !artists || artists.has(row.id)).sort((a, b) => byText(a.name, b.name))
+      const date = query.sort === 'added' ? 'addedAt' : 'modifiedAt'
+      if (query.sort !== 'title') rows.sort((a, b) => (a[date] ?? 0) - (b[date] ?? 0))
+      return query.descending ? rows.reverse() : rows
+    })
   }
 
-  tracks({ sort, descending, genre, favoritesOnly }: ListQuery<TrackSort>) {
+  tracks(query: ListQuery<TrackSort>) {
+    const { sort, descending, genre } = query
+    const rated = ratingFilter(query)
     return this.#answer(() => {
       const albumsInGenre =
         genre &&
@@ -197,7 +216,7 @@ export class SampleLibrary extends Store<LibraryState> implements Library {
         )
       const rows = this.#tracks
         .filter((track) => !albumsInGenre || albumsInGenre.has(track.albumID ?? ''))
-        .filter((track) => !favoritesOnly || track.favorite)
+        .filter((track) => !rated || mediaRating(track) === rated)
         .sort(trackOrder[sort])
       return descending ? rows.reverse() : rows
     })
@@ -334,9 +353,16 @@ Later albums grew larger without losing that closeness.`,
     })
   }
 
-  async setFavorite(trackID: string, favorite: boolean) {
+  setFavorite(trackID: string, favorite: boolean) {
+    return this.setRating(trackID, favorite ? 'favorite' : 'unrated')
+  }
+
+  async setRating(copyID: string, rating: MediaRating) {
     await wait(80)
-    this.#catalog.tracks = this.#catalog.tracks.map((track) => (track.id === trackID ? { ...track, favorite } : track))
+    const userRating = { favorite: 10, unrated: 0, disliked: 2 }[rating]
+    const feedback = { rating, favorite: rating === 'favorite', userRating }
+    this.#catalog.tracks = this.#catalog.tracks.map(row => row.id === copyID ? { ...row, ...feedback } : row)
+    this.#catalog.albums = this.#catalog.albums.map(row => row.id === copyID ? { ...row, ...feedback } : row)
     this.#update({})
   }
 

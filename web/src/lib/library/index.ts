@@ -200,7 +200,7 @@ export function createLibrary(ownerKey?: string): BrowserLibrary {
     setSourceEnabled: (key, enabled) => request('setSourceEnabled', key, enabled),
     home: () => request('home'),
     albums: query => request('albums', query),
-    artists: () => request('artists'),
+    artists: query => request('artists', query),
     tracks: query => request('tracks', query),
     genres: () => request('genres'),
     playlists: () => request('listPlaylists'),
@@ -214,6 +214,7 @@ export function createLibrary(ownerKey?: string): BrowserLibrary {
     info: (kind, id) => request('info', kind, id),
     lyrics: id => request('lyrics', id),
     setFavorite: (id, favorite) => request('setFavorite', id, favorite),
+    setRating: (id, rating) => request('setRating', id, rating),
     setHidden: (kind, id, hidden) => request('setHidden', kind, id, hidden),
     artworkURL(ref, pixels) {
       try {

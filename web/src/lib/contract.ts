@@ -7,6 +7,8 @@ export interface Observable<State> {
 
 export type ArtworkRef = string
 
+export type MediaRating = 'favorite' | 'unrated' | 'disliked'
+
 export type ReleaseFormat = 'album' | 'ep' | 'single'
 
 export interface AlbumRow {
@@ -20,7 +22,12 @@ export interface AlbumRow {
   trackCount: number
   releaseFormat?: ReleaseFormat
   favorite: boolean
+  rating?: MediaRating
+  ratingID?: string
+  userRating?: number
+  durationSeconds?: number
   addedAt?: number
+  modifiedAt?: number
 }
 
 export interface ArtistRow {
@@ -28,6 +35,8 @@ export interface ArtistRow {
   name: string
   artwork?: ArtworkRef
   albumCount: number
+  addedAt?: number
+  modifiedAt?: number
 }
 
 export interface TrackRow {
@@ -42,8 +51,12 @@ export interface TrackRow {
   trackNumber: number
   durationSeconds: number
   favorite: boolean
+  rating?: MediaRating
+  userRating?: number
   playCount: number
   addedAt?: number
+  modifiedAt?: number
+  lastPlayedAt?: number
   unplayableReason?: string
 }
 
@@ -124,14 +137,17 @@ export interface SearchResults {
   playlists: PlaylistRow[]
 }
 
-export type AlbumSort = 'title' | 'artist' | 'year' | 'added'
-export type TrackSort = 'title' | 'artist' | 'album' | 'added' | 'plays'
+export type AlbumSort = 'title' | 'artist' | 'year' | 'added' | 'modified' | 'rating' | 'duration'
+export type ArtistSort = 'title' | 'added' | 'modified'
+export type TrackSort = 'title' | 'artist' | 'album' | 'added' | 'modified' | 'played' | 'rating' | 'plays' | 'duration'
 
 export interface ListQuery<Sort> {
   sort: Sort
   descending?: boolean
   genre?: string
   favoritesOnly?: boolean
+  rated?: Exclude<MediaRating, 'unrated'>
+  hideSingles?: boolean
 }
 
 export interface SourceRow {
@@ -223,7 +239,7 @@ export interface Library extends Observable<LibraryState> {
 
   home(): Promise<HomeShelf[]>
   albums(query: ListQuery<AlbumSort>): Promise<AlbumRow[]>
-  artists(): Promise<ArtistRow[]>
+  artists(query?: ListQuery<ArtistSort>): Promise<ArtistRow[]>
   tracks(query: ListQuery<TrackSort>): Promise<TrackRow[]>
   genres(): Promise<GenreRow[]>
   playlists(): Promise<PlaylistRow[]>
@@ -239,6 +255,7 @@ export interface Library extends Observable<LibraryState> {
   lyrics(trackID: string): Promise<LyricLine[]>
 
   setFavorite(trackID: string, favorite: boolean): Promise<void>
+  setRating(copyID: string, rating: MediaRating): Promise<void>
   setHidden(kind: HideableKind, id: string, hidden: boolean): Promise<void>
 
   artworkURL(ref: ArtworkRef, pixels: number): string | undefined

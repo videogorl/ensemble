@@ -11,14 +11,16 @@ import Info from 'lucide-svelte/icons/info'
 import ListEnd from 'lucide-svelte/icons/list-end'
 import ListPlus from 'lucide-svelte/icons/list-plus'
 import ListStart from 'lucide-svelte/icons/list-start'
+import MinusCircle from 'lucide-svelte/icons/minus-circle'
 import MicVocal from 'lucide-svelte/icons/mic-vocal'
 import Play from 'lucide-svelte/icons/play'
 import Repeat from 'lucide-svelte/icons/repeat'
 import Repeat1 from 'lucide-svelte/icons/repeat-1'
 import Shuffle from 'lucide-svelte/icons/shuffle'
 import type {
-  AlbumRow, ArtistRow, ArtworkRef, CloudState, HideableKind, InfoRequest, LibraryState, PlayerState, PlaylistRow, Services, TrackRow,
+  AlbumRow, ArtistRow, ArtworkRef, CloudState, HideableKind, InfoRequest, LibraryState, MediaRating, PlayerState, PlaylistRow, Services, TrackRow,
 } from '../../lib/contract'
+import { mediaRating } from '../../lib/library/ratings'
 import { count } from './format'
 import { forgetListChoices } from './listView.svelte'
 import { Overlays, type IconComponent, type MenuGroup, type MenuItem } from './overlays.svelte'
@@ -52,7 +54,8 @@ class AppModel {
   readonly #cloud: { readonly current: CloudState }
   readonly #revision = $derived.by(() => this.library.revision)
   readonly playlists: Resource<PlaylistRow[]>
-  readonly #recentFavorites = new SvelteMap<string, boolean>()
+  readonly #recentRatings = new SvelteMap<string, MediaRating>()
+  readonly #ratingChanges = new Set<string>()
 
   constructor(readonly services: Services) {
     this.#library = fromStore(services.library)
@@ -200,18 +203,53 @@ class AppModel {
     return this.#withTracks(read, (tracks) => this.shuffle(tracks))
   }
 
-  isFavorite(track: TrackRow) {
-    return this.#recentFavorites.get(track.id) ?? track.favorite
+  rating(row: TrackRow | AlbumRow) {
+    return this.#recentRatings.get(this.#ratingID(row)) ?? mediaRating(row)
   }
 
-  async toggleFavorite(track: TrackRow) {
-    const previous = this.isFavorite(track)
-    this.#recentFavorites.set(track.id, !previous)
-    const saved = await this.attempt(
-      this.services.library.setFavorite(track.id, !previous),
-      'Couldn’t change that favorite. Try again.',
-    )
-    if (!saved) this.#recentFavorites.set(track.id, previous)
+  isFavorite(track: TrackRow) {
+    return this.rating(track) === 'favorite'
+  }
+
+  toggleFavorite(track: TrackRow) {
+    return this.#setRating(track, this.isFavorite(track) ? 'unrated' : 'favorite')
+  }
+
+  #ratingID(row: TrackRow | AlbumRow) {
+    return ('ratingID' in row && row.ratingID) || row.id
+  }
+
+  async #setRating(row: TrackRow | AlbumRow, rating: MediaRating) {
+    const id = this.#ratingID(row)
+    if (this.#ratingChanges.has(id) || this.rating(row) === rating) return
+    const previous = this.#recentRatings.get(id)
+    this.#ratingChanges.add(id)
+    this.#recentRatings.set(id, rating)
+    try {
+      const saved = await this.attempt(this.services.library.setRating(id, rating), 'Couldn’t change that rating. Try again.')
+      if (!saved) {
+        if (previous) this.#recentRatings.set(id, previous)
+        else this.#recentRatings.delete(id)
+      }
+      if (this.#recentRatings.size > 256) {
+        const oldest = [...this.#recentRatings.keys()].find(key => !this.#ratingChanges.has(key))
+        if (oldest) this.#recentRatings.delete(oldest)
+      }
+    } finally {
+      this.#ratingChanges.delete(id)
+    }
+  }
+
+  #ratingGroup(row: TrackRow | AlbumRow): MenuGroup {
+    const choices = [
+      { id: 'favorite', label: 'Favorite', icon: Heart },
+      { id: 'unrated', label: 'No Rating', icon: MinusCircle },
+      { id: 'disliked', label: 'Dislike', icon: HeartOff },
+    ] as const
+    const current = this.rating(row)
+    return choices.map(({ id, label, icon }) => ({
+      label, icon, checked: current === id, run: () => void this.#setRating(row, id),
+    }))
   }
 
   async setHidden(kind: HideableKind, id: string, title: string, hidden: boolean) {
@@ -305,18 +343,11 @@ class AppModel {
     track: TrackRow,
     { hidden = false, play, shuffleFromHere, transport = false, onremove }: TrackMenuOptions = {},
   ): MenuGroup[] {
-    const favorite = this.isFavorite(track)
     const shuffle = shuffleFromHere && { label: 'Shuffle from Here', icon: Shuffle, run: shuffleFromHere }
     return [
       track.unplayableReason ? [] : this.#playGroup(track.title, async () => [track], { play, shuffle }),
-      [
-        ...this.#addGroup(track.title, async () => [track.id]),
-        {
-          label: favorite ? 'Unfavorite' : 'Favorite',
-          icon: favorite ? HeartOff : Heart,
-          run: () => void this.toggleFavorite(track),
-        },
-      ],
+      this.#addGroup(track.title, async () => [track.id]),
+      this.#ratingGroup(track),
       [
         ...this.#goTo('Go to Album', DiscAlbum, track.albumID && paths.album(track.albumID)),
         ...this.#goTo('Go to Artist', MicVocal, track.artistID && paths.artist(track.artistID)),
@@ -335,6 +366,7 @@ class AppModel {
     return [
       this.#playAllGroup(album.title, read),
       this.#addGroup(album.title, async () => (await read()).map(({ id }) => id)),
+      this.#ratingGroup(album),
       [
         ...this.#goTo('Go to Album', DiscAlbum, paths.album(album.id)),
         ...this.#goTo('Go to Artist', MicVocal, album.artistID && paths.artist(album.artistID)),
