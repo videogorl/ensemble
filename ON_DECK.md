@@ -1050,11 +1050,21 @@ Evidence: PlaylistMembershipBackfill still accumulates membership for a large pl
 - Impact: scripted phone tests cannot run on this phone; checks fall back to debug links and the session log.
 - Next step: check Settings > Developer > Enable UI Automation on the phone, then rerun the method.
 
-## Pre-existing, weigh later: streaming tracks have no sample-gapless or file-backed SmartMix handoff (2026-11-10)
+## Pre-existing, weigh later: a streaming song has no SmartMix crossfade (2026-11-10)
 
-- Evidence (reviewer's boundary notes, from reading the code): an uncached streaming track ends through a cached-file reload rather than a sample-gapless handoff (`AudioPlaybackEngine.swift:2392`), and a streaming outgoing track has no file-backed SmartMix crossfade path (`AudioPlaybackEngine.swift:1426`). Serializing direct downloads (one per server) can delay the successor's download further on a short track or a slow link, so more boundaries take this path.
-- Impact: a possible audible gap or no crossfade at the boundary after a track that was still streaming; unmeasured.
-- Next step: measure the boundary after a short original-quality track on a slow link, then decide whether the successor's prefetch needs to start earlier or the handoff needs a streaming path. Not authorized to change.
+- Evidence (read): a streaming outgoing track has no file-backed SmartMix crossfade path
+  (`AudioPlaybackEngine.scheduleSmartMixNext`). The gapless half of this entry was fixed on `fix/playback-audio-skips`.
+- Impact: a possible missing crossfade after a song that was still streaming; unmeasured.
+- Next step: play two different-album streams with SmartMix on and compare the log's plan with what is heard.
+
+## Confirmed: about 17 ms of MP3 padding remains between gapless transcodes (2026-12-27)
+
+- Evidence: SE, output recorded while SKINNY streamed into LUNCH as a Plex MP3 transcode. The engine
+  never stopped, but 17.1 ms of digital silence remained at the join. Plex transcodes carry no LAME header, so
+  `readContentBounds` trims a default 576 frames; the decoder's own delay and the stream's end padding are likely
+  the rest (suspected).
+- Impact: a very short dip between songs mixed as one piece. Original-quality lossless files have no such padding.
+- Next step: compare a transcode's decoded start and end with the original to find the exact trim.
 
 ## Confirmed: deleting a track loses Hidden choices and leaves dangling IDs (2026-11-10)
 

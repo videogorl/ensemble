@@ -112,6 +112,9 @@ public final class AudioPlaybackEngine {
     private var streamingStartTime: TimeInterval = 0
     private var streamingCompletionGeneration: UInt64 = 0
     private var streamingCompletionNotified = false
+    private var isStreamHandoffArmed = false
+    private static let minimumStreamHandoffLead: TimeInterval = 0.05
+    private static let maximumRenderCycleOffset: TimeInterval = 0.2
 
     // MARK: - Encoder Delay Compensation
 
@@ -610,6 +613,7 @@ public final class AudioPlaybackEngine {
         )
 
         if streamingPipeline != nil {
+            resetStreamHandoff()
             do {
                 if wasActive {
                     try engine.start()
@@ -904,6 +908,7 @@ public final class AudioPlaybackEngine {
         }
         let position = currentTime()
         let wasActive = wasPlaying || activePlayerNode.isPlaying
+        isStreamHandoffArmed = false
 
         // Stop player and engine to rebuild connections safely.
         // The engine must be fully stopped (not just the playerNode) so that
@@ -1201,13 +1206,14 @@ public final class AudioPlaybackEngine {
         let completionGeneration = streamingCompletionGeneration
 
         var didLogFirstAudibleRender = false
-        loadedStreamingRender = { [weak self, weak pipeline] silent, _, frameCount, audioBufferList in
+        loadedStreamingRender = { [weak self, weak pipeline] silent, time, frameCount, audioBufferList in
             guard let pipeline else {
                 StreamingPCMBuffer.silence(audioBufferList, frameCount: frameCount)
                 silent.pointee = true
                 return noErr
             }
-            let result = pipeline.render(into: audioBufferList, frameCount: frameCount)
+            let result = pipeline.render(
+                into: audioBufferList, frameCount: frameCount, hostTime: time.pointee.mHostTime)
             silent.pointee = ObjCBool(result.frameCount == 0)
             if result.frameCount > 0, !didLogFirstAudibleRender {
                 didLogFirstAudibleRender = true
@@ -1352,6 +1358,7 @@ public final class AudioPlaybackEngine {
         setStreamingBufferPressure(false)
         streamingStartTime = 0
         streamingCompletionNotified = false
+        isStreamHandoffArmed = false
     }
 
     private func connectStreamingSourceIfNeeded(format: AVAudioFormat) {
@@ -1384,6 +1391,35 @@ public final class AudioPlaybackEngine {
                 frameCount: entry.contentFrameCount, generation: entryGen
             )
         }
+    }
+
+    private func armStreamHandoffIfReady(_ pipeline: StreamingAudioPipeline) {
+        guard !isStreamHandoffArmed, wasPlaying, engine.isRunning, scanDirection == nil,
+            canStartScheduledFile,
+            let tail = pipeline.renderTail,
+            let nodeTime = playerNode.lastRenderTime,
+            nodeTime.isSampleTimeValid, nodeTime.isHostTimeValid
+        else { return }
+        let cycleOffset =
+            AVAudioTime.seconds(forHostTime: tail.hostTime) - AVAudioTime.seconds(forHostTime: nodeTime.hostTime)
+        let lead = cycleOffset + Double(tail.remainingFrames) / sampleRate
+        guard abs(cycleOffset) <= Self.maximumRenderCycleOffset, lead >= Self.minimumStreamHandoffLead else { return }
+        let start = nodeTime.sampleTime + AVAudioFramePosition((lead * nodeTime.sampleRate).rounded())
+        playerNode.play(at: AVAudioTime(sampleTime: start, atRate: nodeTime.sampleRate))
+        isStreamHandoffArmed = true
+        EnsembleLogger.debug("[AudioEngine] Stream handoff armed in \(String(format: "%.3f", lead))s")
+    }
+
+    private var canStartScheduledFile: Bool {
+        scheduledFiles.first?.file.processingFormat.channelCount == playerNode.outputFormat(forBus: 0).channelCount
+    }
+
+    private func resetStreamHandoff() {
+        guard streamingPipeline != nil, !scheduledFiles.isEmpty else { return }
+        isStreamHandoffArmed = false
+        scheduleGeneration &+= 1
+        playerNode.stop()
+        rescheduleGaplessFiles()
     }
 
     /// Whether a track is already in the gapless schedule queue.
@@ -1725,11 +1761,10 @@ public final class AudioPlaybackEngine {
             return
         }
 
-        // Had scheduled files but no current file — unusual state.
-        // Bump generation to invalidate the orphaned handlers, but we can't
-        // flush the FIFO since there's no track to re-schedule.
         guard let file = currentFile else {
+            isStreamHandoffArmed = false
             scheduleGeneration &+= 1
+            playerNode.stop()
             EnsembleLogger.debug("[AudioEngine] Cleared scheduled files (no current file, bumped gen=\(scheduleGeneration))")
             return
         }
@@ -1874,6 +1909,7 @@ public final class AudioPlaybackEngine {
         streamingRebufferStartedAt = nil
         reportedStreamingStall = false
         cancelSmartMixTransition(continueIncoming: hasPromotedSmartMixTransition)
+        resetStreamHandoff()
         let position = snapshotPlaybackPositionBeforeStopping()
         playerNode.pause()
         smartMixPlayerNode.pause()
@@ -2053,6 +2089,7 @@ public final class AudioPlaybackEngine {
             guard streamingStartTime == 0, pipeline.isDownloadComplete else { return false }
         }
 
+        resetStreamHandoff()
         scanDirection = direction
         let startedAt = CACurrentMediaTime()
         if direction == .forward {
@@ -2226,7 +2263,11 @@ public final class AudioPlaybackEngine {
         let now = ProcessInfo.processInfo.systemUptime
         let position = streamingStartTime + Double(progress.consumedFrames) / sampleRate
         updateDurablePlaybackPosition(position)
-        if fileDuration > 0, position >= fileDuration, wasPlaying, !streamingCompletionNotified {
+        armStreamHandoffIfReady(pipeline)
+        let playsOutToScheduledFile = pipeline.isComplete && canStartScheduledFile
+        if fileDuration > 0, position >= fileDuration, wasPlaying, !streamingCompletionNotified,
+            !playsOutToScheduledFile
+        {
             handleStreamingComplete(generation: streamingCompletionGeneration, earlyEnd: nil)
             return
         }
@@ -2435,16 +2476,8 @@ public final class AudioPlaybackEngine {
         endScanning()
         logIfSegmentEndedEarly()
 
-        if let next = scheduledFiles.first {
-            let previousTrackId = currentTrackId
-            advanceToFirstScheduledFile()
-
-            if let previousTrackId {
-                PlaybackJourneyLogger.finish("currentTrackEndedAdvanced", trackId: previousTrackId, detail: "next=\(next.trackId)")
-            }
-            PlaybackJourneyLogger.mark("currentTrackAdvanced", trackId: next.trackId, detail: "gapless")
-            onTrackAdvance?(next.trackId, playbackRequestGeneration)
-            updateDurablePlaybackPosition(0)
+        if !scheduledFiles.isEmpty {
+            advanceToFirstScheduledFile(playerTimeBase: currentPlayerSampleTime())
         } else {
             wasPlaying = false
             stopTimeUpdates()
@@ -2473,9 +2506,10 @@ public final class AudioPlaybackEngine {
     /// Make the first gapless-scheduled file current. The player node keeps
     /// running across gapless segments, so its sampleTime includes every
     /// earlier segment since the last stop(); the current value becomes the base.
-    private func advanceToFirstScheduledFile() {
+    private func advanceToFirstScheduledFile(playerTimeBase: AVAudioFramePosition?) {
+        let previousTrackId = currentTrackId
         let next = scheduledFiles.removeFirst()
-        playerTimeBaseOffset = currentPlayerSampleTime()
+        playerTimeBaseOffset = playerTimeBase
         currentFile = next.file
         currentTrackId = next.trackId
         currentContentStartFrame = next.contentStartFrame
@@ -2489,6 +2523,14 @@ public final class AudioPlaybackEngine {
         captureWallTimeBase(position: 0)
 
         EnsembleLogger.debug("[AudioEngine] Gapless advance to trackId=\(next.trackId), baseOffset=\(playerTimeBaseOffset.map(String.init) ?? "nil")")
+
+        if let previousTrackId {
+            PlaybackJourneyLogger.finish(
+                "currentTrackEndedAdvanced", trackId: previousTrackId, detail: "next=\(next.trackId)")
+        }
+        PlaybackJourneyLogger.mark("currentTrackAdvanced", trackId: next.trackId, detail: "gapless")
+        onTrackAdvance?(next.trackId, playbackRequestGeneration)
+        updateDurablePlaybackPosition(0)
     }
 
     private func handleStreamingComplete(generation: UInt64, earlyEnd: Error?) {
@@ -2500,6 +2542,12 @@ public final class AudioPlaybackEngine {
             // The audio played out to where it really ends; that end is a failure, not a finish.
             EnsembleLogger.debug("[AudioEngine] Streaming source ended early -- \(earlyEnd.localizedDescription)")
             onError?(earlyEnd, playbackRequestGeneration)
+            return
+        }
+        if canStartScheduledFile {
+            if !isStreamHandoffArmed { playerNode.play() }
+            clearStreamingPipeline(keepingSourceNode: true)
+            advanceToFirstScheduledFile(playerTimeBase: 0)
             return
         }
         wasPlaying = false
