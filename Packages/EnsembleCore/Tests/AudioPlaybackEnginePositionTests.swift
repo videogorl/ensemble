@@ -148,6 +148,29 @@ final class AudioPlaybackEnginePositionTests: XCTestCase {
         XCTAssertGreaterThan(endedAt.timeIntervalSince(advancedAt), 1.85)
     }
 
+    func testSongScheduledAfterTheLastOneFinishedBecomesCurrent() async throws {
+        let engine = AudioPlaybackEngine()
+        try engine.setup()
+        defer { engine.stop() }
+        let advanced = expectation(description: "advanced")
+        engine.onTrackAdvance = { _, _ in advanced.fulfill() }
+        engine.onPlaybackComplete = { _ in XCTFail("ended although a song was scheduled") }
+
+        try engine.load(fileURL: makeSilentFile(seconds: 1), trackId: "first", playbackGeneration: 7)
+        try engine.playLoadedSource()
+        while !engine.isFinishingLastSegment { await Task.yield() }
+        engine.pause()
+        try engine.scheduleNext(fileURL: makeSilentFile(seconds: 2), trackId: "second")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(engine.currentTrackId, "first")
+        try engine.resume()
+
+        await fulfillment(of: [advanced], timeout: 3)
+        XCTAssertEqual(engine.currentTrackId, "second")
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(engine.currentTime(), 0.5, accuracy: 0.25)
+    }
+
     func testStreamHandsOffToTheScheduledFileWithoutEndingPlayback() async throws {
         let engine = AudioPlaybackEngine()
         try engine.setup()

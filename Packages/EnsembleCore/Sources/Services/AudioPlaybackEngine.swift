@@ -114,6 +114,7 @@ public final class AudioPlaybackEngine {
     private var streamingCompletionGeneration: UInt64 = 0
     private var streamingCompletionNotified = false
     private var isStreamHandoffArmed = false
+    private var finishedLastSegmentGeneration: UInt64?
     private static let minimumStreamHandoffLead: TimeInterval = 0.05
     private static let maximumRenderCycleOffset: TimeInterval = 0.2
     private static let maximumOutputLatency: TimeInterval = 5
@@ -1491,6 +1492,9 @@ public final class AudioPlaybackEngine {
         )
 
         scheduledFiles.append((file: file, trackId: trackId, generation: myGeneration, contentStartFrame: contentStart, contentFrameCount: contentFrames))
+        if isFinishingLastSegment {
+            DispatchQueue.main.async { [weak self] in self?.finishLastSegment(generation: myGeneration) }
+        }
 
         let scheduledDuration = Double(contentFrames) / file.processingFormat.sampleRate
         let trimInfo = contentStart > 0 ? ", trim=\(contentStart)+\(Int64(file.length) - Int64(contentStart) - Int64(contentFrames))" : ""
@@ -1523,10 +1527,13 @@ public final class AudioPlaybackEngine {
         // The caller starts the overlap a little early or late. Early, the incoming song waits for the
         // planned moment. Late, a beat-matched blend joins as far in as the outgoing song already is, so
         // the beats still meet; other styles simply start now, from the incoming song's planned start.
-        let lead = plan.outgoingStartTime - currentTime()
+        let outgoingFileTime = currentTime() + Double(currentContentStartFrame) / sampleRate
+        let lead = plan.outgoingStartTime - outgoingFileTime
         let startDelay = min(max(0, lead), 1)
         let elapsedAtStart = plan.style.isBeatMatched ? min(max(0, -lead), 2) : 0
-        let incomingStartFrame = contentStart + AVAudioFramePosition(plan.incomingPosition(elapsed: elapsedAtStart) * incomingRate)
+        let incomingStartFrame = max(
+            contentStart, AVAudioFramePosition(plan.incomingPosition(elapsed: elapsedAtStart) * incomingRate)
+        )
         let contentEnd = contentStart + AVAudioFramePosition(contentFrames)
         guard incomingStartFrame < contentEnd else {
             try scheduleNext(fileURL: fileURL, validatedFile: file, trackId: trackId)
@@ -1994,9 +2001,7 @@ public final class AudioPlaybackEngine {
         wasPlaying = true
         startTimeUpdates(from: resumePosition)
         updateDurablePlaybackPosition(resumePosition)
-        if fileDuration > 0, resumePosition >= fileDuration, scheduledFiles.isEmpty, smartMixTransition == nil {
-            finishLastSegment(generation: scheduleGeneration)
-        }
+        finishLastSegment(generation: scheduleGeneration)
         EnsembleLogger.debug("[AudioEngine] Resumed")
     }
 
@@ -2497,6 +2502,7 @@ public final class AudioPlaybackEngine {
         if !scheduledFiles.isEmpty {
             advanceToFirstScheduledFile(playerTimeBase: nextSegmentSampleTime() ?? currentPlayerSampleTime())
         } else {
+            finishedLastSegmentGeneration = generation
             afterOutputLatency { $0.finishLastSegment(generation: generation) }
         }
     }
@@ -2511,8 +2517,11 @@ public final class AudioPlaybackEngine {
         }
     }
 
+    var isFinishingLastSegment: Bool { finishedLastSegmentGeneration == scheduleGeneration }
+
     private func finishLastSegment(generation: UInt64) {
-        guard generation == scheduleGeneration, wasPlaying else { return }
+        guard generation == scheduleGeneration, generation == finishedLastSegmentGeneration, wasPlaying else { return }
+        finishedLastSegmentGeneration = nil
         guard scheduledFiles.isEmpty else {
             advanceToFirstScheduledFile(playerTimeBase: currentPlayerSampleTime())
             return
