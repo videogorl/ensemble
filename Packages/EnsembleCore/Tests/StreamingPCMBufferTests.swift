@@ -109,6 +109,10 @@ final class StreamingPCMBufferTests: XCTestCase {
         ring.finish()
         XCTAssertEqual(ring.renderTail?.hostTime, 20)
         XCTAssertEqual(ring.renderTail?.remainingFrames, 4)
+        ring.forgetRenderCycle()
+        XCTAssertNil(ring.renderTail)
+        ring.read(into: output.mutableAudioBufferList, frameCount: 1, hostTime: 30)
+        XCTAssertEqual(ring.renderTail?.remainingFrames, 2)
     }
 
     func testFinishingAnMP3StreamDropsOnlyCodecSizedTrailingSilence() throws {

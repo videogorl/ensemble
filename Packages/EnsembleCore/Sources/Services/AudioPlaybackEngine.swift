@@ -1400,10 +1400,8 @@ public final class AudioPlaybackEngine {
             let nodeTime = playerNode.lastRenderTime,
             nodeTime.isSampleTimeValid, nodeTime.isHostTimeValid
         else { return }
-        let nodeSeconds = AVAudioTime.seconds(forHostTime: nodeTime.hostTime)
-        let tailSeconds = AVAudioTime.seconds(forHostTime: tail.hostTime)
-        guard min(nodeSeconds, tailSeconds) > timeBase.wallTime else { return }
-        let cycleOffset = tailSeconds - nodeSeconds
+        let cycleOffset =
+            AVAudioTime.seconds(forHostTime: tail.hostTime) - AVAudioTime.seconds(forHostTime: nodeTime.hostTime)
         let lead = cycleOffset + Double(tail.remainingFrames) / sampleRate
         guard abs(cycleOffset) <= Self.maximumRenderCycleOffset, lead >= Self.minimumStreamHandoffLead else { return }
         let start = nodeTime.sampleTime + AVAudioFramePosition((lead * nodeTime.sampleRate).rounded())
@@ -2235,6 +2233,7 @@ public final class AudioPlaybackEngine {
     private func startTimeUpdates(from position: TimeInterval? = nil) {
         stopTimeUpdates()
         captureWallTimeBase(position: position)
+        streamingPipeline?.forgetRenderCycle()
         timeUpdateTimer = startMainTimer(every: .milliseconds(100)) { [weak self] in
             guard let self else { return }
             if let pipeline = self.streamingPipeline, let progress = pipeline.renderProgress {

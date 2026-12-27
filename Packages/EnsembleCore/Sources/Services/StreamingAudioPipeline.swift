@@ -485,6 +485,13 @@ final class StreamingAudioPipeline: NSObject {
         return buffer?.renderTail
     }
 
+    func forgetRenderCycle() {
+        stateLock.lock()
+        let buffer = pcmBuffer
+        stateLock.unlock()
+        buffer?.forgetRenderCycle()
+    }
+
     private func wire(_ decoder: StreamingAudioDecoder) {
         decoder.onFormatReady = { [weak self] format in
             guard let self else { return }

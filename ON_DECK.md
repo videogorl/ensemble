@@ -1065,6 +1065,13 @@ Evidence: PlaylistMembershipBackfill still accumulates membership for a large pl
 - Impact: the title, position and lyrics of the next song lead its audio by that much.
 - Next step: base the new song on the previous base plus the finished segment's length, and anchor the clock to match.
 
+## Confirmed: running audio tests on a Mac takes over AirPods in use on another device (2026-12-27)
+
+- Evidence: the Mac's log shows `com.apple.dt.xctest.tool` hijacking the AirPods Max at 10:03:27, as the playback suites
+  started. The iPhone 16 Pro lost its route and paused in the same second, and in an earlier run too.
+- Impact: whoever is listening gets paused each time `AudioPlaybackEngine` tests run.
+- Next step: have those tests render to the built-in output, or offline with manual rendering.
+
 ## Confirmed: a song with nothing scheduled after it loses its ending (2026-12-27)
 
 - Evidence: on AirPlay, Masquerade stopped at 326.0 of 328.0 s; Reflektor into an Apple Music song also stopped at

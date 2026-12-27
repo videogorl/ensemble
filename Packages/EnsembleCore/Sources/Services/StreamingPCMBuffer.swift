@@ -54,6 +54,12 @@ final class StreamingPCMBuffer {
         )
     }
 
+    func forgetRenderCycle() {
+        lock.lock()
+        defer { lock.unlock() }
+        cycleHostTime = 0
+    }
+
     func finish(trimmingMP3Padding: Bool = false) {
         lock.lock()
         defer { lock.unlock() }
