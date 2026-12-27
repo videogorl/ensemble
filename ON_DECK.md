@@ -1057,27 +1057,12 @@ Evidence: PlaylistMembershipBackfill still accumulates membership for a large pl
 - Impact: a possible missing crossfade after a song that was still streaming; unmeasured.
 - Next step: play two different-album streams with SmartMix on and compare the log's plan with what is heard.
 
-## Confirmed: gapless file changes are announced before the next song is heard (2026-12-27)
-
-- Evidence: iPhone 16 Pro and SE logs show `via gapless` 0.65 to 1.9 s before the outgoing file's last frame.
-  `scheduleFileSegment` registers no callback type, so its completion means "data consumed", and
-  `handleSegmentComplete` then takes the current sample time as the new song's zero.
-- Impact: the title, position and lyrics of the next song lead its audio by that much.
-- Next step: base the new song on the previous base plus the finished segment's length, and anchor the clock to match.
-
 ## Confirmed: running audio tests on a Mac takes over AirPods in use on another device (2026-12-27)
 
 - Evidence: the Mac's log shows `com.apple.dt.xctest.tool` hijacking the AirPods Max at 10:03:27, as the playback suites
   started. The iPhone 16 Pro lost its route and paused in the same second, and in an earlier run too.
 - Impact: whoever is listening gets paused each time `AudioPlaybackEngine` tests run.
 - Next step: have those tests render to the built-in output, or offline with manual rendering.
-
-## Confirmed: a song with nothing scheduled after it loses its ending (2026-12-27)
-
-- Evidence: on AirPlay, Masquerade stopped at 326.0 of 328.0 s; Reflektor into an Apple Music song also stopped at
-  once. The same "data consumed" completion ends playback while audio is still queued downstream.
-- Impact: up to about two seconds cut from the end of a queue, or before an Apple Music song.
-- Next step: use `.dataPlayedBack` when there is no successor, and wait out output latency when a stream ends.
 
 ## Suspected: a song change just after connecting an output is ignored (2026-12-27)
 

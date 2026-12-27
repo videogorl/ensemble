@@ -28,6 +28,7 @@ public final class AudioPlaybackEngine {
     private var loadedStreamingRender: AVAudioSourceNodeRenderBlock?
     private let streamingRenderSlot = StreamingRenderSlot()
     @MainActor private lazy var streamSuspension = Debouncer(delay: .milliseconds(300), clock: ContinuousClock())
+    @MainActor private lazy var outputDrain = Debouncer(delay: .zero, clock: ContinuousClock())
     private var streamSuspensionGeneration: UInt64 = 0
     var onStreamingBufferPressureChanged: ((Bool) -> Void)?
     var onStreamingRebufferingChanged: ((Bool, UInt64) -> Void)?
@@ -115,6 +116,8 @@ public final class AudioPlaybackEngine {
     private var isStreamHandoffArmed = false
     private static let minimumStreamHandoffLead: TimeInterval = 0.05
     private static let maximumRenderCycleOffset: TimeInterval = 0.2
+    private static let maximumOutputLatency: TimeInterval = 5
+    private static let maximumSegmentBoundaryDrift: TimeInterval = 0.5
 
     // MARK: - Encoder Delay Compensation
 
@@ -441,6 +444,14 @@ public final class AudioPlaybackEngine {
     /// AutoMix pass through the main mixer into that unit, so it sees exactly what is played.
     private var liveAudioWriter: LiveAudioFeed.Writer?
 
+    private var outputLatency: TimeInterval {
+        #if os(macOS)
+        engine.outputNode.presentationLatency
+        #else
+        AVAudioSession.sharedInstance().outputLatency
+        #endif
+    }
+
     /// Captures the output unit's rendered audio into `feed`, or stops capturing when nil.
     func setLiveAudioFeed(_ feed: LiveAudioFeed?) {
         removeLiveAudioWriter()
@@ -450,11 +461,7 @@ public final class AudioPlaybackEngine {
             EnsembleLogger.error("[Visualizer] Live capture unavailable: the output node has no audio unit")
             return
         }
-        #if os(macOS)
-        feed.setOutputLatency(engine.outputNode.presentationLatency)
-        #else
-        feed.setOutputLatency(AVAudioSession.sharedInstance().outputLatency)
-        #endif
+        feed.setOutputLatency(outputLatency)
 
         var format = AudioStreamBasicDescription()
         var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
@@ -1550,8 +1557,9 @@ public final class AudioPlaybackEngine {
             file,
             startingFrame: incomingStartFrame,
             frameCount: AVAudioFrameCount(contentEnd - incomingStartFrame),
-            at: nil
-        ) { [weak self] in
+            at: nil,
+            completionCallbackType: .dataRendered
+        ) { [weak self] _ in
             DispatchQueue.main.async {
                 self?.handleSmartMixIncomingComplete(generation: myGeneration)
             }
@@ -1986,6 +1994,9 @@ public final class AudioPlaybackEngine {
         wasPlaying = true
         startTimeUpdates(from: resumePosition)
         updateDurablePlaybackPosition(resumePosition)
+        if fileDuration > 0, resumePosition >= fileDuration, scheduledFiles.isEmpty, smartMixTransition == nil {
+            finishLastSegment(generation: scheduleGeneration)
+        }
         EnsembleLogger.debug("[AudioEngine] Resumed")
     }
 
@@ -2187,20 +2198,7 @@ public final class AudioPlaybackEngine {
     /// This becomes unavailable during route transitions before our fallback state
     /// has been updated, so callers must handle `nil` explicitly.
     private func currentRenderClockPosition() -> TimeInterval? {
-        guard streamingPipeline == nil,
-              let playerTimeBaseOffset,
-              let nodeTime = activePlayerNode.lastRenderTime,
-              let playerTime = activePlayerNode.playerTime(forNodeTime: nodeTime) else {
-            return nil
-        }
-
-        let renderPosition = Self.resolvedPlaybackPosition(
-            renderSampleTime: playerTime.sampleTime,
-            playerTimeBaseOffset: playerTimeBaseOffset,
-            seekFrameOffset: seekFrameOffset,
-            renderSampleRate: playerTime.sampleRate,
-            mediaSampleRate: sampleRate
-        )
+        guard let renderPosition = untrustedRenderClockPosition() else { return nil }
         guard let trusted = Self.trustedRenderClockPosition(
             renderPosition,
             observedPosition: durablePlaybackPosition
@@ -2211,6 +2209,24 @@ public final class AudioPlaybackEngine {
             return nil
         }
         return trusted
+    }
+
+    private func untrustedRenderClockPosition() -> TimeInterval? {
+        guard streamingPipeline == nil,
+            let playerTimeBaseOffset,
+            let nodeTime = activePlayerNode.lastRenderTime,
+            let playerTime = activePlayerNode.playerTime(forNodeTime: nodeTime)
+        else {
+            return nil
+        }
+
+        return Self.resolvedPlaybackPosition(
+            renderSampleTime: playerTime.sampleTime,
+            playerTimeBaseOffset: playerTimeBaseOffset,
+            seekFrameOffset: seekFrameOffset,
+            renderSampleRate: playerTime.sampleRate,
+            mediaSampleRate: sampleRate
+        )
     }
 
     /// The player node's sample time as of its last render, if it is rendering.
@@ -2452,8 +2468,9 @@ public final class AudioPlaybackEngine {
         frameCount: AVAudioFrameCount,
         generation: UInt64
     ) {
-        activePlayerNode.scheduleSegment(file, startingFrame: startingFrame, frameCount: frameCount, at: nil) {
-            [weak self] in
+        activePlayerNode.scheduleSegment(
+            file, startingFrame: startingFrame, frameCount: frameCount, at: nil, completionCallbackType: .dataRendered
+        ) { [weak self] _ in
             DispatchQueue.main.async {
                 self?.handleSegmentComplete(generation: generation)
             }
@@ -2478,16 +2495,43 @@ public final class AudioPlaybackEngine {
         logIfSegmentEndedEarly()
 
         if !scheduledFiles.isEmpty {
-            advanceToFirstScheduledFile(playerTimeBase: currentPlayerSampleTime())
+            advanceToFirstScheduledFile(playerTimeBase: nextSegmentSampleTime() ?? currentPlayerSampleTime())
         } else {
-            wasPlaying = false
-            stopTimeUpdates()
-            EnsembleLogger.debug("[AudioEngine] All segments complete -- queue exhausted")
-            if let currentTrackId {
-                PlaybackJourneyLogger.finish("currentTrackEndedAdvanced", trackId: currentTrackId, detail: "queueExhausted")
-            }
-            onPlaybackComplete?(playbackRequestGeneration)
+            afterOutputLatency { $0.finishLastSegment(generation: generation) }
         }
+    }
+
+    private func afterOutputLatency(_ finish: @escaping @MainActor (AudioPlaybackEngine) -> Void) {
+        let latency = Duration.seconds(min(outputLatency, Self.maximumOutputLatency))
+        MainActor.assumeIsolated {
+            outputDrain.schedule(after: latency) { [weak self] in
+                guard let self else { return }
+                finish(self)
+            }
+        }
+    }
+
+    private func finishLastSegment(generation: UInt64) {
+        guard generation == scheduleGeneration, wasPlaying else { return }
+        guard scheduledFiles.isEmpty else {
+            advanceToFirstScheduledFile(playerTimeBase: currentPlayerSampleTime())
+            return
+        }
+        wasPlaying = false
+        stopTimeUpdates()
+        EnsembleLogger.debug("[AudioEngine] All segments complete -- queue exhausted")
+        if let currentTrackId {
+            PlaybackJourneyLogger.finish("currentTrackEndedAdvanced", trackId: currentTrackId, detail: "queueExhausted")
+        }
+        onPlaybackComplete?(playbackRequestGeneration)
+    }
+
+    private func nextSegmentSampleTime() -> AVAudioFramePosition? {
+        guard let playerTimeBaseOffset, let now = currentPlayerSampleTime() else { return nil }
+        let nodeRate = activePlayerNode.outputFormat(forBus: 0).sampleRate
+        let segmentSeconds = Double(AVAudioFramePosition(currentContentFrameCount) - seekFrameOffset) / sampleRate
+        let next = playerTimeBaseOffset + AVAudioFramePosition((segmentSeconds * nodeRate).rounded())
+        return abs(Double(now - next) / nodeRate) <= Self.maximumSegmentBoundaryDrift ? next : nil
     }
 
     /// Diagnoses file segments the player node finishes well before their
@@ -2520,8 +2564,8 @@ public final class AudioPlaybackEngine {
         seekFrameOffset = 0
         pendingRouteRecovery = nil
 
-        // Re-anchor wall-clock estimation for the new track (position ≈ 0)
-        captureWallTimeBase(position: 0)
+        let position = untrustedRenderClockPosition().flatMap { $0 <= Self.maximumSegmentBoundaryDrift ? $0 : nil } ?? 0
+        captureWallTimeBase(position: position)
 
         EnsembleLogger.debug("[AudioEngine] Gapless advance to trackId=\(next.trackId), baseOffset=\(playerTimeBaseOffset.map(String.init) ?? "nil")")
 
@@ -2531,7 +2575,7 @@ public final class AudioPlaybackEngine {
         }
         PlaybackJourneyLogger.mark("currentTrackAdvanced", trackId: next.trackId, detail: "gapless")
         onTrackAdvance?(next.trackId, playbackRequestGeneration)
-        updateDurablePlaybackPosition(0)
+        updateDurablePlaybackPosition(position)
     }
 
     private func handleStreamingComplete(generation: UInt64, earlyEnd: Error?) {
@@ -2549,6 +2593,15 @@ public final class AudioPlaybackEngine {
             if !isStreamHandoffArmed { playerNode.play() }
             clearStreamingPipeline(keepingSourceNode: true)
             advanceToFirstScheduledFile(playerTimeBase: 0)
+            return
+        }
+        afterOutputLatency { $0.finishDrainedStream(generation: generation) }
+    }
+
+    private func finishDrainedStream(generation: UInt64) {
+        guard generation == streamingCompletionGeneration, streamingCompletionNotified else { return }
+        guard wasPlaying, !canStartScheduledFile else {
+            streamingCompletionNotified = false
             return
         }
         wasPlaying = false
