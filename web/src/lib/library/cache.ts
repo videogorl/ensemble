@@ -1,6 +1,6 @@
 import type { AlbumRow, ArtistRow, GenreRow, PlaylistRow, ReleaseFormat, TrackRow } from '../contract'
 import type { SavedHubs } from './hubs'
-import { completePages, itemID, serverPath, validScope, whole } from './plex'
+import { completePages, itemID, LibraryError, serverPath, validScope, whole } from './plex'
 import type { PlexItem, PlexServer } from './plex'
 import { releaseFormats } from './releases'
 
@@ -289,7 +289,7 @@ export async function loadPlaylistEntries(server: Reader, item: PlexItem) {
     if ((entry.type !== undefined && entry.type !== 'track') || !validMetadata(entry)) return
     return entry.playlistItemID == null ? 'row:' + withoutID++ : 'id:' + entry.playlistItemID
   }, count)
-  if (!confirmed || (count !== undefined && count !== rows.length)) throw new Error('Plex returned incomplete playlist items.')
+  if (!confirmed) throw new Error('Plex returned incomplete playlist items.')
   return rows
 }
 
@@ -298,14 +298,23 @@ export async function refreshPlaylists(server: Reader, known: PlaylistData, touc
   const prior = new Map(known.lists.map(list => [list.item.ratingKey, list]))
   const lists: PlaylistData['lists'] = []
   const ids = new Set(headers.map(item => item.ratingKey))
+  let skipped = false
   for (const item of headers) {
     const previous = prior.get(item.ratingKey)
     prior.delete(item.ratingKey)
     if (previous && touched && !touched.has('*') && !touched.has(item.ratingKey!) && sameCatalogData(previous.item, item)) {
       lists.push(previous)
-    } else lists.push({ item, entries: await loadPlaylistEntries(server, item) })
+      continue
+    }
+    try {
+      lists.push({ item, entries: await loadPlaylistEntries(server, item) })
+    } catch (error) {
+      if (error instanceof LibraryError) throw error
+      skipped = true
+      if (previous) lists.push(previous)
+    }
   }
   if (!confirmed) lists.push(...prior.values())
   const checked = touched?.has('*') ? headers.length > 0 : [...touched ?? []].every(id => ids.has(id))
-  return { data: { ...known, lists }, confirmed: confirmed || (!prior.size && checked) }
+  return { data: { ...known, lists }, confirmed: !skipped && (confirmed || (!prior.size && checked)) }
 }

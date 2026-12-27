@@ -169,7 +169,7 @@ test('an update reads one item and an unconfirmed removal cannot replace a cache
   assert.equal(saved.tracks[0].title, 'New')
 })
 
-test('playlist notifications require proof of completeness before dropping cached playlists', async () => {
+test('playlist refreshes trust the item total and need proof of completeness before dropping cached playlists', async () => {
   const { refreshPlaylists } = await import('./cache.ts')
   const playlist = { key: '/playlists/7/items', ratingKey: '7', title: 'Keep', type: 'playlist' }
   const track = { key: '/library/metadata/7', ratingKey: '7', title: 'Keep this too', type: 'track' }
@@ -181,7 +181,13 @@ test('playlist notifications require proof of completeness before dropping cache
     assert.deepEqual(await refreshPlaylists(reader, known, touched), { data: known, confirmed: false })
     reader.container = async path => path === '/playlists'
       ? { size: 1, totalSize: 1, Metadata: [playlist] } : { size: 0 }
-    await assert.rejects(refreshPlaylists(reader, known, touched), /incomplete playlist items/)
+    assert.deepEqual(await refreshPlaylists(reader, known, touched), { data: known, confirmed: false })
+    const other = { ...playlist, key: '/playlists/8/items', ratingKey: '8', title: 'New', leafCount: 3 }
+    reader.container = async path => path === '/playlists' ? { size: 2, totalSize: 2, Metadata: [playlist, other] }
+      : path.includes('/8/') ? { size: 1, totalSize: 1, Metadata: [track] } : { size: 0 }
+    assert.deepEqual(await refreshPlaylists(reader, known, touched), {
+      data: { ...known, lists: [...known.lists, { item: other, entries: [track] }] }, confirmed: false,
+    })
     reader.container = async () => ({ size: 1, totalSize: 1, Metadata: [track] })
     await assert.rejects(refreshPlaylists(reader, known, touched), /inconsistent/)
     reader.container = async path => path === '/playlists'
