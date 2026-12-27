@@ -71,11 +71,7 @@ final class StreamingAudioPipelineTests: XCTestCase {
         let format = try XCTUnwrap(outputFormat)
         let output = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 512))
         output.frameLength = 512
-        var rendered = pipeline.render(into: output.mutableAudioBufferList, frameCount: output.frameLength)
-        for _ in 0..<50 where rendered == .contended {
-            await Task.yield()
-            rendered = pipeline.render(into: output.mutableAudioBufferList, frameCount: output.frameLength)
-        }
+        let rendered = pipeline.render(into: output.mutableAudioBufferList, frameCount: output.frameLength)
 
         XCTAssertGreaterThan(rendered.frameCount, 0)
         XCTAssertLessThan(servedAtFirstPCM, data.count)
@@ -244,13 +240,14 @@ final class StreamingAudioPipelineTests: XCTestCase {
         XCTAssertEqual(result.requests.first?.timeoutInterval, 15)
     }
 
-    func testRenderDuringNetworkRecoveryReturnsSilenceAndResumePreservesSamples() async throws {
+    func testRenderDoesNotWaitForNetworkRecovery() async throws {
         let wav = Self.wavFixture(seconds: 2)
         let expected = wav.dropFirst(44).withUnsafeBytes { bytes in
             bytes.bindMemory(to: Int16.self).map { Float(Int16(littleEndian: $0)) / 32_768 }
         }
         let recovering = DispatchSemaphore(value: 0)
         let resume = DispatchSemaphore(value: 0)
+        var renderedDuringRecovery = 0
         let result = try await run(
             payload: wav, replies: [.ranged(dropAfter: wav.count / 2), .ranged(dropAfter: nil)],
             onDrop: {
@@ -262,15 +259,15 @@ final class StreamingAudioPipelineTests: XCTestCase {
             let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2))
             let output = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8))
             output.frameLength = 8
-            output.floatChannelData?[0].update(repeating: 1, count: 8)
             XCTAssertEqual(recovering.wait(timeout: .now() + 2), .success)
-            XCTAssertEqual(pipeline.render(into: output.mutableAudioBufferList, frameCount: 8), .contended)
-            XCTAssertEqual(output.floatChannelData?[0][0], 0)
+            let startedAt = ProcessInfo.processInfo.systemUptime
+            renderedDuringRecovery = pipeline.render(into: output.mutableAudioBufferList, frameCount: 8).frameCount
+            XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - startedAt, 1)
         }
         XCTAssertNil(result.failure)
         XCTAssertEqual(result.requests.count, 2)
         XCTAssertTrue(result.completed)
-        assertSamples(result.samples, expected, "contended resume")
+        XCTAssertEqual(result.samples.count + renderedDuringRecovery, expected.count)
     }
 
     /// A path change restarts a download that has gone quiet at once (the retry pause is far longer than the
@@ -564,6 +561,12 @@ final class StreamingAudioPipelineTests: XCTestCase {
             }
         }
         try await during.value
+        if let format = state.format, state.failure != nil, !state.completed,
+            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 512)
+        {
+            buffer.frameLength = 512
+            XCTAssertNotEqual(pipeline.render(into: buffer.mutableAudioBufferList, frameCount: 512), .drained)
+        }
         return RunResult(
             samples: samples, requests: ScriptedURLProtocol.requests, failure: state.failure,
             completed: state.completed, earlyEnd: pipeline.earlyEndError, damageFound: state.damageFound

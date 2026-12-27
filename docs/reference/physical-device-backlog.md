@@ -42,6 +42,19 @@ there on the phone speaker on 2026-12-24.
 - Rotate to landscape on Albums and Songs and back. StageFlow should open and the page should return unchanged.
 - Open Hidden with items in it. The cards should match the ones in Albums and Artists.
 
+### Streamed song handoff and dropouts, `fix/playback-audio-skips`
+
+Measured on the SE's speaker on 2026-12-27: SKINNY into LUNCH kept the engine running, and backgrounding left no hole.
+Needs Bluetooth output, so these run on the iPhone 16 Pro with AirPods.
+
+- Stream SKINNY into LUNCH (not downloaded or cached). There should be no gap, and the log should say `via gapless`.
+- Play the downloaded or cached SKINNY into LUNCH. The log should show `trim=576+1006`, with no dip in the room tone.
+- Watch the title at a song change, and let the last song of a queue end with Autoplay off. The title should change with
+  the audio, and the ending should not be cut, on AirPods and on AirPlay.
+- Background the app several times in a streamed song's first 15 seconds. The skip reported on 2026-12-27 was never
+  reproduced at the moment of backgrounding, so this decides whether the buffer fix covers it.
+- Pause and resume, then switch from AirPods to the speaker, in the last 15 seconds of a streamed song.
+
 ### Audit bug fixes, `fix/audit-bugs`
 
 Compiled and unit tested only. Nothing here has run in the app.

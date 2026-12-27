@@ -1050,11 +1050,32 @@ Evidence: PlaylistMembershipBackfill still accumulates membership for a large pl
 - Impact: scripted phone tests cannot run on this phone; checks fall back to debug links and the session log.
 - Next step: check Settings > Developer > Enable UI Automation on the phone, then rerun the method.
 
-## Pre-existing, weigh later: streaming tracks have no sample-gapless or file-backed SmartMix handoff (2026-11-10)
+## Pre-existing, weigh later: a streaming song has no SmartMix crossfade (2026-11-10)
 
-- Evidence (reviewer's boundary notes, from reading the code): an uncached streaming track ends through a cached-file reload rather than a sample-gapless handoff (`AudioPlaybackEngine.swift:2392`), and a streaming outgoing track has no file-backed SmartMix crossfade path (`AudioPlaybackEngine.swift:1426`). Serializing direct downloads (one per server) can delay the successor's download further on a short track or a slow link, so more boundaries take this path.
-- Impact: a possible audible gap or no crossfade at the boundary after a track that was still streaming; unmeasured.
-- Next step: measure the boundary after a short original-quality track on a slow link, then decide whether the successor's prefetch needs to start earlier or the handoff needs a streaming path. Not authorized to change.
+- Evidence (read): a streaming outgoing track has no file-backed SmartMix crossfade path
+  (`AudioPlaybackEngine.scheduleSmartMixNext`). The gapless half of this entry was fixed on `fix/playback-audio-skips`.
+- Impact: a possible missing crossfade after a song that was still streaming; unmeasured.
+- Next step: play two different-album streams with SmartMix on and compare the log's plan with what is heard.
+
+## Confirmed: running audio tests on a Mac takes over AirPods in use on another device (2026-12-27)
+
+- Evidence: the Mac's log shows `com.apple.dt.xctest.tool` hijacking the AirPods Max at 10:03:27, as the playback suites
+  started. The iPhone 16 Pro lost its route and paused in the same second, and in an earlier run too.
+- Impact: whoever is listening gets paused each time `AudioPlaybackEngine` tests run.
+- Next step: have those tests render to the built-in output, or offline with manual rendering.
+
+## Suspected: a song change just after connecting an output is ignored (2026-12-27)
+
+- Evidence (read): automatic advances are suppressed while `settlingNewDevice`, about 2 s, or 4 s for AirPlay. The
+  engine has already moved on when `commitEngineItemChange` drops the event.
+- Impact: the wrong song stays on screen and may repeat, or playback goes silent.
+- Next step: connect AirPods in a song's last second, then stop suppressing engine-driven changes while playing.
+
+## Suspected: mono and stereo files are queued together without a check (2026-12-27)
+
+- Evidence (read): `scheduleNext` never compares the next file's channel count with the player node's format.
+- Impact: unknown; possibly a raised exception or wrong playback.
+- Next step: queue a mono file after a stereo one and watch the engine.
 
 ## Confirmed: deleting a track loses Hidden choices and leaves dangling IDs (2026-11-10)
 

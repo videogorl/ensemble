@@ -116,6 +116,188 @@ final class AudioPlaybackEnginePositionTests: XCTestCase {
         await fulfillment(of: [advanced], timeout: 5)
     }
 
+    func testFileChangesAndEndingsAreReportedWhenTheAudioGetsThere() async throws {
+        let engine = AudioPlaybackEngine()
+        try engine.setup()
+        defer { engine.stop() }
+        let advanced = expectation(description: "advanced")
+        let ended = expectation(description: "ended")
+        var advancedAt = Date.distantPast
+        var endedAt = Date.distantPast
+        var positionAtAdvance = -1.0
+        engine.onTrackAdvance = { _, _ in
+            advancedAt = Date()
+            positionAtAdvance = engine.currentTime()
+            advanced.fulfill()
+        }
+        engine.onPlaybackComplete = { _ in
+            endedAt = Date()
+            ended.fulfill()
+        }
+
+        try engine.load(fileURL: makeSilentFile(seconds: 2), trackId: "first", playbackGeneration: 7)
+        try engine.scheduleNext(fileURL: makeSilentFile(seconds: 2), trackId: "second")
+        try engine.playLoadedSource()
+        try await Task.sleep(for: .milliseconds(1000))
+        let sampledAt = Date()
+        let sampledPosition = engine.currentTime()
+
+        await fulfillment(of: [advanced, ended], timeout: 8, enforceOrder: true)
+        XCTAssertEqual(advancedAt.timeIntervalSince(sampledAt), 2 - sampledPosition, accuracy: 0.15)
+        XCTAssertEqual(positionAtAdvance, 0, accuracy: 0.15)
+        XCTAssertGreaterThan(endedAt.timeIntervalSince(advancedAt), 1.85)
+    }
+
+    func testSongScheduledAfterTheLastOneFinishedBecomesCurrent() async throws {
+        let engine = AudioPlaybackEngine()
+        try engine.setup()
+        defer { engine.stop() }
+        let advanced = expectation(description: "advanced")
+        engine.onTrackAdvance = { _, _ in advanced.fulfill() }
+        engine.onPlaybackComplete = { _ in XCTFail("ended although a song was scheduled") }
+
+        try engine.load(fileURL: makeSilentFile(seconds: 1), trackId: "first", playbackGeneration: 7)
+        try engine.playLoadedSource()
+        while !engine.isFinishingLastSegment { await Task.yield() }
+        engine.pause()
+        try engine.scheduleNext(fileURL: makeSilentFile(seconds: 2), trackId: "second")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(engine.currentTrackId, "first")
+        try engine.resume()
+
+        await fulfillment(of: [advanced], timeout: 3)
+        XCTAssertEqual(engine.currentTrackId, "second")
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(engine.currentTime(), 0.5, accuracy: 0.25)
+    }
+
+    func testResumingAFilePlaysEverythingThatWasLeft() async throws {
+        let engine = AudioPlaybackEngine()
+        try engine.setup()
+        defer { engine.stop() }
+        let advanced = expectation(description: "advanced")
+        engine.onTrackAdvance = { _, _ in advanced.fulfill() }
+
+        try engine.load(fileURL: makeSilentFile(seconds: 4), trackId: "first", playbackGeneration: 7)
+        try engine.scheduleNext(fileURL: makeSilentFile(seconds: 1), trackId: "second")
+        try engine.playLoadedSource()
+        try await Task.sleep(for: .milliseconds(1000))
+        engine.pause()
+        let remaining = 4 - engine.currentTime()
+        try await Task.sleep(for: .milliseconds(500))
+        let resumedAt = Date()
+        try engine.resume()
+
+        await fulfillment(of: [advanced], timeout: 6)
+        XCTAssertEqual(Date().timeIntervalSince(resumedAt), remaining, accuracy: 0.3)
+    }
+
+    func testStreamHandsOffToTheScheduledFileWithoutEndingPlayback() async throws {
+        let engine = AudioPlaybackEngine()
+        try engine.setup()
+        defer { engine.stop() }
+        let advanced = expectation(description: "advanced to the scheduled file")
+        engine.onTrackAdvance = { trackID, generation in
+            XCTAssertEqual(trackID, "second")
+            XCTAssertEqual(generation, 7)
+            advanced.fulfill()
+        }
+        engine.onPlaybackComplete = { _ in XCTFail("the stream ended playback instead of handing off") }
+
+        try await loadStream(seconds: 1.5, trackId: "first", into: engine)
+        try engine.scheduleNext(fileURL: makeSilentFile(seconds: 3), trackId: "second")
+        try engine.playLoadedSource()
+
+        await fulfillment(of: [advanced], timeout: 5)
+        XCTAssertFalse(engine.isStreamingSourceActive)
+        XCTAssertTrue(engine.isRunningForDiagnostics)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(engine.currentTime(), 0.5, accuracy: 0.25)
+    }
+
+    func testPausedStreamHandoffWaitsForResume() async throws {
+        let engine = AudioPlaybackEngine()
+        try engine.setup()
+        defer { engine.stop() }
+        var advances: [String] = []
+        let advanced = expectation(description: "advanced after resume")
+        engine.onTrackAdvance = { trackID, _ in
+            advances.append(trackID)
+            advanced.fulfill()
+        }
+
+        try await loadStream(seconds: 1.5, trackId: "first", into: engine)
+        try engine.scheduleNext(fileURL: makeSilentFile(seconds: 3), trackId: "second")
+        try engine.playLoadedSource()
+        try await Task.sleep(for: .milliseconds(600))
+        engine.pause()
+        try await Task.sleep(for: .milliseconds(1500))
+        XCTAssertEqual(advances, [])
+        XCTAssertEqual(engine.scheduledTrackIdsInOrder, ["second"])
+
+        try engine.resume()
+        await fulfillment(of: [advanced], timeout: 5)
+        XCTAssertEqual(advances, ["second"])
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(engine.currentTime(), 0.5, accuracy: 0.25)
+    }
+
+    func testClearingTheScheduleCancelsAnArmedStreamHandoff() async throws {
+        let engine = AudioPlaybackEngine()
+        try engine.setup()
+        defer { engine.stop() }
+        let ended = expectation(description: "stream ended with nothing scheduled")
+        engine.onPlaybackComplete = { _ in ended.fulfill() }
+        engine.onTrackAdvance = { trackID, _ in XCTFail("advanced to removed track \(trackID)") }
+
+        try await loadStream(seconds: 1.5, trackId: "first", into: engine)
+        try engine.scheduleNext(fileURL: makeSilentFile(seconds: 3), trackId: "second")
+        try engine.playLoadedSource()
+        try await Task.sleep(for: .milliseconds(600))
+        engine.clearScheduledFiles()
+
+        await fulfillment(of: [ended], timeout: 5)
+    }
+
+    func testMP3BoundsExcludeCodecSizedSilenceAtBothEdges() throws {
+        let headerlessEncoderDelay = 576
+        for (leading, trailing, expectedLeading, expectedTrailing) in [(500, 1000, 500, 1000), (5000, 5000, 0, 0)] {
+            let audible = 20000
+            let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1))
+            let total = headerlessEncoderDelay + leading + audible + trailing
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(total)))
+            buffer.frameLength = buffer.frameCapacity
+            let samples = try XCTUnwrap(buffer.floatChannelData)[0]
+            samples.update(repeating: 0, count: total)
+            (samples + headerlessEncoderDelay + leading).update(repeating: 0.5, count: audible)
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("padding-\(UUID().uuidString)")
+            let caf = url.appendingPathExtension("caf")
+            let renamed = url.appendingPathExtension("audio")
+            fileURLs += [caf, renamed]
+            try AVAudioFile(forWriting: caf, settings: format.settings).write(from: buffer)
+            try FileManager.default.moveItem(at: caf, to: renamed)
+
+            let bounds = AudioPlaybackEngine.readContentBounds(for: try AVAudioFile(forReading: renamed))
+            XCTAssertEqual(Int(bounds.contentStartFrame), headerlessEncoderDelay + expectedLeading)
+            XCTAssertEqual(
+                Int(bounds.contentFrameCount), total - headerlessEncoderDelay - expectedLeading - expectedTrailing
+            )
+        }
+    }
+
+    private func loadStream(seconds: Double, trackId: String, into engine: AudioPlaybackEngine) async throws {
+        try await engine.load(
+            source: .directHTTP(
+                URLRequest(url: makeSilentFile(seconds: seconds)),
+                metadata: PlaybackSourceMetadata(
+                    trackId: trackId, duration: seconds, isSeekable: true, cacheFileExtension: "caf"
+                )
+            ),
+            trackId: trackId,
+            playbackGeneration: 7
+        )
+    }
+
     func testRenderClockIsTrustedOnlyNearTheObservedPlayhead() {
         let cases: [(render: TimeInterval?, observed: TimeInterval, expected: TimeInterval?)] = [
             (nil, 10, nil),

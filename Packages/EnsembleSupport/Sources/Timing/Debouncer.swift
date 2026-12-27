@@ -11,9 +11,9 @@ public final class Debouncer {
         self.clock = clock
     }
 
-    public func schedule(_ work: @escaping @MainActor () async -> Void) {
+    public func schedule(after customDelay: Duration? = nil, _ work: @escaping @MainActor () async -> Void) {
         task?.cancel()
-        task = Task { [delay, clock] in
+        task = Task { [delay = customDelay ?? delay, clock] in
             do { try await clock.sleep(for: delay) } catch { return }
             guard !Task.isCancelled else { return }
             await work()

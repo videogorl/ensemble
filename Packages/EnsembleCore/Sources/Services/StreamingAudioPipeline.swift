@@ -456,29 +456,40 @@ final class StreamingAudioPipeline: NSObject {
     @discardableResult
     func render(
         into audioBufferList: UnsafeMutablePointer<AudioBufferList>,
-        frameCount: AVAudioFrameCount
+        frameCount: AVAudioFrameCount,
+        hostTime: UInt64 = 0
     ) -> StreamingPCMBuffer.RenderResult {
-        guard stateLock.try() else {
-            StreamingPCMBuffer.silence(audioBufferList, frameCount: frameCount)
-            return .contended
-        }
         guard let pcmBuffer else {
-            stateLock.unlock()
             StreamingPCMBuffer.silence(audioBufferList, frameCount: frameCount)
             return .frames(0)
         }
         let result = pcmBuffer.read(
             into: audioBufferList, frameCount: frameCount,
-            resumeFrames: Int(pcmBuffer.format.sampleRate), isComplete: completed || drainedFailure != nil
+            resumeFrames: Int(pcmBuffer.format.sampleRate), hostTime: hostTime
         )
-        if result == .drained, let failure = drainedFailure {
-            drainedFailure = nil
-            stateLock.unlock()
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in self?.fail(failure) }
-            return .frames(0)
-        }
+        guard result == .drained else { return result }
+        guard stateLock.try() else { return .frames(0) }
+        let failure = drainedFailure
+        drainedFailure = nil
+        let completed = completed
         stateLock.unlock()
-        return result
+        guard let failure else { return completed ? .drained : .frames(0) }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in self?.fail(failure) }
+        return .frames(0)
+    }
+
+    var renderTail: StreamingPCMBuffer.RenderTail? {
+        stateLock.lock()
+        let buffer = completed && earlyEnd == nil ? pcmBuffer : nil
+        stateLock.unlock()
+        return buffer?.renderTail
+    }
+
+    func forgetRenderCycle() {
+        stateLock.lock()
+        let buffer = pcmBuffer
+        stateLock.unlock()
+        buffer?.forgetRenderCycle()
     }
 
     private func wire(_ decoder: StreamingAudioDecoder) {
@@ -495,7 +506,9 @@ final class StreamingAudioPipeline: NSObject {
                 stateLock.lock()
                 pcmBuffer = ring
                 decodedFrameTarget = frameTarget
+                let isCancelled = cancelled
                 stateLock.unlock()
+                if isCancelled { ring.close() }
                 startupTimeoutWorkItem?.cancel()
                 startupTimeoutWorkItem = nil
                 onFormatReady?(format)
@@ -518,9 +531,7 @@ final class StreamingAudioPipeline: NSObject {
                 .map { min(max($0, 0), 1) }
             stateLock.unlock()
             do {
-                try ring?.writeBlocking(buffer) { [weak self] in
-                    self?.isActiveForWrites == true
-                }
+                try ring?.writeBlocking(buffer)
                 if let progress, now - lastProgressTime >= 0.1 {
                     lastProgressTime = now
                     onBufferedProgress?(progress)
@@ -702,8 +713,9 @@ final class StreamingAudioPipeline: NSObject {
             stateLock.lock()
             let deferred = deferredError.map { ($0 as NSError) == (error as NSError) } ?? false
             if deferred { drainedFailure = deferredError }
+            let pcmBuffer = self.pcmBuffer
             stateLock.unlock()
-            if !deferred { fail(error) }
+            if deferred { pcmBuffer?.finish() } else { fail(error) }
         }
     }
 
@@ -730,7 +742,9 @@ final class StreamingAudioPipeline: NSObject {
                 : ProgressiveStreamError.invalidPayload(bytesReceived: receivedByteCount))
             return
         }
-        pcmBuffer?.wakeWaiters()
+        if shouldNotify {
+            pcmBuffer?.finish(trimmingMP3Padding: configuration.fileExtension.lowercased() == "mp3")
+        }
         if shouldNotify, earlyEnd == nil {
             onBufferedProgress?(1)
             onComplete?(configuration.cacheURL)
@@ -793,7 +807,7 @@ final class StreamingAudioPipeline: NSObject {
         timeout?.cancel()
         downloadTimeout?.cancel()
         resumeWork?.cancel()
-        pcmBuffer?.wakeWaiters()
+        pcmBuffer?.close()
         growingFile?.finish(error: error)
         task?.cancel()
         recoveryQueue.async { [session] in session?.invalidateAndCancel() }
@@ -1011,12 +1025,6 @@ final class StreamingAudioPipeline: NSObject {
             handleNetworkError(URLError(.networkConnectionLost), task: sender)
         }
     #endif
-
-    private var isActiveForWrites: Bool {
-        stateLock.lock()
-        defer { stateLock.unlock() }
-        return !cancelled
-    }
 
     private static func duration(_ start: Date?, _ end: Date?) -> String {
         guard let start, let end else { return "n/a" }

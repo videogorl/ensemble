@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import os
 
 final class StreamingPCMBuffer {
     enum BufferError: Error {
@@ -9,7 +10,7 @@ final class StreamingPCMBuffer {
     let format: AVAudioFormat
     let capacityFrames: Int
 
-    private let lock = NSLock()
+    private let lock = OSAllocatedUnfairLock()
     private let spaceAvailable = DispatchSemaphore(value: 0)
     private var writerWaiting = false
     private var channels: [[Float]]
@@ -19,6 +20,10 @@ final class StreamingPCMBuffer {
     private var consumedFrames: Int64 = 0
     private var missingFrames: Int64 = 0
     private var rebuffering = false
+    private var isFinished = false
+    private var isClosed = false
+    private var cycleHostTime: UInt64 = 0
+    private var cycleStartFrame: Int64 = 0
 
     struct RenderProgress {
         let consumedFrames: Int64
@@ -32,6 +37,42 @@ final class StreamingPCMBuffer {
         defer { lock.unlock() }
         return RenderProgress(consumedFrames: consumedFrames, missingFrames: missingFrames,
                               bufferedFrames: storedFrames, isRebuffering: rebuffering)
+    }
+
+    struct RenderTail {
+        let hostTime: UInt64
+        let remainingFrames: Int64
+    }
+
+    var renderTail: RenderTail? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard isFinished, cycleHostTime > 0 else { return nil }
+        return RenderTail(
+            hostTime: cycleHostTime,
+            remainingFrames: consumedFrames + Int64(storedFrames) - cycleStartFrame
+        )
+    }
+
+    func forgetRenderCycle() {
+        lock.lock()
+        defer { lock.unlock() }
+        cycleHostTime = 0
+    }
+
+    func finish(trimmingMP3Padding: Bool = false) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !isFinished else { return }
+        isFinished = true
+        guard trimmingMP3Padding else { return }
+        let padding = MP3EdgePadding.frameCount(
+            limit: MP3EdgePadding.maximumTrailingFrames, available: storedFrames, channelCount: channels.count
+        ) { channel, frame in
+            channels[channel][(writeIndex + capacityFrames - 1 - frame) % capacityFrames]
+        }
+        writeIndex = (writeIndex + capacityFrames - padding) % capacityFrames
+        storedFrames -= padding
     }
 
     init(format: AVAudioFormat, capacityFrames: Int) throws {
@@ -56,10 +97,7 @@ final class StreamingPCMBuffer {
         return storedFrames
     }
 
-    func writeBlocking(
-        _ buffer: AVAudioPCMBuffer,
-        shouldContinue: () -> Bool
-    ) throws {
+    func writeBlocking(_ buffer: AVAudioPCMBuffer) throws {
         guard buffer.format.commonFormat == .pcmFormatFloat32,
               !buffer.format.isInterleaved,
               buffer.format.channelCount == format.channelCount,
@@ -73,7 +111,7 @@ final class StreamingPCMBuffer {
         lock.lock()
         defer { lock.unlock() }
 
-        while writtenFrames < totalFrames, shouldContinue() {
+        while writtenFrames < totalFrames, !isClosed {
             let freeFrames = capacityFrames - storedFrames
             if freeFrames == 0 {
                 writerWaiting = true
@@ -91,7 +129,6 @@ final class StreamingPCMBuffer {
 
     enum RenderResult: Equatable {
         case frames(Int)
-        case contended
         case drained
 
         var frameCount: Int {
@@ -113,21 +150,23 @@ final class StreamingPCMBuffer {
         into audioBufferList: UnsafeMutablePointer<AudioBufferList>,
         frameCount: AVAudioFrameCount,
         resumeFrames: Int = 0,
-        isComplete: Bool = false
+        hostTime: UInt64 = 0
     ) -> RenderResult {
-        guard lock.try() else {
-            Self.silence(audioBufferList, frameCount: frameCount)
-            return .contended
-        }
+        lock.lock()
         defer { lock.unlock() }
+
+        if hostTime != cycleHostTime {
+            cycleHostTime = hostTime
+            cycleStartFrame = consumedFrames
+        }
 
         let requestedFrames = Int(frameCount)
         let threshold = consumedFrames == 0 ? min(requestedFrames, resumeFrames) : resumeFrames
-        if isComplete || storedFrames >= min(capacityFrames, threshold) {
+        if isFinished || storedFrames >= min(capacityFrames, threshold) {
             rebuffering = false
         }
         let framesToRead = rebuffering ? 0 : min(requestedFrames, storedFrames)
-        if framesToRead < requestedFrames, !isComplete, resumeFrames > 0 {
+        if framesToRead < requestedFrames, !isFinished, resumeFrames > 0 {
             rebuffering = true
         }
         consumedFrames += Int64(framesToRead)
@@ -145,7 +184,7 @@ final class StreamingPCMBuffer {
         if framesToRead > 0 {
             wakeWriterLocked()
         }
-        return isComplete && framesToRead == 0 && storedFrames == 0 ? .drained : .frames(framesToRead)
+        return isFinished && framesToRead == 0 && storedFrames == 0 ? .drained : .frames(framesToRead)
     }
 
     private func wakeWriterLocked() {
@@ -154,8 +193,9 @@ final class StreamingPCMBuffer {
         spaceAvailable.signal()
     }
 
-    func wakeWaiters() {
+    func close() {
         lock.lock()
+        isClosed = true
         wakeWriterLocked()
         lock.unlock()
     }
