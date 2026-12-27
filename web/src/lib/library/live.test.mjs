@@ -36,7 +36,7 @@ test('live hints coalesce by item and account-scoped section, ignoring unrelated
     { itemID: '9', sectionID: '1', type: '__proto__', state: 5 },
   ), changes, section)
   collectChanges('{', changes, section)
-  collectChanges(JSON.stringify({ TimelineEntry: [{ itemID: '9', type: 15, state: 5 }] }), changes, section, 'timeline')
+  collectChanges(JSON.stringify({ TimelineEntry: { sectionID: '-1', itemID: '9', type: 15, state: 5 } }), changes, section, 'timeline')
   assert.deepEqual([...changes.sections], [['1', new Map([['tracks:7', { id: '7', kind: 'tracks', deleted: true }]])]])
   assert.deepEqual([...changes.playlists], ['8', '9'])
   assert.deepEqual([0, 1, 2, 8, 99].map(retryDelay), [1000, 2000, 4000, 60000, 60000])

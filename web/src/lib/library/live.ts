@@ -35,6 +35,8 @@ function markItem(sections: Changes['sections'], section: string, change: ItemCh
   sections.set(section, next.size > 500 ? null : next)
 }
 
+const rows = (value: unknown) => value === undefined ? [] : [value].flat() as Record<string, any>[]
+
 export function collectChanges(data: string, changes: Changes, sections: ReadonlySet<string>, event?: string) {
   if (data.length > maxFrameSize) return false
   let notification
@@ -44,19 +46,18 @@ export function collectChanges(data: string, changes: Changes, sections: Readonl
   } catch { return false }
   const type = event || notification?.type
   if (type === 'reachability') {
-    return Array.isArray(notification?.ReachabilityNotification)
-      && notification.ReachabilityNotification.some((row: { reachability?: boolean } | null) => row?.reachability === false)
+    return rows(notification?.ReachabilityNotification).some(row => row?.reachability === false)
   }
-  if (type === 'activity' && Array.isArray(notification?.ActivityNotification)) {
-    for (const activity of notification.ActivityNotification) {
+  if (type === 'activity') {
+    for (const activity of rows(notification?.ActivityNotification)) {
       const detail = activity?.Activity
       const section = positiveID(detail?.Context?.librarySectionID ?? detail?.librarySectionID)
       if (activity?.event === 'ended' && typeof detail?.type === 'string' && /library\.(refresh|update)/.test(detail.type)
         && section && sections.has(section)) changes.sections.set(section, null)
     }
   }
-  if (type !== 'timeline' || !Array.isArray(notification?.TimelineEntry)) return false
-  for (const entry of notification.TimelineEntry) {
+  if (type !== 'timeline') return false
+  for (const entry of rows(notification?.TimelineEntry)) {
     if (![0, 5, 9].includes(entry?.state)) continue
     const id = positiveID(entry.itemID)
     if (!id) continue
