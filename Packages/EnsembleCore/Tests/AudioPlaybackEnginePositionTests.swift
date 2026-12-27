@@ -162,6 +162,8 @@ final class AudioPlaybackEnginePositionTests: XCTestCase {
         try engine.resume()
         await fulfillment(of: [advanced], timeout: 5)
         XCTAssertEqual(advances, ["second"])
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(engine.currentTime(), 0.5, accuracy: 0.25)
     }
 
     func testClearingTheScheduleCancelsAnArmedStreamHandoff() async throws {
@@ -179,6 +181,32 @@ final class AudioPlaybackEnginePositionTests: XCTestCase {
         engine.clearScheduledFiles()
 
         await fulfillment(of: [ended], timeout: 5)
+    }
+
+    func testMP3BoundsExcludeCodecSizedSilenceAtBothEdges() throws {
+        let headerlessEncoderDelay = 576
+        for (leading, trailing, expectedLeading, expectedTrailing) in [(500, 1000, 500, 1000), (5000, 5000, 0, 0)] {
+            let audible = 20000
+            let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1))
+            let total = headerlessEncoderDelay + leading + audible + trailing
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(total)))
+            buffer.frameLength = buffer.frameCapacity
+            let samples = try XCTUnwrap(buffer.floatChannelData)[0]
+            samples.update(repeating: 0, count: total)
+            (samples + headerlessEncoderDelay + leading).update(repeating: 0.5, count: audible)
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("padding-\(UUID().uuidString)")
+            let caf = url.appendingPathExtension("caf")
+            let renamed = url.appendingPathExtension("audio")
+            fileURLs += [caf, renamed]
+            try AVAudioFile(forWriting: caf, settings: format.settings).write(from: buffer)
+            try FileManager.default.moveItem(at: caf, to: renamed)
+
+            let bounds = AudioPlaybackEngine.readContentBounds(for: try AVAudioFile(forReading: renamed))
+            XCTAssertEqual(Int(bounds.contentStartFrame), headerlessEncoderDelay + expectedLeading)
+            XCTAssertEqual(
+                Int(bounds.contentFrameCount), total - headerlessEncoderDelay - expectedLeading - expectedTrailing
+            )
+        }
     }
 
     private func loadStream(seconds: Double, trackId: String, into engine: AudioPlaybackEngine) async throws {

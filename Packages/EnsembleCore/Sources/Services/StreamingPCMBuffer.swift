@@ -54,10 +54,19 @@ final class StreamingPCMBuffer {
         )
     }
 
-    func finish() {
+    func finish(trimmingMP3Padding: Bool = false) {
         lock.lock()
         defer { lock.unlock() }
+        guard !isFinished else { return }
         isFinished = true
+        guard trimmingMP3Padding else { return }
+        let padding = MP3EdgePadding.frameCount(
+            limit: MP3EdgePadding.maximumTrailingFrames, available: storedFrames, channelCount: channels.count
+        ) { channel, frame in
+            channels[channel][(writeIndex + capacityFrames - 1 - frame) % capacityFrames]
+        }
+        writeIndex = (writeIndex + capacityFrames - padding) % capacityFrames
+        storedFrames -= padding
     }
 
     init(format: AVAudioFormat, capacityFrames: Int) throws {

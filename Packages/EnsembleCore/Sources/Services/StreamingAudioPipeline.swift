@@ -471,8 +471,9 @@ final class StreamingAudioPipeline: NSObject {
         guard stateLock.try() else { return .frames(0) }
         let failure = drainedFailure
         drainedFailure = nil
+        let completed = completed
         stateLock.unlock()
-        guard let failure else { return .drained }
+        guard let failure else { return completed ? .drained : .frames(0) }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in self?.fail(failure) }
         return .frames(0)
     }
@@ -734,7 +735,9 @@ final class StreamingAudioPipeline: NSObject {
                 : ProgressiveStreamError.invalidPayload(bytesReceived: receivedByteCount))
             return
         }
-        if shouldNotify { pcmBuffer?.finish() }
+        if shouldNotify {
+            pcmBuffer?.finish(trimmingMP3Padding: configuration.fileExtension.lowercased() == "mp3")
+        }
         if shouldNotify, earlyEnd == nil {
             onBufferedProgress?(1)
             onComplete?(configuration.cacheURL)

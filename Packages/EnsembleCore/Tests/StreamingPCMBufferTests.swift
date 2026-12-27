@@ -111,6 +111,22 @@ final class StreamingPCMBufferTests: XCTestCase {
         XCTAssertEqual(ring.renderTail?.remainingFrames, 4)
     }
 
+    func testFinishingAnMP3StreamDropsOnlyCodecSizedTrailingSilence() throws {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2))
+        for (silentFrames, expectedFrames) in [(1000, 100), (4000, 4100)] {
+            let ring = try StreamingPCMBuffer(format: format, capacityFrames: 4200)
+            let output = try emptyBuffer(format: format, capacity: 200)
+            let offset = [Float](repeating: 0.5, count: 200)
+            try ring.writeBlocking(makeBuffer(format: format, left: offset, right: offset))
+            ring.read(into: output.mutableAudioBufferList, frameCount: 200)
+            let left = [Float](repeating: 0, count: 100 + silentFrames)
+            let right = [Float](repeating: 0.5, count: 100) + [Float](repeating: 0.00003, count: silentFrames)
+            try ring.writeBlocking(makeBuffer(format: format, left: left, right: right))
+            ring.finish(trimmingMP3Padding: true)
+            XCTAssertEqual(ring.availableFrames, expectedFrames)
+        }
+    }
+
     func testFirstRenderDoesNotWaitForTheMidstreamReserve() throws {
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2))
         let ring = try StreamingPCMBuffer(format: format, capacityFrames: 8)

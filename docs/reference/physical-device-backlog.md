@@ -48,6 +48,7 @@ Measured on the SE's speaker on 2026-12-27: SKINNY into LUNCH kept the engine ru
 Needs Bluetooth output, so these run on the iPhone 16 Pro with AirPods.
 
 - Stream SKINNY into LUNCH (not downloaded or cached). There should be no gap, and the log should say `via gapless`.
+- Play the downloaded or cached SKINNY into LUNCH. The log should show `trim=576+1006`, with no dip in the room tone.
 - Background the app several times in a streamed song's first 15 seconds. The skip reported on 2026-12-27 was never
   reproduced at the moment of backgrounding, so this decides whether the buffer fix covers it.
 - Pause and resume, then switch from AirPods to the speaker, in the last 15 seconds of a streamed song.

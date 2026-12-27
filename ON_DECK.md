@@ -1057,14 +1057,33 @@ Evidence: PlaylistMembershipBackfill still accumulates membership for a large pl
 - Impact: a possible missing crossfade after a song that was still streaming; unmeasured.
 - Next step: play two different-album streams with SmartMix on and compare the log's plan with what is heard.
 
-## Confirmed: about 17 ms of MP3 padding remains between gapless transcodes (2026-12-27)
+## Confirmed: gapless file changes are announced before the next song is heard (2026-12-27)
 
-- Evidence: SE, output recorded while SKINNY streamed into LUNCH as a Plex MP3 transcode. The engine
-  never stopped, but 17.1 ms of digital silence remained at the join. Plex transcodes carry no LAME header, so
-  `readContentBounds` trims a default 576 frames; the decoder's own delay and the stream's end padding are likely
-  the rest (suspected).
-- Impact: a very short dip between songs mixed as one piece. Original-quality lossless files have no such padding.
-- Next step: compare a transcode's decoded start and end with the original to find the exact trim.
+- Evidence: iPhone 16 Pro and SE logs show `via gapless` 0.65 to 1.9 s before the outgoing file's last frame.
+  `scheduleFileSegment` registers no callback type, so its completion means "data consumed", and
+  `handleSegmentComplete` then takes the current sample time as the new song's zero.
+- Impact: the title, position and lyrics of the next song lead its audio by that much.
+- Next step: base the new song on the previous base plus the finished segment's length, and anchor the clock to match.
+
+## Confirmed: a song with nothing scheduled after it loses its ending (2026-12-27)
+
+- Evidence: on AirPlay, Masquerade stopped at 326.0 of 328.0 s; Reflektor into an Apple Music song also stopped at
+  once. The same "data consumed" completion ends playback while audio is still queued downstream.
+- Impact: up to about two seconds cut from the end of a queue, or before an Apple Music song.
+- Next step: use `.dataPlayedBack` when there is no successor, and wait out output latency when a stream ends.
+
+## Suspected: a song change just after connecting an output is ignored (2026-12-27)
+
+- Evidence (read): automatic advances are suppressed while `settlingNewDevice`, about 2 s, or 4 s for AirPlay. The
+  engine has already moved on when `commitEngineItemChange` drops the event.
+- Impact: the wrong song stays on screen and may repeat, or playback goes silent.
+- Next step: connect AirPods in a song's last second, then stop suppressing engine-driven changes while playing.
+
+## Suspected: mono and stereo files are queued together without a check (2026-12-27)
+
+- Evidence (read): `scheduleNext` never compares the next file's channel count with the player node's format.
+- Impact: unknown; possibly a raised exception or wrong playback.
+- Next step: queue a mono file after a stereo one and watch the engine.
 
 ## Confirmed: deleting a track loses Hidden choices and leaves dangling IDs (2026-11-10)
 

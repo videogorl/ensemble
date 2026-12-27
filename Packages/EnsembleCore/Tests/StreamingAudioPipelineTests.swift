@@ -561,6 +561,12 @@ final class StreamingAudioPipelineTests: XCTestCase {
             }
         }
         try await during.value
+        if let format = state.format, state.failure != nil, !state.completed,
+            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 512)
+        {
+            buffer.frameLength = 512
+            XCTAssertNotEqual(pipeline.render(into: buffer.mutableAudioBufferList, frameCount: 512), .drained)
+        }
         return RunResult(
             samples: samples, requests: ScriptedURLProtocol.requests, failure: state.failure,
             completed: state.completed, earlyEnd: pipeline.earlyEndError, damageFound: state.damageFound

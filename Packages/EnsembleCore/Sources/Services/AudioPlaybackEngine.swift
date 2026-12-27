@@ -1063,7 +1063,7 @@ public final class AudioPlaybackEngine {
         // MP3 files have priming frames (encoder delay, ~576 for LAME) at the start
         // and padding at the end. Without trimming, gapless transitions have an
         // audible silence gap of ~50ms at each boundary.
-        let (contentStart, contentFrames) = Self.readContentBounds(for: file.url, fileLength: file.length)
+        let (contentStart, contentFrames) = Self.readContentBounds(for: file)
         currentContentStartFrame = contentStart
         currentContentFrameCount = contentFrames
         fileDuration = Double(contentFrames) / sampleRate
@@ -1400,8 +1400,10 @@ public final class AudioPlaybackEngine {
             let nodeTime = playerNode.lastRenderTime,
             nodeTime.isSampleTimeValid, nodeTime.isHostTimeValid
         else { return }
-        let cycleOffset =
-            AVAudioTime.seconds(forHostTime: tail.hostTime) - AVAudioTime.seconds(forHostTime: nodeTime.hostTime)
+        let nodeSeconds = AVAudioTime.seconds(forHostTime: nodeTime.hostTime)
+        let tailSeconds = AVAudioTime.seconds(forHostTime: tail.hostTime)
+        guard min(nodeSeconds, tailSeconds) > timeBase.wallTime else { return }
+        let cycleOffset = tailSeconds - nodeSeconds
         let lead = cycleOffset + Double(tail.remainingFrames) / sampleRate
         guard abs(cycleOffset) <= Self.maximumRenderCycleOffset, lead >= Self.minimumStreamHandoffLead else { return }
         let start = nodeTime.sampleTime + AVAudioFramePosition((lead * nodeTime.sampleRate).rounded())
@@ -1469,7 +1471,7 @@ public final class AudioPlaybackEngine {
         let file = try validatedFile ?? AVAudioFile(forReading: fileURL)
 
         // Read encoder delay/padding so the gapless boundary is sample-accurate
-        let (contentStart, contentFrames) = Self.readContentBounds(for: fileURL, fileLength: file.length)
+        let (contentStart, contentFrames) = Self.readContentBounds(for: file)
 
         // Don't bump scheduleGeneration here — that would invalidate the current
         // segment's completion handler. The generation counter only needs to change
@@ -1512,7 +1514,7 @@ public final class AudioPlaybackEngine {
         }
 
         let incomingRate = file.processingFormat.sampleRate
-        let (contentStart, contentFrames) = Self.readContentBounds(for: fileURL, fileLength: file.length)
+        let (contentStart, contentFrames) = Self.readContentBounds(for: file)
         // The caller starts the overlap a little early or late. Early, the incoming song waits for the
         // planned moment. Late, a beat-matched blend joins as far in as the outgoing song already is, so
         // the beats still meet; other styles simply start now, from the incoming song's planned start.
@@ -2575,7 +2577,7 @@ public final class AudioPlaybackEngine {
     /// is unavailable (common with FFmpeg streaming transcodes used by Plex).
     ///
     /// Returns (0, file.length) for formats without a packet table (PCM, FLAC, ALAC).
-    private static func readContentBounds(
+    private static func containerContentBounds(
         for url: URL,
         fileLength: AVAudioFramePosition
     ) -> (contentStartFrame: AVAudioFramePosition, contentFrameCount: AVAudioFrameCount) {
@@ -2592,8 +2594,7 @@ public final class AudioPlaybackEngine {
             fileID, kAudioFilePropertyPacketTableInfo, &size, &packetTable
         )
 
-        let ext = url.pathExtension.lowercased()
-        let isMp3 = ext == "mp3" || ext == "audio"
+        let isMp3 = isMP3(url)
 
         if ptStatus == noErr, packetTable.mNumberValidFrames > 0 {
             let priming = max(0, AVAudioFramePosition(packetTable.mPrimingFrames))
@@ -2636,6 +2637,46 @@ public final class AudioPlaybackEngine {
         }
 
         return (0, AVAudioFrameCount(fileLength))
+    }
+
+    private static func isMP3(_ url: URL) -> Bool {
+        ["mp3", "audio"].contains(url.pathExtension.lowercased())
+    }
+
+    static func readContentBounds(
+        for file: AVAudioFile
+    ) -> (contentStartFrame: AVAudioFramePosition, contentFrameCount: AVAudioFrameCount) {
+        let bounds = containerContentBounds(for: file.url, fileLength: file.length)
+        guard isMP3(file.url) else { return bounds }
+        let end = bounds.contentStartFrame + AVAudioFramePosition(bounds.contentFrameCount)
+        let leading = edgePadding(
+            in: file, at: bounds.contentStartFrame, limit: MP3EdgePadding.maximumLeadingFrames, scanningBackward: false
+        )
+        let trailingLimit = MP3EdgePadding.maximumTrailingFrames
+        let trailing = edgePadding(
+            in: file, at: end - AVAudioFramePosition(trailingLimit), limit: trailingLimit, scanningBackward: true
+        )
+        guard leading + trailing < Int(bounds.contentFrameCount) else { return bounds }
+        return (
+            bounds.contentStartFrame + AVAudioFramePosition(leading),
+            bounds.contentFrameCount - AVAudioFrameCount(leading + trailing)
+        )
+    }
+
+    private static func edgePadding(
+        in file: AVAudioFile, at start: AVAudioFramePosition, limit: Int, scanningBackward: Bool
+    ) -> Int {
+        let count = AVAudioFrameCount(limit)
+        guard start >= 0, let edge = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: count) else {
+            return 0
+        }
+        file.framePosition = start
+        guard (try? file.read(into: edge, frameCount: count)) != nil, edge.frameLength == count,
+            let channels = edge.floatChannelData
+        else { return 0 }
+        return MP3EdgePadding.frameCount(
+            limit: limit, available: limit, channelCount: Int(edge.format.channelCount)
+        ) { channel, frame in channels[channel][scanningBackward ? limit - 1 - frame : frame] }
     }
 
     /// Parse LAME/Xing header from an MP3 file to extract encoder delay and padding.
