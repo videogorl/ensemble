@@ -171,6 +171,27 @@ final class AudioPlaybackEnginePositionTests: XCTestCase {
         XCTAssertEqual(engine.currentTime(), 0.5, accuracy: 0.25)
     }
 
+    func testResumingAFilePlaysEverythingThatWasLeft() async throws {
+        let engine = AudioPlaybackEngine()
+        try engine.setup()
+        defer { engine.stop() }
+        let advanced = expectation(description: "advanced")
+        engine.onTrackAdvance = { _, _ in advanced.fulfill() }
+
+        try engine.load(fileURL: makeSilentFile(seconds: 4), trackId: "first", playbackGeneration: 7)
+        try engine.scheduleNext(fileURL: makeSilentFile(seconds: 1), trackId: "second")
+        try engine.playLoadedSource()
+        try await Task.sleep(for: .milliseconds(1000))
+        engine.pause()
+        let remaining = 4 - engine.currentTime()
+        try await Task.sleep(for: .milliseconds(500))
+        let resumedAt = Date()
+        try engine.resume()
+
+        await fulfillment(of: [advanced], timeout: 6)
+        XCTAssertEqual(Date().timeIntervalSince(resumedAt), remaining, accuracy: 0.3)
+    }
+
     func testStreamHandsOffToTheScheduledFileWithoutEndingPlayback() async throws {
         let engine = AudioPlaybackEngine()
         try engine.setup()

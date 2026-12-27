@@ -1913,10 +1913,6 @@ public final class AudioPlaybackEngine {
     /// the engine's render cycle continues pulling frames from CoreAudio. iOS detects
     /// this active render cycle and overrides the system playback state,
     /// causing the lock screen to show "playing" even though audio is paused.
-    ///
-    /// Streaming keeps its prepared render graph so AirPlay can resume the source node
-    /// without rebuilding released engine resources. File playback retains the full
-    /// stop used by its player-node resume path.
     @MainActor
     func pause(forReplacement: Bool = false) {
         streamSuspensionGeneration &+= 1
@@ -1935,14 +1931,9 @@ public final class AudioPlaybackEngine {
                 silenceStreamForReplacement()
                 return
             }
-            if streamingPipeline != nil || forReplacement {
-                engine.pause()
-            } else {
-                engine.stop()
-            }
+            engine.pause()
         }
-        let suspension = streamingPipeline == nil && !forReplacement ? "stopped" : "paused"
-        EnsembleLogger.debug("[AudioEngine] Paused (engine \(suspension)) at \(String(format: "%.1f", position))s")
+        EnsembleLogger.debug("[AudioEngine] Paused at \(String(format: "%.1f", position))s")
     }
 
     @MainActor
