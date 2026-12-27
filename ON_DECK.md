@@ -1625,9 +1625,10 @@ Evidence: Stats fixture seeding arrives asynchronously; StatsViewModel does not 
 
 - Evidence: Felicity asked for it. The web app connects Plex only; the native app also has Apple Music.
 - Impact: Apple Music libraries, playlists and songs are missing on the web, including in merged albums.
-- Next step: read the MusicKit JS paragraph in `docs/reference/web-client-design.md`, then prototype sign-in and one
-  library read. It needs a developer token signed with a MusicKit private key, so a server or a scheduled job must mint
-  it. The key itself never reaches the browser or the repository.
+- Next step: started 2026-12-26. A test of about an hour comes first, then Felicity's go or no-go. It checks sign-in,
+  full playback with the screen locked, uploaded songs, switching between Plex and Apple Music in one queue, and whether
+  the library total is reliable. She is creating the MusicKit key. A Worker endpoint will sign short-lived tokens limited
+  to the site's origin; the key itself never reaches the browser or the repository.
 
 ## Web: Invite People is missing, because Apple's share window is broken (confirmed, 2026-12-26)
 
