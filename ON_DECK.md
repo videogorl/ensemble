@@ -1625,10 +1625,20 @@ Evidence: Stats fixture seeding arrives asynchronously; StatsViewModel does not 
 
 - Evidence: Felicity asked for it. The web app connects Plex only; the native app also has Apple Music.
 - Impact: Apple Music libraries, playlists and songs are missing on the web, including in merged albums.
-- Next step: started 2026-12-26. A test of about an hour comes first, then Felicity's go or no-go. It checks sign-in,
-  full playback with the screen locked, uploaded songs, switching between Plex and Apple Music in one queue, and whether
-  the library total is reliable. She is creating the MusicKit key. A Worker endpoint will sign short-lived tokens limited
-  to the site's origin; the key itself never reaches the browser or the repository.
+- Test results so far (2026-12-27, MusicKit JS 3.2646 prerelease, the team's key `5XLD88SLPG` from 1Password):
+  - A token limited to one origin works there and gets a 401 from any other.
+  - The library is readable from the page: Apple reported 4,189 songs and all 4,189 arrived once each, in 42 requests over
+    44 seconds. 242 have no catalog ID, 44 of all songs have no play parameters, and none carries a date added.
+  - Ardia signs in but can't play: its Widevine module fails to start ("CDM Factory creation failed"), and MusicKit sits at
+    zero while claiming to play. The web app must check for this itself.
+  - On the live site, Safari's first sign-in ended in "Unauthorized". The likely cause is `Referrer-Policy: no-referrer`
+    (header and meta tag), because Apple's window is opened by a form post and needs the page's origin. Not confirmed.
+    `form-action 'none'` would block that post too.
+- Still open: sign-in with the referrer fix, full playback in Safari, playback with the screen locked, uploaded songs, and
+  switching between Plex and Apple Music in one queue.
+- Next step: Felicity's Face ID on the iPad, then those checks, then her go or no-go. Production needs a Worker endpoint
+  that signs short-lived tokens limited to the site's origin, as `ensemble-site/workers/site.js` already does without the
+  origin claim. The key never reaches the browser or the repository.
 
 ## Web: Invite People is missing, because Apple's share window is broken (confirmed, 2026-12-26)
 
@@ -1672,3 +1682,11 @@ Evidence: Stats fixture seeding arrives asynchronously; StatsViewModel does not 
 - Impact: the page says to check the connection, which isn't the problem.
 - Next step: reproduce with Web Inspector attached and see whether the library worker is killed. If it is, say so on the
   page and offer to reload. `web/src/lib/library/`.
+
+## The iPhone SE stalls on some Apple hosts (suspected, 2026-12-27)
+
+- Evidence: in Safari, `js-cdn.music.apple.com`, `authorize.music.apple.com` and Apple's audio host hung or took 10 to 25
+  seconds while Cloudflare, `www.apple.com` and `music.apple.com` answered in about 2. The iPad loaded the same script on
+  the same Wi-Fi. Turning Wi-Fi off and on helped once.
+- Impact: it may explain this phone's failed iCloud sign-ins, so those failures may not be the web app's fault.
+- Next step: compare the same hosts on another network before drawing conclusions from sign-in tests on this phone.
