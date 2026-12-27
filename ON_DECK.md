@@ -1663,3 +1663,11 @@ Evidence: Stats fixture seeding arrives asynchronously; StatsViewModel does not 
 - Impact: only very large Plex histories. No library of that size has been seen.
 - Next step: count plays while reading instead of keeping every row, then raise the limit. Measure memory in Safari on the
   iPhone SE first.
+
+## Web app doesn't load on an iPad with several Ensemble tabs open (suspected, 2026-12-26)
+
+- Evidence: Safari on the iPad Pro 11" with about seven tabs open, live site: a new page ended in "Your music didn't
+  load". It loaded after three of the Ensemble tabs were closed. No memory log was captured, so the cause is a guess.
+- Impact: the page says to check the connection, which isn't the problem.
+- Next step: reproduce with Web Inspector attached and see whether the library worker is killed. If it is, say so on the
+  page and offer to reload. `web/src/lib/library/`.

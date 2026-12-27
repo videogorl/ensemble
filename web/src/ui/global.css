@@ -99,6 +99,10 @@ input {
   color: inherit;
 }
 
+input {
+  font-size: max(1rem, var(--text-body));
+}
+
 button {
   padding: 0;
   border: 0;
@@ -251,7 +255,6 @@ select {
   border: 0;
   background: none;
   color: var(--ink);
-  font-size: max(1rem, var(--text-body));
 }
 
 .field input::placeholder {
