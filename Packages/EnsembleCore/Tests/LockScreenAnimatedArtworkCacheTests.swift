@@ -25,11 +25,12 @@ final class LockScreenAnimatedArtworkCacheTests: XCTestCase {
         let encodeAttempts = OSAllocatedUnfairLock(initialState: 0)
         let cache = LockScreenAnimatedArtworkCache(
             directory: cacheDirectory,
-            styleVersion: "v6-metal-status-guard",
-            canStartRender: { gate.withLock { $0 } }
+            styleVersion: "v6-metal-status-guard"
         )
+        let canStartRender: @Sendable () -> Bool = { gate.withLock { $0 } }
 
-        let deferred = await cache.videoURL(artworkID: "track-1-1x1", label: "1x1") { tempURL in
+        let deferred = await cache.videoURL(artworkID: "track-1-1x1", label: "1x1", canStartRender: canStartRender) {
+            tempURL in
             encodeAttempts.withLock { $0 += 1 }
             try Data("partial".utf8).write(to: tempURL)
             return (.milliseconds(10), 7)
@@ -41,7 +42,8 @@ final class LockScreenAnimatedArtworkCacheTests: XCTestCase {
 
         gate.withLock { $0 = true }
 
-        let failed = await cache.videoURL(artworkID: "track-1-1x1", label: "1x1") { tempURL in
+        let failed = await cache.videoURL(artworkID: "track-1-1x1", label: "1x1", canStartRender: canStartRender) {
+            tempURL in
             encodeAttempts.withLock { $0 += 1 }
             try Data("corrupt".utf8).write(to: tempURL)
             throw TestError.metalDenied
@@ -53,7 +55,8 @@ final class LockScreenAnimatedArtworkCacheTests: XCTestCase {
         )
         XCTAssertTrue(contentsAfterFailure.isEmpty)
 
-        let succeeded = await cache.videoURL(artworkID: "track-1-1x1", label: "1x1") { tempURL in
+        let succeeded = await cache.videoURL(artworkID: "track-1-1x1", label: "1x1", canStartRender: canStartRender) {
+            tempURL in
             encodeAttempts.withLock { $0 += 1 }
             try Data("valid-mp4".utf8).write(to: tempURL)
             return (.milliseconds(20), 9)
@@ -65,7 +68,9 @@ final class LockScreenAnimatedArtworkCacheTests: XCTestCase {
         }
 
         gate.withLock { $0 = false }
-        let cachedWhileBackgrounded = await cache.videoURL(artworkID: "track-1-1x1", label: "1x1") { _ in
+        let cachedWhileBackgrounded = await cache.videoURL(
+            artworkID: "track-1-1x1", label: "1x1", canStartRender: canStartRender
+        ) { _ in
             encodeAttempts.withLock { $0 += 1 }
             throw TestError.metalDenied
         }

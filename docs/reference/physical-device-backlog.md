@@ -41,6 +41,15 @@ there on the phone speaker on 2026-12-24.
   the second server refused. Single Plex and Shared Playlist rows passed there.
 - With a failed edit in Downloads > Pending Changes, swipe it and tap Delete, then repeat with a full swipe.
 
+### Artist backdrop after a locked track change, `fix/locked-next-track-background`
+
+On the iPhone SE on 2027-01-01, with the cover expanded on the Lock Screen, a locked track change showed the next
+artist's still after about 1.6 seconds of cover art, and it started moving once the loop was encoded (about 13
+seconds). Two quick skips landed on the last artist. The Lock Screen player's accessibility frames are relative to
+the player, not the screen, so read positions with Device MCP's OCR source before tapping the cover.
+
+- Owed: listen on any iPhone for audio stutter while a loop encodes during a locked track change.
+
 ### Shared UI pieces and the Lock Screen backdrop, `refactor/ui-consistency-audit` at `2e54be72f` or later
 
 - Play a song by an artist with at least two photos and lock the phone. The Lock Screen should loop the moving

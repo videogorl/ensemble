@@ -214,6 +214,10 @@ and a lower scrim. The 48 s loop cross-fades at 24 s and back to the first photo
 the full loop. An artist without a usable photo gets the blurred album cover fallback. Both the square and 3:4
 variants use frame 0 as their preview.
 
+iOS blocks GPU work while the phone is locked. Artist backdrops render on the CPU, so they keep up when a track
+changes on a locked phone. Color and Visualizer need Metal and wait until the app is active again. On the iPhone SE
+(2nd generation) a 48 s Artist loop took 10.7 s on the CPU and 12.9 s on the GPU.
+
 ## Deferred
 
 Dynamic Type sizes beyond the current caps, scrubber growth on touch, and toolbar morphing.
