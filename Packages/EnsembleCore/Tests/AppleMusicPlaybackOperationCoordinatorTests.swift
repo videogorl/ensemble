@@ -216,4 +216,23 @@ final class AppleMusicPlaybackOperationCoordinatorTests: XCTestCase {
 
         XCTAssertEqual(player.operations, [.prepare, .skipToNextEntry])
     }
+
+    @MainActor
+    func testMainThreadExecutorKeepsNonisolatedAsyncPlayerCallsOffTheCooperativePool() async throws {
+        guard #available(iOS 18, *) else { throw XCTSkip("Task executors need iOS 18") }
+        let player = ThreadRecordingPlayer()
+
+        await player.play()
+        await withTaskExecutorPreference(MainThreadTaskExecutor.shared) { await player.play() }
+
+        XCTAssertEqual(player.ranOnMainThread, [false, true])
+    }
+
+    private final class ThreadRecordingPlayer: @unchecked Sendable {
+        private(set) var ranOnMainThread: [Bool] = []
+
+        nonisolated func play() async {
+            ranOnMainThread.append(pthread_main_np() != 0)
+        }
+    }
 }
