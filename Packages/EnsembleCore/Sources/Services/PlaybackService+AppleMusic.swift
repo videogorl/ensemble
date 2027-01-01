@@ -105,7 +105,6 @@ extension PlaybackService {
                 }
 
                 self.beginSession()
-                self.appleMusicPlaybackController?.stop()
                 switch self.playbackState {
                 case .loading, .buffering, .playing:
                     await self.playCurrentQueueItem(
@@ -113,7 +112,7 @@ extension PlaybackService {
                         caller: "queueMutation"
                     )
                 case .paused, .stopped, .failed:
-                    break
+                self.appleMusicPlaybackController?.stop()
                 }
             }
         #endif
@@ -192,7 +191,6 @@ extension PlaybackService {
                 guard let controller = appleMusicPlaybackController else {
                     throw AppleMusicSourceError.musicKitPlaybackRequired
                 }
-                controller.stop()
                 let session = PlaybackSessionID(rawValue: generation)
                 appleMusicEngineAdapter?.bind(session, startTime: startTime)
 
