@@ -141,11 +141,7 @@ private struct MutationRowView: View {
             }
         }
         .padding(.vertical, EnsembleScaffold.UtilityRow.halfRowVerticalPadding)
-        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            Button(role: .destructive, action: onDelete) {
-                Label("Delete", systemImage: EnsembleDesign.Icon.delete)
-            }
-        }
+        .standardDeleteSwipeAction(allowsFullSwipe: true, action: onDelete)
     }
 
     private var iconName: String {

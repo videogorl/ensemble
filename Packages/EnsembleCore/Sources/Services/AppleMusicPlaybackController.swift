@@ -25,6 +25,13 @@ enum AppleMusicScanStep {
     }
 }
 
+enum AppleMusicPlaybackStartPolicy {
+    static func isTransientPrepareFailure(_ error: Error) -> Bool {
+        let error = error as NSError
+        return error.domain == "MPMusicPlayerControllerErrorDomain" && error.code == 6
+    }
+}
+
 enum AppleMusicPlaybackEndPolicy {
     static func isFinalEntry(
         hasQueuedSuccessor: Bool,
@@ -570,6 +577,8 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
         do {
             try await startQueue(song: song, startTime: startTime, journeyId: journeyId, generation: generation)
         } catch AppleMusicSourceError.playbackDidNotStart {
+            try Task.checkCancellation()
+            guard acceptCompletion(for: generation) else { throw CancellationError() }
             EnsembleLogger.playback("[MusicKitQueue] '\(track.title)' did not start; rebuilding the queue once")
             isPreparingQueue = true
             player.stop()
@@ -592,7 +601,12 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
     ) async throws {
         player.queue = ApplicationMusicPlayer.Queue(for: [song], startingAt: song)
         PlaybackJourneyLogger.mark("prepareToPlayStarted", trackId: journeyId)
-        try await onMainThread { try await player.prepareToPlay() }
+        do {
+            try await onMainThread { try await player.prepareToPlay() }
+        } catch  where AppleMusicPlaybackStartPolicy.isTransientPrepareFailure(error) {
+            EnsembleLogger.playback("[MusicKitQueue] prepareToPlay() failed: \(error)")
+            throw AppleMusicSourceError.playbackDidNotStart
+        }
         PlaybackJourneyLogger.mark("prepareToPlayCompleted", trackId: journeyId)
         try Task.checkCancellation()
         guard acceptCompletion(for: generation) else { throw CancellationError() }

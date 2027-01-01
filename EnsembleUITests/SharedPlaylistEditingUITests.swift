@@ -114,6 +114,48 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Playlists"].waitForExistence(timeout: 20))
     }
 
+    // MARK: - Swipe to delete
+
+    func testSwipeDeleteKeepsTheRowUntilConfirmed() throws {
+        try swipeDeleteMiddleOfThreePlaylists()
+        app.alerts.buttons["Cancel"].tap()
+        XCTAssertTrue(app.waitForPlaylistCondition { !self.app.alerts.firstMatch.exists })
+        XCTAssertTrue(
+            app.staticTexts["ZZ Test Swipe 2"].waitForExistence(timeout: 5), "Cancel dropped the row: \(excerpt())")
+        seedSwipePlaylist(4)
+        XCTAssertTrue(
+            app.staticTexts["ZZ Test Swipe 4"].waitForExistence(timeout: 20), "The list stopped updating: \(excerpt())")
+        XCTAssertTrue(app.staticTexts["ZZ Test Swipe 2"].exists, "Cancel dropped the row: \(excerpt())")
+    }
+
+    func testSwipeDeleteRemovesTheRowOnceConfirmed() throws {
+        try swipeDeleteMiddleOfThreePlaylists()
+        app.alerts.buttons["Delete"].tap()
+        XCTAssertTrue(
+            app.waitForPlaylistCondition { !self.app.staticTexts["ZZ Test Swipe 2"].exists },
+            "Still listed: \(excerpt())")
+        XCTAssertTrue(app.staticTexts["ZZ Test Swipe 1"].exists && app.staticTexts["ZZ Test Swipe 3"].exists, excerpt())
+    }
+
+    private func seedSwipePlaylist(_ number: Int) {
+        app.openEnsembleLink(
+            "debug/cloud-playlists?action=memoryseed&user=user-a&title=ZZ%20Test%20Swipe%20\(number)&songs=Mine&count=2"
+        )
+    }
+
+    private func swipeDeleteMiddleOfThreePlaylists() throws {
+        launch(user: "user-a")
+        (1...3).forEach(seedSwipePlaylist)
+        app.filterPlaylistList("ZZ Test Swipe")
+        let row = app.cells.containing(.staticText, identifier: "ZZ Test Swipe 2").firstMatch
+        XCTAssertTrue(app.waitForPlaylistCondition { row.exists && row.isHittable }, "No row: \(excerpt())")
+        row.swipeLeft()
+        let delete = app.cells.buttons["Delete"].exists ? app.cells.buttons["Delete"] : app.buttons["Delete"]
+        XCTAssertTrue(delete.firstMatch.waitForExistence(timeout: 10), "No swipe action: \(excerpt())")
+        delete.firstMatch.tap()
+        XCTAssertTrue(app.alerts.buttons["Delete"].waitForExistence(timeout: 10), "No confirmation: \(excerpt())")
+    }
+
     // MARK: - Filter rows
 
     func testCreateFromAFilterWithNoMatch() throws {
