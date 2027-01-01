@@ -680,14 +680,6 @@ Left on purpose (Felicity: too in the weeds for the first release); each is a sc
 - Request and record byte-size limits for very large days are only partly handled (900 KB payload cap, 4 MB batch).
 - `.userDeletedZone` and encrypted-data resets of the account's CloudKit data are not handled specially.
 
-## Confirmed: an Apple Music start sometimes fails to prepare (2026-12-31)
-
-- Evidence: on the iPhone SE (iOS 27.2.1), `prepareToPlay()` threw `MPMusicPlayerControllerErrorDomain` 6 in 1 of 7
-  ordinary starts and in 1 of 50 scripted restarts of one song, 0.3 to 0.9 s apart. The scripted failure came from a
-  call made off the main thread, as before the main-thread fix, so that fix did not introduce it.
-- Impact: low. The failed item is retried or skipped, so a short queue restarts late and a longer one may skip a song.
-- Next step: retry the same item once inside `startQueue`, as it already does for `playbackDidNotStart`.
-
 ## Confirmed: the EnsembleCore tests don't compile for iOS (2026-11-30)
 
 - Evidence: `build-for-testing` with the package's `EnsembleCore` scheme for iOS Simulator fails at

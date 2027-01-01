@@ -7,6 +7,14 @@ final class AppleMusicPlaybackOperationCoordinatorTests: XCTestCase {
         case stale
     }
 
+    func testOnlyAFailedPrepareCountsAsTransient() {
+        func playerError(_ code: Int) -> NSError { NSError(domain: "MPMusicPlayerControllerErrorDomain", code: code) }
+
+        XCTAssertTrue(AppleMusicPlaybackStartPolicy.isTransientPrepareFailure(playerError(6)))
+        XCTAssertFalse(AppleMusicPlaybackStartPolicy.isTransientPrepareFailure(playerError(1)))
+        XCTAssertFalse(AppleMusicPlaybackStartPolicy.isTransientPrepareFailure(CancellationError()))
+    }
+
     func testNewOperationCancelsAndIgnoresPreviousCompletion() {
         let coordinator = AppleMusicPlaybackOperationCoordinator()
         var cancellationCount = 0

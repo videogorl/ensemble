@@ -29,6 +29,9 @@ there on the phone speaker on 2026-12-24.
   `[MusicKitQueue] play() returned but playback never started` in a session log, followed by the track playing.
 - Over AirPlay, switch between Apple Music albums mid-song ten times. Each start should stay loading until sound
   begins, without flipping to paused. An agent may not pick an AirPlay route, so Felicity starts the route.
+- The same retry also covers `prepareToPlay()` failing with `MPMusicPlayerControllerErrorDomain` 6. Forced failures
+  recovered on the iPhone SE on 2027-01-01; no real one occurred in 100 restarts. Look for
+  `[MusicKitQueue] prepareToPlay() failed`, followed by the track playing.
 - Press Pause while an Apple Music track is still loading. It should stay paused, and Play should then start it.
 
 ### Swipe to delete, `fix/playlist-swipe-delete-and-prepare-retry` or later
