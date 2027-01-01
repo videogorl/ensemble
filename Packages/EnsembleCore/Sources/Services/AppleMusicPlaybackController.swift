@@ -291,6 +291,17 @@ final class AppleMusicPlaybackOperationCoordinator: @unchecked Sendable {
     }
 }
 
+@available(iOS 18, *)
+final class MainThreadTaskExecutor: TaskExecutor {
+    static let shared = MainThreadTaskExecutor()
+
+    func enqueue(_ job: consuming ExecutorJob) {
+        let job = UnownedJob(job)
+        let executor = asUnownedTaskExecutor()
+        DispatchQueue.main.async { job.runSynchronously(on: executor) }
+    }
+}
+
 #if os(iOS) || os(tvOS)
 import Combine
 import MusicKit
@@ -581,13 +592,13 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
     ) async throws {
         player.queue = ApplicationMusicPlayer.Queue(for: [song], startingAt: song)
         PlaybackJourneyLogger.mark("prepareToPlayStarted", trackId: journeyId)
-        try await player.prepareToPlay()
+        try await onMainThread { try await player.prepareToPlay() }
         PlaybackJourneyLogger.mark("prepareToPlayCompleted", trackId: journeyId)
         try Task.checkCancellation()
         guard acceptCompletion(for: generation) else { throw CancellationError() }
         player.playbackTime = startTime ?? 0
         journeyTrackIdAwaitingPlaying = journeyId
-        try await player.play()
+        try await onMainThread { try await player.play() }
         PlaybackJourneyLogger.mark("playCompleted", trackId: journeyId, detail: "status=\(player.state.playbackStatus)")
         try Task.checkCancellation()
         guard acceptCompletion(for: generation) else { throw CancellationError() }
@@ -595,6 +606,10 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
         isPreparingQueue = false
         try await confirmPlaybackStarted()
         guard acceptCompletion(for: generation) else { throw CancellationError() }
+    }
+
+    private func onMainThread(_ operation: () async throws -> Void) async throws {
+        try await withTaskExecutorPreference(MainThreadTaskExecutor.shared, operation: operation)
     }
 
     private func confirmPlaybackStarted() async throws {
@@ -702,7 +717,7 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
             staleResult: (),
             onFailure: { generation in self.operations.markPaused(generation) }
         ) { generation in
-            try await self.player.play()
+            try await self.onMainThread { try await self.player.play() }
             try Task.checkCancellation()
             guard self.acceptCompletion(for: generation) else { return }
             try await self.confirmPlaybackStarted()
@@ -855,10 +870,12 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
         player.state.repeatMode = repeatOneEnabled ? .one : MusicPlayer.RepeatMode.none
         activeQueueGeneration = generation
         player.queue = ApplicationMusicPlayer.Queue(for: [station])
-        try await AppleMusicStationStartSequence.startAfterSeed(on: player) { [weak self] in
-            try Task.checkCancellation()
-            guard self?.operations.disposition(for: generation) == .apply else {
-                throw CancellationError()
+        try await onMainThread {
+            try await AppleMusicStationStartSequence.startAfterSeed(on: player) { [weak self] in
+                try Task.checkCancellation()
+                guard self?.operations.disposition(for: generation) == .apply else {
+                    throw CancellationError()
+                }
             }
         }
         operations.markPlaying(generation)
@@ -874,7 +891,7 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
     func skipToNextEntry() async throws {
         endScanning()
         try await runOperation(staleResult: ()) { generation in
-            try await self.player.skipToNextEntry()
+            try await self.onMainThread { try await self.player.skipToNextEntry() }
             try Task.checkCancellation()
             guard self.acceptCompletion(for: generation) else { return }
         }
