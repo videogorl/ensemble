@@ -31,6 +31,15 @@ there on the phone speaker on 2026-12-24.
   begins, without flipping to paused. An agent may not pick an AirPlay route, so Felicity starts the route.
 - Press Pause while an Apple Music track is still loading. It should stay paused, and Play should then start it.
 
+### Artist backdrop after a locked track change, `fix/locked-next-track-background`
+
+On the iPhone SE on 2027-01-01 a locked track change published the next artist's backdrop within about a second,
+and a loop encoded while locked. The SE only shows the compact player, so it never requests the animated artwork.
+
+- On the iPhone 16 Pro in Artist mode, expand the cover on the Lock Screen and let a song end into another artist
+  whose loop is not cached. The new artist's still should appear, then start moving once the loop is encoded.
+  Skip several tracks quickly and check that the last artist is the one shown and audio does not stutter.
+
 ### Shared UI pieces and the Lock Screen backdrop, `refactor/ui-consistency-audit` at `2e54be72f` or later
 
 - Play a song by an artist with at least two photos and lock the phone. The Lock Screen should loop the moving

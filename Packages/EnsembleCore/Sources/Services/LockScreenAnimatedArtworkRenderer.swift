@@ -112,7 +112,8 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
     private static let visualizerWarmupFrames = 72
     private static let sRGBSpace = CGColorSpace(name: CGColorSpace.sRGB)!
 
-    private let ciContext: CIContext
+    private let gpuContext: CIContext
+    private let cpuContext: CIContext
     private let metalBackdrop: LockScreenMetalBackdrop?
 
     init() {
@@ -124,11 +125,19 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
             .cacheIntermediates: false,
         ]
         if let metalBackdrop {
-            ciContext = CIContext(mtlCommandQueue: metalBackdrop.commandQueue, options: options)
+            gpuContext = CIContext(mtlCommandQueue: metalBackdrop.commandQueue, options: options)
         } else if let device = MTLCreateSystemDefaultDevice() {
-            ciContext = CIContext(mtlDevice: device, options: options)
+            gpuContext = CIContext(mtlDevice: device, options: options)
         } else {
-            ciContext = CIContext(options: options)
+            gpuContext = CIContext(options: options)
+        }
+        cpuContext = CIContext(options: options.merging([.useSoftwareRenderer: true]) { _, new in new })
+    }
+
+    private func context(for content: SceneContent) -> CIContext {
+        switch content {
+        case .artistSlideshow, .blurredArtwork: cpuContext
+        case .colorMesh, .visualizer: gpuContext
         }
     }
 
@@ -236,7 +245,8 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
             )
             destination.isFlipped = true
             destination.colorSpace = Self.sRGBSpace
-            let task = try ciContext.startTask(toRender: frame, from: bounds, to: destination, at: .zero)
+            let task = try context(for: scene.content).startTask(
+                toRender: frame, from: bounds, to: destination, at: .zero)
             _ = try task.waitUntilCompleted()
         }
         let bitmapInfo = CGBitmapInfo(
@@ -401,6 +411,7 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
         shouldContinue: @escaping @Sendable () -> Bool
     ) async throws {
         let cancelled = OSAllocatedUnfairLock(initialState: false)
+        let ciContext = context(for: scene.content)
         let bounds = CGRect(x: 0, y: 0, width: variant.width, height: variant.height)
         let frameCount = timing.frameCount
         let fps = timing.fps

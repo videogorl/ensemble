@@ -36,7 +36,6 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
     private var publishedTrackID: String?
     private var needsPrepareRetry = false
     private var isWaitingForArtistPhotos = false
-    private var retryArtistPhotosOnActivation = false
     private var pendingVideoRetries: [String: PendingVideoRetry] = [:]
     private var didLogSupportedKeys = false
     private var artworkObservers: [StreamSubscription] = []
@@ -67,8 +66,7 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
         )
         renderGate = gate
         cache = LockScreenAnimatedArtworkCache(
-            styleVersion: LockScreenAnimatedArtworkRenderer.styleVersion,
-            canStartRender: { gate.withLock { $0.isForegroundActive } }
+            styleVersion: LockScreenAnimatedArtworkRenderer.styleVersion
         )
         isSettingEnabled = settingsManager.lockScreenAnimatedArtworkEnabled
         userAccent = settingsManager.accentColor
@@ -103,10 +101,6 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
             artworkObservers.append(
                 libraryChanges.events([.artworkServersAvailable]).observe(self) { controller, _ in
                     guard controller.isWaitingForArtistPhotos else { return }
-                    guard controller.isForegroundActive else {
-                        controller.retryArtistPhotosOnActivation = true
-                        return
-                    }
                     controller.clear()
                     controller.onChange?()
                 })
@@ -166,12 +160,27 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
         renderGate.withLock { $0.isForegroundActive }
     }
 
+    private static func canStartRender(
+        mode: NowPlayingBackdropMode,
+        gate: OSAllocatedUnfairLock<RenderGateState>
+    ) -> Bool {
+        mode.rendersOnCPU || gate.withLock { $0.isForegroundActive }
+    }
+
+    private static func canContinueRender(
+        mode: NowPlayingBackdropMode,
+        gate: OSAllocatedUnfairLock<RenderGateState>
+    ) -> Bool {
+        mode.rendersOnCPU || gate.withLock { $0.canContinue }
+    }
+
     @MainActor
     func handleAppEnteredBackground() {
         renderGate.withLock {
             $0.isForegroundActive = false
             $0.canContinue = false
         }
+        guard !backdropMode.rendersOnCPU else { return }
         if prepareTask != nil {
             prepareTask?.cancel()
             prepareTask = nil
@@ -197,12 +206,6 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
         }
         guard active else { return }
 
-        if retryArtistPhotosOnActivation {
-            clear()
-            onChange?()
-            return
-        }
-
         if needsPrepareRetry && activeAttachments.isEmpty {
             needsPrepareRetry = false
             activeArtworkID = nil
@@ -222,6 +225,7 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
         let cache = self.cache
         let renderer = self.renderer
         let renderGate = self.renderGate
+        let mode = backdropMode
         retryEncodeTask = Task { @MainActor [weak self] in
             var encodedAny = false
             for entry in matchingRetries {
@@ -229,13 +233,14 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
                 guard self.isForegroundActive else { break }
                 let url = await cache.videoURL(
                     artworkID: entry.variantID,
-                    label: "\(entry.variant.rawValue) \(entry.variant.width)x\(entry.variant.height)"
+                    label: "\(entry.variant.rawValue) \(entry.variant.width)x\(entry.variant.height)",
+                    canStartRender: { Self.canStartRender(mode: mode, gate: renderGate) }
                 ) { tempURL in
                     try await renderer.encodeVideo(
                         scene: entry.scene,
                         variant: entry.variant,
                         outputURL: tempURL,
-                        shouldContinue: { renderGate.withLock { $0.canContinue } }
+                        shouldContinue: { Self.canContinueRender(mode: mode, gate: renderGate) }
                     )
                 }
                 guard !Task.isCancelled, self.activeArtworkID == currentArtworkID else { return }
@@ -257,12 +262,17 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
         prepareTask = nil
         retryEncodeTask?.cancel()
         retryEncodeTask = nil
+        if activeArtworkID != nil {
+            let cache = self.cache
+            Task.detached(priority: .utility) {
+                await cache.cancelInFlightEncodes()
+            }
+        }
         activeArtworkID = nil
         activeAttachments = [:]
         publishedTrackID = nil
         needsPrepareRetry = false
         isWaitingForArtistPhotos = false
-        retryArtistPhotosOnActivation = false
         pendingVideoRetries.removeAll()
     }
 
@@ -340,14 +350,14 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
 
         clear()
         guard let cover, let coverImage = cover.image(at: cover.bounds.size)?.cgImage else { return }
-        guard isForegroundActive else {
+        guard Self.canStartRender(mode: mode, gate: renderGate) else {
             needsPrepareRetry = true
             EnsembleLogger.info(
                 "[LockScreenArtwork] Deferred preparation artworkID=\(artworkID) mode=\(mode.rawValue) (not foreground-active)"
             )
             return
         }
-        renderGate.withLock { $0.canContinue = true }
+        renderGate.withLock { $0.canContinue = $0.canContinue || $0.isForegroundActive }
         activeArtworkID = artworkID
         isWaitingForArtistPhotos = mode == .artist
 
@@ -359,7 +369,7 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
             let artist = mode == .artist ? await self?.loadArtistSlideshow(for: track, source: source) : nil
             guard !Task.isCancelled, let self, self.activeArtworkID == artworkID else { return }
             self.isWaitingForArtistPhotos = mode == .artist && artist == nil
-            guard self.isForegroundActive else {
+            guard Self.canStartRender(mode: mode, gate: renderGate) else {
                 self.prepareTask = nil
                 self.activeArtworkID = nil
                 self.needsPrepareRetry = true
@@ -378,14 +388,13 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
 
             do {
                 let prepared = try await Task.detached(priority: .userInitiated) {
-                    let shouldContinue: @Sendable () -> Bool = { renderGate.withLock { $0.canContinue } }
                     let scene = try renderer.prepareScene(for: spec, variants: variants)
                     var previews: [LockScreenAnimatedArtworkVariant: UIImage] = [:]
                     for variant in variants {
                         previews[variant] = try renderer.renderPreview(
                             scene: scene,
                             variant: variant,
-                            shouldContinue: shouldContinue
+                            shouldContinue: { Self.canContinueRender(mode: mode, gate: renderGate) }
                         )
                     }
                     return (scene, previews)
@@ -411,13 +420,14 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
                             Task.detached(priority: .utility) { [weak self] in
                                 let url = await cache.videoURL(
                                     artworkID: variantID,
-                                    label: "\(variant.rawValue) \(variant.width)x\(variant.height)"
+                                    label: "\(variant.rawValue) \(variant.width)x\(variant.height)",
+                                    canStartRender: { Self.canStartRender(mode: mode, gate: renderGate) }
                                 ) { tempURL in
                                     try await renderer.encodeVideo(
                                         scene: scene,
                                         variant: variant,
                                         outputURL: tempURL,
-                                        shouldContinue: { renderGate.withLock { $0.canContinue } }
+                                        shouldContinue: { Self.canContinueRender(mode: mode, gate: renderGate) }
                                     )
                                 }
                                 if url == nil {
@@ -557,6 +567,10 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
             .joined()
     }
 }
+
+extension NowPlayingBackdropMode {
+    fileprivate var rendersOnCPU: Bool { self == .artist }
+}
 #endif
 
 actor LockScreenAnimatedArtworkCache {
@@ -564,18 +578,15 @@ actor LockScreenAnimatedArtworkCache {
     private static let versionMarkerName = ".style-version"
     private let directory: URL
     private let styleVersion: String
-    private let canStartRender: @Sendable () async -> Bool
     private var inFlight: [String: Task<URL?, Never>] = [:]
     private var didVerifyStyleVersion = false
 
     init(
         directory: URL = URL.cachesDirectory.appending(path: "LockScreenAnimatedArtwork", directoryHint: .isDirectory),
-        styleVersion: String,
-        canStartRender: @escaping @Sendable () async -> Bool = { true }
+        styleVersion: String
     ) {
         self.directory = directory
         self.styleVersion = styleVersion
-        self.canStartRender = canStartRender
     }
 
     func cancelInFlightEncodes() {
@@ -592,6 +603,7 @@ actor LockScreenAnimatedArtworkCache {
     func videoURL(
         artworkID: String,
         label: String,
+        canStartRender: @Sendable () -> Bool,
         encode: @escaping @Sendable (URL) async throws -> (duration: Duration, bytes: Int)
     ) async -> URL? {
         purgeStaleStyleFilesIfNeeded()
@@ -615,7 +627,7 @@ actor LockScreenAnimatedArtworkCache {
             return nil
         }
 
-        guard await canStartRender() else {
+        guard canStartRender() else {
             EnsembleLogger.info("[LockScreenArtwork] Deferred encode artworkID=\(artworkID) (not foreground-active)")
             return nil
         }
