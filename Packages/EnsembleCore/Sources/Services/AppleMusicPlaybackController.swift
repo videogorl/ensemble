@@ -549,7 +549,6 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
         repeatOneEnabled: Bool,
         generation: UInt64
     ) async throws {
-        beginQueuePreparation()
         let journeyId = track.playbackIdentity
         journeyTrackIdAwaitingPlaying = nil
         PlaybackJourneyLogger.mark("songLookupStarted", trackId: journeyId)
@@ -582,7 +581,6 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
             EnsembleLogger.playback("[MusicKitQueue] '\(track.title)' did not start; rebuilding the queue once")
             isPreparingQueue = true
             player.stop()
-            player.queue.entries = []
             try await startQueue(song: song, startTime: startTime, journeyId: journeyId, generation: generation)
         }
         operations.markPlaying(generation)
@@ -856,7 +854,6 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
         repeatOneEnabled: Bool,
         generation: UInt64
     ) async throws {
-        beginQueuePreparation()
         guard let catalogID = seed.appleMusicCatalogID else {
             throw AppleMusicSourceError.musicKitPlaybackRequired
         }
@@ -955,6 +952,7 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
         operation: @escaping @MainActor (UInt64) async throws -> Result
     ) async throws -> Result {
         let generation = operations.begin(replacingQueue: replacingQueue)
+        if replacingQueue { beginQueuePreparation() }
         let task = Task { @MainActor in try await operation(generation) }
         operations.registerCancellation({ task.cancel() }, for: generation)
 
@@ -979,6 +977,7 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
 
     private func beginQueuePreparation() {
         endScanning()
+        endPauseLanding()
         pausedEndTask?.cancel()
         pausedEndTask = nil
         lastPlayingEndSnapshot = nil
@@ -987,8 +986,8 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
         isRepeatOneEnabled = false
         wasPlaying = false
         hasReportedEnd = true
+        endStallTracker.reset()
         player.stop()
-        player.queue.entries = []
         isStationActive = false
         submittedTracks = []
         artworkRequestMusicID = nil

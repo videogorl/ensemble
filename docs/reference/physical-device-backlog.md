@@ -29,17 +29,11 @@ there on the phone speaker on 2026-12-24.
   `[MusicKitQueue] play() returned but playback never started` in a session log, followed by the track playing.
 - Over AirPlay, switch between Apple Music albums mid-song ten times. Each start should stay loading until sound
   begins, without flipping to paused. An agent may not pick an AirPlay route, so Felicity starts the route.
-- The same retry also covers `prepareToPlay()` failing with `MPMusicPlayerControllerErrorDomain` 6. Forced failures
-  recovered on the iPhone SE on 2027-01-01; no real one occurred in 100 restarts. Look for
-  `[MusicKitQueue] prepareToPlay() failed`, followed by the track playing.
+- `MPMusicPlayerControllerErrorDomain` 6 from `prepareToPlay()`: on the iPhone SE on 2027-01-01, emptying
+  `player.queue.entries` while the song loaded caused it in 14 of 15 tries. Starts no longer empty the queue first, and
+  the retry stays as a fallback. If `[MusicKitQueue] prepareToPlay() failed` still shows in a session log, there is
+  another cause; read the `RemotePlayerService` lines of the device log from that second.
 - Press Pause while an Apple Music track is still loading. It should stay paused, and Play should then start it.
-
-### Swipe to delete, `fix/playlist-swipe-delete-and-prepare-retry` or later
-
-- With playlist merging on, create a disposable "ZZ Test" playlist on two Plex servers. Swipe its merged row, tap Delete,
-  pick one server and confirm. One row should stay. Swipe and delete that one too. The simulator could not create it:
-  the second server refused. Single Plex and Shared Playlist rows passed there.
-- With a failed edit in Downloads > Pending Changes, swipe it and tap Delete, then repeat with a full swipe.
 
 ### Artist backdrop after a locked track change, `fix/locked-next-track-background`
 
