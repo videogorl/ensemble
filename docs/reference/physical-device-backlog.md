@@ -31,6 +31,13 @@ there on the phone speaker on 2026-12-24.
   begins, without flipping to paused. An agent may not pick an AirPlay route, so Felicity starts the route.
 - Press Pause while an Apple Music track is still loading. It should stay paused, and Play should then start it.
 
+### Swipe to delete, `fix/playlist-swipe-delete-and-prepare-retry` or later
+
+- With playlist merging on, create a disposable "ZZ Test" playlist on two Plex servers. Swipe its merged row, tap Delete,
+  pick one server and confirm. One row should stay. Swipe and delete that one too. The simulator could not create it:
+  the second server refused. Single Plex and Shared Playlist rows passed there.
+- With a failed edit in Downloads > Pending Changes, swipe it and tap Delete, then repeat with a full swipe.
+
 ### Shared UI pieces and the Lock Screen backdrop, `refactor/ui-consistency-audit` at `2e54be72f` or later
 
 - Play a song by an artist with at least two photos and lock the phone. The Lock Screen should loop the moving

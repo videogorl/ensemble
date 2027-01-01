@@ -624,20 +624,6 @@ Evidence: ordinary starts await queue resolution before assignment (PlaybackServ
 - Impact: a record can acquire a disc-1 merge key or fail the hint check against a copy on another disc. Under design §3.2, an absent disc prevents a complete merge key. The current fallback hint check compares disc numbers only when both sides have one.
 - Next step: preserve disc presence through the mappers and library rows, then check merge and hint matching for an unknown disc and real discs 1 and 2.
 
-## Confirmed, pre-existing: swipe-deleting a merged playlist crashes the Playlists list (2026-12-02)
-
-- Evidence: iPhone 17 Pro simulator, iOS 27, build `202612020449.9012`. A disposable playlist on two Plex servers
-  reproduced SwiftUI's section item-count exception with and without a Shared Playlist visible. With none, the crash
-  happened after confirming deletion of one source (`Ensemble-2026-12-02-045516.ips`). With one visible, the swipe's
-  Delete button crashed before the chooser opened (`Ensemble-2026-12-02-045624.ips`).
-- Cause: the destructive swipe leaves SwiftUI tracking one fewer row than the data source. Selecting a source still
-  leaves the merged row in the list. Confirming removal of one constituent replaces it with the surviving row,
-  so UIKit's batch still cannot account for the extra row. The source swipe and optimistic-delete code match
-  `develop`. Shared rows are unnecessary to trigger it. One run per condition shows different timing, with the same
-  one-row discrepancy.
-- Next step: keep the swipe row present until a source deletion is confirmed, then verify the merged-to-single
-  transition and the final deletion. Temporarily turning off playlist merging allowed both disposable copies to be deleted.
-
 ## Suspected: a deleted playlist's page stays open (2026-12-02)
 
 - Evidence: deleting a source playlist from its page's menu left the page showing, with the title and "2 sources" until
@@ -701,14 +687,6 @@ Left on purpose (Felicity: too in the weeds for the first release); each is a sc
   call made off the main thread, as before the main-thread fix, so that fix did not introduce it.
 - Impact: low. The failed item is retried or skipped, so a short queue restarts late and a longer one may skip a song.
 - Next step: retry the same item once inside `startQueue`, as it already does for `playbackDidNotStart`.
-
-## Suspected: a SwiftUI list crashes on an inconsistent row update (2026-12-31)
-
-- Evidence: the iPhone SE holds a crash report from 2026-12-24 21:28 for development build `202612241753.1226`, iOS
-  27.2.1: `NSAssertionHandler` in `UICollectionView._endItemAnimations`, called from SwiftUI's
-  `UICollectionViewListCoordinatorBase.performUpdates`. No Ensemble frame names the screen, and it was not reproduced.
-- Impact: the app quits while a list updates.
-- Next step: match the time to a session log to find the screen, then look for rows with duplicate or changing IDs.
 
 ## Confirmed: the EnsembleCore tests don't compile for iOS (2026-11-30)
 

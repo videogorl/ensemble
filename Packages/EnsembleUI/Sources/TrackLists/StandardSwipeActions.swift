@@ -4,7 +4,6 @@ import SwiftUI
 // MARK: - Generic Swipe Helpers
 
 public extension View {
-    /// Standard trailing destructive swipe action used across list rows.
     @ViewBuilder
     func standardDeleteSwipeAction(
         allowsFullSwipe: Bool = false,
@@ -12,9 +11,10 @@ public extension View {
     ) -> some View {
         #if os(iOS) || os(macOS)
         swipeActions(edge: .trailing, allowsFullSwipe: allowsFullSwipe) {
-            Button(role: .destructive, action: action) {
+            Button(action: action) {
                 Label("Delete", systemImage: EnsembleDesign.Icon.delete)
             }
+            .tint(EnsembleDesign.Color.destructive)
         }
         #else
         self
