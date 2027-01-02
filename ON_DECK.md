@@ -69,15 +69,6 @@ Read from the code by two readers each; none was reproduced. All are low impact 
 - Next step: check `Track.artistRatingKey` against the track artist, clear the Playlists selection when its row goes,
   and guard the scrubber's value when the duration is zero.
 
-## Confirmed: four Now Playing sizing tests fail on the Mac (2026-12-16)
-
-- Evidence: `swift test --package-path Packages/EnsembleUI --filter testNowPlaying` fails the same 11 assertions on
-  develop at 0d62a8b20 and on `refactor/ui-consistency-audit` at ff39414e4. For example, the roomy column is 374
-  where the test expects 520. The last change to `NowPlayingMetrics.swift` is 5c29f192b, which resized the macOS controls;
-  that it caused the failures is suspected, not checked.
-- Impact: the EnsembleUI suite is always red on the Mac, so a new failure is easy to miss.
-- Next step: run the tests at the parent of 5c29f192b. If they pass there, update the expected macOS sizes.
-
 ## Confirmed: Shared Playlist cards in Shared with You arrive 2–3 s after launch and shift the row (2026-12-16)
 
 - Evidence: on Felicity's iPhone 16 Pro (build `202612160922.3985`, `c3d98579d`) the saved song cards showed first

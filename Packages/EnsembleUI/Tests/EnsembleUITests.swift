@@ -116,10 +116,15 @@ final class EnsembleUITests: XCTestCase {
     func testNowPlayingMetricsDeriveEverySizeFromTheColumn() {
         let roomy = NowPlayingMetrics(paneWidth: 1000, height: 1400)
 
+        #if os(macOS)
+        XCTAssertEqual(roomy.column, 374)
+        XCTAssertEqual(roomy.scale, 1.1, accuracy: 0.001)
+        #else
         XCTAssertEqual(roomy.column, NowPlayingMetrics.maxColumn)
+        XCTAssertEqual(roomy.scale, 1.3, accuracy: 0.001)
+        #endif
         XCTAssertEqual(roomy.artwork, roomy.column)
         XCTAssertEqual(roomy.margin, 72)
-        XCTAssertEqual(roomy.scale, 1.3, accuracy: 0.001)
         XCTAssertEqual(roomy.stackHeight, 1400)
         XCTAssertGreaterThan(roomy.artworkTop, NowPlayingMetrics.minimumArtworkMargin)
         XCTAssertEqual(
@@ -130,8 +135,16 @@ final class EnsembleUITests: XCTestCase {
         )
     }
 
+    private var tallestHeightWithSteadyColumn: CGFloat {
+        #if os(macOS)
+        540
+        #else
+        900
+        #endif
+    }
+
     func testNowPlayingMetricsShrinkArtworkBeforeControlsWhenTheTitleNeedsMoreSpace() {
-        let tall = NowPlayingMetrics(paneWidth: 390, height: 900)
+        let tall = NowPlayingMetrics(paneWidth: 390, height: tallestHeightWithSteadyColumn)
         let short = NowPlayingMetrics(paneWidth: 390, height: 440)
         let largeText = NowPlayingMetrics(
             paneWidth: 390, height: 440, fontSizes: .init(album: 26, title: 44, artist: 34, caption: 24)
@@ -145,12 +158,12 @@ final class EnsembleUITests: XCTestCase {
         XCTAssertEqual(largeText.column, tall.column)
         XCTAssertEqual(short.artworkTop, NowPlayingMetrics.minimumArtworkMargin, accuracy: 0.001)
         XCTAssertGreaterThan(tall.artworkTop, short.artworkTop)
-        XCTAssertEqual(tall.groupGap, 28)
-        XCTAssertEqual(short.groupGap, 12)
+        XCTAssertEqual(tall.groupGap, 28 * tall.scale, accuracy: 0.001)
+        XCTAssertEqual(short.groupGap, 12 * short.scale, accuracy: 0.001)
     }
 
     func testNowPlayingCompressesMarginsThenGroupGapsThenArtwork() {
-        let roomy = NowPlayingMetrics(paneWidth: 390, height: 900)
+        let roomy = NowPlayingMetrics(paneWidth: 390, height: tallestHeightWithSteadyColumn)
         let heightAtMinimumMargins = roomy.stackHeight - 2 * (roomy.artworkTop - NowPlayingMetrics.minimumArtworkMargin)
         let minimumMargins = NowPlayingMetrics(paneWidth: 390, height: heightAtMinimumMargins)
         let tighterGaps = NowPlayingMetrics(paneWidth: 390, height: heightAtMinimumMargins - 16)
@@ -160,7 +173,7 @@ final class EnsembleUITests: XCTestCase {
         XCTAssertEqual(minimumMargins.groupGap, roomy.groupGap, accuracy: 0.001)
         XCTAssertEqual(tighterGaps.groupGap, roomy.groupGap - 8, accuracy: 0.001)
         XCTAssertEqual(tighterGaps.artwork, roomy.artwork, accuracy: 0.001)
-        XCTAssertEqual(smallerCover.groupGap, 12)
+        XCTAssertEqual(smallerCover.groupGap, 12 * smallerCover.scale, accuracy: 0.001)
         XCTAssertLessThan(smallerCover.artwork, roomy.artwork)
     }
 
@@ -663,9 +676,14 @@ final class EnsembleUITests: XCTestCase {
         XCTAssertTrue(NowPlayingMetrics.isWide(paneWidth: window.width))
         XCTAssertTrue(NowPlayingMetrics.isWide(paneWidth: 820))
         XCTAssertFalse(NowPlayingMetrics.isWide(paneWidth: 600))
-        let mac = NowPlayingMetrics.wide(in: window)
-        XCTAssertLessThan(mac.artwork, mac.column)
-        XCTAssertGreaterThanOrEqual(mac.controlsWidth, NowPlayingMetrics.minimumPaneWidth)
+        let metrics = NowPlayingMetrics.wide(in: window)
+        #if os(macOS)
+        XCTAssertEqual(metrics.column, metrics.stackHeight / 2)
+        XCTAssertEqual(metrics.artwork, metrics.column)
+        #else
+        XCTAssertLessThan(metrics.artwork, metrics.column)
+        #endif
+        XCTAssertGreaterThanOrEqual(metrics.controlsWidth, NowPlayingMetrics.minimumPaneWidth)
     }
 
     func testSmartMixIconFallsBackForOlderSymbolSets() {
