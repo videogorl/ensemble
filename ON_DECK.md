@@ -1332,7 +1332,7 @@ Evidence: SyncCoordinator.swift:886-894 cancels per-source sync during provider 
 
 ## Suspected: listening-log edge cases (Stats steps 1 and 2, 2026-11-30)
 
-Evidence: ListeningRecorder.swift:72-105,123-129,176-184 leaves restart, context and partial-listen edge cases open; imported history also contains untitled rows. A play paused, quit and resumed after a relaunch is two rows, the first a skip; quit past 90% and resumed, it counts as two completed plays. Impact: skip totals and attribution can be wrong. Next: inspect the listed playback/import cases, then add a label fallback or recording rule only where observed.
+Evidence: ListeningRecorder.swift:72-105,123-129,176-184 leaves restart, context and partial-listen edge cases open; imported history also contains untitled rows. Unconfirmed: an Apple Music play quit past 90% and finished a day later keeps its first start, so if Apple counts it only at the real end, `importCountDeltas` may add a second play. Impact: skip totals and attribution can be wrong. Next: inspect the listed playback/import cases, then add a label fallback or recording rule only where observed.
 
 ## Suspected: profile-photo backdrop loading is written twice (2026-11-30)
 
