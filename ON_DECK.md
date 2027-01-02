@@ -943,11 +943,13 @@ index and Siri route polling items are scheduled as one batch.
 Checked and left alone: the visible AirPlay control, artwork's persistent cache and retry
 rules, the Plex WebSocket polling fallback, and the size of `WatchRootView.swift`.
 
-## Suspected: flaky `NowPlayingArtworkProjectionTests` in the full EnsembleCore run (2026-11-10)
+## Suspected: the blur cache can drop the blur it just stored (2027-01-01)
 
-- Evidence: `testProjectionUsesCachedArtworkImmediatelyAndSkipsReloadForRatingChanges` (`NowPlayingArtworkProjectionTests.swift:31`, `XCTAssertTrue`) failed in 2 of 3 whole-package `swift test -q` runs on the stream-retry branch and passed in the third, and in 3 of 3 runs of its own filter. Playback code is not involved; it looks order- or timing-dependent on shared artwork cache state.
-- Impact: a red full-suite run with no real regression.
-- Next step: run the package a few times with `--filter 'NowPlayingArtworkProjectionTests|Artwork'` to find the sibling test that leaves the cache populated.
+- Evidence: `ArtworkBlurRenderer.cache` holds 8 images. In a standalone probe, when it was full of small entries that had
+  each been read twice or more, `NSCache` evicted the new entry at once, every time. This made an artwork test flaky. 3 MB
+  entries were not affected, because the 16 MB limit evicts older ones first. Blurs under 2 MB in the app were not checked.
+- Impact: the newest artwork's blur may be read from disk or rendered again each time it is needed.
+- Next step: log cache misses right after a store while changing songs; if they happen, keep recent blurs in an LRU cache.
 
 ## Suspected: an offline download of an original may end a playing stream (2026-11-10)
 
