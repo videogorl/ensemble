@@ -187,6 +187,13 @@ Read from the code by two readers each; none was reproduced. All are low impact 
 - Next step: record a relaunch on `develop` and on this branch; if only this branch shows it, check the cached hub
   restore order in `HomeViewModel`.
 
+## Suspected: a sidebar album pin opens another album by the same artist on the Mac (2027-01-01)
+
+- Evidence: in three launches across two builds, an automated click on the pin "Comfort Eagle (Deluxe Edition)" opened Cake's "Showroom of
+  Compassion". Seen while checking merged playlists; not repeated by hand, so a misplaced click is not ruled out.
+- Impact: a pin could lead to the wrong album.
+- Next step: click that pin by hand. If it happens again, compare the pin's saved id and source with the album it opens.
+
 ## Suspected: a list row's menu can show old figures on its first open after a change (2026-12-15)
 
 - Evidence: reported by the menu Stats fix (`973f1079c`): the row context-menu stats preload skips items it already
