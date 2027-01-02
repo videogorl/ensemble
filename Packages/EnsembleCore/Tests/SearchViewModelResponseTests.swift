@@ -462,17 +462,12 @@ final class SearchViewModelResponseTests: XCTestCase {
             sourceCompositeKey: sourceKey
         )
         harness.viewModel.searchQuery = "Espresso"
-        await harness.viewModel.search(query: "Espresso")
-        XCTAssertEqual(harness.viewModel.trackResults.map(\.id), ["espresso"])
+        await waitUntil(timeout: 2) { harness.viewModel.trackResults.map(\.id) == ["espresso"] }
 
         try await harness.libraryRepository.deleteAllData(forSourceCompositeKey: sourceKey)
         harness.syncCoordinator.emit(.sourceCleanedUp(sourceKey: sourceKey))
 
-        let deadline = Date().addingTimeInterval(2)
-        while !harness.viewModel.trackResults.isEmpty && Date() < deadline {
-            try await Task.sleep(nanoseconds: 25_000_000)
-        }
-        XCTAssertTrue(harness.viewModel.trackResults.isEmpty)
+        await waitUntil(timeout: 2) { harness.viewModel.trackResults.isEmpty }
     }
 
     func testExploreFilteringTrimsDisabledServerReferences() throws {
