@@ -175,6 +175,44 @@ final class PlaybackServiceFlowTests: XCTestCase {
         XCTAssertEqual(service.playbackState, .stopped)
     }
 
+    func testSourcePruneWhilePausedSelectsTheNextSongWithoutStartingIt() async throws {
+        for interruptedState in [PlaybackState.paused, .loading] {
+            let service = await makeService()
+            defer { service.audioEngine?.stop() }
+            let removed = Track(
+                id: "removed", key: "/library/metadata/removed", title: "removed", duration: 10,
+                sourceCompositeKey: "plex:account-1:server-gone:1"
+            )
+            let next = try makeTrack("next")
+            service.queue = [QueueItem(track: removed), QueueItem(track: next)]
+            service.currentQueueIndex = 0
+            service.currentTrack = removed
+            service.playbackPreparationShouldStart = false
+            service.playbackState = interruptedState
+            var states: [PlaybackState] = []
+            let snapshots = service.snapshots()
+            let observer = Task { @MainActor in
+                for await snapshot in snapshots { states.append(snapshot.playbackState) }
+            }
+            defer { observer.cancel() }
+
+            await service.handleAccountSourcesChanged(
+                configuration: service.syncCoordinator.accountManager.sourceConfigurationSnapshot
+            )
+            for _ in 0..<20 { await Task.yield() }
+
+            XCTAssertEqual(service.queue.map(\.track.id), ["next"])
+            XCTAssertEqual(service.currentTrack?.id, "next")
+            XCTAssertEqual(service.playbackState, .paused)
+            XCTAssertFalse(states.contains(.playing), "the next song never plays")
+            XCTAssertNil(service.audioEngine, "nor loads")
+
+            service.resume()
+            await waitUntil(timeout: 3) { service.playbackState == .playing }
+            XCTAssertEqual(service.audioEngine?.currentTrackId, next.playbackIdentity)
+        }
+    }
+
     /// An intent cancelled while waiting for the launch restore stops waiting with an error, but the restore it
     /// started still finishes for the next caller.
     func testCancelledStartupRestorationWaitThrowsAndRestorationStillFinishes() async throws {

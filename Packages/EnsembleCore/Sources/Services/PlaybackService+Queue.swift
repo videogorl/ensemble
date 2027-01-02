@@ -720,6 +720,7 @@ extension PlaybackService {
         currentTrack = queue[index].track
         updatePlaybackTimes(rawTime: 0)
         bufferedProgress = 0
+        generateWaveform(for: queue[index].track.playbackIdentity)
         playbackState = .paused
         updateNowPlayingInfo()
         savePlaybackState()
@@ -1339,11 +1340,10 @@ extension PlaybackService {
 
         if didReplaceCurrentTrack {
             switch previousPlaybackState {
+            case .loading where !playbackPreparationShouldStart, .paused:
+                selectQueueItemWhilePaused(at: currentQueueIndex, caller: "sourcePrune-paused")
             case .playing, .loading, .buffering:
                 await playCurrentQueueItem(forcingFreshItem: true, caller: "sourcePrune-playing")
-            case .paused:
-                await playCurrentQueueItem(forcingFreshItem: true, caller: "sourcePrune-paused")
-                applyPauseForHandoff(reason: currentPauseReason ?? .system)
             case .stopped, .failed:
                 currentTrack = queue[currentQueueIndex].track
                 updatePlaybackTimes(rawTime: 0)

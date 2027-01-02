@@ -651,10 +651,6 @@ Evidence: ordinary starts await queue resolution before assignment (PlaybackServ
   arrives after our own pause for 300 ms. The blip in the log lasted 320 ms, so it can still show for a moment.
 - Next step: make the hold longer than the blip, then confirm with a new phone log.
 
-## Suspected: removing the playing source briefly requests playback of the successor (2026-12-02)
-
-Evidence: PlaybackService+Queue.swift:1425-1427 requests playback in the paused-source-prune branch before pausing. Impact: paused playback can flash as playing and send a Plex timeline update. Next: use shouldStartPlayback=false and test prune-while-paused behavior.
-
 ## Suspected: listening iCloud sync, what is still open after the Clear marker (2026-12-02)
 
 Sync is on; Clear is global through one forward-only `cleared-at` record and nothing is ever deleted from the zone
