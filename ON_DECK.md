@@ -29,6 +29,28 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Next step: make `batchCreateDownloads` throw once in a `DownloadTargetReconcilerTests` case and check what a retry
   leaves. Then decide whether to release before creating records, or have healing cover unclaimed records in any state.
 
+## Confirmed: pausing an Apple Music song just as it starts shows it playing for a moment (2027-01-01)
+
+- Evidence: on the iPhone SE (build `202701012031.2974` plus a temporary hook that called `PlaybackService.pause()` a set
+  time after loading began), a pause 1,000 ms in landed just after MusicKit's `play()` returned. The log went
+  `loading → paused`, `paused → playing` 0.1 seconds later, then `playing → paused` 0.3 seconds after that, in 2 of 2
+  tries ("Something", "Hotel California"). Pauses at 150 and 500 ms stayed paused, and Play started the song every time.
+- Impact: the button flips and a fraction of a second of sound may play. The song does end up paused.
+- Next step: `AppleMusicPlaybackController.pause()` takes its `isPreparingQueue` or already-paused branch while `play()`
+  is still landing, so `isPauseLanding` stays false and the late `.playing` is published. Check that in the log first.
+
+## Confirmed: three EnsembleUI tests fail on iOS (2027-01-01)
+
+- Evidence: the package tests at `2974e422a` on an iPhone 17 simulator (iOS 27.3) ran 131 tests with 3 failures, in two
+  runs; an iPad Pro simulator also had 3. The Now Playing sizing tests passed on both.
+  - `testMediaMenuCatalogTrackLibraryContextIncludesBaseAndEditingActions` and
+    `testMediaMenuCatalogRetainsUnavailableAppleUnfavoriteForMiniPlayer` expect a Favorite menu item, which
+    `platformShowsFavoriteItem` (`MediaMenuCatalog.swift:296`) turns off on iOS, where the rating row replaces it.
+  - `testArtistPhotoFocusRespectsCancellationAndCachesByStringKey` finds nothing cached after analysing an image
+    (`EnsembleUITests.swift:2536`). The cause is unknown; the simulator's Vision support is a guess.
+- Impact: these tests only run on the Mac today, so an iOS-only regression in them would go unnoticed.
+- Next step: give the two menu tests iOS expectations, and run the photo test on a device to see if it is the simulator.
+
 ## Audit, 2026-12-24: bugs found and left open
 
 Read from the code by two readers each; none was reproduced. All are low impact unless marked.

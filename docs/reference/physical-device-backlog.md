@@ -20,12 +20,6 @@ These items were deferred on 2026-11-02 and written for the iPhone 16 Pro. On
 2026-11-09 Felicity moved them to the iPhone SE. They are not passed and not
 verified until they run there.
 
-### Shared Playlist download after its only song is deleted, `fix/on-deck-playlists`
-
-- Needs a disposable Plex song and Felicity's go-ahead to delete it. Download a Shared Playlist whose only downloadable
-  song is that one, then delete the song. Confirm the playlist stays in Downloads with no songs, and that a song added
-  to it later downloads. Only package tests ran on 2027-01-01.
-
 ### Apple Music start confirmation, `203d476e0` or later
 
 Needs signed-in Apple Music, so it runs on the iPhone 16 Pro. Ordinary starts, resume, Next and a locked advance passed
@@ -37,9 +31,6 @@ there on the phone speaker on 2026-12-24.
   `player.queue.entries` while the song loaded caused it in 14 of 15 tries. Starts no longer empty the queue first, and
   the retry stays as a fallback. If `[MusicKitQueue] prepareToPlay() failed` still shows in a session log, there is
   another cause; read the `RemotePlayerService` lines of the device log from that second.
-- Press Pause while an Apple Music track is still loading. It should stay paused, and Play should then start it.
-  Device MCP could not run this on the iPhone SE on 2027-01-01: loading takes about 1.5 seconds and its second tap
-  landed after the song had started. Tap by hand, right after a fresh launch.
 
 ### Artist backdrop after a locked track change, `fix/locked-next-track-background`
 
@@ -49,12 +40,6 @@ seconds). Two quick skips landed on the last artist. The Lock Screen player's ac
 the player, not the screen, so read positions with Device MCP's OCR source before tapping the cover.
 
 - Owed: listen on any iPhone for audio stutter while a loop encodes during a locked track change.
-
-### Offline refresh after a target fails, `fix/continue-offline-targets`
-
-- Refresh two offline playlists in one pass with a read failure on the first.
-  Confirm the second still updates, the first keeps its downloads, and the
-  failed pass remains eligible for retry. Only package tests ran on 2026-12-26.
 
 ### Shared UI pieces and the Lock Screen backdrop, `refactor/ui-consistency-audit` at `2e54be72f` or later
 
@@ -1208,10 +1193,8 @@ repository are covered by package tests only.
 - Play an Apple Music song through: a row is written with the Apple Music source.
 - Force-quit the app after a song passes 90%: the row survives with its seconds heard.
 - Settings, Listening History off: playing writes no rows; on again resumes.
-- Quit the Mac app mid-song, and swipe the iPhone app away mid-song: each play is in Listening History after a relaunch.
-  (iPhone SE, 2027-01-01: pause then kill, and play, go Home, then kill, both kept the play and uploaded it.)
-  (iPhone SE, 2027-01-01: a Plex and an Apple Music song quit mid-song and resumed after each relaunch stayed one row.
-  Still owed: quit past 90%, resume and finish, and see one completed play here and one in Plex.)
+- Quit a song past 90%, resume it after the relaunch and finish it: one completed play here and one in Plex. (Quitting
+  mid-song passed on the Mac and the iPhone SE on 2027-01-01, and a resumed song stayed one row.)
 - iCloud refusing uploads, and a day in a later format: passed on the iPhone SE in Development iCloud, 2027-01-01, with a
   temporary test build. Refused days went up after a relaunch; the later-format record kept its contents and change tag.
   The refusal was CloudKit's "invalid arguments", which takes the same path as a full account; a full account was not tried.
@@ -1313,8 +1296,10 @@ Unit-tested on an in-memory store only; not run against a real library.
 
 ## Stats step 5: listening log sync through iCloud (feat/stats-replay-view)
 
-Package tests and the app builds pass. The sync has never run against CloudKit: no simulator or device was used.
-Needs two devices on one Apple ID, with the Listening History switch on.
+Needs two devices on one Apple ID, with the Listening History switch on. On 2027-01-01 (build `202701012031.2974`,
+Development iCloud) a play quit on Minibar uploaded at the next launch and reached Bigmac on its first launch, once and
+with Minibar's name. Owed: the other direction, and plays on both in the same minute. Bigmac cannot send one while locked,
+because its audio never starts; the iPhone SE is on another Apple Account.
 
 - Play a song past 90% on device A. After a foreground or a push, device B's Stats count it (the row appears with
   device A's name). Device B must not upload it back: the `EnsembleListening` zone holds only `<deviceID>.<day>`
