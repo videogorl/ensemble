@@ -119,7 +119,10 @@ extension StatsService {
         case .allTime: ("year", .year)
         }
         func average(_ bars: ArraySlice<StatsBucket>) -> Double {
-            bars.isEmpty ? 0 : bars.reduce(0) { $0 + $1.minutes } / Double(bars.count)
+            guard !bars.isEmpty else { return 0 }
+            let clippedWeeks = Double(spanDays(bars, range: range, interval: interval)) / 7
+            let barsCovered = range == .sixMonths ? clippedWeeks : Double(bars.count)
+            return bars.reduce(0) { $0 + $1.minutes } / barsCovered
         }
         // The finished bars in two halves, set against each other only when each half spans a week or more.
         let split = complete.startIndex + complete.count / 2

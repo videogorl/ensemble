@@ -510,15 +510,6 @@ Next: decide whether F15 earns that work, then check F24 and F27.
 - Next step: decide whether an insight's song list is a list to play through (pass the page's playable rows and the
   index) or a set of single picks; the first matches the rest of the app.
 
-## Confirmed: 6-month Listening Time averages count a partial first week as a whole one (2026-12-03)
-
-- Evidence: `StatsService.buckets(for:in:)` starts the six-month chart's first bar at the period's first day and
-  ends it at that calendar week's end, so it can hold 1–6 days. The Listening Time card averages per bar
-  (`StatsInsightCards.swift`, `listeningTime`), so that short bar pulls the earlier half's "min a week" down.
-- Impact: on 6 Months the earlier half can read lower than it was, which can tip the "more during …" headline.
-- Next step: average per day and scale to a week (seconds over the half's days × 7), or start the first bar on the
-  calendar week.
-
 ## Confirmed: simulator hot reload loses debug launch state and misses a relaunch (2026-12-03)
 
 Evidence: after `scripts/hot_reload.py install`, a Device MCP relaunch with `ENSEMBLE_AUTOMATION_MODE=1` and

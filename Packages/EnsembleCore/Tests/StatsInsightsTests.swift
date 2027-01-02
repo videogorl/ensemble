@@ -124,6 +124,20 @@ final class StatsInsightsTests: XCTestCase {
         XCTAssertTrue(more?.facts.contains { $0.hasPrefix("Busiest day:") } == true)
     }
 
+    func testSixMonthAveragesCountAPartialFirstWeekByItsDays() async throws {
+        let card = try await cards(
+            [
+                listen("early", at: "2026-05-10T09:00", seconds: 80 * 600),
+                listen("late", track: "t2", at: "2026-08-10T09:00", seconds: 84 * 636),
+            ], range: .sixMonths, now: date("2026-10-15T12:00"))[.listeningTime]
+        guard case let .trend(_, split, earlier, recent, _)? = card?.chart else { return XCTFail("no trend") }
+        XCTAssertEqual(split, 12)
+        XCTAssertEqual(earlier, 70, accuracy: 0.001)
+        XCTAssertEqual(recent, 74.2, accuracy: 0.001)
+        XCTAssertEqual(card?.number, "72")
+        XCTAssertNil(card?.trend, card?.headline ?? "")
+    }
+
     // MARK: - Listening clock
 
     func testTheClockNamesThePeakHourInLocalTime() async throws {
