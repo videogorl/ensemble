@@ -94,7 +94,7 @@ final class ListeningSyncServiceTests: XCTestCase {
         let imported = listen("plex:9", track: "t4", at: 400, origin: .plexHistory)
 
         let applied = await service.apply([try incoming(from: "other", rows: theirs + [planted, imported])])
-        XCTAssertTrue(applied)
+        XCTAssertEqual(applied, .applied(unreadable: []))
 
         let stored = try await repository.fetchListens(limit: 10)
         XCTAssertEqual(stored.map(\.id), ["other:1", "other:1b"])
@@ -103,7 +103,7 @@ final class ListeningSyncServiceTests: XCTestCase {
 
         // The same day arriving again is harmless.
         let again = await service.apply([try incoming(from: "other", rows: theirs)])
-        XCTAssertTrue(again)
+        XCTAssertEqual(again, .applied(unreadable: []))
         let total = try await repository.count()
         XCTAssertEqual(total, 2)
     }
@@ -140,7 +140,7 @@ final class ListeningSyncServiceTests: XCTestCase {
         let applied = await service.apply([try incoming(from: "other", rows: [
             listen("other:old", at: 900), listen("other:edge", track: "t2", at: 1_000), listen("other:new", track: "t3", at: 1_100),
         ])])
-        XCTAssertTrue(applied)
+        XCTAssertEqual(applied, .applied(unreadable: []))
         let ids = try await repository.fetchListens(limit: 10).map(\.id)
         XCTAssertEqual(ids, ["other:new"])
     }
@@ -166,7 +166,7 @@ final class ListeningSyncServiceTests: XCTestCase {
         let applied = await service.apply([try incoming(from: "other", rows: [
             listen("other:before", track: "t5", at: 900), listen("other:after", track: "t6", at: 2_000),
         ])])
-        XCTAssertTrue(applied)
+        XCTAssertEqual(applied, .applied(unreadable: []))
         let after = try await repository.fetchListens(limit: 10).map(\.id)
         XCTAssertEqual(Set(after), ["me:new", "other:after"])
     }
@@ -325,12 +325,24 @@ final class ListeningSyncServiceTests: XCTestCase {
         let theirs = try incoming(from: "me", rows: [listen("me:theirs", track: "t2", at: 200)])
 
         let applied = await service.apply([theirs])
-        XCTAssertTrue(applied)
+        XCTAssertEqual(applied, .applied(unreadable: []))
 
         let maybePayload = try await service.payload(forDay: "1970-01-01")
         let payload = try XCTUnwrap(maybePayload)
         let upload = try XCTUnwrap(ListeningDayCodec.decode(payload))
         XCTAssertEqual(Set(upload.map(\.id)), ["me:mine", "me:theirs"], "the resend is a union, replacing nothing")
+    }
+
+    func testADayInALaterFormatIsNeverCountedAsMerged() async throws {
+        let (service, _, repository, _) = makeService()
+        let later =
+            try (Data(#"{"version":2,"plays":"another layout"}"#.utf8) as NSData).compressed(using: .zlib) as Data
+        let day = IncomingListeningDay(recordName: "me.1970-01-01", deviceID: "me", day: "1970-01-01", payload: later)
+        let readable = try incoming(from: "other", rows: [listen("other:1", at: 100)])
+        let applied = await service.apply([day, readable])
+        XCTAssertEqual(applied, .applied(unreadable: ["me.1970-01-01"]))
+        let count = try await repository.count()
+        XCTAssertEqual(count, 1, "the other days still arrive")
     }
 
     func testAnOldDeviceRowAndItsPrefixedCopyAreOneRow() async throws {

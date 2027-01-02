@@ -23,7 +23,11 @@ public actor ListeningCloudStore: CloudZoneHandler {
     )
 
     public typealias PayloadProvider = @Sendable (_ day: String) async throws -> Data?
-    public typealias IncomingHandler = @Sendable (_ days: [IncomingListeningDay]) async -> Bool
+    public enum IncomingResult: Equatable, Sendable {
+        case applied(unreadable: Set<String>)
+        case failed
+    }
+    public typealias IncomingHandler = @Sendable (_ days: [IncomingListeningDay]) async -> IncomingResult
     /// A Clear later than any seen reached this device: remove local rows started at or before it.
     /// True when it was done; otherwise the marker is read again next time.
     public typealias MarkerHandler = @Sendable (_ clearedAt: Date) async -> Bool
@@ -81,7 +85,6 @@ public actor ListeningCloudStore: CloudZoneHandler {
 
     /// - Parameter payload: builds a day's payload when it is about to upload; nil means the day
     ///   has no rows. A throw leaves the day queued for the next attempt.
-    /// - Parameter incoming: applies other devices' days; true when every row was applied.
     /// - Parameter marker: removes local rows up to a Clear another device made.
     /// - Parameter emptyPayload: the payload of a day with no rows.
     /// - Parameter reset: the server no longer holds this device's records (an account change or a
@@ -179,12 +182,7 @@ public actor ListeningCloudStore: CloudZoneHandler {
             for (id, result) in results {
                 switch result {
                 case let .success(record):
-                    if incomingDay(from: record) != nil {
-                        records.append(record)
-                    } else {
-                        state.unapplied.remove(id.recordName)
-                        state.systemFields[id.recordName] = nil
-                    }
+                    records.append(record)
                 case let .failure(error) where CloudKitSupport.code(for: error) == .unknownItem:
                     queue(state.settle([id.recordName]))
                 case .failure:
@@ -524,23 +522,22 @@ public actor ListeningCloudStore: CloudZoneHandler {
     /// Hands downloaded days to the handler; whatever it could not apply is retried by `fetchChanges`.
     @discardableResult
     private func apply(_ records: [CKRecord]) async -> Bool {
+        let records = records.filter { $0.recordType == ListeningCloudRecord.recordType }
         let days = records.compactMap(incomingDay)
-        guard !days.isEmpty else { return true }
-        let names = Set(days.map(\.recordName))
+        let names = Set(records.map(\.recordID.recordName))
+        guard !names.isEmpty else { return true }
         let epochAtStart = epoch
         state.unapplied.formUnion(names)
         persist()
-        guard let incomingHandler, await incomingHandler(days), epoch == epochAtStart else { return false }
-        let own = records.filter { names.contains($0.recordID.recordName) && isOwnDay($0.recordID.recordName) }
-        for record in own {
+        guard let incomingHandler, case .applied(let unreadable) = await incomingHandler(days), epoch == epochAtStart
+        else { return false }
+        let merged = Set(days.map(\.recordName)).subtracting(unreadable)
+        for record in records where merged.contains(record.recordID.recordName) && isOwnDay(record.recordID.recordName)
+        {
             state.systemFields[record.recordID.recordName] = CloudKitSupport.systemFields(of: record)
         }
-        queue(state.settle(names))
+        queue(state.settle(names.filter { merged.contains($0) || !isOwnDay($0) }))
         return true
-    }
-
-    private static func isNewerSchema(_ record: CKRecord) -> Bool {
-        (record["schemaVersion"] as? Int64 ?? 1) > ListeningCloudRecord.schemaVersion
     }
 
     /// Returns true when the zone is gone from the server, so every day must be marked again.
@@ -554,20 +551,13 @@ public actor ListeningCloudStore: CloudZoneHandler {
             if isMarker {
                 // The later of the two dates wins: learn the server's, and resend ours only if it is later.
                 await learnMarker(from: server)
-            } else if Self.isNewerSchema(server) {
-                // Never overwrite what this build cannot read.
-                EnsembleCloudLogger.info("Listening cloud: a day was written by a newer version; keeping it")
-                state.pendingSaves[name] = nil
-            } else if incomingDay(from: server) != nil {
+            } else {
                 // Normally the server's copy is an earlier save of ours. If another install shares this
                 // author id it holds rows this one lacks: merge them in by row id first, so the
                 // resend (built from the local rows) is a union and replaces nothing.
                 let epochAtStart = epoch
-                let merged = await apply([server])
-                if !merged, epoch == epochAtStart { state.holdUploadUntilMerged(name) }
-            } else {
-                state.systemFields[name] = CloudKitSupport.systemFields(of: server) // unreadable: ours replaces it
-                state.unapplied.remove(name)
+                await apply([server])
+                if epoch == epochAtStart, state.unapplied.contains(name) { state.holdUploadUntilMerged(name) }
             }
         case .zoneNotFound:
             EnsembleCloudLogger.info("Listening cloud: zone missing; recreating it and sending every day again")

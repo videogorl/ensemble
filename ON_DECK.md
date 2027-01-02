@@ -655,8 +655,12 @@ Left on purpose (Felicity: too in the weeds for the first release); each is a sc
 - Mixed versions: an older sync-enabled development build still installed somewhere can delete day records and
   ignores the marker. Only Felicity's own devices ever ran one; update them all before relying on sync.
 - Request and record byte-size limits for very large days are only partly handled (900 KB payload cap, 4 MB batch).
-- A day whose payload this build cannot decode (`ListeningSyncService.apply`) counts as merged, so this device's next
-  upload of that day replaces it. Nothing writes such a payload today; fix before the payload version changes.
+- Before raising `ListeningCloudRecord.schemaVersion` or `ListeningDayCodec.version`: older builds skip other devices'
+  newer days and move their change token past them, so they stay missing after an update until they change again (this
+  device's own unread days do wait). Going back to an older build also keeps the newer build's record tags, so it could
+  still replace a newer day. Next: save the format version in `listening-cloud.json`, and when it differs at load, forget
+  the change token and treat every tag as unmerged, as `ListeningCloudState.init(from:)` does for files without
+  `uploadsAwaitingMerge`. The second case needs a build that already does this to be the one people go back to.
 - `.userDeletedZone` and encrypted-data resets of the account's CloudKit data are not handled specially.
 
 ## Suspected: `testSavedRatingDiscardsOlderQueuedRatingsForThatItemOnly` is flaky (2026-11-30)
