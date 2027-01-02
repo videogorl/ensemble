@@ -198,6 +198,16 @@ Read from the code by two readers each; none was reproduced. All are low impact 
 - Next step: record a relaunch on `develop` and on this branch; if only this branch shows it, check the cached hub
   restore order in `HomeViewModel`.
 
+## Confirmed: two merged playlist slips on the Mac (2027-01-01)
+
+- Evidence: seen with a disposable playlist on Minibar and Hiigel-Server while checking the delete sheet. After one song
+  was added, the page's More menu still said "0 songs", even when reopened, while the header and the list row said 1.
+  After a server is picked in the delete sheet, the confirmation says "from the selected source" without naming it
+  (`MergedPlaylistDetailView.swift:167`). Not compared with an older build.
+- Impact: a stale count, and no last check of which server's copy is about to be deleted for good.
+- Next step: name the picked server in the confirmation, and check whether the menu count shares the cause of the
+  entry below.
+
 ## Suspected: a list row's menu can show an old download count on its first open after a change (2026-12-15)
 
 - Evidence: reported by the menu Stats fix (`973f1079c`): the row context-menu stats preload skips items it already
