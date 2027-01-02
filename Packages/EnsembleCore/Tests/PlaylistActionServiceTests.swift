@@ -152,28 +152,30 @@ final class PlaylistActionServiceTests: XCTestCase {
         )
     }
 
-    func testPlaylistCreationOptionsIncludeEnabledAppleMusicSource() {
-        let options = NowPlayingViewModel.playlistCreationOptions(
-            plexOptions: [PlaylistServerOption(id: "plex:account:server", name: "Zebra Server")],
-            includesAppleMusic: true
+    func testPlaylistCreationOptionsListOnlySourcesThatCanTakeAPlaylist() {
+        let account = PlexAccountConfig(
+            id: "account",
+            authToken: "token",
+            servers: [
+                makeServer(id: "mixed", name: "Zebra Server", enabledLibraries: [false, true]),
+                makeServer(id: "off", name: "Off Server", enabledLibraries: [false, false]),
+                makeServer(id: "empty", name: "Empty Server", enabledLibraries: []),
+            ]
         )
 
         XCTAssertEqual(
-            options,
+            NowPlayingViewModel.playlistCreationOptions(plexAccounts: [account], includesAppleMusic: true),
             [
                 PlaylistServerOption(
                     id: MusicSourceIdentifier.appleMusic.compositeKey,
                     name: MusicSourceType.appleMusic.capabilities.displayName
                 ),
-                PlaylistServerOption(id: "plex:account:server", name: "Zebra Server")
+                PlaylistServerOption(id: "plex:account:mixed", name: "Zebra Server")
             ]
         )
         XCTAssertEqual(
-            NowPlayingViewModel.playlistCreationOptions(
-                plexOptions: options.filter { $0.id != MusicSourceIdentifier.appleMusic.compositeKey },
-                includesAppleMusic: false
-            ).map(\.id),
-            ["plex:account:server"]
+            NowPlayingViewModel.playlistCreationOptions(plexAccounts: [account], includesAppleMusic: false).map(\.id),
+            ["plex:account:mixed"]
         )
     }
 
@@ -241,6 +243,18 @@ final class PlaylistActionServiceTests: XCTestCase {
         for (snapshot, suppressed) in cases {
             XCTAssertEqual(service.tracks([explicit], excludingMembers: [snapshot]).isEmpty, suppressed, snapshot.ratingKey)
         }
+    }
+
+    private func makeServer(id: String, name: String, enabledLibraries: [Bool]) -> PlexServerConfig {
+        PlexServerConfig(
+            id: id,
+            name: name,
+            url: "https://\(id).example.com",
+            token: "token",
+            libraries: enabledLibraries.enumerated().map { index, isEnabled in
+                PlexLibraryConfig(id: "\(index)", key: "\(index)", title: "Library \(index)", isEnabled: isEnabled)
+            }
+        )
     }
 
     private func makeTrack(id: String, sourceCompositeKey: String?) -> Track {

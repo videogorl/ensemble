@@ -35,13 +35,6 @@ Read from the code by two readers each; none was reproduced. All are low impact 
   on the Watch (`EnsembleDomain.swift:359`); Apple Music fallback keys depend on the device language
   (`AppleMusicLibraryFetcher.swift:446`, needs an identity migration).
 
-## Confirmed: New Playlist offers and preselects servers that cannot take one (2027-01-01)
-
-Evidence: on the iPhone 17 Pro simulator with only Minibar's library on, New Playlist still listed Hiigel-Server and
-MattPlex, both selected. Creating there failed with "Could not determine a valid music source for this action."
-Impact: a default create shows an error for every server whose libraries are all off. Next: list only servers with an
-enabled library in `PlaylistsView.playlistServerOptionsForDisplay()`.
-
 ## Suspected: three small playback and playlist slips seen during UI checks (2026-12-16)
 
 - Evidence, all on `refactor/ui-consistency-audit` at c7f81e225 or ff39414e4, not compared with develop:
