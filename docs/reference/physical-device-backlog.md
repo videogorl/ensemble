@@ -755,7 +755,7 @@ matching "owed" lines in the sections above. Network checks used Wi-Fi off and o
 | Lock Screen after a halt | Observed: the failed track with no position and a disabled Play button; the app shows one "Playback stopped" toast with Retry and no error text in the mini player |
 | Retry on the halt toast, then Pause at once: stays paused | Failed once: playback skipped on to the next track and played. The halted track (11700) always fails, so the skip may be the ordinary skip-on-failure; see `ON_DECK.md` |
 | Next under Repeat One from the Lock Screen | Not as written: on the last item with autoplay off the Lock Screen's Next is disabled; with autoplay on it goes to an autoplay track |
-| Drop the network, press Next: the next track starts at 0:00 when the network returns | Failed: Next while offline halted on the next track with "No internet connection" and did not start when Wi-Fi returned; Retry played it. See `ON_DECK.md` |
+| Drop the network, press Next: the next track starts at 0:00 when the network returns | Failed on this build; passed on `202701012031.2974` (SE, 2027-01-01): Next while offline halted, and the track started by itself 1.5 s after the app was reopened with Wi-Fi back |
 | Apple Music pause while buffering, resumed in the app and from the Lock Screen | Partly: stays paused and resumes both ways; the advance at the end of that track was not confirmed |
 | Shuffle toggled during an Apple Music track (G7) | Partly: no restart; the queue had one item, so the new order was not checked |
 | System Previous on an Apple Music item | Partly: the first press restarts; a second within 3 s restarted again (single-item queue), as on 2026-10-26 |

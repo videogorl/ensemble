@@ -943,7 +943,6 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         // Auto-resume: if playback halted because a server was unreachable, retry once
         // the check has found the current track's server available again.
         if case .failed = playbackState, haltWaitsForServer,
-           currentTrack?.localFilePath == nil,
            let source = MediaSourceIdentity.parse(currentTrack?.sourceCompositeKey),
            syncCoordinator.serverHealthChecker
                .getServerState(accountId: source.accountId, serverId: source.serverId).isAvailable

@@ -895,12 +895,10 @@ final class PlaybackServiceFlowTests: XCTestCase {
     /// progress, later checks leave it to the user.
     func testHealthCheckRetriesAnOutageHaltOnceItsServerIsBack() async throws {
         let service = await makeService()
-        // The queue item is downloaded so the offline test device can play the retry; the current
-        // track reads as streaming, so the health check treats the halt as its server's.
         let downloaded = try makeTrack("a")
         service.queue = [QueueItem(track: downloaded)]
         service.currentQueueIndex = 0
-        service.currentTrack = makeStreamingTrack("a")
+        service.currentTrack = downloaded
         service.playbackState = .playing
         service.playbackPreparationShouldStart = true
         func failOnAnOutage() async {

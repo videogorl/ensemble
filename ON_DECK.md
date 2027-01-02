@@ -1089,14 +1089,13 @@ Evidence: PlaylistMembershipBackfill still accumulates membership for a large pl
 - Next step: decide whether filter text should persist across launches at all; if it does, show the field (or an
   active-filter mark on the Filter button) whenever text is set.
 
-## Suspected: pressing Next while offline halts and the track does not start when the network returns (2026-11-11)
+## Confirmed by code path: a halted song is not retried if the network returns within 30 s of the last health check (2027-01-01)
 
-- Evidence: SE, build `202611110741.9140`: with Wi-Fi off mid-stream, Next halted on the next track at 0:00 with
-  "No internet connection"; turning Wi-Fi back on did not start it; Retry did. The backlog's contract says a
-  halt caused by an unreachable server retries once when the connection returns.
-- Impact: the user has to press Retry after a brief drop.
-- Next step: read the session log in `$TMPDIR/ensemble-devmcp-checks/logs1` for the halt reason and whether the
-  health check fired; compare with `PlaybackServiceFlowTests`' reconnect case.
+- Evidence: `RefreshOrchestrator.scheduleHealthRefresh` skips a reconnect's health check during its 30 s cooldown
+  (`testCooldownSuppressesRedundantHealthRefresh` expects this), and a halted song retries only when a check completes.
+  Found by reading while fixing the retry after Next offline; not reproduced.
+- Impact: after two network drops close together, or a drop just after launch, the user has to press Retry.
+- Next step: run the skipped check once the cooldown ends, and halt a song inside the cooldown to confirm it retries.
 
 ## Suspected: Pause pressed right after Retry on the halt toast is lost (2026-11-11)
 
