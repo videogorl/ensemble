@@ -45,8 +45,6 @@ Read from the code by two readers each; none was reproduced. All are low impact 
 - **The Favorites list doesn't follow live changes** while it is open. Next step: publish membership from Core.
 - **The visualizer may stay black when opened while paused** (suspected, `VisualizerMetalRenderer.swift:158`), and
   **Mac sidebar playlists may not highlight during a drag** (suspected, `MacNativeTrackTableView.swift:450`). Run both.
-- **A download test fails now and then** (confirmed, `DownloadManagerTests.swift:66`, one failure in four runs). It checks
-  a row right after a background save, before the main context merges it. Next step: refresh the row before the check.
 - **The Songs alphabet index covers the last filter chip** (confirmed on the iPhone 17 Pro simulator, also on `develop`).
   Next step: end the chip row before the index.
 - **The empty Now Playing scrubber's accessibility value reads `nan`** (confirmed in Device MCP, also on `develop`).
@@ -944,10 +942,6 @@ index and Siri route polling items are scheduled as one batch.
 
 Checked and left alone: the visible AirPlay control, artwork's persistent cache and retry
 rules, the Plex WebSocket polling fallback, and the size of `WatchRootView.swift`.
-
-## Suspected: two racy tests that wait one main-queue hop for a merge (2026-11-13)
-
-Evidence: DownloadManagerTests.swift:64-70 and MergedArtistDetailViewModelTests.swift:304 rely on one main-queue hop for async work. Impact: tests can fail while correct callbacks are still pending. Next: await explicit completion predicates or expectations.
 
 ## Suspected: flaky `NowPlayingArtworkProjectionTests` in the full EnsembleCore run (2026-11-10)
 
