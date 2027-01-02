@@ -187,23 +187,22 @@ Read from the code by two readers each; none was reproduced. All are low impact 
 - Next step: record a relaunch on `develop` and on this branch; if only this branch shows it, check the cached hub
   restore order in `HomeViewModel`.
 
-## Confirmed: two merged playlist slips on the Mac (2027-01-01)
+## Confirmed: a merged playlist's delete confirmation doesn't name the picked server (2027-01-01)
 
-- Evidence: seen with a disposable playlist on Minibar and Hiigel-Server while checking the delete sheet. After one song
-  was added, the page's More menu still said "0 songs", even when reopened, while the header and the list row said 1.
-  After a server is picked in the delete sheet, the confirmation says "from the selected source" without naming it
-  (`MergedPlaylistDetailView.swift:167`). Not compared with an older build.
-- Impact: a stale count, and no last check of which server's copy is about to be deleted for good.
-- Next step: name the picked server in the confirmation, and check whether the menu count shares the cause of the
-  entry below.
+- Evidence: seen on the Mac with a disposable playlist on Minibar and Hiigel-Server. After a server is picked in the
+  delete sheet, the confirmation says "from the selected source" (`MergedPlaylistDetailView.swift:167`).
+- Impact: no last check of which server's copy is about to be deleted for good.
+- Next step: name the picked server in the confirmation.
 
-## Suspected: a list row's menu can show an old download count on its first open after a change (2026-12-15)
+## Suspected: a list row's menu can show old figures on its first open after a change (2026-12-15)
 
 - Evidence: reported by the menu Stats fix (`973f1079c`): the row context-menu stats preload skips items it already
   has figures for, and SwiftUI doesn't update a row menu that is already open; the row catches up on its next open.
   Predates this branch (it came with the menu Stats feature).
-- Impact: a row's Stats section can lag one open behind after a download is added or removed.
-- Next step: invalidate `mediaItemStatsStore` entries on `downloadsChanged` so the preload refetches them.
+- Impact: a row's Stats section can lag one open behind after a download is added or removed, and by the same code path
+  after a playlist's songs change. Detail page menus reload on both.
+- Next step: invalidate `mediaItemStatsStore` entries on `downloadsChanged` and playlist refreshes so the preload
+  refetches them.
 
 ## Confirmed: app builds from different worktrees share one Products folder (2026-12-15)
 

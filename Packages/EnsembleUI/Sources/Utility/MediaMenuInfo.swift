@@ -85,6 +85,7 @@ struct MediaMenuInfoSections: View {
     /// Identifies the item in the stats store when its figures are loaded.
     var statsKey: String?
     var loadStats: (@MainActor () async throws -> MediaItemStats)?
+    var playlistServerKeys: Set<String> = []
 
     @Environment(DependencyContainer.self) private var deps
 
@@ -111,6 +112,15 @@ struct MediaMenuInfoSections: View {
             let downloadChanges = deps.libraryChanges.events([.downloadsChanged])
             await refresh(statsKey, load: loadStats)
             for await _ in downloadChanges {
+                await refresh(statsKey, load: loadStats)
+            }
+        }
+        .task {
+            guard !playlistServerKeys.isEmpty, let statsKey, let loadStats else { return }
+            for await event in deps.syncCoordinator.events() {
+                guard case .playlistsRefreshed(let serverKey) = event, playlistServerKeys.contains(serverKey) else {
+                    continue
+                }
                 await refresh(statsKey, load: loadStats)
             }
         }
@@ -159,10 +169,13 @@ extension MediaMenuInfoSections {
     static func playlists(_ playlists: [Playlist], deps: DependencyContainer) -> MediaMenuInfoSections {
         MediaMenuInfoSections(
             sourceKeys: playlists.map(\.sourceCompositeKey),
-            statsKey: "playlist:" + playlists.map(\.sourceScopedID).joined(separator: ",")
-        ) {
-            try await .playlist(playlists, repository: deps.playlistRepository)
-        }
+            statsKey: "playlist:" + playlists.map(\.sourceScopedID).joined(separator: ","),
+            loadStats: { try await .playlist(playlists, repository: deps.playlistRepository) },
+            playlistServerKeys: Set(
+                playlists.compactMap {
+                    MediaSourceIdentity.serverSourceKey(from: $0.sourceCompositeKey)
+                })
+        )
     }
 
     /// A pinned item. A pinned playlist that is one copy of a merged playlist in `playlists` covers every copy,
