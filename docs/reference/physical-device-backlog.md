@@ -1210,6 +1210,11 @@ repository are covered by package tests only.
 - Settings, Listening History off: playing writes no rows; on again resumes.
 - Quit the Mac app mid-song, and swipe the iPhone app away mid-song: each play is in Listening History after a relaunch.
   (iPhone SE, 2027-01-01: pause then kill, and play, go Home, then kill, both kept the play and uploaded it.)
+  (iPhone SE, 2027-01-01: a Plex and an Apple Music song quit mid-song and resumed after each relaunch stayed one row.
+  Still owed: quit past 90%, resume and finish, and see one completed play here and one in Plex.)
+- iCloud refusing uploads, and a day in a later format: passed on the iPhone SE in Development iCloud, 2027-01-01, with a
+  temporary test build. Refused days went up after a relaunch; the later-format record kept its contents and change tag.
+  The refusal was CloudKit's "invalid arguments", which takes the same path as a full account; a full account was not tried.
 - Clear Listening History empties the rows and leaves the library and playlists alone.
 - Update from an installed build with a populated library: the store migrates
   to model 13 and the library is intact.

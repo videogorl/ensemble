@@ -171,7 +171,7 @@ public final class ListeningSyncService: @unchecked Sendable {
     func start() async {
         await store.configure(
             payload: { [weak self] day in try await self?.payload(forDay: day) },
-            incoming: { [weak self] days in await self?.apply(days) ?? false },
+            incoming: { [weak self] days in await self?.apply(days) ?? .failed },
             marker: { [weak self] date in await self?.clearLocally(through: date) ?? false },
             emptyPayload: (try? ListeningDayCodec.encode([])) ?? Data(),
             reset: { [weak self] in await self?.markAllDays() }
@@ -261,15 +261,13 @@ public final class ListeningSyncService: @unchecked Sendable {
         return try ListeningDayCodec.encode(chunks[chunk].map { $0.named(forAuthor: deviceID) })
     }
 
-    /// Stores downloaded days: other devices', and this device's own name's (another install that
-    /// shares this author id merges in by row id). True when none needs another try. Applied even
-    /// while the Listening History switch is off: the switch stops recording and uploading, and a
-    /// day that was fetched is not fetched again. The Clear cutoff is checked inside the write.
-    func apply(_ days: [IncomingListeningDay]) async -> Bool {
+    func apply(_ days: [IncomingListeningDay]) async -> ListeningCloudStore.IncomingResult {
         var complete = true
+        var unreadable: Set<String> = []
         for day in days {
             guard let rows = (try? ListeningDayCodec.decode(day.payload)) ?? nil else {
                 EnsembleLogger.info("Listening sync: skipped a downloaded day this version cannot read")
+                unreadable.insert(day.recordName)
                 continue
             }
             do {
@@ -287,7 +285,7 @@ public final class ListeningSyncService: @unchecked Sendable {
                 complete = false
             }
         }
-        return complete
+        return complete ? .applied(unreadable: unreadable) : .failed
     }
 
     /// Queues every day that holds a row this device wrote. True when the log could be read.

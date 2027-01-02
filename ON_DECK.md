@@ -655,10 +655,12 @@ Left on purpose (Felicity: too in the weeds for the first release); each is a sc
 - Mixed versions: an older sync-enabled development build still installed somewhere can delete day records and
   ignores the marker. Only Felicity's own devices ever ran one; update them all before relying on sync.
 - Request and record byte-size limits for very large days are only partly handled (900 KB payload cap, 4 MB batch).
-- A save CloudKit refuses for good (a full iCloud account, `ListeningCloudStore.handleFailedSave` default branch) drops
-  the queued day; it uploads again only when that day is edited. Next: keep the day and retry at the next start.
-- A day whose payload this build cannot decode (`ListeningSyncService.apply`) counts as merged, so this device's next
-  upload of that day replaces it. Nothing writes such a payload today; fix before the payload version changes.
+- Before raising `ListeningCloudRecord.schemaVersion` or `ListeningDayCodec.version`: older builds skip other devices'
+  newer days and move their change token past them, so they stay missing after an update until they change again (this
+  device's own unread days do wait). Going back to an older build also keeps the newer build's record tags, so it could
+  still replace a newer day. Next: save the format version in `listening-cloud.json`, and when it differs at load, forget
+  the change token and treat every tag as unmerged, as `ListeningCloudState.init(from:)` does for files without
+  `uploadsAwaitingMerge`. The second case needs a build that already does this to be the one people go back to.
 - `.userDeletedZone` and encrypted-data resets of the account's CloudKit data are not handled specially.
 
 ## Suspected: `testSavedRatingDiscardsOlderQueuedRatingsForThatItemOnly` is flaky (2026-11-30)
@@ -1330,7 +1332,7 @@ Evidence: SyncCoordinator.swift:886-894 cancels per-source sync during provider 
 
 ## Suspected: listening-log edge cases (Stats steps 1 and 2, 2026-11-30)
 
-Evidence: ListeningRecorder.swift:72-105,123-129,176-184 leaves restart, context and partial-listen edge cases open; imported history also contains untitled rows. A play paused, quit and resumed after a relaunch is two rows, the first a skip; quit past 90% and resumed, it counts as two completed plays. Impact: skip totals and attribution can be wrong. Next: inspect the listed playback/import cases, then add a label fallback or recording rule only where observed.
+Evidence: ListeningRecorder.swift:72-105,123-129,176-184 leaves restart, context and partial-listen edge cases open; imported history also contains untitled rows. Unconfirmed: an Apple Music play quit past 90% and finished a day later keeps its first start, so if Apple counts it only at the real end, `importCountDeltas` may add a second play. Impact: skip totals and attribution can be wrong. Next: inspect the listed playback/import cases, then add a label fallback or recording rule only where observed.
 
 ## Suspected: profile-photo backdrop loading is written twice (2026-11-30)
 

@@ -210,6 +210,186 @@ final class ListeningRecorderTests: XCTestCase {
         XCTAssertEqual(cloud.days, ["1970-01-12"])
     }
 
+    func testAPlayResumedAfterARelaunchIsOneRowUnlessItStartsOver() async throws {
+        typealias Resumed = (name: String, track: String, ticks: [(Double, Double)], rows: [TimeInterval])
+        let cases: [(heard: Int, resumed: [Resumed])] = [
+            (
+                60,
+                [
+                    ("where it stopped", "a", run(60...80), [80]),
+                    ("further on, played in the background", "a", run(90...110), [80]),
+                    ("after seeking back while paused", "a", run(30...50), [80]),
+                    ("through to the end", "a", run(60...100), [100]),
+                    ("from the beginning", "a", run(0...20), [60, 20]),
+                    ("another song", "b", run(60...80), [60, 20]),
+                ]
+            ),
+            (95, [("past ninety percent", "a", run(95...98), [98])]),
+            (
+                3,
+                [
+                    ("stopped near the start", "a", run(3...20), [20]),
+                    ("near the start, over again", "a", run(0...20), [3, 20]),
+                ]
+            ),
+        ]
+        for (heard, resumptions) in cases {
+            for resumed in resumptions {
+                let store = StubListeningStore()
+                let clock = Clock()
+                let defaults = makeDefaults()
+                let beforeQuit = makeRecorder(
+                    store: store, clock: clock, defaults: defaults, context: .init(kind: "album", id: "al"))
+                for (position, elapsed) in run(0...heard) {
+                    clock.advance(elapsed)
+                    beforeQuit.observe(track: makeTrack(id: "a"), time: position, duration: 100)
+                }
+                beforeQuit.saveProgress()
+                try await store.waitForRows(1)
+                clock.advance(3_600)
+
+                let relaunched = makeRecorder(store: store, clock: clock, defaults: defaults)
+                for (position, elapsed) in resumed.ticks {
+                    clock.advance(elapsed)
+                    relaunched.observe(track: makeTrack(id: resumed.track), time: position, duration: 100)
+                }
+                relaunched.finish()
+                try await store.waitForSettledRows(resumed.rows.count)
+                XCTAssertEqual(store.rows.map(\.secondsListened), resumed.rows, resumed.name)
+                XCTAssertEqual(store.rows.first?.contextID, "al", resumed.name)
+            }
+        }
+    }
+
+    func testAPlayResumedADayLaterMatchesItsPlexPlayAndScrobblesOnce() async throws {
+        for stoppedAt in [60, 95] {
+            let repository = ListeningHistoryRepository(coreDataStack: .inMemory())
+            let clock = Clock()
+            let defaults = makeDefaults()
+            let cloud = QueuedDays()
+            let track = makeTrack(id: "a")
+            let plexPlays = PlexPlays()
+            func launchAndPlay(_ range: ClosedRange<Int>) async throws {
+                let recorder = ListeningRecorder(
+                    repository: repository,
+                    device: .init(name: "Test Device", platform: "iOS"),
+                    sync: ListeningSyncService(
+                        store: cloud, repository: repository, defaults: defaults, deviceID: "dev-1"),
+                    defaults: defaults,
+                    now: { clock.date }
+                )
+                let controller = PlaybackReportingController(
+                    defaults: defaults, reportTimelineThrowing: { _, _, _ in },
+                    fallbackScrobbler: { _ in plexPlays.add(clock.date) }
+                )
+                controller.setListeningRecorder(recorder)
+                for (position, elapsed) in run(range) {
+                    clock.advance(elapsed)
+                    controller.observePlayingProgress(
+                        track: track, time: position, duration: 100, isNetworkConnected: false)
+                }
+                controller.reportState(track: track, state: "paused", time: Double(range.upperBound))
+                try await Task.sleep(nanoseconds: 100_000_000)
+            }
+
+            try await launchAndPlay(0...stoppedAt)
+            clock.advance(86_400)
+            try await launchAndPlay(stoppedAt...99)
+
+            XCTAssertEqual(plexPlays.dates.count, 1, "stopped at \(stoppedAt)")
+            let imported = plexPlays.dates.map {
+                ListenRecord(
+                    id: "plex:1", sourceCompositeKey: "plex:a:s:l", trackKey: "a", title: "Song a", duration: 100,
+                    startedAt: $0, completed: true, origin: .plexHistory
+                )
+            }
+            _ = try await repository.importListens(imported)
+            let rows = try await repository.fetchListens(limit: 10)
+            XCTAssertEqual(rows.map(\.secondsListened), [99], "stopped at \(stoppedAt)")
+            XCTAssertEqual(Set(cloud.days), stoppedAt == 60 ? ["1970-01-12", "1970-01-13"] : ["1970-01-12"])
+        }
+    }
+
+    func testAPlayRestoredFromAnotherDeviceIsNotResumed() async throws {
+        let store = StubListeningStore()
+        let clock = Clock()
+        let defaults = makeDefaults()
+        for deviceID in ["old-phone", "new-phone"] {
+            let recorder = ListeningRecorder(
+                repository: store,
+                device: .init(name: "Test Device", platform: "iOS"),
+                sync: ListeningSyncService(
+                    store: QueuedDays(), repository: store, defaults: defaults, deviceID: deviceID),
+                defaults: defaults,
+                now: { clock.date }
+            )
+            for (position, elapsed) in run(30...50) {
+                clock.advance(elapsed)
+                recorder.observe(track: makeTrack(id: "a"), time: position, duration: 100)
+            }
+            recorder.saveProgress()
+        }
+        try await store.waitForSettledRows(2)
+        XCTAssertEqual(store.rows.map { $0.id.prefix(9) }, ["old-phone", "new-phone"])
+    }
+
+    func testAClearThatArrivesAfterResumingStillRemovesWhatWasHeardBeforeIt() async throws {
+        let repository = ListeningHistoryRepository(coreDataStack: .inMemory())
+        let clock = Clock()
+        let defaults = makeDefaults()
+        func launch() -> ListeningRecorder {
+            ListeningRecorder(
+                repository: repository, device: .init(name: "Test Device", platform: "iOS"), defaults: defaults,
+                now: { clock.date })
+        }
+        func play(_ range: ClosedRange<Int>, on recorder: ListeningRecorder) {
+            for (position, elapsed) in run(range) {
+                clock.advance(elapsed)
+                recorder.observe(track: makeTrack(id: "a"), time: position, duration: 100)
+            }
+        }
+        let beforeQuit = launch()
+        play(0...30, on: beforeQuit)
+        beforeQuit.saveProgress()
+        clock.advance(1_800)
+        let clearedElsewhereAt = clock.date
+        clock.advance(1_800)
+        let relaunched = launch()
+        play(30...40, on: relaunched)
+        try await Task.sleep(nanoseconds: 50_000_000)
+        try await repository.deleteListens(
+            startedThrough: SettingsManager.setListeningHistoryClearedAt(clearedElsewhereAt, in: defaults))
+        play(41...50, on: relaunched)
+        relaunched.finish()
+        try await Task.sleep(nanoseconds: 100_000_000)
+        let count = try await repository.count()
+        XCTAssertEqual(count, 0)
+    }
+
+    func testAPlayBeforeAClearIsNotResumedAfterARelaunch() async throws {
+        let store = StubListeningStore()
+        let clock = Clock()
+        let defaults = makeDefaults()
+        let track = makeTrack(id: "a")
+        let beforeQuit = makeRecorder(store: store, clock: clock, defaults: defaults)
+        for second in 0...30 {
+            clock.advance(1)
+            beforeQuit.observe(track: track, time: Double(second), duration: 100)
+        }
+        beforeQuit.saveProgress()
+        try await store.waitForRows(1)
+        SettingsManager.setListeningHistoryClearedAt(clock.date, in: defaults)
+
+        let relaunched = makeRecorder(store: store, clock: clock, defaults: defaults)
+        for second in 31...40 {
+            clock.advance(1)
+            relaunched.observe(track: track, time: Double(second), duration: 100)
+        }
+        relaunched.finish()
+        try await store.waitForSettledRows(2)
+        XCTAssertEqual(store.rows.map(\.secondsListened), [30, 9])
+    }
+
     func testReplacingTheTrackEndsItsListen() async throws {
         let store = StubListeningStore()
         let clock = Clock()
@@ -291,6 +471,13 @@ final class ListeningRecorderTests: XCTestCase {
     }
 }
 
+private final class PlexPlays: @unchecked Sendable {
+    private let lock = NSLock()
+    private var played: [Date] = []
+    var dates: [Date] { lock.withLock { played } }
+    func add(_ date: Date) { lock.withLock { played.append(date) } }
+}
+
 private final class QueuedDays: ListeningCloudStoring, @unchecked Sendable {
     private let lock = NSLock()
     private var queued: [String] = []
@@ -335,6 +522,11 @@ private final class StubListeningStore: ListeningHistoryRepositoryProtocol, @unc
 
     func waitForRows(_ count: Int) async throws {
         for _ in 0..<200 where rows.count < count { try await Task.sleep(nanoseconds: 10_000_000) }
+    }
+
+    func waitForSettledRows(_ count: Int) async throws {
+        try await waitForRows(count)
+        try await Task.sleep(nanoseconds: 50_000_000)
     }
 
     func waitForLastRecord(_ message: String) async throws -> ListenRecord {

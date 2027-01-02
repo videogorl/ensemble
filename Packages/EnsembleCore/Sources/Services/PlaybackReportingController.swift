@@ -69,6 +69,7 @@ final class PlaybackReportingController {
         isNetworkConnected: Bool
     ) {
         if let track { listeningRecorder?.observe(track: track, time: time, duration: duration) }
+        if listeningRecorder?.continuesAPlayCompletedBeforeRelaunch == true { hasScrobbled = true }
         reportPlayingTimelineIfNeeded(track: track, time: time, isNetworkConnected: isNetworkConnected)
         scrobbleIfNeeded(track: track, time: time, duration: duration)
     }

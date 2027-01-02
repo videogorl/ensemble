@@ -14,7 +14,7 @@ import UIKit
 /// Not isolated as a type, because its tests drive it from anywhere; in the app every call comes from the
 /// main-actor playback owner, and `clearHistory` is main-actor isolated so it touches `active` there too.
 final class ListeningRecorder {
-    struct Context: Equatable {
+    struct Context: Codable, Equatable {
         let kind: String
         let id: String?
     }
@@ -63,11 +63,49 @@ final class ListeningRecorder {
         /// Whether the row was already written at ninety percent, so a quit cannot lose it.
         var savedAsCompleted = false
         var savedSeconds: TimeInterval = 0
+        var movedFrom: Date?
+        var wasCompletedBeforeRelaunch = false
+
+        var unfinished: UnfinishedListen {
+            UnfinishedListen(
+                id: id, trackIdentity: track.playbackIdentity, startedAt: startedAt, context: context,
+                position: lastPosition, furthestPosition: furthestPosition, secondsHeard: secondsHeard,
+                savedAsCompleted: savedAsCompleted
+            )
+        }
 
         var isCompleted: Bool {
             duration > 0 && furthestPosition / duration >= PlaybackReportingController.scrobbleCompletionThreshold
         }
     }
+
+    private struct UnfinishedListen: Codable {
+        let id: String
+        let trackIdentity: String
+        let startedAt: Date
+        let context: Context?
+        let position: TimeInterval
+        let furthestPosition: TimeInterval
+        let secondsHeard: TimeInterval
+        let savedAsCompleted: Bool
+
+        func wasWritten(by deviceID: String?) -> Bool {
+            guard let deviceID, id.contains(ListenRecord.authorSeparator) else { return true }
+            return id.hasPrefix(deviceID + ListenRecord.authorSeparator)
+        }
+
+        func startAfterResuming(at date: Date) -> Date {
+            savedAsCompleted ? startedAt : max(startedAt, date.addingTimeInterval(-secondsHeard))
+        }
+
+        func resumes(_ track: Track, at time: TimeInterval, duration: TimeInterval, clearedAt: Date?) -> Bool {
+            trackIdentity == track.playbackIdentity
+                && startedAt > clearedAt ?? .distantPast
+                && time >= min(position - 1, ListeningRecorder.startOverWindow(duration: duration))
+        }
+    }
+
+    private static let unfinishedListenKey = "listeningRecorderUnfinishedListen"
 
     private let defaults: UserDefaults
     private let repository: ListeningHistoryRepositoryProtocol
@@ -105,6 +143,43 @@ final class ListeningRecorder {
         }
     }
 
+    private var unfinished: UnfinishedListen? {
+        get {
+            defaults.data(forKey: Self.unfinishedListenKey)
+                .flatMap { try? JSONDecoder().decode(UnfinishedListen.self, from: $0) }
+        }
+        set {
+            guard newValue != nil || defaults.object(forKey: Self.unfinishedListenKey) != nil else { return }
+            defaults.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.unfinishedListenKey)
+        }
+    }
+
+    private func begin(_ track: Track, at time: TimeInterval, duration: TimeInterval) -> Active {
+        let tickAt = now()
+        let clearedAt = SettingsManager.listeningHistoryClearedAt(in: defaults)
+        guard let unfinished, unfinished.wasWritten(by: sync?.deviceID),
+            unfinished.resumes(track, at: time, duration: duration, clearedAt: clearedAt)
+        else {
+            unfinished = nil
+            return Active(
+                id: ListenRecord.makeID(deviceID: sync?.deviceID),
+                track: track, startedAt: tickAt, context: context, duration: duration,
+                lastPosition: time, lastTickAt: tickAt, furthestPosition: time
+            )
+        }
+        let startedAt = unfinished.startAfterResuming(at: tickAt)
+        return Active(
+            id: unfinished.id, track: track, startedAt: startedAt, context: unfinished.context,
+            duration: duration, lastPosition: time, lastTickAt: tickAt,
+            furthestPosition: max(unfinished.furthestPosition, time), secondsHeard: unfinished.secondsHeard,
+            savedAsCompleted: unfinished.savedAsCompleted, savedSeconds: unfinished.secondsHeard,
+            movedFrom: startedAt == unfinished.startedAt ? nil : unfinished.startedAt,
+            wasCompletedBeforeRelaunch: unfinished.savedAsCompleted
+        )
+    }
+
+    var continuesAPlayCompletedBeforeRelaunch: Bool { active?.wasCompletedBeforeRelaunch == true }
+
     private var isEnabled: Bool { SettingsManager.isListeningHistoryEnabled(in: defaults) }
 
     /// A progress tick of the playing track. A different track than the last tick ends that listen.
@@ -112,6 +187,7 @@ final class ListeningRecorder {
         // Turned off: drop the listen in progress, so time heard now is never saved later.
         guard isEnabled else {
             active = nil
+            unfinished = nil
             return
         }
         let duration = duration > 0 ? duration : track.duration
@@ -120,11 +196,7 @@ final class ListeningRecorder {
             finish()
         }
         let tickAt = now()
-        var listen = active ?? Active(
-            id: ListenRecord.makeID(deviceID: sync?.deviceID),
-            track: track, startedAt: tickAt, context: context, duration: duration,
-            lastPosition: time, lastTickAt: tickAt, furthestPosition: time
-        )
+        var listen = active ?? begin(track, at: time, duration: duration)
 
         // Heard time is the position moved, but never more than the clock allows: a short
         // forward seek moves the position without time passing.
@@ -138,6 +210,7 @@ final class ListeningRecorder {
         listen.duration = duration
         if !listen.savedAsCompleted, listen.isCompleted, listen.secondsHeard >= Self.minimumListenSeconds {
             listen.savedAsCompleted = true
+            unfinished = listen.unfinished
             save(listen)
         }
         active = listen
@@ -152,6 +225,7 @@ final class ListeningRecorder {
         // that began before the cutoff can be recorded after it: the writer refuses those too.
         let cutoff = SettingsManager.setListeningHistoryClearedAt(now(), in: defaults)
         active = nil
+        unfinished = nil
         await lastWrite?.value
         // Published before the rows go, so a quit in between still tells the other devices.
         await sync?.cleared(at: cutoff)
@@ -163,6 +237,7 @@ final class ListeningRecorder {
             listen.secondsHeard != listen.savedSeconds
         else { return }
         active?.savedSeconds = listen.secondsHeard
+        unfinished = listen.unfinished
         save(listen)
     }
 
@@ -181,6 +256,7 @@ final class ListeningRecorder {
     func finish() {
         guard let listen = active else { return }
         active = nil
+        unfinished = nil
         guard isEnabled, listen.secondsHeard >= Self.minimumListenSeconds else { return }
         save(listen)
     }
@@ -214,18 +290,27 @@ final class ListeningRecorder {
         lastWrite = Task {
             await previous?.value
             do {
-                try await repository.record(record, clearedAt: { SettingsManager.listeningHistoryClearedAt(in: defaults) })
+                try await repository.record(
+                    record,
+                    clearedAt: {
+                        let cutoff = SettingsManager.listeningHistoryClearedAt(in: defaults)
+                        guard let cutoff, let movedFrom = listen.movedFrom, movedFrom <= cutoff else { return cutoff }
+                        return .distantFuture
+                    })
                 await sync?.recorded(record)
+                if let movedFrom = listen.movedFrom { await sync?.reupload(days: [movedFrom]) }
             } catch {
                 EnsembleLogger.error("Listening history write failed: \(error.localizedDescription)")
             }
         }
     }
 
+    private static func startOverWindow(duration: TimeInterval) -> TimeInterval { min(5, duration / 4) }
+
     /// A finished track played again from its start (repeat one). Rewinding after ninety
     /// percent to somewhere in the track is the same listen.
     private static func isRestart(of listen: Active, at time: TimeInterval) -> Bool {
-        listen.isCompleted && time < listen.lastPosition && time < min(5, listen.duration / 4)
+        listen.isCompleted && time < listen.lastPosition && time < startOverWindow(duration: listen.duration)
     }
 }
 

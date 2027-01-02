@@ -23,7 +23,11 @@ public actor ListeningCloudStore: CloudZoneHandler {
     )
 
     public typealias PayloadProvider = @Sendable (_ day: String) async throws -> Data?
-    public typealias IncomingHandler = @Sendable (_ days: [IncomingListeningDay]) async -> Bool
+    public enum IncomingResult: Equatable, Sendable {
+        case applied(unreadable: Set<String>)
+        case failed
+    }
+    public typealias IncomingHandler = @Sendable (_ days: [IncomingListeningDay]) async -> IncomingResult
     /// A Clear later than any seen reached this device: remove local rows started at or before it.
     /// True when it was done; otherwise the marker is read again next time.
     public typealias MarkerHandler = @Sendable (_ clearedAt: Date) async -> Bool
@@ -49,8 +53,7 @@ public actor ListeningCloudStore: CloudZoneHandler {
     /// The saved state belongs to the account that is signed in now. Until then nothing is sent,
     /// applied or read.
     private var verified: Bool
-    /// The marker failed to save for a reason a retry will not fix; it is tried again at the next start.
-    private var markerParked = false
+    private var refusedUntilNextStart: Set<String> = []
     /// The edit number each save carried when it was built, to tell a stale confirmation.
     private var inFlight: [String: Int] = [:]
     /// Bumped when the server side is forgotten (account change, deleted zone); a direct read that
@@ -82,7 +85,6 @@ public actor ListeningCloudStore: CloudZoneHandler {
 
     /// - Parameter payload: builds a day's payload when it is about to upload; nil means the day
     ///   has no rows. A throw leaves the day queued for the next attempt.
-    /// - Parameter incoming: applies other devices' days; true when every row was applied.
     /// - Parameter marker: removes local rows up to a Clear another device made.
     /// - Parameter emptyPayload: the payload of a day with no rows.
     /// - Parameter reset: the server no longer holds this device's records (an account change or a
@@ -112,6 +114,7 @@ public actor ListeningCloudStore: CloudZoneHandler {
     private func queue(_ names: some Collection<String>) {
         guard !names.isEmpty else { return }
         names.forEach { state.markDirty($0) }
+        refusedUntilNextStart.subtract(names)
         persist()
         engine?.state.add(pendingRecordZoneChanges: names.map { .saveRecord(Self.recordID($0)) })
     }
@@ -146,7 +149,7 @@ public actor ListeningCloudStore: CloudZoneHandler {
     /// the iCloud account is known.
     public func start() async {
         guard payloadProvider != nil else { return }
-        markerParked = false
+        refusedUntilNextStart = []
         guard await verifyAccount() else { return }
         await host.register(self)
         await host.start()
@@ -179,12 +182,7 @@ public actor ListeningCloudStore: CloudZoneHandler {
             for (id, result) in results {
                 switch result {
                 case let .success(record):
-                    if incomingDay(from: record) != nil {
-                        records.append(record)
-                    } else {
-                        state.unapplied.remove(id.recordName)
-                        state.systemFields[id.recordName] = nil
-                    }
+                    records.append(record)
                 case let .failure(error) where CloudKitSupport.code(for: error) == .unknownItem:
                     queue(state.settle([id.recordName]))
                 case .failure:
@@ -357,7 +355,7 @@ public actor ListeningCloudStore: CloudZoneHandler {
         }
         var zoneMissing = false
         for failure in failedSaves {
-            if await handleFailedSave(failure.record, error: failure.error, engine: engine) { zoneMissing = true }
+            if await handleFailedSave(failure.record, error: failure.error) { zoneMissing = true }
         }
         // A day edited while an older save was in flight is still unsent.
         requeuePending(on: engine)
@@ -421,7 +419,7 @@ public actor ListeningCloudStore: CloudZoneHandler {
     func dayUpload(_ id: CKRecord.ID) async -> DayUpload {
         let name = id.recordName
         guard let day = ListeningCloudRecord.day(ofRecordNamed: name, deviceID: deviceID),
-            let version = state.pendingSaves[name], let payloadProvider
+            !refusedUntilNextStart.contains(name), let version = state.pendingSaves[name], let payloadProvider
         else { return .nothingToSend }
         let fields = state.fieldsAllowingReplacement(name)
         let epochAtStart = epoch
@@ -524,29 +522,28 @@ public actor ListeningCloudStore: CloudZoneHandler {
     /// Hands downloaded days to the handler; whatever it could not apply is retried by `fetchChanges`.
     @discardableResult
     private func apply(_ records: [CKRecord]) async -> Bool {
+        let records = records.filter { $0.recordType == ListeningCloudRecord.recordType }
         let days = records.compactMap(incomingDay)
-        guard !days.isEmpty else { return true }
-        let names = Set(days.map(\.recordName))
+        let names = Set(records.map(\.recordID.recordName))
+        guard !names.isEmpty else { return true }
         let epochAtStart = epoch
         state.unapplied.formUnion(names)
         persist()
-        guard let incomingHandler, await incomingHandler(days), epoch == epochAtStart else { return false }
-        let own = records.filter { names.contains($0.recordID.recordName) && isOwnDay($0.recordID.recordName) }
-        for record in own {
+        guard let incomingHandler, case .applied(let unreadable) = await incomingHandler(days), epoch == epochAtStart
+        else { return false }
+        let merged = Set(days.map(\.recordName)).subtracting(unreadable)
+        for record in records where merged.contains(record.recordID.recordName) && isOwnDay(record.recordID.recordName)
+        {
             state.systemFields[record.recordID.recordName] = CloudKitSupport.systemFields(of: record)
         }
-        queue(state.settle(names))
+        queue(state.settle(names.filter { merged.contains($0) || !isOwnDay($0) }))
         return true
     }
 
-    private static func isNewerSchema(_ record: CKRecord) -> Bool {
-        (record["schemaVersion"] as? Int64 ?? 1) > ListeningCloudRecord.schemaVersion
-    }
-
     /// Returns true when the zone is gone from the server, so every day must be marked again.
-    private func handleFailedSave(_ record: CKRecord, error: CKError, engine: CKSyncEngine) async -> Bool {
+    func handleFailedSave(_ record: CKRecord, error: CKError) async -> Bool {
         let name = record.recordID.recordName
-        inFlight[name] = nil
+        let sentVersion = inFlight.removeValue(forKey: name)
         let isMarker = name == ListeningCloudRecord.markerName
         switch error.code {
         case .serverRecordChanged:
@@ -554,26 +551,19 @@ public actor ListeningCloudStore: CloudZoneHandler {
             if isMarker {
                 // The later of the two dates wins: learn the server's, and resend ours only if it is later.
                 await learnMarker(from: server)
-            } else if Self.isNewerSchema(server) {
-                // Never overwrite what this build cannot read.
-                EnsembleCloudLogger.info("Listening cloud: a day was written by a newer version; keeping it")
-                state.pendingSaves[name] = nil
-            } else if incomingDay(from: server) != nil {
+            } else {
                 // Normally the server's copy is an earlier save of ours. If another install shares this
                 // author id it holds rows this one lacks: merge them in by row id first, so the
                 // resend (built from the local rows) is a union and replaces nothing.
                 let epochAtStart = epoch
-                let merged = await apply([server])
-                if !merged, epoch == epochAtStart { state.holdUploadUntilMerged(name) }
-            } else {
-                state.systemFields[name] = CloudKitSupport.systemFields(of: server) // unreadable: ours replaces it
-                state.unapplied.remove(name)
+                await apply([server])
+                if epoch == epochAtStart, state.unapplied.contains(name) { state.holdUploadUntilMerged(name) }
             }
         case .zoneNotFound:
             EnsembleCloudLogger.info("Listening cloud: zone missing; recreating it and sending every day again")
             epoch += 1
             state.forgetServerState()
-            engine.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: Self.zoneID))])
+            engine?.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: Self.zoneID))])
             return true
         case .unknownItem:
             state.systemFields[name] = nil
@@ -582,9 +572,7 @@ public actor ListeningCloudStore: CloudZoneHandler {
             // The engine retries these itself; the day stays pending.
             EnsembleCloudLogger.info("Listening cloud: will retry a save after \(CloudKitSupport.describe(error))")
         default:
-            // Retrying a permanent failure would loop. The next edit of a day queues it again, and
-            // the marker is tried again at the next start.
-            if isMarker { markerParked = true } else { state.pendingSaves[name] = nil }
+            if isMarker || state.pendingSaves[name] == sentVersion { refusedUntilNextStart.insert(name) }
             EnsembleCloudLogger.error("Listening cloud: could not save a record: \(CloudKitSupport.describe(error))")
         }
         return false
@@ -607,9 +595,11 @@ public actor ListeningCloudStore: CloudZoneHandler {
 
     private func requeuePending(on engine: CKSyncEngine) {
         let queued = Set(engine.state.pendingRecordZoneChanges)
-        var wanted = state.pendingSaves.keys.map { CKSyncEngine.PendingRecordZoneChange.saveRecord(Self.recordID($0)) }
-        if state.markerPending, !markerParked { wanted.append(.saveRecord(Self.markerRecordID)) }
-        let missing = wanted.filter { !queued.contains($0) }
+        var unsent = Set(state.pendingSaves.keys)
+        if state.markerPending { unsent.insert(ListeningCloudRecord.markerName) }
+        let missing = unsent.subtracting(refusedUntilNextStart)
+            .map { CKSyncEngine.PendingRecordZoneChange.saveRecord(Self.recordID($0)) }
+            .filter { !queued.contains($0) }
         if !missing.isEmpty {
             engine.state.add(pendingRecordZoneChanges: missing)
         }
