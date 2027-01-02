@@ -895,12 +895,10 @@ final class PlaybackServiceFlowTests: XCTestCase {
     /// progress, later checks leave it to the user.
     func testHealthCheckRetriesAnOutageHaltOnceItsServerIsBack() async throws {
         let service = await makeService()
-        // The queue item is downloaded so the offline test device can play the retry; the current
-        // track reads as streaming, so the health check treats the halt as its server's.
         let downloaded = try makeTrack("a")
         service.queue = [QueueItem(track: downloaded)]
         service.currentQueueIndex = 0
-        service.currentTrack = makeStreamingTrack("a")
+        service.currentTrack = downloaded
         service.playbackState = .playing
         service.playbackPreparationShouldStart = true
         func failOnAnOutage() async {
@@ -935,6 +933,25 @@ final class PlaybackServiceFlowTests: XCTestCase {
         }
         XCTAssertFalse(service.haltWaitsForServer, "one automatic retry per recovery, audio or not")
         service.audioEngine?.stop()
+    }
+
+    func testNetworkMonitoringOutlastsTheSceneWhilePlaybackNeedsIt() async {
+        let service = await makeService()
+        let monitor = service.networkMonitor
+        let needingStates: [PlaybackState] = [.loading, .buffering, .playing, .failed("No internet connection")]
+        monitor.startMonitoring()
+        service.playbackState = .loading
+        monitor.stopMonitoring()
+        for state in needingStates {
+            service.playbackState = state
+            XCTAssertTrue(monitor.isMonitoringForTesting, "\(state)")
+        }
+        XCTAssertEqual(monitor.monitorGeneration, 1, "moving between these states never restarts the monitor")
+        for state in [PlaybackState.paused, .stopped] {
+            service.playbackState = .playing
+            service.playbackState = state
+            XCTAssertFalse(monitor.isMonitoringForTesting, "\(state)")
+        }
     }
 
     /// A failure handled after a delay applies only to the item and session it came from: if the
@@ -1117,7 +1134,7 @@ final class PlaybackServiceFlowTests: XCTestCase {
                 ]
             )
         )
-        let networkMonitor = NetworkMonitor(defaults: .isolated())
+        let networkMonitor = NetworkMonitor.isolated()
         networkMonitor.injectNetworkStateForTesting(.offline, debounced: false)
         let stack = CoreDataStack.inMemory()
         let syncCoordinator = SyncCoordinator(

@@ -203,7 +203,7 @@ final class QueueSnapshotForPlaylistSaveTests: XCTestCase {
 
     private func makeHarness() async -> Harness {
         let accountManager = AccountManager(keychain: TestKeychain())
-        let networkMonitor = NetworkMonitor(defaults: .isolated())
+        let networkMonitor = NetworkMonitor.isolated()
         networkMonitor.injectNetworkStateForTesting(.offline, debounced: false)
         let stack = CoreDataStack.inMemory()
         let libraryRepository = LibraryRepository(coreDataStack: stack)

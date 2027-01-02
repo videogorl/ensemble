@@ -1089,14 +1089,13 @@ Evidence: PlaylistMembershipBackfill still accumulates membership for a large pl
 - Next step: decide whether filter text should persist across launches at all; if it does, show the field (or an
   active-filter mark on the Filter button) whenever text is set.
 
-## Suspected: pressing Next while offline halts and the track does not start when the network returns (2026-11-11)
+## Confirmed by code path: a halted song is not retried if the network returns within 30 s of the last health check (2027-01-01)
 
-- Evidence: SE, build `202611110741.9140`: with Wi-Fi off mid-stream, Next halted on the next track at 0:00 with
-  "No internet connection"; turning Wi-Fi back on did not start it; Retry did. The backlog's contract says a
-  halt caused by an unreachable server retries once when the connection returns.
-- Impact: the user has to press Retry after a brief drop.
-- Next step: read the session log in `$TMPDIR/ensemble-devmcp-checks/logs1` for the halt reason and whether the
-  health check fired; compare with `PlaybackServiceFlowTests`' reconnect case.
+- Evidence: `RefreshOrchestrator.scheduleHealthRefresh` skips a reconnect's health check during its 30 s cooldown
+  (`testCooldownSuppressesRedundantHealthRefresh` expects this), and a halted song retries only when a check completes.
+  Found by reading while fixing the retry after Next offline; not reproduced.
+- Impact: after two network drops close together, or a drop just after launch, the user has to press Retry.
+- Next step: run the skipped check once the cooldown ends, and halt a song inside the cooldown to confirm it retries.
 
 ## Suspected: Pause pressed right after Retry on the halt toast is lost (2026-11-11)
 
@@ -1220,15 +1219,6 @@ Evidence: BackgroundRefreshCoordinator.swift:30,108-119 permits foreground resum
 - Evidence: 23 offline reconciliation log entries in 9 seconds during startup.
 - Impact: reconciling the same target repeatedly could add work during startup sync.
 - Next step: compare target keys and committed changes across those calls to distinguish duplicate work from distinct targets.
-
-## Suspected: leaving the scene stops network monitoring even while audio plays (2026-11-11)
-
-- Evidence: the `.background` scene-phase handler calls `networkMonitor.stopMonitoring()`
-  (`EnsembleApp.swift:408`) unconditionally. `SyncCoordinator` reacts to reconnects only through that monitor.
-- Impact: a track playing with the app in the background (foreground launch, or an intent process that later had a
-  scene) does not refresh server health or reconnect after Wi-Fi changes until the next foreground. Pre-existing.
-  An intent-only process with no scene keeps its monitor (`prepareForBackgroundPlayback` starts it).
-- Next step: keep monitoring while playback is active, then verify with the Wi-Fi off/on phone check.
 
 ## Confirmed: asking Siri for an album outside the library played a different album (2026-12-24)
 
