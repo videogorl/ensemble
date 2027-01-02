@@ -656,6 +656,10 @@ Left on purpose (Felicity: too in the weeds for the first release); each is a sc
 - Mixed versions: an older sync-enabled development build still installed somewhere can delete day records and
   ignores the marker. Only Felicity's own devices ever ran one; update them all before relying on sync.
 - Request and record byte-size limits for very large days are only partly handled (900 KB payload cap, 4 MB batch).
+- A save CloudKit refuses for good (a full iCloud account, `ListeningCloudStore.handleFailedSave` default branch) drops
+  the queued day; it uploads again only when that day is edited. Next: keep the day and retry at the next start.
+- A day whose payload this build cannot decode (`ListeningSyncService.apply`) counts as merged, so this device's next
+  upload of that day replaces it. Nothing writes such a payload today; fix before the payload version changes.
 - `.userDeletedZone` and encrypted-data resets of the account's CloudKit data are not handled specially.
 
 ## Suspected: `testSavedRatingDiscardsOlderQueuedRatingsForThatItemOnly` is flaky (2026-11-30)
@@ -1345,7 +1349,7 @@ Evidence: SyncCoordinator.swift:886-894 cancels per-source sync during provider 
 
 ## Suspected: listening-log edge cases (Stats steps 1 and 2, 2026-11-30)
 
-Evidence: ListeningRecorder.swift:72-105,123-129,176-184 leaves restart, context and partial-listen edge cases open; imported history also contains untitled rows. Impact: skip totals and attribution can be wrong. Next: inspect the listed playback/import cases, then add a label fallback or recording rule only where observed.
+Evidence: ListeningRecorder.swift:72-105,123-129,176-184 leaves restart, context and partial-listen edge cases open; imported history also contains untitled rows. A play paused, quit and resumed after a relaunch is two rows, the first a skip; quit past 90% and resumed, it counts as two completed plays. Impact: skip totals and attribution can be wrong. Next: inspect the listed playback/import cases, then add a label fallback or recording rule only where observed.
 
 ## Suspected: profile-photo backdrop loading is written twice (2026-11-30)
 
@@ -1444,13 +1448,6 @@ Evidence: ListeningSyncService.swift:135-155 stores device identity in restorabl
 - Also seen in the same database: three `CDTrack.artistName` values with a stray trailing character
   ("Panic! at the Disco愀", "…琀", "…t"), one track each. Next step: read those tracks' tags on their server to
   tell a server tagging fault from a decoding fault in the Plex mapper.
-
-## Suspected: a play is written to the listening log only when the track changes (2026-12-03)
-
-- Evidence: in the two-device sync check, a 47 s play on the Mac and a 49 s play on the iPhone were absent from
-  the log after Pause and appeared only once the next track started. Impact: a play followed by Pause and quit
-  may never be recorded, and it reaches other devices late. Next step: check whether quit, background and a
-  long pause flush the open play; if not, flush on pause after the same threshold a track change uses.
 
 ## Confirmed: Stats design critique re-run, findings left open (2026-12-03)
 

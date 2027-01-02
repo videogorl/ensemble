@@ -1,6 +1,11 @@
+import Combine
 import EnsemblePersistence
 import Foundation
-#if canImport(UIKit)
+#if os(macOS)
+import AppKit
+#elseif os(watchOS)
+import WatchKit
+#elseif canImport(UIKit)
 import UIKit
 #endif
 
@@ -23,6 +28,27 @@ final class ListeningRecorder {
     static let minimumListenSeconds: TimeInterval = 2
     /// A position change bigger than this between ticks is a seek, not listening.
     static let maximumTickGapSeconds: TimeInterval = 5
+    private static let quitWriteTimeout: DispatchTimeInterval = .seconds(1)
+
+    static var backgroundNotification: Notification.Name? {
+        #if os(macOS)
+        nil
+        #elseif os(watchOS)
+        WKApplication.didEnterBackgroundNotification
+        #else
+        UIApplication.didEnterBackgroundNotification
+        #endif
+    }
+
+    static var quitNotification: Notification.Name? {
+        #if os(macOS)
+        NSApplication.willTerminateNotification
+        #elseif os(watchOS)
+        nil
+        #else
+        UIApplication.willTerminateNotification
+        #endif
+    }
 
     private struct Active {
         let id: String
@@ -36,6 +62,7 @@ final class ListeningRecorder {
         var secondsHeard: TimeInterval = 0
         /// Whether the row was already written at ninety percent, so a quit cannot lose it.
         var savedAsCompleted = false
+        var savedSeconds: TimeInterval = 0
 
         var isCompleted: Bool {
             duration > 0 && furthestPosition / duration >= PlaybackReportingController.scrobbleCompletionThreshold
@@ -52,6 +79,7 @@ final class ListeningRecorder {
     private var active: Active?
     /// Writes run one after another so a later update of a row never lands before its first save.
     private var lastWrite: Task<Void, Never>?
+    private var lifecycleObservers: Set<AnyCancellable> = []
 
     init(
         repository: ListeningHistoryRepositoryProtocol,
@@ -65,6 +93,16 @@ final class ListeningRecorder {
         self.sync = sync
         self.defaults = defaults
         self.now = now
+        if let name = Self.backgroundNotification {
+            NotificationCenter.default.publisher(for: name)
+                .sink { [weak self] _ in self?.saveProgress() }
+                .store(in: &lifecycleObservers)
+        }
+        if let name = Self.quitNotification {
+            NotificationCenter.default.publisher(for: name)
+                .sink { [weak self] _ in self?.saveBeforeQuitting() }
+                .store(in: &lifecycleObservers)
+        }
     }
 
     private var isEnabled: Bool { SettingsManager.isListeningHistoryEnabled(in: defaults) }
@@ -120,6 +158,25 @@ final class ListeningRecorder {
         try await repository.deleteListens(startedThrough: cutoff)
     }
 
+    func saveProgress() {
+        guard isEnabled, let listen = active, listen.secondsHeard >= Self.minimumListenSeconds,
+            listen.secondsHeard != listen.savedSeconds
+        else { return }
+        active?.savedSeconds = listen.secondsHeard
+        save(listen)
+    }
+
+    private func saveBeforeQuitting() {
+        saveProgress()
+        guard let lastWrite else { return }
+        let written = DispatchSemaphore(value: 0)
+        Task.detached {
+            await lastWrite.value
+            written.signal()
+        }
+        _ = written.wait(timeout: .now() + Self.quitWriteTimeout)
+    }
+
     /// The listen ended: the track stopped, finished, or was replaced.
     func finish() {
         guard let listen = active else { return }
@@ -128,7 +185,6 @@ final class ListeningRecorder {
         save(listen)
     }
 
-    /// Writes the row, or updates it by id when it was saved at ninety percent.
     private func save(_ listen: Active) {
         let track = listen.track
         let record = ListenRecord(
@@ -159,7 +215,7 @@ final class ListeningRecorder {
             await previous?.value
             do {
                 try await repository.record(record, clearedAt: { SettingsManager.listeningHistoryClearedAt(in: defaults) })
-                sync?.recorded(record)
+                await sync?.recorded(record)
             } catch {
                 EnsembleLogger.error("Listening history write failed: \(error.localizedDescription)")
             }

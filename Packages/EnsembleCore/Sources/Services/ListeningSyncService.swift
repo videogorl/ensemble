@@ -209,10 +209,10 @@ public final class ListeningSyncService: @unchecked Sendable {
         try await store.fetchChanges()
     }
 
-    func recorded(_ listen: ListenRecord) {
+    func recorded(_ listen: ListenRecord) async {
         guard ListenOrigin.synced.contains(listen.origin) else { return }
         let day = ListeningDay.key(for: listen.startedAt, calendar: calendar)
-        Task { [store] in await store.markDirty(days: [day]) }
+        await store.markDirty(days: [day])
     }
 
     /// Uploads the given days again, after a name refresh changed rows this device wrote.

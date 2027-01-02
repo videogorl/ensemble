@@ -50,7 +50,11 @@ final class PlaybackReportingController {
     }
 
     func reportState(track: Track?, state: String, time: TimeInterval) {
-        if state == "stopped" { listeningRecorder?.finish() }
+        switch state {
+        case "stopped": listeningRecorder?.finish()
+        case "paused": listeningRecorder?.saveProgress()
+        default: break
+        }
         guard let track else { return }
         let reportTimelineThrowing = self.reportTimelineThrowing
         Task {
