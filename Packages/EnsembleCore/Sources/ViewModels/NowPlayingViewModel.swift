@@ -1502,16 +1502,7 @@ public final class NowPlayingViewModel {
 
     // MARK: - Playlist Management
 
-    /// Candidate source options for playlist creation. Plex is deduplicated at server level.
     public func playlistServerOptions() -> [PlaylistServerOption] {
-        var plexOptions: [PlaylistServerOption] = []
-        for account in syncCoordinator.accountManager.plexAccounts {
-            for server in account.servers {
-                let sourceKey = "plex:\(account.id):\(server.id)"
-                plexOptions.append(PlaylistServerOption(id: sourceKey, name: server.name))
-            }
-        }
-
         let includesAppleMusic: Bool
         #if os(iOS) || os(tvOS)
         if #available(iOS 18, *) {
@@ -1524,16 +1515,20 @@ public final class NowPlayingViewModel {
         #endif
 
         return Self.playlistCreationOptions(
-            plexOptions: plexOptions,
+            plexAccounts: syncCoordinator.accountManager.plexAccounts,
             includesAppleMusic: includesAppleMusic
         )
     }
 
     nonisolated static func playlistCreationOptions(
-        plexOptions: [PlaylistServerOption],
+        plexAccounts: [PlexAccountConfig],
         includesAppleMusic: Bool
     ) -> [PlaylistServerOption] {
-        var options = plexOptions
+        var options = plexAccounts.flatMap { account in
+            account.servers
+                .filter { $0.libraries.contains(where: \.isEnabled) }
+                .map { PlaylistServerOption(id: "plex:\(account.id):\($0.id)", name: $0.name) }
+        }
         if includesAppleMusic {
             options.append(
                 PlaylistServerOption(
