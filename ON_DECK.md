@@ -917,14 +917,6 @@ index and Siri route polling items are scheduled as one batch.
 Checked and left alone: the visible AirPlay control, artwork's persistent cache and retry
 rules, the Plex WebSocket polling fallback, and the size of `WatchRootView.swift`.
 
-## Suspected: the blur cache can drop the blur it just stored (2027-01-01)
-
-- Evidence: `ArtworkBlurRenderer.cache` holds 8 images. In a standalone probe, when it was full of small entries that had
-  each been read twice or more, `NSCache` evicted the new entry at once, every time. This made an artwork test flaky. 3 MB
-  entries were not affected, because the 16 MB limit evicts older ones first. Blurs under 2 MB in the app were not checked.
-- Impact: the newest artwork's blur may be read from disk or rendered again each time it is needed.
-- Next step: log cache misses right after a store while changing songs; if they happen, keep recent blurs in an LRU cache.
-
 ## Suspected: an offline download of an original may end a playing stream (2026-11-10)
 
 - Evidence: offline downloads request `/library/parts/...` with the same client identifier as playback (`PlexMusicSourceSyncProvider.swift:1654-1680`), and Plex ends the previous direct-play session for a client on any new part request (stream drop proposal, section 3). The Plex log keeps about 10 hours and held no offline download, so it is unobserved; the one-download-per-server gate covers streams only.
