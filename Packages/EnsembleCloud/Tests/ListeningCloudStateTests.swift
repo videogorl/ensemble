@@ -27,6 +27,19 @@ final class ListeningCloudStateTests: XCTestCase {
         XCTAssertEqual(state.systemFields["d.1"], fields)
     }
 
+    func testAnUploadHeldForAMergeIsReleasedOnceWhenTheDaySettles() {
+        var state = ListeningCloudState()
+        state.markDirty("d.1")
+        state.unapplied = ["d.2"]
+        state.holdUploadUntilMerged("d.1")
+        XCTAssertNil(state.pendingSaves["d.1"])
+        XCTAssertEqual(state.unapplied, ["d.1", "d.2"])
+
+        XCTAssertEqual(state.settle(["d.1", "d.2"]), ["d.1"])
+        XCTAssertTrue(state.unapplied.isEmpty)
+        XCTAssertEqual(state.settle(["d.1"]), [])
+    }
+
     func testTheMarkerOnlyMovesForwardWhateverTheSource() {
         // Each step is a marker seen from the server or made by a Clear; the later date wins.
         var state = ListeningCloudState()
@@ -128,7 +141,13 @@ final class ListeningCloudStateTests: XCTestCase {
         let state = try JSONDecoder().decode(ListeningCloudState.self, from: Data(old.utf8))
         XCTAssertEqual(state.pendingSaves, ["d.2": 3])
         XCTAssertEqual(state.systemFields.keys.sorted(), ["d.1"])
-        XCTAssertEqual(state.unapplied, ["x.1"])
+        XCTAssertEqual(state.unapplied, ["x.1", "d.1"])
+        XCTAssertNil(state.fieldsAllowingReplacement("d.1"))
+        var merged = ListeningCloudState()
+        merged.confirmSaved("d.1", systemFields: fields, sentVersion: nil)
+        let reopened = try JSONDecoder().decode(
+            ListeningCloudState.self, from: JSONEncoder().encode(merged))
+        XCTAssertEqual(reopened.fieldsAllowingReplacement("d.1"), fields)
         XCTAssertNil(state.accountID, "an unknown account is adopted on the first start")
         XCTAssertNil(state.marker)
         XCTAssertFalse(state.zoneSaved, "the zone is requested once on the shared engine")

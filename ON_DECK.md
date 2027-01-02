@@ -526,10 +526,6 @@ container without the launch environment.
 
 Evidence: the Clear cutoff remains a shared UserDefaults value (SettingsManager.swift:347-391) used by ListeningSyncService.swift:265-266. Impact: moving between development and TestFlight can re-upload or suppress history after Clear. Next: decide whether Clear spans environments; if not, scope the cutoff by CloudEnvironment.
 
-## Confirmed by code trace: a listening upload can replace this device's own day with fewer plays (2026-12-03)
-
-Evidence: ListeningCloudStore.swift:219-225,401-445 stores an own-day change tag before applying fetched rows and batches uploads without checking unapplied rows. Impact: a partial local day can replace the server copy. Next: hold uploads until apply completes and add a focused state test.
-
 ## Confirmed: a pasted Shared Playlist link previews as "CKSharingSpike" (2026-12-03)
 
 - Evidence: iPhone SE, Development iCloud. A link copied with Copy Link and pasted into Messages showed the
@@ -655,7 +651,6 @@ Sync is on; Clear is global through one forward-only `cleared-at` record and not
 Left on purpose (Felicity: too in the weeds for the first release); each is a scenario, not a seen failure.
 
 - A direct read or a batch can commit across an account or zone reset that happens in the middle of one write.
-- A restored install with a copied author id can pair a stale payload with a fresh change tag.
 - Dedupe of an incoming play can delete a nearby imported row (existing double-count behaviour).
 - Plex `viewedAt` versus the start time at the Clear boundary may keep or drop one play (hypothesis).
 - Mixed versions: an older sync-enabled development build still installed somewhere can delete day records and

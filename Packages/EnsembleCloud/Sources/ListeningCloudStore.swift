@@ -48,7 +48,7 @@ public actor ListeningCloudStore: CloudZoneHandler {
     private var emptyPayload: Data?
     /// The saved state belongs to the account that is signed in now. Until then nothing is sent,
     /// applied or read.
-    private var verified = false
+    private var verified: Bool
     /// The marker failed to save for a reason a retry will not fix; it is tried again at the next start.
     private var markerParked = false
     /// The edit number each save carried when it was built, to tell a stale confirmation.
@@ -65,6 +65,11 @@ public actor ListeningCloudStore: CloudZoneHandler {
         host: SettingsCloudStore,
         directory: URL = SettingsCloudStore.defaultDirectory
     ) {
+        self.init(deviceID: deviceID, host: host, directory: directory, accountVerified: false)
+    }
+
+    init(deviceID: String, host: SettingsCloudStore, directory: URL, accountVerified: Bool) {
+        verified = accountVerified
         self.deviceID = deviceID
         self.host = host
         snapshotURL = directory.appendingPathComponent("listening-cloud.json")
@@ -101,11 +106,18 @@ public actor ListeningCloudStore: CloudZoneHandler {
     /// Queues the days for upload. The payload is built at send time, so repeated calls for a
     /// busy day upload its latest rows once.
     public func markDirty(days: [String]) {
-        guard !days.isEmpty else { return }
-        let names = days.map { ListeningCloudRecord.recordName(deviceID: deviceID, day: $0) }
+        queue(days.map { ListeningCloudRecord.recordName(deviceID: deviceID, day: $0) })
+    }
+
+    private func queue(_ names: some Collection<String>) {
+        guard !names.isEmpty else { return }
         names.forEach { state.markDirty($0) }
         persist()
         engine?.state.add(pendingRecordZoneChanges: names.map { .saveRecord(Self.recordID($0)) })
+    }
+
+    private func isOwnDay(_ name: String) -> Bool {
+        ListeningCloudRecord.day(ofRecordNamed: name, deviceID: deviceID) != nil
     }
 
     /// A Clear on this device: records the time as the shared marker and queues it. Nothing is
@@ -163,22 +175,23 @@ public actor ListeningCloudStore: CloudZoneHandler {
             let ids = names[start..<min(start + batchSize, names.count)].map(Self.recordID)
             let results = try await container.privateCloudDatabase.records(for: ids)
             guard epoch == epochAtStart else { return }
-            var days: [IncomingListeningDay] = []
+            var records: [CKRecord] = []
             for (id, result) in results {
                 switch result {
                 case let .success(record):
-                    if let day = incomingDay(from: record) {
-                        days.append(day)
+                    if incomingDay(from: record) != nil {
+                        records.append(record)
                     } else {
                         state.unapplied.remove(id.recordName)
+                        state.systemFields[id.recordName] = nil
                     }
                 case let .failure(error) where CloudKitSupport.code(for: error) == .unknownItem:
-                    state.unapplied.remove(id.recordName)
+                    queue(state.settle([id.recordName]))
                 case .failure:
                     break
                 }
             }
-            await apply(days)
+            await apply(records)
             guard epoch == epochAtStart else { return }
             persist()
         }
@@ -217,17 +230,8 @@ public actor ListeningCloudStore: CloudZoneHandler {
             guard epoch == epochAtStart else { return }
             if page.deletions.contains(where: { $0.recordID == Self.markerRecordID }) { markerRecordLost() }
             guard complete else { break }
-            var days: [IncomingListeningDay] = []
-            for record in records {
-                if ListeningCloudRecord.day(ofRecordNamed: record.recordID.recordName, deviceID: deviceID) != nil {
-                    state.receiveOwn(record.recordID.recordName, systemFields: CloudKitSupport.systemFields(of: record))
-                }
-                if let day = incomingDay(from: record) { days.append(day) }
-            }
-            if !days.isEmpty {
-                guard let incomingHandler, await incomingHandler(days) else { complete = false; break }
-                applied += days.count
-            }
+            guard await apply(records) else { break }
+            applied += records.count { incomingDay(from: $0) != nil }
             // The token moves only past pages that were read and applied in full, and only if
             // nothing was reset since the page was read.
             guard complete, epoch == epochAtStart else { break }
@@ -320,24 +324,15 @@ public actor ListeningCloudStore: CloudZoneHandler {
             await learnMarker(from: record)
         }
         if deletions.contains(Self.markerRecordID) { markerRecordLost() }
-        var days: [IncomingListeningDay] = []
-        for record in modifications {
-            if ListeningCloudRecord.day(ofRecordNamed: record.recordID.recordName, deviceID: deviceID) != nil {
-                state.receiveOwn(record.recordID.recordName, systemFields: CloudKitSupport.systemFields(of: record))
-            }
-            // A record under this device's own name is read too: if another install shares the
-            // author id, its rows are merged here by id instead of being skipped.
-            if let day = incomingDay(from: record) { days.append(day) }
-        }
         for id in deletions {
             // A deletion never removes rows or moves the marker. A record of this device's that
             // is gone only forgets its system fields.
             state.systemFields[id.recordName] = nil
-            state.unapplied.remove(id.recordName)
+            queue(state.settle([id.recordName]))
         }
         guard !modifications.isEmpty || !deletions.isEmpty else { return }
         EnsembleCloudLogger.info("Listening cloud: fetched \(modifications.count) changes, \(deletions.count) deletions")
-        await apply(days)
+        await apply(modifications)
         persist()
     }
 
@@ -402,49 +397,60 @@ public actor ListeningCloudStore: CloudZoneHandler {
                 changes.append(change)
                 continue
             }
-            guard let day = ListeningCloudRecord.day(ofRecordNamed: name, deviceID: deviceID),
-                  let version = state.pendingSaves[name], let payloadProvider else {
-                // Not an unsent day of this device's.
+            switch await dayUpload(id) {
+            case let .save(record, size):
+                records[id] = record
+                bytes += size
+                changes.append(change)
+            case .nothingToSend:
                 engine.state.remove(pendingRecordZoneChanges: [change])
+            case .notReady:
                 continue
             }
-            let payload: Data?
-            do {
-                // The edit number is read before the suspension: a payload built from rows at
-                // least this new must never be credited with a later edit.
-                payload = try await payloadProvider(day)
-            } catch {
-                EnsembleCloudLogger.info("Listening cloud: a day is not ready to upload; will retry")
-                continue
-            }
-            // A change of account, a Clear or a newer edit while the payload was built makes it stale:
-            // the day stays queued and is built again.
-            guard verified, state.pendingSaves[name] == version else { continue }
-            // A day with no rows empties a record the server holds; with none held there is nothing to send.
-            guard let body = payload ?? (state.systemFields[name] != nil ? emptyPayload : nil) else {
-                state.pendingSaves[name] = nil
-                engine.state.remove(pendingRecordZoneChanges: [change])
-                continue
-            }
-            guard body.count <= ListeningCloudRecord.maximumPayloadBytes else {
-                EnsembleCloudLogger.error("Listening cloud: a day record is too large to upload")
-                state.pendingSaves[name] = nil
-                engine.state.remove(pendingRecordZoneChanges: [change])
-                continue
-            }
-            let record = state.systemFields[name].flatMap(CloudKitSupport.record(fromSystemFields:))
-                ?? CKRecord(recordType: ListeningCloudRecord.recordType, recordID: id)
-            record["deviceID"] = deviceID
-            record["day"] = day
-            record["schemaVersion"] = ListeningCloudRecord.schemaVersion
-            record["payload"] = body
-            records[id] = record
-            inFlight[name] = version
-            bytes += body.count
-            changes.append(change)
         }
         persist()
         return (changes, records)
+    }
+
+    enum DayUpload {
+        case save(CKRecord, bytes: Int)
+        case nothingToSend
+        case notReady
+    }
+
+    func dayUpload(_ id: CKRecord.ID) async -> DayUpload {
+        let name = id.recordName
+        guard let day = ListeningCloudRecord.day(ofRecordNamed: name, deviceID: deviceID),
+            let version = state.pendingSaves[name], let payloadProvider
+        else { return .nothingToSend }
+        let fields = state.fieldsAllowingReplacement(name)
+        let epochAtStart = epoch
+        let payload: Data?
+        do {
+            payload = try await payloadProvider(day)
+        } catch {
+            EnsembleCloudLogger.info("Listening cloud: a day is not ready to upload; will retry")
+            return .notReady
+        }
+        guard verified, epoch == epochAtStart, state.pendingSaves[name] == version else { return .notReady }
+        guard let body = payload ?? (state.serverHolds(name) ? emptyPayload : nil) else {
+            state.pendingSaves[name] = nil
+            return .nothingToSend
+        }
+        guard body.count <= ListeningCloudRecord.maximumPayloadBytes else {
+            EnsembleCloudLogger.error("Listening cloud: a day record is too large to upload")
+            state.pendingSaves[name] = nil
+            return .nothingToSend
+        }
+        let record =
+            fields.flatMap(CloudKitSupport.record(fromSystemFields:))
+            ?? CKRecord(recordType: ListeningCloudRecord.recordType, recordID: id)
+        record["deviceID"] = deviceID
+        record["day"] = day
+        record["schemaVersion"] = ListeningCloudRecord.schemaVersion
+        record["payload"] = body
+        inFlight[name] = version
+        return .save(record, bytes: body.count)
     }
 
     // MARK: - Helpers
@@ -499,12 +505,7 @@ public actor ListeningCloudStore: CloudZoneHandler {
     /// Clear is followed by uploads without the cleared plays: a save already built or in flight is
     /// replaced by a newer edit number, and an emptied day uploads an empty record.
     private func markKnownDaysDirty() {
-        let names = Set(state.systemFields.keys).union(state.pendingSaves.keys).filter {
-            ListeningCloudRecord.day(ofRecordNamed: $0, deviceID: deviceID) != nil
-        }
-        names.forEach { state.markDirty($0) }
-        persist()
-        engine?.state.add(pendingRecordZoneChanges: names.map { .saveRecord(Self.recordID($0)) })
+        queue(Set(state.systemFields.keys).union(state.pendingSaves.keys).union(state.unapplied).filter(isOwnDay))
     }
 
     /// Another device's day record, or nil when it is unreadable or from a newer schema.
@@ -522,13 +523,19 @@ public actor ListeningCloudStore: CloudZoneHandler {
 
     /// Hands downloaded days to the handler; whatever it could not apply is retried by `fetchChanges`.
     @discardableResult
-    private func apply(_ days: [IncomingListeningDay]) async -> Bool {
+    private func apply(_ records: [CKRecord]) async -> Bool {
+        let days = records.compactMap(incomingDay)
         guard !days.isEmpty else { return true }
         let names = Set(days.map(\.recordName))
+        let epochAtStart = epoch
         state.unapplied.formUnion(names)
         persist()
-        guard let incomingHandler, await incomingHandler(days) else { return false }
-        state.unapplied.subtract(names)
+        guard let incomingHandler, await incomingHandler(days), epoch == epochAtStart else { return false }
+        let own = records.filter { names.contains($0.recordID.recordName) && isOwnDay($0.recordID.recordName) }
+        for record in own {
+            state.systemFields[record.recordID.recordName] = CloudKitSupport.systemFields(of: record)
+        }
+        queue(state.settle(names))
         return true
     }
 
@@ -551,19 +558,16 @@ public actor ListeningCloudStore: CloudZoneHandler {
                 // Never overwrite what this build cannot read.
                 EnsembleCloudLogger.info("Listening cloud: a day was written by a newer version; keeping it")
                 state.pendingSaves[name] = nil
-            } else if let day = incomingDay(from: server) {
+            } else if incomingDay(from: server) != nil {
                 // Normally the server's copy is an earlier save of ours. If another install shares this
                 // author id it holds rows this one lacks: merge them in by row id first, so the
                 // resend (built from the local rows) is a union and replaces nothing.
-                if await apply([day]) {
-                    state.systemFields[name] = CloudKitSupport.systemFields(of: server)
-                } else {
-                    // The server's rows are not merged in yet; resending now would replace them.
-                    // The next edit of the day queues it again, after the retry applies them.
-                    state.pendingSaves[name] = nil
-                }
+                let epochAtStart = epoch
+                let merged = await apply([server])
+                if !merged, epoch == epochAtStart { state.holdUploadUntilMerged(name) }
             } else {
                 state.systemFields[name] = CloudKitSupport.systemFields(of: server) // unreadable: ours replaces it
+                state.unapplied.remove(name)
             }
         case .zoneNotFound:
             EnsembleCloudLogger.info("Listening cloud: zone missing; recreating it and sending every day again")
