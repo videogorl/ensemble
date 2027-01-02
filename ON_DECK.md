@@ -143,14 +143,6 @@ Read from the code by two readers each; none was reproduced. All are low impact 
 - Impact: unknown on devices; if it also fails there, Plex tracks show the generated fallback waveform.
 - Next step: log the `getLoudnessTimeline` result on the simulator, then compare with the physical iPhone.
 
-## Suspected: the iPhone Settings sheet doesn't take the app accent (2026-12-15)
-
-- Evidence: during the eased-accent checks (`678c11cdf`), the "Chosen Color" picker inside the iPhone Settings sheet
-  stayed system blue, so an accent change couldn't be seen there. Not established whether it predates that commit.
-- Impact: the Settings sheet can look out of step with the rest of the app.
-- Next step: change the accent with the sheet open on the simulator on `develop` and on this branch; if both show it,
-  check whether the sheet sits outside the `easedAccent` modifier's scope.
-
 ## Confirmed: the tvOS build has 17 deprecation warnings (2026-12-15)
 
 - Evidence: the tvOS build at `9cf9db9fe` reports 15 `onChange(of:perform:)` uses (for example `HomeView.swift:102`,
@@ -360,14 +352,6 @@ Read from the code by two readers each; none was reproduced. All are low impact 
   added a repo `.swift-format` with `indentConditionalCompilationBlocks: false`.
 - Impact: small edits in those files land visibly misaligned, or agents restructure code to dodge the check.
 - Next step: format `SidebarView.swift` (and other files the check keeps flagging) once as its own commit.
-
-## Confirmed: an EnsembleUI test fails on a clean develop (2026-12-08)
-
-- Evidence: `swift test --package-path Packages/EnsembleUI` at `1ba84358` fails
-  `testTrackRowInteractionModelCallbacksReceiveSourceScopedTrack` (EnsembleUITests.swift:1285): it expects
-  `[subscriber, free]` and gets `[free, subscriber]`, so it depends on an unordered collection's order.
-- Impact: the package suite is red for every agent, which trains agents to ignore failures.
-- Next step: compare as sets, or make the production order deterministic if order matters to the UI.
 
 ## Suspected: EnsembleUI imports EnsemblePersistence without declaring it (2026-12-08)
 
@@ -648,8 +632,9 @@ Evidence: ordinary starts await queue resolution before assignment (PlaybackServ
   nothing asked to play. Presumably the MusicKit player's state callback lagging the pause; the player ended paused.
 - Impact: Now Playing and every snapshot observer briefly see `playing` after a pause (it falsely looked like a
   takeover to the Stats reel, which now keys off its claim instead of the state).
-- Next step: in the Apple Music engine adapter, ignore a `playing` MusicKit state that arrives within a short window
-  after a pause the app itself requested; confirm with the same log and a unit test on the adapter.
+- Partly fixed by `927fda290`: `AppleMusicPlaybackController.confirmPlayingAfterPause` holds back a `playing` that
+  arrives after our own pause for 300 ms. The blip in the log lasted 320 ms, so it can still show for a moment.
+- Next step: make the hold longer than the blip, then confirm with a new phone log.
 
 ## Suspected: removing the playing source briefly requests playback of the successor (2026-12-02)
 
@@ -679,15 +664,6 @@ Left on purpose (Felicity: too in the weeds for the first release); each is a sc
   ignores the marker. Only Felicity's own devices ever ran one; update them all before relying on sync.
 - Request and record byte-size limits for very large days are only partly handled (900 KB payload cap, 4 MB batch).
 - `.userDeletedZone` and encrypted-data resets of the account's CloudKit data are not handled specially.
-
-## Confirmed: the EnsembleCore tests don't compile for iOS (2026-11-30)
-
-- Evidence: `build-for-testing` with the package's `EnsembleCore` scheme for iOS Simulator fails at
-  `StreamingAudioDecoderTests.swift:180`, "cannot find 'Process' in scope". The ffmpeg fixture is skipped only on
-  tvOS. It was the only error: with the skip widened locally, the target built and the iOS search tests passed.
-  The workspace's `EnsembleCore` scheme contains no tests, so its test build succeeds without catching this.
-- Impact: tests inside `#if os(iOS)`, including the Apple Music search scope tests, can't run as checked in.
-- Next step: change that `#if os(tvOS)` to `#if !os(macOS)`, then run the whole package on an iOS simulator.
 
 ## Confirmed: adding songs locally clears a playlist's rating (2026-11-30)
 
@@ -992,9 +968,6 @@ From a read-only audit; nothing here is a reproduced defect. One `NWPathMonitor`
   `pathChanges()` too.
 - **Stale "offline" can show while a fresh check runs** (M). Next step: move server state to
   `checking` on a routing change.
-- **A recently healthy endpoint gets a sequential head start of up to 3 s** before the other
-  candidates race (M). Next step: after a route change, race it with the alternatives under
-  the same local, remote, relay order.
 - **The Plex WebSocket has no ping** (S/M), so a silently dead socket is noticed late. Next
   step: `URLSessionWebSocketTask.sendPing` on a modest interval.
 - **`NWPath.isExpensive` is not used** (S/M). It could gate optional prefetch and downloads
@@ -1004,14 +977,6 @@ From a read-only audit; nothing here is a reproduced defect. One `NWPathMonitor`
 
 Checked and found reasonable: the 1 s network debounce, endpoint ordering, coalescing of
 identical probes, the health cache lifetimes, and the five-minute sync fallback.
-
-- Evidence: one `swift test --filter Playback` run (329 tests) failed
-  `PlaybackLaunchCoordinatorTests.testCompleteLaunchDoesNotPostSeekStreamingSources`
-  (`PlaybackLaunchCoordinatorTests.swift:193`: prefetch count 0, expected 1). The class
-  passed 3 of 3 runs alone; the playback branch that hit it does not touch the coordinator.
-- Impact: intermittent failure under load; the test checks a prefetch dispatched in a task
-  after a single `Task.yield()`.
-- Next step: wait on the prefetch call (for example `waitUntil`) instead of one yield.
 
 ## Known limit: membership backfill memory on a pathological playlist (2026-11-10)
 
@@ -1164,9 +1129,6 @@ Evidence: PlaylistMembershipBackfill still accumulates membership for a large pl
 
 ## Codex review of step e, the seek fix and the resume follow-ups (2026-11-11, at `4db0c641`)
 
-- Fixed the same day: an original is no longer marked verified when the converter rejected a packet and audio is
-  missing, or when a short file decodes under half its container length (the 10-second exemptions are gone);
-  the give-up after a failed resume is decided under the lock, so a path change cannot slip a replacement in.
 - Declined, by the lead's judgment: "a seek to 0 during the original's own download should wait for it". A
   seek to the start restarts the direct stream at once at original quality; waiting up to 30 s for the download
   would be worse. The cost is the bytes already downloaded. Revisit if Plex is seen ending the new request.
@@ -1178,8 +1140,6 @@ Evidence: PlaylistMembershipBackfill still accumulates membership for a large pl
 
 ## Codex review of step 3c (2026-11-11, at `aecf4a2c`): fixed and deferred
 
-- Fixed before the merge: an Apple Music list that repeats a song, or whose pages state different totals or
-  include an empty page that points onward, no longer yields an inventory, so it deletes nothing.
 - Deferred, confirmed by code path: **a rating made during a sync's write can be overwritten locally.**
   `LibraryWriter.writeRows` reads stored tracks, then the queued ratings, then writes; a rating saved in
   between is rewritten with the server's older value while its upload stays queued. The upload still succeeds
@@ -1250,9 +1210,6 @@ Evidence: LibraryWriter.swift:435-454 can persist a stale final playlist after r
 
 Report: `$TMPDIR/ensemble-devmcp-checks/group-3d.md`. None of these come from step 3d.
 
-- Confirmed: after a playlist is renamed, a track row's menu still offers "Add to <old name>". The recent
-  target is observed by id (`PlaylistActionPresentationHost`, `TrackListRuntimeObservation`), so a title change
-  does not refresh it. Next step: include the title in the observed projection.
 - Confirmed: a song added to a playlist while offline is queued (`Enqueued playlistAdd`) but the playlist's
   count and rows do not change until the upload replays, and no toast or pending mark was visible. It landed
   3 s after reconnect. Next step: decide whether a queued add should show at once like a queued rename does.
@@ -1431,14 +1388,6 @@ Evidence: ListeningRecorder.swift:72-105,123-129,176-184 leaves restart, context
 - Impact: `promoteCompactBrowseSelection` and the compact `SidebarSelection` path can't be exercised by a scripted run.
 - Next step: confirm which device class this switch targets (a foldable, per Device MCP's `fold`), and add a debug window-size
   override or test it on that device.
-
-## Confirmed: Source-scoped rating callback test assumes task order (2026-12-01)
-
-- Evidence: `EnsembleUITests.testTrackRowInteractionModelCallbacksReceiveSourceScopedTrack` passed one focused run and failed
-  another with both correct source-scoped IDs in reverse order. `TrackRowInteractionModel.resolve` runs each rating callback
-  in a separate task.
-- Impact: the test can fail even when each rating reaches its own source.
-- Next step: assert that each source-scoped ID received its expected rating, regardless of callback order.
 
 ## Confirmed: An active simulator test can outlive its device lock (2026-12-01)
 
