@@ -134,7 +134,11 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
         var membershipCounts: [OfflineTrackReference: Int] = [:]
         var deletedTargetKeys: [String] = []
 
-        func fetchTargets() async throws -> [CDOfflineDownloadTarget] { [] }
+        var targets: [CDOfflineDownloadTarget] = []
+        var reconciledKeys: [String] = []
+        var failingTargetKey: String?
+
+        func fetchTargets() async throws -> [CDOfflineDownloadTarget] { targets }
         func fetchTarget(key: String) async throws -> CDOfflineDownloadTarget? { nil }
         func upsertTarget(
             key: String, kind: CDOfflineDownloadTarget.Kind, ratingKey: String?, sourceCompositeKey: String?,
@@ -151,7 +155,9 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
         func deleteAllTargets() async throws {}
         func fetchMemberships(targetKey: String) async throws -> [CDOfflineDownloadMembership] { [] }
         func fetchTrackReferences(targetKey: String) async throws -> [OfflineTrackReference] {
-            referencesByTarget[targetKey] ?? []
+            reconciledKeys.append(targetKey)
+            if targetKey == failingTargetKey { throw CocoaError(.coreData) }
+            return referencesByTarget[targetKey] ?? []
         }
         func replaceMemberships(targetKey: String, trackReferences: [OfflineTrackReference]) async throws {}
         func fetchKeyedTrackReferences(targetKey: String) async throws -> [String: OfflineTrackReference] { [:] }
@@ -633,6 +639,29 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
         XCTAssertEqual(downloadManager.removeOrphanedDownloadFilesCallCount, 1)
         XCTAssertFalse(FileManager.default.fileExists(atPath: removedCacheURL.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: retainedCacheURL.path))
+    }
+
+    func testOneFailedTargetDoesNotSkipTheRestOfThePass() async {
+        let stack = CoreDataStack.inMemory()
+        let repository = MockTargetRepository()
+        repository.targets = ["one", "two"].map { server in
+            let target = CDOfflineDownloadTarget(context: stack.viewContext)
+            target.key = server
+            target.kind = CDOfflineDownloadTarget.Kind.playlist.rawValue
+            target.ratingKey = "playlist"
+            target.sourceCompositeKey = "plex:account:\(server)"
+            return target
+        }
+        repository.failingTargetKey = "one"
+        let service = await makeService(targetRepository: repository)
+
+        let succeeded = await service.reconcileAfterRefresh(
+            librarySourceKeys: [], playlistServerSourceKeys: ["plex:account:one", "plex:account:two"]
+        )
+
+        XCTAssertFalse(succeeded)
+        XCTAssertEqual(Set(repository.reconciledKeys), ["one", "two"])
+        XCTAssertTrue(repository.deletedTargetKeys.isEmpty)
     }
 
     func testDownloadedPlaylistPollingScopesToDistinctPlexServers() {

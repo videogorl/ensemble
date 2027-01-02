@@ -615,6 +615,56 @@ final class DownloadTargetReconcilerTests: XCTestCase {
         XCTAssertTrue(downloadManager.deletedReferences.isEmpty)
     }
 
+    func testKeepingRemovedTracksDefersTheirReleaseToTheNextPass() async throws {
+        let libraryRepository = LibraryRepositoryMock()
+        let downloadManager = DownloadManagerMock()
+        let targetRepository = TargetRepositoryMock()
+        let plex = "plex:account:server:library"
+        let current = OfflineTrackReference(trackRatingKey: "current", trackSourceCompositeKey: plex)
+        let moved = OfflineTrackReference(trackRatingKey: "moved", trackSourceCompositeKey: plex)
+        libraryRepository.tracksBySource[plex] = [makeTrack(ratingKey: "current", sourceCompositeKey: plex)]
+        targetRepository.previousReferencesByTarget["library"] = [moved]
+        let songCurrent = UUID().uuidString, songMoved = UUID().uuidString
+        targetRepository.keyedReferencesByTarget["shared"] = [songMoved: moved]
+        targetRepository.cloudAccounts["shared"] = "A"
+        let contents = DownloadTargetReconciler.SharedPlaylistContents.items(
+            [
+                .init(
+                    recordName: songCurrent,
+                    copies: [Track(id: "current", key: "current", title: "Current", sourceCompositeKey: plex)])
+            ],
+            isComplete: true, account: "A")
+        let reconciler = DownloadTargetReconciler(
+            dependencies: .init(
+                targetRepository: targetRepository,
+                libraryRepository: libraryRepository,
+                playlistRepository: PlaylistRepositoryMock(),
+                downloadManager: downloadManager,
+                currentDownloadQuality: { "original" },
+                didRemoveDownloads: { _ in },
+                sharedPlaylistContents: { _ in contents },
+                committedSharedPlaylist: { _ in contents }
+            )
+        )
+        let library = DownloadTargetReconciler.TargetDescriptor(
+            key: "library", kind: .library, ratingKey: nil, sourceCompositeKey: plex)
+        let shared = DownloadTargetReconciler.TargetDescriptor(
+            key: "shared", kind: .playlist, ratingKey: "row", sourceCompositeKey: Playlist.cloudPlaylistKey)
+
+        for target in [library, shared] {
+            _ = try await reconciler.reconcileTarget(target, keepsRemovedTracks: true)
+            XCTAssertEqual(Set(targetRepository.replacedMemberships[target.key] ?? []), [current, moved])
+        }
+        XCTAssertTrue(downloadManager.deletedReferences.isEmpty)
+
+        targetRepository.previousReferencesByTarget["library"] = [current, moved]
+        for target in [library, shared] {
+            _ = try await reconciler.reconcileTarget(target)
+            XCTAssertEqual(targetRepository.replacedMemberships[target.key], [current])
+        }
+        XCTAssertEqual(downloadManager.deletedReferences, [moved, moved])
+    }
+
     private func makeTrack(ratingKey: String, sourceCompositeKey: String) -> CDTrack {
         let track = CDTrack(context: context)
         track.ratingKey = ratingKey

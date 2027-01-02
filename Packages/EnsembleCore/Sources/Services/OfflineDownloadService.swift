@@ -1048,19 +1048,21 @@ public final class OfflineDownloadService {
         guard !targets.isEmpty else { return !Task.isCancelled }
 
         defer { startQueueIfNeeded() }
+        var succeeded = true
         for target in targets {
             guard !Task.isCancelled else { return false }
             let refreshProgress = !isAppInBackground
                 && (foregroundWorkScheduler?.isIdleForNonessentialWork ?? true)
             do {
-                try await reconcileTarget(target, refreshProgress: refreshProgress)
+                try await reconcileTarget(
+                    target, refreshProgress: refreshProgress, keepsRemovedTracks: !succeeded)
             } catch DownloadTargetReconciler.ReconcileError.sharedPlaylistUnavailable {
                 continue
             } catch {
                 EnsembleLogger.debug(
                     "Failed reconciling offline target after sync: \(error.localizedDescription)"
                 )
-                return false
+                succeeded = false
             }
         }
         guard !Task.isCancelled else { return false }
@@ -1071,7 +1073,7 @@ public final class OfflineDownloadService {
             }
             await refreshTargetSnapshots()
         }
-        return !Task.isCancelled
+        return succeeded && !Task.isCancelled
     }
 
     public func scheduleSharedPlaylistReconcile() {
@@ -1228,10 +1230,11 @@ public final class OfflineDownloadService {
 
     private func reconcileTarget(
         _ target: DownloadTargetReconciler.TargetDescriptor,
-        refreshProgress: Bool = true
+        refreshProgress: Bool = true,
+        keepsRemovedTracks: Bool = false
     ) async throws {
         let startedAt = ProcessInfo.processInfo.systemUptime
-        let result = try await targetReconciler.reconcileTarget(target)
+        let result = try await targetReconciler.reconcileTarget(target, keepsRemovedTracks: keepsRemovedTracks)
 
         if result.targetWasRemoved {
             EnsembleLogger.info("Removed offline playlist target whose authoritative playlist no longer exists")
