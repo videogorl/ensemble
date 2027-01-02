@@ -720,6 +720,7 @@ extension PlaybackService {
         currentTrack = queue[index].track
         updatePlaybackTimes(rawTime: 0)
         bufferedProgress = 0
+        generateWaveform(for: queue[index].track.playbackIdentity)
         playbackState = .paused
         updateNowPlayingInfo()
         savePlaybackState()
@@ -743,6 +744,8 @@ extension PlaybackService {
         guard !tracks.isEmpty else { return }
         guard startPlaybackIfNoCurrentItem(tracks, playlistOrigins: playlistOrigins) == false else { return }
         let items = makeQueueItems(tracks: tracks, source: .upNext, playlistOrigins: playlistOrigins)
+        itemsAddedSinceRequest += items
+        guard queue.indices.contains(currentQueueIndex) else { return }
         queueController.insertUpNext(
             items,
             queue: &queue,
@@ -757,11 +760,41 @@ extension PlaybackService {
     /// Play Next or Play Last with nothing to add to starts playback (G10); with a
     /// queue, even a paused one, they only edit it.
     func startPlaybackIfNoCurrentItem(_ tracks: [Track], playlistOrigins: PlaylistQueueOrigins) -> Bool {
-        guard !queue.indices.contains(currentQueueIndex) else { return false }
+        guard !queue.indices.contains(currentQueueIndex), preparingStartRevision != playbackRequestRevision else {
+            return false
+        }
         var context = PlaybackStartContext(playlistOrigins: playlistOrigins)
         context.request = .recorded(revision: beginPlaybackRequest())
+        preparingStartRevision = playbackRequestRevision
         Task { await play(tracks: tracks, startingAt: 0, context: context) }
         return true
+    }
+
+    func setQueueForStart(_ items: [QueueItem], originalQueue original: [QueueItem], startIndex: Int, reason: String) {
+        var additions = itemsAddedSinceRequest
+        if queue.indices.contains(currentQueueIndex) {
+            let addedIDs = Set(additions.map(\.id))
+            additions = queue.dropFirst(currentQueueIndex + 1).filter { addedIDs.contains($0.id) }
+        }
+        queue = items
+        originalQueue = original
+        hasPendingShuffleReorder = false
+        currentQueueIndex = startIndex
+        queueController.insertUpNext(
+            additions.filter { $0.source == .upNext },
+            queue: &queue,
+            originalQueue: &originalQueue,
+            currentQueueIndex: startIndex,
+            shuffleEnabled: isShuffleEnabled
+        )
+        queueController.insertAtEndOfManualQueue(
+            additions.filter { $0.source != .upNext },
+            queue: &queue,
+            originalQueue: &originalQueue,
+            currentQueueIndex: startIndex,
+            shuffleEnabled: isShuffleEnabled
+        )
+        setQueueProtection(!additions.isEmpty, reason: reason)
     }
 
     /// Add a track to end of the "real" queue (before autoplay tracks)
@@ -779,6 +812,8 @@ extension PlaybackService {
         guard !tracks.isEmpty else { return }
         guard startPlaybackIfNoCurrentItem(tracks, playlistOrigins: playlistOrigins) == false else { return }
         let items = makeQueueItems(tracks: tracks, source: .continuePlaying, playlistOrigins: playlistOrigins)
+        itemsAddedSinceRequest += items
+        guard queue.indices.contains(currentQueueIndex) else { return }
         queueController.insertAtEndOfManualQueue(
             items,
             queue: &queue,
@@ -1339,11 +1374,10 @@ extension PlaybackService {
 
         if didReplaceCurrentTrack {
             switch previousPlaybackState {
+            case .loading where !playbackPreparationShouldStart, .paused:
+                selectQueueItemWhilePaused(at: currentQueueIndex, caller: "sourcePrune-paused")
             case .playing, .loading, .buffering:
                 await playCurrentQueueItem(forcingFreshItem: true, caller: "sourcePrune-playing")
-            case .paused:
-                await playCurrentQueueItem(forcingFreshItem: true, caller: "sourcePrune-paused")
-                applyPauseForHandoff(reason: currentPauseReason ?? .system)
             case .stopped, .failed:
                 currentTrack = queue[currentQueueIndex].track
                 updatePlaybackTimes(rawTime: 0)

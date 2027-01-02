@@ -833,6 +833,9 @@ extension PlaybackService {
         guard !tracks.isEmpty, tracks.indices.contains(index), isCurrentPlaybackRequest(context) else { return }
         endScanning()
         if context.request == nil { beginPlaybackRequest() }
+        let revision = playbackRequestRevision
+        preparingStartRevision = revision
+        defer { if preparingStartRevision == revision { preparingStartRevision = nil } }
         listeningRecorder?.context = ListeningRecorder.Context(context)
         playbackPreparationCount += 1
         updateNetworkWorkPressure()
@@ -868,7 +871,6 @@ extension PlaybackService {
             setInstrumentalMode(false)
         }
 
-        let revision = playbackRequestRevision
         let resolvedQueue = await resolvePlayableQueue(tracks: tracks, preferredStartIndex: index)
         guard revision == playbackRequestRevision, isCurrentPlaybackRequest(context) else { return }
         guard let playableQueue = resolvedQueue else {
@@ -890,14 +892,11 @@ extension PlaybackService {
             )
         }
 
-        queue = makeQueueItems(
+        let items = makeQueueItems(
             tracks: queueTracks, source: .continuePlaying, playlistOrigins: context.playlistOrigins,
             ids: context.queueItemIDs, inputIndices: playableQueue.inputIndices
         )
-        originalQueue = queue
-        hasPendingShuffleReorder = false
-        currentQueueIndex = playableQueue.startIndex
-        setQueueProtection(false, reason: "play")
+        setQueueForStart(items, originalQueue: items, startIndex: playableQueue.startIndex, reason: "play")
 
         // Clear history for fresh session, but preserve cached player items
         // for tracks that appear in the new queue (e.g. tapping the next track
@@ -967,12 +966,11 @@ extension PlaybackService {
         startedAt: Date
     ) async {
         await stop()
-        queue = makeQueueItems(
+        let items = makeQueueItems(
             tracks: tracks, source: .continuePlaying, playlistOrigins: context.playlistOrigins,
             ids: context.queueItemIDs
         )
-        originalQueue = queue
-        currentQueueIndex = index
+        setQueueForStart(items, originalQueue: items, startIndex: index, reason: mode)
         currentTrack = tracks[index]
         let isDeviceOffline = await MainActor.run {
             !networkMonitor.networkState.isConnected || syncCoordinator.isOffline
@@ -1005,6 +1003,9 @@ extension PlaybackService {
         guard !tracks.isEmpty, isCurrentPlaybackRequest(context) else { return }
         endScanning()
         if context.request == nil { beginPlaybackRequest() }
+        let revision = playbackRequestRevision
+        preparingStartRevision = revision
+        defer { if preparingStartRevision == revision { preparingStartRevision = nil } }
         listeningRecorder?.context = ListeningRecorder.Context(context)
 
         let startedAt = Date()
@@ -1034,7 +1035,6 @@ extension PlaybackService {
             setInstrumentalMode(false)
         }
 
-        let revision = playbackRequestRevision
         let resolvedQueue = await resolvePlayableQueue(tracks: tracks, preferredStartIndex: 0)
         guard revision == playbackRequestRevision, isCurrentPlaybackRequest(context) else { return }
         guard let playableQueue = resolvedQueue else {
@@ -1058,16 +1058,10 @@ extension PlaybackService {
             tracks: playableQueue.tracks, source: .continuePlaying, playlistOrigins: context.playlistOrigins,
             ids: context.queueItemIDs, inputIndices: playableQueue.inputIndices
         )
-        originalQueue = items
-        hasPendingShuffleReorder = false
-
         var shuffled = items
         shuffle(&shuffled)
-
-        queue = shuffled
-        currentQueueIndex = 0
-        setQueueProtection(false, reason: "shufflePlay")
-        refineSmartShuffle()
+        setQueueForStart(shuffled, originalQueue: items, startIndex: 0, reason: "shufflePlay")
+        if hasUserQueueEdits { cancelSmartShuffleRefinement() } else { refineSmartShuffle() }
 
         // Clear history for fresh session, preserve overlapping cache entries
         playbackHistory.removeAll()

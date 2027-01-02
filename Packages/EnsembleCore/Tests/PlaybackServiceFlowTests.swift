@@ -175,6 +175,111 @@ final class PlaybackServiceFlowTests: XCTestCase {
         XCTAssertEqual(service.playbackState, .stopped)
     }
 
+    func testSourcePruneWhilePausedSelectsTheNextSongWithoutStartingIt() async throws {
+        for interruptedState in [PlaybackState.paused, .loading] {
+            let service = await makeService()
+            defer { service.audioEngine?.stop() }
+            let removed = Track(
+                id: "removed", key: "/library/metadata/removed", title: "removed", duration: 10,
+                sourceCompositeKey: "plex:account-1:server-gone:1"
+            )
+            let next = try makeTrack("next")
+            service.queue = [QueueItem(track: removed), QueueItem(track: next)]
+            service.currentQueueIndex = 0
+            service.currentTrack = removed
+            service.playbackPreparationShouldStart = false
+            service.playbackState = interruptedState
+            var states: [PlaybackState] = []
+            let snapshots = service.snapshots()
+            let observer = Task { @MainActor in
+                for await snapshot in snapshots { states.append(snapshot.playbackState) }
+            }
+            defer { observer.cancel() }
+
+            await service.handleAccountSourcesChanged(
+                configuration: service.syncCoordinator.accountManager.sourceConfigurationSnapshot
+            )
+            for _ in 0..<20 { await Task.yield() }
+
+            XCTAssertEqual(service.queue.map(\.track.id), ["next"])
+            XCTAssertEqual(service.currentTrack?.id, "next")
+            XCTAssertEqual(service.playbackState, .paused)
+            XCTAssertFalse(states.contains(.playing), "the next song never plays")
+            XCTAssertNil(service.audioEngine, "nor loads")
+
+            service.resume()
+            await waitUntil(timeout: 3) { service.playbackState == .playing }
+            XCTAssertEqual(service.audioEngine?.currentTrackId, next.playbackIdentity)
+        }
+    }
+
+    func testSongsAddedWhileAStartPreparesJoinItsQueue() async throws {
+        let tracks = try ["old", "a", "b", "next", "last", "gone"].map { try makeTrack($0, seconds: 1) }
+        for shuffled in [false, true] {
+            let service = await makeService()
+            defer { service.audioEngine?.stop() }
+            service.queue = [QueueItem(track: tracks[0])]
+            service.currentQueueIndex = 0
+            service.currentTrack = tracks[0]
+
+            let start = Task { @MainActor in
+                if shuffled {
+                    await service.shufflePlay(tracks: [tracks[1], tracks[2]], context: .userInitiated)
+                } else {
+                    await service.play(tracks: [tracks[1], tracks[2]], startingAt: 0)
+                }
+            }
+            await Task.yield()
+            XCTAssertEqual(service.queue.map(\.track.id), ["old"], "the start is still preparing")
+            service.playNext([tracks[3], tracks[5]])
+            service.playLast(tracks[4])
+            service.removeFromQueue(at: try XCTUnwrap(service.queue.firstIndex { $0.track.id == "gone" }))
+            await start.value
+
+            let ids = service.queue.map(\.track.id)
+            XCTAssertEqual(ids.count, 4)
+            XCTAssertEqual(Set([ids[0], ids[2]]), ["a", "b"])
+            XCTAssertEqual([ids[1], ids[3]], ["next", "last"])
+            XCTAssertTrue(service.hasUserQueueEdits)
+            if shuffled {
+                XCTAssertEqual(Set(service.originalQueue.map(\.id)), Set(service.queue.map(\.id)))
+            } else {
+                XCTAssertEqual(ids[0], "a")
+            }
+
+            await service.play(tracks: [tracks[0]], startingAt: 0)
+            XCTAssertEqual(service.queue.map(\.track.id), ["old"])
+            XCTAssertFalse(service.hasUserQueueEdits)
+        }
+    }
+
+    func testSongsAddedToAnEmptyQueueInQuickSuccessionAllStay() async throws {
+        let service = await makeService()
+        defer { service.audioEngine?.stop() }
+        let tracks = try ["a", "b", "c"].map { try makeTrack($0) }
+
+        service.playNext(tracks[0])
+        service.playLast(tracks[2])
+        service.playNext(tracks[1])
+        await waitUntil(timeout: 3) { service.playbackState == .playing }
+
+        XCTAssertEqual(service.queue.map(\.track.id), ["a", "b", "c"])
+        XCTAssertEqual(service.currentTrack?.id, "a")
+    }
+
+    func testSongsAddedWhileAStartFailsStayBehindTheFailedSong() async throws {
+        let service = await makeService()
+        let start = Task { @MainActor in await service.play(tracks: [makeStreamingTrack("streamed")], startingAt: 0) }
+        await Task.yield()
+        service.playNext(try makeTrack("next"))
+        await start.value
+
+        XCTAssertEqual(service.queue.map(\.track.id), ["streamed", "next"])
+        guard case .failed = service.playbackState else {
+            return XCTFail("nothing could play: \(service.playbackState)")
+        }
+    }
+
     /// An intent cancelled while waiting for the launch restore stops waiting with an error, but the restore it
     /// started still finishes for the next caller.
     func testCancelledStartupRestorationWaitThrowsAndRestorationStillFinishes() async throws {
