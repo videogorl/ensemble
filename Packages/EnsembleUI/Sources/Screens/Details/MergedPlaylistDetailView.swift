@@ -163,9 +163,7 @@ public struct MergedPlaylistDetailView: View {
                 deleteSelectedPlaylist()
             }
         } message: {
-            Text(
-                "This will permanently delete “\(deleteTarget?.title ?? viewModel.displayPlaylist.title)” from the selected source."
-            )
+            Text(playlistDeleteMessage(deleteTarget, deps: deps))
         }
         .sheet(item: $editTarget) { playlist in
             PlaylistDetailView(

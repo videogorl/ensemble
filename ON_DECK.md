@@ -187,13 +187,6 @@ Read from the code by two readers each; none was reproduced. All are low impact 
 - Next step: record a relaunch on `develop` and on this branch; if only this branch shows it, check the cached hub
   restore order in `HomeViewModel`.
 
-## Confirmed: a merged playlist's delete confirmation doesn't name the picked server (2027-01-01)
-
-- Evidence: seen on the Mac with a disposable playlist on Minibar and Hiigel-Server. After a server is picked in the
-  delete sheet, the confirmation says "from the selected source" (`MergedPlaylistDetailView.swift:167`).
-- Impact: no last check of which server's copy is about to be deleted for good.
-- Next step: name the picked server in the confirmation.
-
 ## Suspected: a list row's menu can show old figures on its first open after a change (2026-12-15)
 
 - Evidence: reported by the menu Stats fix (`973f1079c`): the row context-menu stats preload skips items it already
