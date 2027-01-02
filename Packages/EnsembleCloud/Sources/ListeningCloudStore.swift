@@ -49,8 +49,7 @@ public actor ListeningCloudStore: CloudZoneHandler {
     /// The saved state belongs to the account that is signed in now. Until then nothing is sent,
     /// applied or read.
     private var verified: Bool
-    /// The marker failed to save for a reason a retry will not fix; it is tried again at the next start.
-    private var markerParked = false
+    private var refusedUntilNextStart: Set<String> = []
     /// The edit number each save carried when it was built, to tell a stale confirmation.
     private var inFlight: [String: Int] = [:]
     /// Bumped when the server side is forgotten (account change, deleted zone); a direct read that
@@ -112,6 +111,7 @@ public actor ListeningCloudStore: CloudZoneHandler {
     private func queue(_ names: some Collection<String>) {
         guard !names.isEmpty else { return }
         names.forEach { state.markDirty($0) }
+        refusedUntilNextStart.subtract(names)
         persist()
         engine?.state.add(pendingRecordZoneChanges: names.map { .saveRecord(Self.recordID($0)) })
     }
@@ -146,7 +146,7 @@ public actor ListeningCloudStore: CloudZoneHandler {
     /// the iCloud account is known.
     public func start() async {
         guard payloadProvider != nil else { return }
-        markerParked = false
+        refusedUntilNextStart = []
         guard await verifyAccount() else { return }
         await host.register(self)
         await host.start()
@@ -357,7 +357,7 @@ public actor ListeningCloudStore: CloudZoneHandler {
         }
         var zoneMissing = false
         for failure in failedSaves {
-            if await handleFailedSave(failure.record, error: failure.error, engine: engine) { zoneMissing = true }
+            if await handleFailedSave(failure.record, error: failure.error) { zoneMissing = true }
         }
         // A day edited while an older save was in flight is still unsent.
         requeuePending(on: engine)
@@ -421,7 +421,7 @@ public actor ListeningCloudStore: CloudZoneHandler {
     func dayUpload(_ id: CKRecord.ID) async -> DayUpload {
         let name = id.recordName
         guard let day = ListeningCloudRecord.day(ofRecordNamed: name, deviceID: deviceID),
-            let version = state.pendingSaves[name], let payloadProvider
+            !refusedUntilNextStart.contains(name), let version = state.pendingSaves[name], let payloadProvider
         else { return .nothingToSend }
         let fields = state.fieldsAllowingReplacement(name)
         let epochAtStart = epoch
@@ -544,9 +544,9 @@ public actor ListeningCloudStore: CloudZoneHandler {
     }
 
     /// Returns true when the zone is gone from the server, so every day must be marked again.
-    private func handleFailedSave(_ record: CKRecord, error: CKError, engine: CKSyncEngine) async -> Bool {
+    func handleFailedSave(_ record: CKRecord, error: CKError) async -> Bool {
         let name = record.recordID.recordName
-        inFlight[name] = nil
+        let sentVersion = inFlight.removeValue(forKey: name)
         let isMarker = name == ListeningCloudRecord.markerName
         switch error.code {
         case .serverRecordChanged:
@@ -573,7 +573,7 @@ public actor ListeningCloudStore: CloudZoneHandler {
             EnsembleCloudLogger.info("Listening cloud: zone missing; recreating it and sending every day again")
             epoch += 1
             state.forgetServerState()
-            engine.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: Self.zoneID))])
+            engine?.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: Self.zoneID))])
             return true
         case .unknownItem:
             state.systemFields[name] = nil
@@ -582,9 +582,7 @@ public actor ListeningCloudStore: CloudZoneHandler {
             // The engine retries these itself; the day stays pending.
             EnsembleCloudLogger.info("Listening cloud: will retry a save after \(CloudKitSupport.describe(error))")
         default:
-            // Retrying a permanent failure would loop. The next edit of a day queues it again, and
-            // the marker is tried again at the next start.
-            if isMarker { markerParked = true } else { state.pendingSaves[name] = nil }
+            if isMarker || state.pendingSaves[name] == sentVersion { refusedUntilNextStart.insert(name) }
             EnsembleCloudLogger.error("Listening cloud: could not save a record: \(CloudKitSupport.describe(error))")
         }
         return false
@@ -607,9 +605,11 @@ public actor ListeningCloudStore: CloudZoneHandler {
 
     private func requeuePending(on engine: CKSyncEngine) {
         let queued = Set(engine.state.pendingRecordZoneChanges)
-        var wanted = state.pendingSaves.keys.map { CKSyncEngine.PendingRecordZoneChange.saveRecord(Self.recordID($0)) }
-        if state.markerPending, !markerParked { wanted.append(.saveRecord(Self.markerRecordID)) }
-        let missing = wanted.filter { !queued.contains($0) }
+        var unsent = Set(state.pendingSaves.keys)
+        if state.markerPending { unsent.insert(ListeningCloudRecord.markerName) }
+        let missing = unsent.subtracting(refusedUntilNextStart)
+            .map { CKSyncEngine.PendingRecordZoneChange.saveRecord(Self.recordID($0)) }
+            .filter { !queued.contains($0) }
         if !missing.isEmpty {
             engine.state.add(pendingRecordZoneChanges: missing)
         }

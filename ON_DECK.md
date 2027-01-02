@@ -655,8 +655,6 @@ Left on purpose (Felicity: too in the weeds for the first release); each is a sc
 - Mixed versions: an older sync-enabled development build still installed somewhere can delete day records and
   ignores the marker. Only Felicity's own devices ever ran one; update them all before relying on sync.
 - Request and record byte-size limits for very large days are only partly handled (900 KB payload cap, 4 MB batch).
-- A save CloudKit refuses for good (a full iCloud account, `ListeningCloudStore.handleFailedSave` default branch) drops
-  the queued day; it uploads again only when that day is edited. Next: keep the day and retry at the next start.
 - A day whose payload this build cannot decode (`ListeningSyncService.apply`) counts as merged, so this device's next
   upload of that day replaces it. Nothing writes such a payload today; fix before the payload version changes.
 - `.userDeletedZone` and encrypted-data resets of the account's CloudKit data are not handled specially.

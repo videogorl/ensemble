@@ -22,7 +22,7 @@ final class ListeningCloudStoreTests: XCTestCase {
 
     func testAnUploadReplacesTheServersDayOnlyAfterItsPlaysAreInTheLog() async throws {
         for merges in [true, false] {
-            let store = try makeStore()
+            let store = makeStore()
             let uploads = Uploads()
             await configure(
                 store,
@@ -41,7 +41,7 @@ final class ListeningCloudStoreTests: XCTestCase {
     }
 
     func testADayReadBeforeAMergeCannotReplaceWhatTheMergeBrought() async throws {
-        let store = try makeStore()
+        let store = makeStore()
         let uploads = Uploads()
         await configure(
             store,
@@ -59,12 +59,38 @@ final class ListeningCloudStoreTests: XCTestCase {
     }
 
     func testAnEmptiedDayStillUploadsWhileTheServersCopyIsUnmerged() async throws {
-        let store = try makeStore()
+        let store = makeStore()
         await configure(store, payload: { _ in nil }, incoming: { _ in false })
         await store.fetched(modifications: [Self.serverDay()], deletions: [])
         await store.markDirty(days: [Self.day])
 
         guard case .save = await store.dayUpload(Self.dayID) else { return XCTFail("the emptied day was dropped") }
+    }
+
+    func testADayTheServerRefusesWaitsForAnEditOrTheNextStart() async throws {
+        let directory = makeDirectory()
+        let store = makeStore(in: directory)
+        await configure(store)
+        for editedDuringTheSave in [false, true] {
+            await store.markDirty(days: [Self.day])
+            guard case .save(let refused, _) = await store.dayUpload(Self.dayID) else { return XCTFail("not queued") }
+            if editedDuringTheSave { await store.markDirty(days: [Self.day]) }
+            _ = await store.handleFailedSave(refused, error: CKError(.quotaExceeded))
+
+            let sendsAgainNow = if case .save = await store.dayUpload(Self.dayID) { true } else { false }
+            XCTAssertEqual(sendsAgainNow, editedDuringTheSave, "a refused save must not loop")
+        }
+        guard case .save(let refused, _) = await store.dayUpload(Self.dayID) else {
+            return XCTFail("the edit was lost")
+        }
+        _ = await store.handleFailedSave(refused, error: CKError(.quotaExceeded))
+        await store.markDirty(days: ["2026-12-02"])
+
+        let relaunched = makeStore(in: directory)
+        await configure(relaunched)
+        guard case .save = await relaunched.dayUpload(Self.dayID) else { return XCTFail("the refused day was dropped") }
+        await store.markDirty(days: [Self.day])
+        guard case .save = await store.dayUpload(Self.dayID) else { return XCTFail("an edit did not queue it again") }
     }
 
     private static func serverDay() -> CKRecord {
@@ -87,10 +113,16 @@ final class ListeningCloudStoreTests: XCTestCase {
         )
     }
 
-    private func makeStore() throws -> ListeningCloudStore {
+    private func makeDirectory() -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        return ListeningCloudStore(
+        return directory
+    }
+
+    private func makeStore() -> ListeningCloudStore { makeStore(in: makeDirectory()) }
+
+    private func makeStore(in directory: URL) -> ListeningCloudStore {
+        ListeningCloudStore(
             deviceID: Self.deviceID,
             host: SettingsCloudStore(directory: directory, isEnabled: false),
             directory: directory,
