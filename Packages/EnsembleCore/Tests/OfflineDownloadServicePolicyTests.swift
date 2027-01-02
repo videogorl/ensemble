@@ -660,7 +660,8 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
         )
 
         XCTAssertFalse(succeeded)
-        XCTAssertEqual(repository.reconciledKeys, ["one", "two"])
+        XCTAssertEqual(Set(repository.reconciledKeys), ["one", "two"])
+        XCTAssertTrue(repository.deletedTargetKeys.isEmpty)
     }
 
     func testDownloadedPlaylistPollingScopesToDistinctPlexServers() {

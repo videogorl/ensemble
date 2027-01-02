@@ -1054,7 +1054,8 @@ public final class OfflineDownloadService {
             let refreshProgress = !isAppInBackground
                 && (foregroundWorkScheduler?.isIdleForNonessentialWork ?? true)
             do {
-                try await reconcileTarget(target, refreshProgress: refreshProgress)
+                try await reconcileTarget(
+                    target, refreshProgress: refreshProgress, keepsRemovedTracks: !succeeded)
             } catch DownloadTargetReconciler.ReconcileError.sharedPlaylistUnavailable {
                 continue
             } catch {
@@ -1229,10 +1230,11 @@ public final class OfflineDownloadService {
 
     private func reconcileTarget(
         _ target: DownloadTargetReconciler.TargetDescriptor,
-        refreshProgress: Bool = true
+        refreshProgress: Bool = true,
+        keepsRemovedTracks: Bool = false
     ) async throws {
         let startedAt = ProcessInfo.processInfo.systemUptime
-        let result = try await targetReconciler.reconcileTarget(target)
+        let result = try await targetReconciler.reconcileTarget(target, keepsRemovedTracks: keepsRemovedTracks)
 
         if result.targetWasRemoved {
             EnsembleLogger.info("Removed offline playlist target whose authoritative playlist no longer exists")

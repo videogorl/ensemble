@@ -54,30 +54,44 @@ final class DownloadTargetReconciler {
         self.dependencies = dependencies
     }
 
-    func reconcileTarget(_ target: TargetDescriptor) async throws -> ReconcileResult {
+    func reconcileTarget(
+        _ target: TargetDescriptor, keepsRemovedTracks: Bool = false
+    ) async throws -> ReconcileResult {
         if target.kind == .playlist, target.sourceCompositeKey == Playlist.cloudPlaylistKey,
             let rowID = target.ratingKey
         {
-            return try await inSharedPlaylistLane { try await self.reconcileSharedPlaylist(target, rowID: rowID) }
+            return try await inSharedPlaylistLane {
+                try await self.reconcileSharedPlaylist(target, rowID: rowID, keepsRemovedTracks: keepsRemovedTracks)
+            }
         }
         if target.kind == .favorites {
-            return try await inFavoritesLane { try await self.reconcileStandardTarget(target) }
+            return try await inFavoritesLane {
+                try await self.reconcileStandardTarget(target, keepsRemovedTracks: keepsRemovedTracks)
+            }
         }
-        return try await reconcileStandardTarget(target)
+        return try await reconcileStandardTarget(target, keepsRemovedTracks: keepsRemovedTracks)
     }
 
-    private func reconcileStandardTarget(_ target: TargetDescriptor) async throws -> ReconcileResult {
+    private func reconcileStandardTarget(
+        _ target: TargetDescriptor, keepsRemovedTracks: Bool
+    ) async throws -> ReconcileResult {
         let previousReferences = try await dependencies.targetRepository.fetchTrackReferences(targetKey: target.key)
         let downloadQuality = dependencies.currentDownloadQuality()
         guard let trackReferences = try await resolveTrackReferences(for: target) else {
+            guard !keepsRemovedTracks else {
+                return ReconcileResult(
+                    trackReferenceCount: previousReferences.count, newPendingCount: 0, targetWasRemoved: false)
+            }
             return try await removeTarget(
                 target, previousReferences: previousReferences)
         }
-        let membershipsChanged = previousReferences != trackReferences
+        let removedReferences = Array(Set(previousReferences).subtracting(trackReferences))
+        let memberships = keepsRemovedTracks ? trackReferences + removedReferences : trackReferences
+        let membershipsChanged = previousReferences != memberships
         if membershipsChanged {
             try await dependencies.targetRepository.replaceMemberships(
                 targetKey: target.key,
-                trackReferences: trackReferences
+                trackReferences: memberships
             )
         }
 
@@ -86,8 +100,7 @@ final class DownloadTargetReconciler {
             quality: downloadQuality
         )
 
-        if membershipsChanged {
-            let removedReferences = Array(Set(previousReferences).subtracting(Set(trackReferences)))
+        if membershipsChanged, !keepsRemovedTracks {
             try await release(removedReferences)
         }
 
@@ -140,7 +153,9 @@ final class DownloadTargetReconciler {
         return try await task.value
     }
 
-    private func reconcileSharedPlaylist(_ target: TargetDescriptor, rowID: String) async throws -> ReconcileResult {
+    private func reconcileSharedPlaylist(
+        _ target: TargetDescriptor, rowID: String, keepsRemovedTracks: Bool
+    ) async throws -> ReconcileResult {
         let repository = dependencies.targetRepository
         let downloadQuality = dependencies.currentDownloadQuality()
         let items: [SharedPlaylistItem]
@@ -150,7 +165,7 @@ final class DownloadTargetReconciler {
         case .unavailable:
             throw ReconcileError.sharedPlaylistUnavailable
         case let .removed(removedFrom):
-            guard try await repository.cloudAccount(ofTarget: target.key) == removedFrom,
+            guard !keepsRemovedTracks, try await repository.cloudAccount(ofTarget: target.key) == removedFrom,
                 case .removed(removedFrom) = await dependencies.committedSharedPlaylist(rowID)
             else { throw ReconcileError.sharedPlaylistUnavailable }
             let previous = try await repository.fetchTrackReferences(targetKey: target.key)
@@ -179,6 +194,9 @@ final class DownloadTargetReconciler {
             } else if let reference = copies.first {
                 next[item.recordName] = reference
             }
+        }
+        if keepsRemovedTracks {
+            for (key, reference) in previous where Self.isItemKey(key) && next[key] == nil { next[key] = reference }
         }
         if previous.keys.contains(where: { Self.isItemKey($0) && next[$0] == nil }) {
             guard
