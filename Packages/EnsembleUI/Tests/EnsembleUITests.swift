@@ -2020,6 +2020,40 @@ final class EnsembleUITests: XCTestCase {
         )
     }
 
+    #if os(macOS)
+    @MainActor
+    func testPlaylistMenuStatsReloadWhenOneOfItsServersRefreshesPlaylists() async throws {
+        let dependencies = DependencyContainer()
+        let playlists = ["one", "two"].map {
+            Playlist(id: $0, key: $0, title: "Mix", sourceCompositeKey: "plex:account:\($0)")
+        }
+        var info = MediaMenuInfoSections.playlists(playlists, deps: dependencies)
+        let statsKey = try XCTUnwrap(info.statsKey)
+        var songCount = 0
+        info.loadStats = { .songCount(songCount) }
+        try await dependencies.mediaItemStatsStore.refresh(statsKey) { .songCount(5) }
+        let window = NSWindow(
+            contentRect: .init(x: 0, y: 0, width: 200, height: 200), styleMask: [], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: VStack { info }.environment(dependencies))
+        window.orderFront(nil)
+        defer { window.close() }
+
+        func waitForSongCount(_ expected: Int) async throws {
+            let deadline = Date().addingTimeInterval(2)
+            while dependencies.mediaItemStatsStore.stats(for: statsKey)?.trackCount != expected, Date() < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertEqual(dependencies.mediaItemStatsStore.stats(for: statsKey)?.trackCount, expected)
+        }
+
+        try await waitForSongCount(0)
+        songCount = 1
+        dependencies.syncCoordinator.emit(.playlistsRefreshed(serverSourceKey: "plex:account:two"))
+        try await waitForSongCount(1)
+    }
+    #endif
+
     func testMediaMenuCatalogRetainsDisabledModelActionAndReason() throws {
         let availability = MusicItemActionAvailability.readOnly(reason: "This playlist is read-only.")
         let sections = MediaMenuCatalog.sections(

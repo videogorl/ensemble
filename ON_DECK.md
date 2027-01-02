@@ -187,23 +187,22 @@ Read from the code by two readers each; none was reproduced. All are low impact 
 - Next step: record a relaunch on `develop` and on this branch; if only this branch shows it, check the cached hub
   restore order in `HomeViewModel`.
 
-## Confirmed: two merged playlist slips on the Mac (2027-01-01)
+## Suspected: a sidebar album pin opens another album by the same artist on the Mac (2027-01-01)
 
-- Evidence: seen with a disposable playlist on Minibar and Hiigel-Server while checking the delete sheet. After one song
-  was added, the page's More menu still said "0 songs", even when reopened, while the header and the list row said 1.
-  After a server is picked in the delete sheet, the confirmation says "from the selected source" without naming it
-  (`MergedPlaylistDetailView.swift:167`). Not compared with an older build.
-- Impact: a stale count, and no last check of which server's copy is about to be deleted for good.
-- Next step: name the picked server in the confirmation, and check whether the menu count shares the cause of the
-  entry below.
+- Evidence: in three launches across two builds, an automated click on the pin "Comfort Eagle (Deluxe Edition)" opened Cake's "Showroom of
+  Compassion". Seen while checking merged playlists; not repeated by hand, so a misplaced click is not ruled out.
+- Impact: a pin could lead to the wrong album.
+- Next step: click that pin by hand. If it happens again, compare the pin's saved id and source with the album it opens.
 
-## Suspected: a list row's menu can show an old download count on its first open after a change (2026-12-15)
+## Suspected: a list row's menu can show old figures on its first open after a change (2026-12-15)
 
 - Evidence: reported by the menu Stats fix (`973f1079c`): the row context-menu stats preload skips items it already
   has figures for, and SwiftUI doesn't update a row menu that is already open; the row catches up on its next open.
   Predates this branch (it came with the menu Stats feature).
-- Impact: a row's Stats section can lag one open behind after a download is added or removed.
-- Next step: invalidate `mediaItemStatsStore` entries on `downloadsChanged` so the preload refetches them.
+- Impact: a row's Stats section can lag one open behind after a download is added or removed, and by the same code path
+  after a playlist's songs change. Detail page menus reload on both.
+- Next step: invalidate `mediaItemStatsStore` entries on `downloadsChanged` and playlist refreshes so the preload
+  refetches them.
 
 ## Confirmed: app builds from different worktrees share one Products folder (2026-12-15)
 
@@ -924,14 +923,6 @@ index and Siri route polling items are scheduled as one batch.
 
 Checked and left alone: the visible AirPlay control, artwork's persistent cache and retry
 rules, the Plex WebSocket polling fallback, and the size of `WatchRootView.swift`.
-
-## Suspected: the blur cache can drop the blur it just stored (2027-01-01)
-
-- Evidence: `ArtworkBlurRenderer.cache` holds 8 images. In a standalone probe, when it was full of small entries that had
-  each been read twice or more, `NSCache` evicted the new entry at once, every time. This made an artwork test flaky. 3 MB
-  entries were not affected, because the 16 MB limit evicts older ones first. Blurs under 2 MB in the app were not checked.
-- Impact: the newest artwork's blur may be read from disk or rendered again each time it is needed.
-- Next step: log cache misses right after a store while changing songs; if they happen, keep recent blurs in an LRU cache.
 
 ## Suspected: an offline download of an original may end a playing stream (2026-11-10)
 

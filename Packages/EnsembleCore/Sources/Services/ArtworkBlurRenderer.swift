@@ -19,21 +19,16 @@ import Foundation
 public enum ArtworkBlurRenderer {
     private static let renderVersion = "v2"
     private static let gaussianBlurRadius = 180.0
-    private static let cache: NSCache<NSString, PlatformImage> = {
-        let cache = NSCache<NSString, PlatformImage>()
-        cache.totalCostLimit = 16 * 1024 * 1024
-        cache.countLimit = 8
-        return cache
-    }()
+    private static let cache = RecentImageCache(countLimit: 8, costLimit: 16 * 1024 * 1024)
     private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
     private static let diskCacheDirectoryName = "ArtworkBlurCache"
 
     public static func cachedBlurredImage(for source: PlatformImage) -> PlatformImage? {
-        cache.object(forKey: cacheKey(for: source))
+        cache.image(for: cacheKey(for: source))
     }
 
     public static func memoryCachedBlurredImage(forStableKey stableKey: String) -> PlatformImage? {
-        cache.object(forKey: cacheKey(forStableKey: stableKey))
+        cache.image(for: cacheKey(forStableKey: stableKey))
     }
 
     public static func loadCachedBlurredImage(forStableKey stableKey: String) async -> PlatformImage? {
@@ -54,27 +49,27 @@ public enum ArtworkBlurRenderer {
               let image = imageFromDisk(at: diskURL) else {
             return nil
         }
-        cache.setObject(image, forKey: key, cost: memoryCost(of: image))
+        cache.store(image, for: key, cost: memoryCost(of: image))
         return image
     }
 
     public static func blurredImage(from source: PlatformImage, stableKey: String? = nil) -> PlatformImage? {
         let key = stableKey.map(cacheKey(forStableKey:)) ?? cacheKey(for: source)
-        if let cached = cache.object(forKey: key) {
+        if let cached = cache.image(for: key) {
             return cached
         }
 
         if let stableKey,
            let diskURL = diskCacheURL(forStableKey: stableKey),
            let diskImage = imageFromDisk(at: diskURL) {
-            cache.setObject(diskImage, forKey: key, cost: memoryCost(of: diskImage))
+            cache.store(diskImage, for: key, cost: memoryCost(of: diskImage))
             return diskImage
         }
 
         guard let rendered = generateBlurredImage(from: source) else {
             return nil
         }
-        cache.setObject(rendered, forKey: key, cost: memoryCost(of: rendered))
+        cache.store(rendered, for: key, cost: memoryCost(of: rendered))
         if let stableKey {
             writeImageToDisk(rendered, stableKey: stableKey)
         }
@@ -88,7 +83,7 @@ public enum ArtworkBlurRenderer {
     }
 
     public static func clearMemoryCache() {
-        cache.removeAllObjects()
+        cache.removeAll()
         ArtworkPalette.clearCache()
     }
 
@@ -108,20 +103,20 @@ public enum ArtworkBlurRenderer {
         #endif
     }
 
-    private static func cacheKey(for source: PlatformImage) -> NSString {
+    private static func cacheKey(for source: PlatformImage) -> String {
         let identity = ObjectIdentifier(source).hashValue
         #if os(iOS) || os(tvOS) || os(watchOS)
             let size = source.size
             let scale = source.scale
-            return "\(renderVersion):\(identity):\(Int(size.width))x\(Int(size.height))@\(scale)" as NSString
+        return "\(renderVersion):\(identity):\(Int(size.width))x\(Int(size.height))@\(scale)"
         #elseif os(macOS)
             let size = source.size
-            return "\(renderVersion):\(identity):\(Int(size.width))x\(Int(size.height))" as NSString
+        return "\(renderVersion):\(identity):\(Int(size.width))x\(Int(size.height))"
         #endif
     }
 
-    private static func cacheKey(forStableKey stableKey: String) -> NSString {
-        "stable:\(renderVersion):\(stableKeyDigest(stableKey))" as NSString
+    private static func cacheKey(forStableKey stableKey: String) -> String {
+        "stable:\(renderVersion):\(stableKeyDigest(stableKey))"
     }
 
     private static func stableKeyDigest(_ stableKey: String) -> String {
@@ -223,5 +218,41 @@ public enum ArtworkBlurRenderer {
         #elseif os(macOS)
             return NSImage(cgImage: cgImage, size: source.size)
         #endif
+    }
+}
+
+private final class RecentImageCache: @unchecked Sendable {
+    private let countLimit: Int
+    private let costLimit: Int
+    private let lock = NSLock()
+    private var entriesOldestFirst: [(key: String, image: PlatformImage, cost: Int)] = []
+
+    init(countLimit: Int, costLimit: Int) {
+        self.countLimit = countLimit
+        self.costLimit = costLimit
+    }
+
+    func image(for key: String) -> PlatformImage? {
+        lock.withLock {
+            guard let index = entriesOldestFirst.firstIndex(where: { $0.key == key }) else { return nil }
+            let entry = entriesOldestFirst.remove(at: index)
+            entriesOldestFirst.append(entry)
+            return entry.image
+        }
+    }
+
+    func store(_ image: PlatformImage, for key: String, cost: Int) {
+        lock.withLock {
+            entriesOldestFirst.removeAll { $0.key == key }
+            entriesOldestFirst.append((key, image, cost))
+            var totalCost = entriesOldestFirst.reduce(0) { $0 + $1.cost }
+            while entriesOldestFirst.count > 1, entriesOldestFirst.count > countLimit || totalCost > costLimit {
+                totalCost -= entriesOldestFirst.removeFirst().cost
+            }
+        }
+    }
+
+    func removeAll() {
+        lock.withLock { entriesOldestFirst.removeAll() }
     }
 }

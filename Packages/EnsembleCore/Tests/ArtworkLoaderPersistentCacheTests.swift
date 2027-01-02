@@ -263,6 +263,31 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
         XCTAssertNil(ArtworkBlurRenderer.cachedBlurredImage(for: image))
     }
 
+    func testBlurMemoryCacheKeepsEachNewBlurAfterEarlierOnesAreReadAgain() throws {
+        ArtworkBlurRenderer.clearMemoryCache()
+        defer { ArtworkBlurRenderer.clearMemoryCache() }
+        let url = try makeTemporaryJPEG(width: 32, height: 32)
+        defer { try? FileManager.default.removeItem(at: url) }
+        #if canImport(UIKit)
+        let images = try (0..<24).map { _ in try XCTUnwrap(UIImage(contentsOfFile: url.path)) }
+        #elseif canImport(AppKit)
+        let images = try (0..<24).map { _ in try XCTUnwrap(NSImage(contentsOf: url)) }
+        #endif
+
+        let droppedIndices = images.indices.filter { index in
+            autoreleasepool {
+                _ = ArtworkBlurRenderer.blurredImage(from: images[index])
+                let isDropped = ArtworkBlurRenderer.cachedBlurredImage(for: images[index]) == nil
+                _ = ArtworkBlurRenderer.cachedBlurredImage(for: images[index])
+                return isDropped
+            }
+        }
+
+        XCTAssertEqual(droppedIndices, [])
+        XCTAssertNil(ArtworkBlurRenderer.cachedBlurredImage(for: images[0]))
+        XCTAssertEqual(images.suffix(8).filter { ArtworkBlurRenderer.cachedBlurredImage(for: $0) != nil }.count, 8)
+    }
+
     func testRapidCredentialChangesRefreshArtworkURLsAndNotifyVisibleArtwork() async throws {
         let fixture = AccountConnectionFixture()
         defer { fixture.close() }
