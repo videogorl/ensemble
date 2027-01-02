@@ -248,10 +248,22 @@ public final class MetadataMutationService {
             let remaining = try await targetRepository.fetchKeyedTrackReferences(targetKey: targetKey)
                 .filter { $0.value != reference }
 
-            if remaining.isEmpty {
+            let target = try await targetRepository.fetchTarget(key: targetKey)
+            if remaining.isEmpty, target?.sourceCompositeKey != Playlist.cloudPlaylistKey {
                 try await targetRepository.deleteTarget(key: targetKey)
-            } else {
+                continue
+            }
+            do {
                 try await targetRepository.replaceMemberships(targetKey: targetKey, keyedReferences: remaining)
+            } catch {
+                guard try await targetRepository.fetchTarget(key: targetKey) == nil else { throw error }
+                continue
+            }
+            if remaining.isEmpty {
+                try await targetRepository.updateTarget(
+                    key: targetKey, status: .completed, totalTrackCount: 0, completedTrackCount: 0, progress: 1,
+                    lastError: nil
+                )
             }
         }
     }

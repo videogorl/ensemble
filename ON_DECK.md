@@ -359,14 +359,15 @@ Read from the code by two readers each; none was reproduced. All are low impact 
   builds are unaffected.
 - Next step: give the seeded root a tag (call `bumpRootTag` once in `seed`) and rerun the memory cloud tests.
 
-## Suspected: deleting a track can delete a whole Shared Playlist download (2026-12-08)
+## Suspected: deleting a track can delete a Favorites or Plex playlist download (2026-12-08)
 
-- Evidence: `MetadataMutationService.removeTrackMemberships` (`MetadataMutationService.swift:301`) deletes any
-  offline target whose last membership was the deleted track. A Shared Playlist target whose only downloaded song
-  is that track disappears from Downloads although the playlist and its other, not yet downloadable, songs remain.
-  The rule predates Shared Playlist downloads and was written for source-scoped targets.
-- Impact: the user has to download the Shared Playlist again; no playlist data is lost.
-- Next step: skip target deletion for `Playlist.cloudPlaylistKey` targets and let the reconciler decide.
+- Evidence: read from the code, not reproduced. `MetadataMutationService.removeTrackMemberships` deletes an offline
+  target when its last membership was the deleted track. Shared Playlist targets are exempt since 2027-01-01, but a
+  Favorites target whose only song was deleted, or a Plex playlist target left empty, still goes.
+- Impact: later favorites or playlist songs stop downloading until the user turns the download on again.
+- Related: a deletion doesn't reconcile Shared Playlist downloads, so another server's copy of the deleted song
+  downloads only after the next library refresh (found by review).
+- Next step: decide whether only album and artist targets should go with their last song, then widen the exemption.
 
 ## Confirmed: the staged-lines format check fights uneven indentation in older files (2026-12-08)
 
