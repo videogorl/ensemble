@@ -5,6 +5,30 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed by code path, data risk: a song that moves between downloads can lose its downloaded file (2027-01-01)
+
+- Evidence: `DownloadTargetReconciler.release` deletes a file once no target claims its song. Since `653259112`, a failed
+  target stops later ones in the same pass from dropping songs, but the song's new owner can still go unclaimed in two
+  cases. Found by review; not reproduced.
+  - Separate passes: a refresh reconciles library and playlist targets in two calls (`DependencyContainer.swift:1015`
+    and `:1025`). If a downloaded album fails in the first, a playlist can release the song in the second.
+  - Shared Playlists: `reconcileSharedPlaylistTargets` (`OfflineDownloadService.swift:1091`) carries on after a failed or
+    unavailable playlist without `keepsRemovedTracks`. `reconcileAfterRefresh` (`:1059`) does the same for an unavailable
+    one, and can still report success.
+- Impact: a downloaded song is missing offline until its new owner refreshes and downloads it again from the server.
+- Next step: write a failing test for each case with the song moving from a working target to a failed or unavailable one.
+  Then compare carrying the "keep" state across passes with releasing only after every target has claimed its songs.
+
+## Confirmed by code path: a failed download-record save leaves removed songs behind (2027-01-01)
+
+- Evidence: `DownloadTargetReconciler.swift:91-105` and `:212-220` save the new memberships, then call
+  `batchCreateDownloads`, then release the removed songs. If that call throws, the release is skipped, and the retry sees
+  unchanged memberships, so it never releases them. Found by review; not reproduced.
+- Impact: completed files stay on disk until download healing removes them (`removeOrphanedCompletedDownloads`). Healing
+  reads only completed records, so a pending song can still download first, and a failed one keeps its record.
+- Next step: make `batchCreateDownloads` throw once in a `DownloadTargetReconcilerTests` case and check what a retry
+  leaves. Then decide whether to release before creating records, or have healing cover unclaimed records in any state.
+
 ## Audit, 2026-12-24: bugs found and left open
 
 Read from the code by two readers each; none was reproduced. All are low impact unless marked.
