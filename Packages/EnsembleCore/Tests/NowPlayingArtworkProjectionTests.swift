@@ -10,6 +10,10 @@ import AppKit
 
 @MainActor
 final class NowPlayingArtworkProjectionTests: XCTestCase {
+    override func setUp() async throws {
+        ArtworkBlurRenderer.clearMemoryCache()
+    }
+
     func testProjectionUsesCachedArtworkImmediatelyAndSkipsReloadForRatingChanges() throws {
         let firstTrack = makeTrack(id: "track-1", sourceKey: "plex:a:s:1", albumPath: "/album-1")
         let firstRequest = ArtworkRequest(track: firstTrack, tier: .hero, priority: .high)

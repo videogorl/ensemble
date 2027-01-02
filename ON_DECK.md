@@ -45,8 +45,6 @@ Read from the code by two readers each; none was reproduced. All are low impact 
 - **The Favorites list doesn't follow live changes** while it is open. Next step: publish membership from Core.
 - **The visualizer may stay black when opened while paused** (suspected, `VisualizerMetalRenderer.swift:158`), and
   **Mac sidebar playlists may not highlight during a drag** (suspected, `MacNativeTrackTableView.swift:450`). Run both.
-- **A download test fails now and then** (confirmed, `DownloadManagerTests.swift:66`, one failure in four runs). It checks
-  a row right after a background save, before the main context merges it. Next step: refresh the row before the check.
 - **The Songs alphabet index covers the last filter chip** (confirmed on the iPhone 17 Pro simulator, also on `develop`).
   Next step: end the chip row before the index.
 - **The empty Now Playing scrubber's accessibility value reads `nan`** (confirmed in Device MCP, also on `develop`).
@@ -68,15 +66,6 @@ Read from the code by two readers each; none was reproduced. All are low impact 
 - Impact: a link to the wrong artist, a page for something that no longer exists, and a meaningless spoken position.
 - Next step: check `Track.artistRatingKey` against the track artist, clear the Playlists selection when its row goes,
   and guard the scrubber's value when the duration is zero.
-
-## Confirmed: four Now Playing sizing tests fail on the Mac (2026-12-16)
-
-- Evidence: `swift test --package-path Packages/EnsembleUI --filter testNowPlaying` fails the same 11 assertions on
-  develop at 0d62a8b20 and on `refactor/ui-consistency-audit` at ff39414e4. For example, the roomy column is 374
-  where the test expects 520. The last change to `NowPlayingMetrics.swift` is 5c29f192b, which resized the macOS controls;
-  that it caused the failures is suspected, not checked.
-- Impact: the EnsembleUI suite is always red on the Mac, so a new failure is easy to miss.
-- Next step: run the tests at the parent of 5c29f192b. If they pass there, update the expected macOS sizes.
 
 ## Confirmed: Shared Playlist cards in Shared with You arrive 2–3 s after launch and shift the row (2026-12-16)
 
@@ -954,15 +943,13 @@ index and Siri route polling items are scheduled as one batch.
 Checked and left alone: the visible AirPlay control, artwork's persistent cache and retry
 rules, the Plex WebSocket polling fallback, and the size of `WatchRootView.swift`.
 
-## Suspected: two racy tests that wait one main-queue hop for a merge (2026-11-13)
+## Suspected: the blur cache can drop the blur it just stored (2027-01-01)
 
-Evidence: DownloadManagerTests.swift:64-70 and MergedArtistDetailViewModelTests.swift:304 rely on one main-queue hop for async work. Impact: tests can fail while correct callbacks are still pending. Next: await explicit completion predicates or expectations.
-
-## Suspected: flaky `NowPlayingArtworkProjectionTests` in the full EnsembleCore run (2026-11-10)
-
-- Evidence: `testProjectionUsesCachedArtworkImmediatelyAndSkipsReloadForRatingChanges` (`NowPlayingArtworkProjectionTests.swift:31`, `XCTAssertTrue`) failed in 2 of 3 whole-package `swift test -q` runs on the stream-retry branch and passed in the third, and in 3 of 3 runs of its own filter. Playback code is not involved; it looks order- or timing-dependent on shared artwork cache state.
-- Impact: a red full-suite run with no real regression.
-- Next step: run the package a few times with `--filter 'NowPlayingArtworkProjectionTests|Artwork'` to find the sibling test that leaves the cache populated.
+- Evidence: `ArtworkBlurRenderer.cache` holds 8 images. In a standalone probe, when it was full of small entries that had
+  each been read twice or more, `NSCache` evicted the new entry at once, every time. This made an artwork test flaky. 3 MB
+  entries were not affected, because the 16 MB limit evicts older ones first. Blurs under 2 MB in the app were not checked.
+- Impact: the newest artwork's blur may be read from disk or rendered again each time it is needed.
+- Next step: log cache misses right after a store while changing songs; if they happen, keep recent blurs in an LRU cache.
 
 ## Suspected: an offline download of an original may end a playing stream (2026-11-10)
 

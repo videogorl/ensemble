@@ -58,16 +58,19 @@ final class DownloadManagerTests: XCTestCase {
             _ = try await manager.createDownload(forTrackRatingKey: "quality", sourceCompositeKey: sourceA, quality: desired)
             let added = try await manager.batchCreateDownloads(references: [.init(trackRatingKey: "quality", trackSourceCompositeKey: sourceA)], quality: desired)
             XCTAssertEqual(added, 0)
-            XCTAssertEqual(row.downloadStatus, .completed)
-            XCTAssertEqual(row.quality, "high")
+            let reconciled = try await savedDownload(row.objectID, in: stack)
+            XCTAssertEqual(reconciled.status, .completed)
+            XCTAssertEqual(reconciled.quality, "high")
         }
         try await manager.requeueDownload(row.objectID, quality: "original")
-        XCTAssertTrue(row.hasStoredFile)
-        XCTAssertEqual(row.downloadStatus, .pending)
+        let requeued = try await savedDownload(row.objectID, in: stack)
+        XCTAssertTrue(requeued.hasStoredFile)
+        XCTAssertEqual(requeued.status, .pending)
         let size = try await manager.getTotalDownloadSize()
         XCTAssertEqual(size, 42)
         _ = try await manager.batchCreateDownloads(references: [.init(trackRatingKey: "quality", trackSourceCompositeKey: sourceA)], quality: "low")
-        XCTAssertEqual(row.quality, "original")
+        let unchanged = try await savedDownload(row.objectID, in: stack)
+        XCTAssertEqual(unchanged.quality, "original")
     }
 
     func testDownloadUsageGroupsCompletedDownloadsBySource() async throws {
@@ -706,6 +709,16 @@ final class DownloadManagerTests: XCTestCase {
         XCTAssertEqual(healedMissing.downloadStatus, .failed)
         XCTAssertEqual(healedMissing.progress, 0)
         XCTAssertNil(healedMissing.track?.localFilePath)
+    }
+
+    private func savedDownload(
+        _ objectID: NSManagedObjectID,
+        in stack: CoreDataStack
+    ) async throws -> (status: CDDownload.Status, quality: String?, hasStoredFile: Bool) {
+        try await stack.performBackgroundContext { context in
+            let download = try XCTUnwrap(context.existingObject(with: objectID) as? CDDownload)
+            return (download.downloadStatus, download.quality, download.hasStoredFile)
+        }
     }
 
     private func seedTrack(
