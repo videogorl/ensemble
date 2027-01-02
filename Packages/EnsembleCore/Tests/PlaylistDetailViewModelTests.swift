@@ -2855,7 +2855,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         let stack = CoreDataStack.inMemory()
         let ratingStore = TrackRatingLocalStore(coreDataStack: stack)
         let sync = makeSyncCoordinator(providers: [])
-            let network = NetworkMonitor(defaults: .isolated())
+        let network = NetworkMonitor.isolated()
         network.injectNetworkStateForTesting(isOffline ? .offline : .online(.wifi), debounced: false)
         let artwork = ArtworkLoader(syncCoordinator: sync, artworkDownloadManager: EmptyArtworkDownloadManager())
         let playback = PlaybackService(

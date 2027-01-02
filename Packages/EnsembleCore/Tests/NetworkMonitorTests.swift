@@ -93,6 +93,30 @@ final class NetworkMonitorTests: XCTestCase {
         XCTAssertEqual(createdMonitors[0].cancelCallCount, 1)
     }
 
+    func testPlaybackKeepsMonitoringAfterTheAppStopsNeedingIt() {
+        let sut = NetworkMonitor(
+            defaults: .isolated(),
+            debounceNanoseconds: 1_000,
+            monitorQueue: DispatchQueue(label: "test.network.playback"),
+            monitorFactory: { FakePathMonitor() }
+        )
+
+        sut.startMonitoring()
+        sut.isNeededForPlayback = true
+        sut.stopMonitoring()
+        XCTAssertTrue(sut.isMonitoringForTesting)
+        XCTAssertEqual(sut.monitorGeneration, 1, "backgrounding during playback does not restart the monitor")
+
+        XCTAssertTrue(sut.startMonitoring(), "a background refresh takes its own claim, which it must release")
+        sut.isNeededForPlayback = false
+        XCTAssertTrue(sut.isMonitoringForTesting)
+        sut.stopMonitoring()
+        XCTAssertFalse(sut.isMonitoringForTesting)
+
+        sut.isNeededForPlayback = true
+        XCTAssertTrue(sut.isMonitoringForTesting, "playback resumed in the background")
+    }
+
     func testDebouncedStateUpdatePublishesLatestState() async {
         let sut = NetworkMonitor(
             defaults: .isolated(),

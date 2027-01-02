@@ -100,6 +100,12 @@ public final class NetworkMonitor {
     private let defaults: UserDefaults
 
     @ObservationIgnored private var monitor: (any NetworkPathMonitoring)?
+    @ObservationIgnored private var isNeededByApp = false
+    @ObservationIgnored var isNeededForPlayback = false {
+        didSet {
+            if isNeededForPlayback != oldValue { updateMonitoring() }
+        }
+    }
     private var isMonitoring = false
     /// When true, NWPathMonitor updates are ignored so the simulated state sticks
     private var isSimulatingOffline = false
@@ -194,12 +200,26 @@ public final class NetworkMonitor {
 
     // MARK: - Public Methods
 
-    /// Start monitoring network state changes. Returns whether this call started the monitor,
-    /// so a caller that only needs it briefly can stop what it started.
     @discardableResult
     public func startMonitoring() -> Bool {
-        guard !isMonitoring else { return false }
+        guard !isNeededByApp else { return false }
+        isNeededByApp = true
+        updateMonitoring()
+        return true
+    }
 
+    public func stopMonitoring() {
+        isNeededByApp = false
+        updateMonitoring()
+    }
+
+    private func updateMonitoring() {
+        let isNeeded = isNeededByApp || isNeededForPlayback
+        guard isNeeded != isMonitoring else { return }
+        if isNeeded { startPathMonitor() } else { stopPathMonitor() }
+    }
+
+    private func startPathMonitor() {
         let newMonitor = monitorFactory()
         let generation = monitorGeneration + 1
         newMonitor.pathUpdateHandler = { [weak self] path in
@@ -220,13 +240,9 @@ public final class NetworkMonitor {
         #if DEBUG
         restoreDebugSimulationIfNeeded()
         #endif
-        return true
     }
 
-    /// Stop monitoring network state changes (for battery optimization)
-    public func stopMonitoring() {
-        guard isMonitoring else { return }
-
+    private func stopPathMonitor() {
         monitor?.pathUpdateHandler = nil
         monitor?.cancel()
         monitor = nil
@@ -250,7 +266,6 @@ public final class NetworkMonitor {
         }
 
         /// Re-apply debug simulation on cold start if the toggle was left on.
-        /// Called from `startMonitoring()` after the monitor is up.
         public func restoreDebugSimulationIfNeeded() {
             let persisted = defaults.bool(forKey: "debugSimulateOffline")
             if persisted {

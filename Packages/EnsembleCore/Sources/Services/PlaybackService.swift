@@ -330,6 +330,7 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
             guard playbackState != oldValue else { return }
             if playbackState != .playing { endScanning() }
             haltWaitsForServer = false
+            networkMonitor.isNeededForPlayback = playbackState != .paused && playbackState != .stopped
             let trackTitle = currentTrack?.title ?? "nil"
             EnsembleLogger.playback("STATE: \(oldValue) → \(playbackState), track='\(trackTitle)'")
             if case let .failed(message) = playbackState {

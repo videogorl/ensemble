@@ -1221,15 +1221,6 @@ Evidence: BackgroundRefreshCoordinator.swift:30,108-119 permits foreground resum
 - Impact: reconciling the same target repeatedly could add work during startup sync.
 - Next step: compare target keys and committed changes across those calls to distinguish duplicate work from distinct targets.
 
-## Suspected: leaving the scene stops network monitoring even while audio plays (2026-11-11)
-
-- Evidence: the `.background` scene-phase handler calls `networkMonitor.stopMonitoring()`
-  (`EnsembleApp.swift:408`) unconditionally. `SyncCoordinator` reacts to reconnects only through that monitor.
-- Impact: a track playing with the app in the background (foreground launch, or an intent process that later had a
-  scene) does not refresh server health or reconnect after Wi-Fi changes until the next foreground. Pre-existing.
-  An intent-only process with no scene keeps its monitor (`prepareForBackgroundPlayback` starts it).
-- Next step: keep monitoring while playback is active, then verify with the Wi-Fi off/on phone check.
-
 ## Confirmed: asking Siri for an album outside the library played a different album (2026-12-24)
 
 - Evidence: iPhone 16 Pro, iOS 27.3, app 0.4.0 (202603240735). Felicity asked Siri for "Christmastime" around 09:00.

@@ -937,6 +937,25 @@ final class PlaybackServiceFlowTests: XCTestCase {
         service.audioEngine?.stop()
     }
 
+    func testNetworkMonitoringOutlastsTheSceneWhilePlaybackNeedsIt() async {
+        let service = await makeService()
+        let monitor = service.networkMonitor
+        let needingStates: [PlaybackState] = [.loading, .buffering, .playing, .failed("No internet connection")]
+        monitor.startMonitoring()
+        service.playbackState = .loading
+        monitor.stopMonitoring()
+        for state in needingStates {
+            service.playbackState = state
+            XCTAssertTrue(monitor.isMonitoringForTesting, "\(state)")
+        }
+        XCTAssertEqual(monitor.monitorGeneration, 1, "moving between these states never restarts the monitor")
+        for state in [PlaybackState.paused, .stopped] {
+            service.playbackState = .playing
+            service.playbackState = state
+            XCTAssertFalse(monitor.isMonitoringForTesting, "\(state)")
+        }
+    }
+
     /// A failure handled after a delay applies only to the item and session it came from: if the
     /// item changed first, it is dropped; if the user paused first, playback stays paused.
     func testDeferredItemFailureYieldsToANewerItemOrAPause() async throws {
@@ -1117,7 +1136,7 @@ final class PlaybackServiceFlowTests: XCTestCase {
                 ]
             )
         )
-        let networkMonitor = NetworkMonitor(defaults: .isolated())
+        let networkMonitor = NetworkMonitor.isolated()
         networkMonitor.injectNetworkStateForTesting(.offline, debounced: false)
         let stack = CoreDataStack.inMemory()
         let syncCoordinator = SyncCoordinator(
