@@ -1569,5 +1569,8 @@ struct MediaSourceActionPicker: View {
                 }
             }
         }
+        #if os(macOS)
+        .frame(minWidth: 360, minHeight: 240)
+        #endif
     }
 }

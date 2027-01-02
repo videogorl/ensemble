@@ -78,15 +78,6 @@ Read from the code by two readers each; none was reproduced. All are low impact 
 - Impact: the EnsembleUI suite is always red on the Mac, so a new failure is easy to miss.
 - Next step: run the tests at the parent of 5c29f192b. If they pass there, update the expected macOS sizes.
 
-## Confirmed: on the Mac, Delete Playlist for a merged playlist shows an empty sheet (2026-12-16)
-
-- Evidence: debug build from `fix/mac-navigation-and-pin`. ZZ Test nav (Minibar + Hiigel-Server) → More → Delete Playlist
-  opened a 113 pt sheet with only the title and Cancel. The accessibility tree lists both source rows, but their
-  frames sit below the sheet's bottom edge (sheet y 493–606, rows at y 550 and 599, 24 pt tall), and pressing them
-  is refused as outside the window. A real click where the first row should be did nothing.
-- Impact: a playlist that exists on more than one server can't be deleted from the Mac app.
-- Next step: give the source list in the delete sheet a size it can't collapse below (or a fitted height), then
-  delete a disposable "ZZ Test…" playlist that exists on two servers.
 ## Confirmed: Shared Playlist cards in Shared with You arrive 2–3 s after launch and shift the row (2026-12-16)
 
 - Evidence: on Felicity's iPhone 16 Pro (build `202612160922.3985`, `c3d98579d`) the saved song cards showed first
