@@ -689,13 +689,6 @@ Left on purpose (Felicity: too in the weeds for the first release); each is a sc
 - Request and record byte-size limits for very large days are only partly handled (900 KB payload cap, 4 MB batch).
 - `.userDeletedZone` and encrypted-data resets of the account's CloudKit data are not handled specially.
 
-## Confirmed: adding songs locally clears a playlist's rating (2026-11-30)
-
-- Evidence: `LibraryWriter.appendLocally` rebuilds the playlist header in `storedBody` without `rating` and
-  `lastRatedAt`, so saving the merged body writes them as empty until the next sync restores them.
-- Impact: a playlist's star rating disappears from the cache for a while after songs are added to it.
-- Next step: keep both fields in the rebuilt header and add a focused `LibraryWriterPlaylistTests` case.
-
 ## Suspected: `testSavedRatingDiscardsOlderQueuedRatingsForThatItemOnly` is flaky (2026-11-30)
 
 - Evidence: `swift test --filter PlaylistDetailViewModelTests` in `Packages/EnsembleCore` failed it once in two runs
