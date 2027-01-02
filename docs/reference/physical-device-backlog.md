@@ -20,6 +20,12 @@ These items were deferred on 2026-11-02 and written for the iPhone 16 Pro. On
 2026-11-09 Felicity moved them to the iPhone SE. They are not passed and not
 verified until they run there.
 
+### Shared Playlist download after its only song is deleted, `fix/on-deck-playlists`
+
+- Needs a disposable Plex song and Felicity's go-ahead to delete it. Download a Shared Playlist whose only downloadable
+  song is that one, then delete the song. Confirm the playlist stays in Downloads with no songs, and that a song added
+  to it later downloads. Only package tests ran on 2027-01-01.
+
 ### Apple Music start confirmation, `203d476e0` or later
 
 Needs signed-in Apple Music, so it runs on the iPhone 16 Pro. Ordinary starts, resume, Next and a locked advance passed

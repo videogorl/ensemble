@@ -842,6 +842,28 @@ final class LibraryWriterPlaylistTests: XCTestCase {
         XCTAssertNil(missing, "a playlist that is not stored reports so")
     }
 
+    func testAppendingLocallyKeepsThePlaylistRating() async throws {
+        let f = try makeFixture()
+        let base = header("p1", count: 1)
+        let rated = PlaylistUpsertInput(
+            ratingKey: base.ratingKey, key: base.key, title: base.title, summary: nil, compositePath: nil,
+            isSmart: false, duration: 0, trackCount: 1, dateAdded: nil, dateModified: base.dateModified,
+            lastPlayed: nil, lastRatedAt: t0, rating: 8
+        )
+        let source = MusicSourceIdentifier(type: .plex, accountId: "acct", serverId: "srv", libraryId: "1").compositeKey
+        let stored = PlaylistTrackSnapshot(
+            ratingKey: "a", playlistItemID: "item-0", title: "a", sourceCompositeKey: source)
+        try await f.writer.applyLocalEdit(PlaylistEntry(header: rated, body: [stored]), for: scope)
+        let added = Track(id: "b", key: "b", title: "b", sourceCompositeKey: source)
+
+        let count = try await f.writer.appendLocally([added], toPlaylist: "p1", for: scope)
+
+        let playlist = try await f.playlists.fetchPlaylist(ratingKey: "p1", sourceCompositeKey: scope)
+        XCTAssertEqual(count, 2)
+        XCTAssertEqual(playlist?.rating, 8)
+        XCTAssertEqual(playlist?.lastRatedAt, t0)
+    }
+
     /// The local delete of a playlist the server already deleted is retried, so one failed save does not leave
     /// the row of a scope's last playlist behind. A persistent failure is reported, and the row stays.
     func testAFailedLocalDeleteIsRetried() async throws {

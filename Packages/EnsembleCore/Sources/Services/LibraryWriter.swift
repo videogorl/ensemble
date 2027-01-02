@@ -403,16 +403,20 @@ public actor LibraryWriter {
     /// playlist already holds are skipped. Returns the track count afterwards, or nil when the playlist is not stored.
     public func appendLocally(_ tracks: [Track], toPlaylist id: String, for scope: String) async throws -> Int? {
         try await serialized {
-            guard let cached = try await self.playlistRepository.fetchPlaylist(ratingKey: id, sourceCompositeKey: scope) else { return nil }
+            guard let cached = try await self.playlistRepository.fetchPlaylist(ratingKey: id, sourceCompositeKey: scope)
+            else { return nil }
             // The object belongs to the main-queue context.
             let (header, items) = await MainActor.run {
-                (PlaylistUpsertInput(
-                    ratingKey: cached.ratingKey, key: cached.key, title: cached.title, summary: cached.summary,
-                    compositePath: cached.compositePath, isSmart: cached.isSmart, duration: nil, trackCount: nil,
-                    dateAdded: cached.dateAdded,
-                    // The server's date stays, so the next read of the changed playlist replaces this body.
-                    dateModified: cached.dateModified, lastPlayed: cached.lastPlayed
-                ), cached.playlistItemsArray.map(PlaylistItem.init(from:)))
+                (
+                    PlaylistUpsertInput(
+                        ratingKey: cached.ratingKey, key: cached.key, title: cached.title, summary: cached.summary,
+                        compositePath: cached.compositePath, isSmart: cached.isSmart, duration: nil, trackCount: nil,
+                        dateAdded: cached.dateAdded,
+                        // The server's date stays, so the next read of the changed playlist replaces this body.
+                        dateModified: cached.dateModified, lastPlayed: cached.lastPlayed,
+                        lastRatedAt: cached.lastRatedAt, rating: Int(cached.rating)
+                    ), cached.playlistItemsArray.map(PlaylistItem.init(from:))
+                )
             }
             let newTracks = PlaylistActionService().tracks(tracks, excluding: items.map(\.track))
             guard !newTracks.isEmpty else { return items.count }

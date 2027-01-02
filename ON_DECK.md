@@ -78,15 +78,6 @@ Read from the code by two readers each; none was reproduced. All are low impact 
 - Impact: the EnsembleUI suite is always red on the Mac, so a new failure is easy to miss.
 - Next step: run the tests at the parent of 5c29f192b. If they pass there, update the expected macOS sizes.
 
-## Confirmed: on the Mac, Delete Playlist for a merged playlist shows an empty sheet (2026-12-16)
-
-- Evidence: debug build from `fix/mac-navigation-and-pin`. ZZ Test nav (Minibar + Hiigel-Server) → More → Delete Playlist
-  opened a 113 pt sheet with only the title and Cancel. The accessibility tree lists both source rows, but their
-  frames sit below the sheet's bottom edge (sheet y 493–606, rows at y 550 and 599, 24 pt tall), and pressing them
-  is refused as outside the window. A real click where the first row should be did nothing.
-- Impact: a playlist that exists on more than one server can't be deleted from the Mac app.
-- Next step: give the source list in the delete sheet a size it can't collapse below (or a fitted height), then
-  delete a disposable "ZZ Test…" playlist that exists on two servers.
 ## Confirmed: Shared Playlist cards in Shared with You arrive 2–3 s after launch and shift the row (2026-12-16)
 
 - Evidence: on Felicity's iPhone 16 Pro (build `202612160922.3985`, `c3d98579d`) the saved song cards showed first
@@ -206,6 +197,16 @@ Read from the code by two readers each; none was reproduced. All are low impact 
 - Impact: a visible flicker at the top of the Feed on launch.
 - Next step: record a relaunch on `develop` and on this branch; if only this branch shows it, check the cached hub
   restore order in `HomeViewModel`.
+
+## Confirmed: two merged playlist slips on the Mac (2027-01-01)
+
+- Evidence: seen with a disposable playlist on Minibar and Hiigel-Server while checking the delete sheet. After one song
+  was added, the page's More menu still said "0 songs", even when reopened, while the header and the list row said 1.
+  After a server is picked in the delete sheet, the confirmation says "from the selected source" without naming it
+  (`MergedPlaylistDetailView.swift:167`). Not compared with an older build.
+- Impact: a stale count, and no last check of which server's copy is about to be deleted for good.
+- Next step: name the picked server in the confirmation, and check whether the menu count shares the cause of the
+  entry below.
 
 ## Suspected: a list row's menu can show an old download count on its first open after a change (2026-12-15)
 
@@ -359,14 +360,15 @@ Read from the code by two readers each; none was reproduced. All are low impact 
   builds are unaffected.
 - Next step: give the seeded root a tag (call `bumpRootTag` once in `seed`) and rerun the memory cloud tests.
 
-## Suspected: deleting a track can delete a whole Shared Playlist download (2026-12-08)
+## Suspected: deleting a track can delete a Favorites or Plex playlist download (2026-12-08)
 
-- Evidence: `MetadataMutationService.removeTrackMemberships` (`MetadataMutationService.swift:301`) deletes any
-  offline target whose last membership was the deleted track. A Shared Playlist target whose only downloaded song
-  is that track disappears from Downloads although the playlist and its other, not yet downloadable, songs remain.
-  The rule predates Shared Playlist downloads and was written for source-scoped targets.
-- Impact: the user has to download the Shared Playlist again; no playlist data is lost.
-- Next step: skip target deletion for `Playlist.cloudPlaylistKey` targets and let the reconciler decide.
+- Evidence: read from the code, not reproduced. `MetadataMutationService.removeTrackMemberships` deletes an offline
+  target when its last membership was the deleted track. Shared Playlist targets are exempt since 2027-01-01, but a
+  Favorites target whose only song was deleted, or a Plex playlist target left empty, still goes.
+- Impact: later favorites or playlist songs stop downloading until the user turns the download on again.
+- Related: a deletion doesn't reconcile Shared Playlist downloads, so another server's copy of the deleted song
+  downloads only after the next library refresh (found by review).
+- Next step: decide whether only album and artist targets should go with their last song, then widen the exemption.
 
 ## Confirmed: the staged-lines format check fights uneven indentation in older files (2026-12-08)
 
@@ -688,13 +690,6 @@ Left on purpose (Felicity: too in the weeds for the first release); each is a sc
   ignores the marker. Only Felicity's own devices ever ran one; update them all before relying on sync.
 - Request and record byte-size limits for very large days are only partly handled (900 KB payload cap, 4 MB batch).
 - `.userDeletedZone` and encrypted-data resets of the account's CloudKit data are not handled specially.
-
-## Confirmed: adding songs locally clears a playlist's rating (2026-11-30)
-
-- Evidence: `LibraryWriter.appendLocally` rebuilds the playlist header in `storedBody` without `rating` and
-  `lastRatedAt`, so saving the merged body writes them as empty until the next sync restores them.
-- Impact: a playlist's star rating disappears from the cache for a while after songs are added to it.
-- Next step: keep both fields in the rebuilt header and add a focused `LibraryWriterPlaylistTests` case.
 
 ## Suspected: `testSavedRatingDiscardsOlderQueuedRatingsForThatItemOnly` is flaky (2026-11-30)
 

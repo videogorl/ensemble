@@ -75,6 +75,36 @@ final class MetadataMutationServiceTests: XCTestCase {
         XCTAssertEqual(toast.dedupeKey, "track-delete-\(harness.track.sourceScopedID)")
     }
 
+    func testDeletingTheOnlyDownloadedTrackKeepsASharedPlaylistTarget() async throws {
+        let harness = try await makeHarness()
+        let reference = OfflineTrackReference(
+            trackRatingKey: harness.track.id, trackSourceCompositeKey: harness.sourceKey
+        )
+        _ = try await harness.targetRepository.upsertTarget(
+            key: "album", kind: .album, ratingKey: "album-1", sourceCompositeKey: harness.sourceKey,
+            displayName: "Album"
+        )
+        try await harness.targetRepository.replaceMemberships(targetKey: "album", trackReferences: [reference])
+        _ = try await harness.targetRepository.upsertTarget(
+            key: "shared", kind: .playlist, ratingKey: UUID().uuidString,
+            sourceCompositeKey: Playlist.cloudPlaylistKey, displayName: "Shared", cloudAccount: "account"
+        )
+        try await harness.targetRepository.replaceMemberships(
+            targetKey: "shared", keyedReferences: ["item-1": reference, "item-2": reference]
+        )
+        try await harness.targetRepository.updateTarget(
+            key: "shared", status: .completed, totalTrackCount: 1, completedTrackCount: 1, progress: 1, lastError: nil
+        )
+
+        _ = try await harness.service.deleteTrack(harness.track)
+
+        let targets = try await harness.targetRepository.fetchTargets()
+        let sharedReferences = try await harness.targetRepository.fetchKeyedTrackReferences(targetKey: "shared")
+        XCTAssertEqual(targets.map(\.key), ["shared"])
+        XCTAssertEqual(targets.first?.totalTrackCount, 0)
+        XCTAssertTrue(sharedReferences.isEmpty)
+    }
+
     func testEditTrackSendsFieldUpdatesAndRefreshesLocalTitle() async throws {
         let harness = try await makeHarness()
 
