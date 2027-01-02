@@ -1,3 +1,4 @@
+import EnsembleCloud
 import EnsemblePersistence
 import XCTest
 @testable import EnsembleCore
@@ -152,6 +153,63 @@ final class ListeningRecorderTests: XCTestCase {
         XCTAssertEqual(store.calls[1].secondsListened, 97, accuracy: 0.001)
     }
 
+    func testAPausedPlayIsStoredAndResumingUpdatesTheSameRow() async throws {
+        let store = StubListeningStore()
+        let clock = Clock()
+        let recorder = makeRecorder(store: store, clock: clock)
+        let controller = PlaybackReportingController(
+            defaults: makeDefaults(), reportTimelineThrowing: { _, _, _ in }, fallbackScrobbler: { _ in }
+        )
+        controller.setListeningRecorder(recorder)
+        let track = makeTrack(id: "t1")
+        func play(_ range: ClosedRange<Int>) {
+            for second in range {
+                clock.advance(1)
+                controller.observePlayingProgress(
+                    track: track, time: Double(second), duration: 200, isNetworkConnected: false)
+            }
+        }
+
+        play(0...1)
+        controller.reportState(track: track, state: "paused", time: 1)
+        play(2...47)
+        controller.reportState(track: track, state: "paused", time: 47)
+        try await store.waitForCalls(1)
+        controller.reportState(track: track, state: "paused", time: 47)
+        recorder.saveProgress()
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(store.calls.map(\.secondsListened), [47], "one write, and none for a play under two seconds")
+        XCTAssertEqual(store.calls.first?.completed, false)
+
+        clock.advance(600)
+        play(48...60)
+        controller.resetForTrack()
+        try await store.waitForCalls(2)
+        XCTAssertEqual(store.rows.map(\.secondsListened), [60])
+    }
+
+    func testAPlayStillRunningIsStoredAndQueuedForUploadBeforeQuitReturns() throws {
+        let store = StubListeningStore()
+        let clock = Clock()
+        let cloud = QueuedDays()
+        let defaults = makeDefaults()
+        let recorder = ListeningRecorder(
+            repository: store,
+            device: .init(name: "Test Device", platform: "iOS"),
+            sync: ListeningSyncService(store: cloud, repository: store, defaults: defaults, deviceID: "dev-1"),
+            defaults: defaults,
+            now: { clock.date }
+        )
+        for second in 0...20 {
+            clock.advance(1)
+            recorder.observe(track: makeTrack(id: "a"), time: Double(second), duration: 200)
+        }
+        let quit = try XCTUnwrap(ListeningRecorder.quitNotification)
+        NotificationCenter.default.post(name: quit, object: nil)
+        XCTAssertEqual(store.calls.map(\.secondsListened), [20])
+        XCTAssertEqual(cloud.days, ["1970-01-12"])
+    }
+
     func testReplacingTheTrackEndsItsListen() async throws {
         let store = StubListeningStore()
         let clock = Clock()
@@ -231,6 +289,25 @@ final class ListeningRecorderTests: XCTestCase {
     private func makeTrack(id: String) -> Track {
         Track(id: id, key: "/library/metadata/\(id)", title: "Song \(id)", sourceCompositeKey: "plex:a:s:l")
     }
+}
+
+private final class QueuedDays: ListeningCloudStoring, @unchecked Sendable {
+    private let lock = NSLock()
+    private var queued: [String] = []
+    var days: [String] { lock.withLock { queued } }
+
+    func markDirty(days: [String]) async { lock.withLock { queued += days } }
+    func configure(
+        payload: @escaping ListeningCloudStore.PayloadProvider,
+        incoming: @escaping ListeningCloudStore.IncomingHandler,
+        marker: @escaping ListeningCloudStore.MarkerHandler,
+        emptyPayload: Data,
+        reset: @escaping @Sendable () async -> Void
+    ) async {}
+    func saveMarker(_ date: Date) async {}
+    func sendPending() async {}
+    func start() async {}
+    func fetchChanges() async throws {}
 }
 
 /// Keeps every `record` call in order and, like the repository, one row per id.

@@ -1208,6 +1208,8 @@ repository are covered by package tests only.
 - Play an Apple Music song through: a row is written with the Apple Music source.
 - Force-quit the app after a song passes 90%: the row survives with its seconds heard.
 - Settings, Listening History off: playing writes no rows; on again resumes.
+- Quit the Mac app mid-song, and swipe the iPhone app away mid-song: each play is in Listening History after a relaunch.
+  (iPhone SE, 2027-01-01: pause then kill, and play, go Home, then kill, both kept the play and uploaded it.)
 - Clear Listening History empties the rows and leaves the library and playlists alone.
 - Update from an installed build with a populated library: the store migrates
   to model 13 and the library is intact.

@@ -64,6 +64,7 @@ struct ListeningCloudState: Codable, Equatable {
     var editCounter = 0
     /// Other devices' records that were downloaded but not yet applied to the log.
     var unapplied: Set<String> = []
+    var uploadsAwaitingMerge: Set<String> = []
     /// The latest Clear time known, as the server stores it (before any clamping to now). It only
     /// moves forward.
     var marker: Date?
@@ -86,6 +87,13 @@ struct ListeningCloudState: Codable, Equatable {
             pendingSaves.values.max() ?? 0
         )
         unapplied = try container.decodeIfPresent(Set<String>.self, forKey: .unapplied) ?? []
+        if let waiting = try container.decodeIfPresent(Set<String>.self, forKey: .uploadsAwaitingMerge) {
+            uploadsAwaitingMerge = waiting
+        } else {
+            let daysWithUnprovenMerge = Set(systemFields.keys).subtracting([ListeningCloudRecord.markerName])
+            uploadsAwaitingMerge = unapplied.intersection(daysWithUnprovenMerge)
+            unapplied.formUnion(daysWithUnprovenMerge)
+        }
         marker = try container.decodeIfPresent(Date.self, forKey: .marker)
         markerPending = try container.decodeIfPresent(Bool.self, forKey: .markerPending) ?? false
     }
@@ -104,9 +112,24 @@ struct ListeningCloudState: Codable, Equatable {
         return false
     }
 
-    /// A record of this device's that the server sent back; keep it so it can be updated.
-    mutating func receiveOwn(_ name: String, systemFields fields: Data) {
-        systemFields[name] = fields
+    mutating func holdUploadUntilMerged(_ name: String) {
+        pendingSaves[name] = nil
+        unapplied.insert(name)
+        uploadsAwaitingMerge.insert(name)
+    }
+
+    mutating func settle(_ names: Set<String>) -> Set<String> {
+        unapplied.subtract(names)
+        defer { uploadsAwaitingMerge.subtract(names) }
+        return uploadsAwaitingMerge.intersection(names)
+    }
+
+    func fieldsAllowingReplacement(_ name: String) -> Data? {
+        unapplied.contains(name) ? nil : systemFields[name]
+    }
+
+    func serverHolds(_ name: String) -> Bool {
+        systemFields[name] != nil || unapplied.contains(name)
     }
 
     // MARK: Marker
@@ -149,6 +172,7 @@ struct ListeningCloudState: Codable, Equatable {
         changeToken = nil
         systemFields = [:]
         unapplied = []
+        uploadsAwaitingMerge = []
         markerPending = marker != nil
     }
 
