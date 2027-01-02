@@ -592,10 +592,6 @@ Evidence: ListeningCloudStore.swift:219-225,401-445 stores an own-day change tag
 - Next step: rerun one failing test alone and in a loop on an idle Mac; if it only fails under load, find the wait
   or main-actor hop the assertion races (suspected timing, not confirmed).
 
-## Suspected, pre-existing: two ordinary playback starts can race during queue preparation (2026-12-02)
-
-Evidence: ordinary starts await queue resolution before assignment (PlaybackService+Session.swift:1032-1034), while Play Last/reorder do not advance the request revision (NowPlayingViewModel.swift:933). Impact: a late start can erase a newer queue edit. Next: add a deterministic suspended-resolution race test and guard stale starts.
-
 ## Confirmed, pre-existing: Apple Music playlist edits can overwrite changes from another device (2026-12-02)
 
 - Evidence: [PlaylistViewModel.swift](Packages/EnsembleCore/Sources/ViewModels/PlaylistViewModel.swift) builds removals

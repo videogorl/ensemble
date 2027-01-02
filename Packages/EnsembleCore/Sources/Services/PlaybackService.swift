@@ -370,12 +370,15 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
     @discardableResult
     public func beginPlaybackRequest() -> UInt64 {
         playbackRequestRevision &+= 1
+        itemsAddedSinceRequest = []
         return playbackRequestRevision
     }
 
     func isCurrentPlaybackRequest(_ context: PlaybackStartContext) -> Bool {
         context.request?.isCurrent(playbackRevision: playbackRequestRevision) ?? true
     }
+    var itemsAddedSinceRequest: [QueueItem] = []
+    var preparingStartRevision: UInt64?
     var hasUserQueueEdits = false
     public internal(set) var isShuffleEnabled: Bool {
         get { snapshot.isShuffleEnabled }
