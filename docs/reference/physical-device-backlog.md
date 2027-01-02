@@ -27,6 +27,9 @@ there on the phone speaker on 2026-12-24.
 
 - Over AirPlay, switch between Apple Music albums mid-song ten times. Each start should stay loading until sound
   begins, without flipping to paused. An agent may not pick an AirPlay route, so Felicity starts the route.
+  Not run on 2027-01-01: the iPhone SE's picker offered only AirPods and HomePods, not Minibar or Bigmac, though both
+  were advertising. Check that the Mac's "Allow AirPlay for" is "Anyone on the Same Network" (the SE is on another
+  Apple Account), or have Felicity pick a HomePod.
 - `MPMusicPlayerControllerErrorDomain` 6 from `prepareToPlay()`: on the iPhone SE on 2027-01-01, emptying
   `player.queue.entries` while the song loaded caused it in 14 of 15 tries. Starts no longer empty the queue first, and
   the retry stays as a fallback. If `[MusicKitQueue] prepareToPlay() failed` still shows in a session log, there is
